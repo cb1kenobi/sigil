@@ -254,9 +254,18 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
   (node-pty's `fd`, untyped like `ptsName`, and non-blocking: an empty read is `EAGAIN`,
   measured) synchronously until it would wait or is hung up, and `spawnNode()` holds what it
   got and hands it to `deliver` in front of the first thing the event loop reports, a chunk
-  or the exit. That is when output was always first delivered, so a listener added at any
-  point before the loop turns sees all of it in order; a `nextTick` was tried and narrowed
-  that to a listener added in the same turn, which an `await` before `onData()` misses. The same blocks as in the table, with the drain, delivered 8 of 8 at 10, 50 and 200
+  or the exit, or at the end of the loop's first turn (`setImmediate`) if that comes first.
+  Never before the loop turns, which is when output was always first delivered, so a listener
+  added at any point before then sees all of it in order; a `nextTick` was tried and narrowed
+  that to a listener added in the same turn, which an `await` before `onData()` misses. The
+  turn is not optional, and the first version of this went without it: a child that writes
+  once and then waits to be spoken to gives node-pty nothing more to report, so what the
+  drain took was held for an event that never came. `drive.test.ts`'s `should take a second
+  signal as an order to go now` waited 30 s on a macOS runner (node 26) for the `pids` line
+  its program had printed, with the screen empty and the program running. `should hand over
+  what a child wrote before the host held its terminal, though it then waits (SIG-1309)`
+  blocks the host in `afterSpawn` until the child says it has written and then asserts the
+  line arrives; without the `setImmediate` it fails, every run. The same blocks as in the table, with the drain, delivered 8 of 8 at 10, 50 and 200
   ms; and the stress above lost **2 of 240** (3 of 240 on a rerun after the review) against 8 of 240. `exited` is still late on that path, by about 210 ms after the hold, because the open has already kept the terminal from closing and node-pty gives up on it by its timer; the output is complete when it arrives. It is macOS only, with
   `discardsUnreadOutput()`: Linux keeps what was written until it is read, and its
   descriptor was not measured to be non-blocking, so a read there could wait for ever.
@@ -592,9 +601,56 @@ cannot be inlined under a runtime".
   loaded to start a node process in five seconds and a pid reused inside them, and
   the alternative is reaching further into node-pty's private fields to close the two
   handles by hand, so it is recorded rather than worked around.
-- **`pid` is read when it is asked for.** node-pty on Windows learns the child's pid
-  once the child has started, after `spawn()` has returned, so a `pid` copied at spawn
-  was `0` for the life of the child -- which is what the hang-up test printed there.
+- **`pid` is never `0`, and `started` is the wait for it (SIG-1296).** node-pty on Windows
+  learns the child's pid once ConPTY's output pipe has connected, after `spawn()` has
+  returned, so a `pid` copied at spawn was `0` for the life of the child -- which is what
+  the hang-up test printed there -- and one read straight after `spawn()` is `0` still.
+  `0` is not a harmless placeholder: `process.kill(0, ...)` signals the caller's own
+  process group, and one of SIG-1289's probes ended its own test runner that way. `sigil
+  mcp` had worked round it with a poll of its own in `Session.start()` (SIG-1268), which
+  was a decision about a pty made in the toolchain, so it moved here and that poll is gone.
+
+  Two members say it. `pid` is `number | undefined` and `undefined` is what node-pty's
+  `0` becomes, in `spawn()`, so that a caller reading it early gets something its types
+  make it check rather than a number it can signal; it is read when asked for, as it always
+  was. `started` is a `Promise<number | undefined>` beside `exited`: the pid once it is
+  known, `undefined` if the child ended first or five seconds passed. It resolves at once
+  everywhere the pid is the spawn's -- Bun on every platform, and Node off Windows -- so a
+  caller awaits it unconditionally rather than asking the platform. A second getter
+  (`pidKnown()`) and a `ready` promise were the other shapes considered; one promise and
+  one nullable property say the same with a member fewer, and `undefined` as the answer of
+  both means a caller handles one case.
+
+  **It is a bounded poll of the public `pid`, and node-pty offers nothing public to wait on
+  instead.** Read from `windowsTerminal.js` and `windowsPtyAgent.js` in
+  `@lydell/node-pty-win32-x64` 1.2.0-beta.19: `WindowsPtyAgent` takes the pid from
+  `conptyNative.connect()` in `_completePtyConnection()`, once the conout worker is ready,
+  and the terminal copies it to `_pid` in a `ready_datapipe` handler on its private
+  `_socket` when that socket connects. The event is private, and the only public signals
+  are the first `onData` and the exit. Measured on `windows-latest`
+  (run 50414544288), three runs each of a child that writes nothing, one that writes a line,
+  and one that exits at once, on Node 26.15.1 (job 155549664305) and Node 22.24.0 (job
+  155549664231): `pid` is `0` at `spawn()` (3 to 12 ms in), is named by `ready_datapipe`
+  at **22 to 48 ms** on Node 26 and 47 to 64 ms on Node 22, and a 1 ms poll sees it in the
+  same millisecond as the event. The first `onData` follows it by 8 to 12 ms in all
+  eighteen runs, the silent child's included, because ConPTY writes a preamble of its own -- so waiting for
+  the first chunk would work, and would be wrong the day that preamble goes: it is a
+  property of ConPTY, not a promise of node-pty, and a child that wrote nothing would then
+  have no signal at all. A poll reads the one thing that is public and needs no ordering
+  between events; every 5 ms is about six reads on the measured path, and it ends at the exit
+  and at the bound, which reads the pid once more so that a late one is still given.
+  Reaching for `_agent.outSocket` would be a second private field on top of the input
+  socket's, which an exact pin makes stable and an upgrade breaks silently, to save a few
+  milliseconds on a once-per-child wait.
+
+  What it does not claim: the five seconds is node-pty's own `CONNECTION_TIMEOUT` for the
+  conout worker, not a figure measured here, and past it node-pty reports an exit of its own
+  (`_failPtyConnection()`), so `started` is `undefined` by that route first in practice.
+  `pidOf()` has its own tests on every platform, with a fake child and fake timers --
+  already named, named late, the exit first, the bound, and no timer left -- and
+  `should never answer a pid of 0` asks the real child on all nine jobs, against the pid the
+  child prints itself.
+
 - **`report.mjs` goes raw before it reports.** A test types once it has seen the report,
   and a key that arrived before raw mode was echoed by the line discipline into the
   middle of the next report line, which then did not parse: once on Linux, on CI.

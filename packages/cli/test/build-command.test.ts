@@ -17,7 +17,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -2319,4 +2319,293 @@ describe('sigil build into its own source', () => {
       expect(existsSync(file), file).toBe(true);
     }
   }, 60_000);
+});
+
+/**
+ * `sigil build --json` and `--format`, over what `run()` returns (SIG-1286).
+ *
+ * `check` settled the shape in SIG-1267 and `build` follows it: the report is what `run()`
+ * returns, a selected format owns stdout, and what the text form draws on stderr is carried by
+ * the report instead.
+ */
+describe('sigil build --json', () => {
+  let exitCode: typeof process.exitCode;
+  let out: string;
+
+  beforeEach(() => {
+    exitCode = process.exitCode;
+    out = mkdtempSync(join(tmpdir(), 'sigil-build-json-'));
+  });
+
+  afterEach(() => {
+    process.exitCode = exitCode;
+    rmSync(out, { force: true, recursive: true });
+    vi.restoreAllMocks();
+  });
+
+  /** The body `build --json` wrote, parsed. */
+  interface Body {
+    bin: string | null;
+    diagnostics: { code: string | null; file: string; message: string; severity: string }[];
+    extension: string | null;
+    files: { file: string; loads: string; size: number }[];
+    inlined: { bytes: number; name: string }[];
+    notes: string[];
+    ok: boolean;
+    out: string | null;
+    shared: string | null;
+    styles: { kept: number; total: number; variants: number } | null;
+    types: { checked: boolean; skipped: string | null };
+  }
+
+  /** How the report names a file under `out`, which is how a diagnostic names one. */
+  const shown = (app: string, file: string): string => displayPath(relative(app, file));
+
+  it('should write what it built as one document and nothing on stderr', async () => {
+    const app = join(fixtures, 'buildable');
+    const { err, out: stdout } = await sigil('build', app, '--out', out, '--json');
+    const body: Body = JSON.parse(stdout);
+
+    expect(body.ok).toBe(true);
+    expect(body.out).toBe(shown(app, out));
+    expect(body.bin).toBe(shown(app, join(out, 'buildable.mjs')));
+    expect(body.extension).toBeNull();
+    expect(body.shared).toBeNull();
+    // the chunk table, as data: sizes are bytes, and the entry says it is the entry
+    expect(body.files).toContainEqual({
+      file: shown(app, join(out, 'buildable.mjs')),
+      loads: 'entry',
+      size: statSync(join(out, 'buildable.mjs')).size,
+    });
+    expect(body.files.some((file) => file.loads === 'startup')).toBe(true);
+    expect(body.files.some((file) => file.file.endsWith('.map'))).toBe(false);
+    expect(body.inlined.length).toBeGreaterThan(0);
+    // the built file is really there, which is what the paths are for
+    expect(existsSync(join(out, 'buildable.mjs'))).toBe(true);
+    // the body is the report, once: the tables and the summary are not also drawn
+    expect(err).toBe('');
+    expect(process.exitCode).toBeFalsy();
+  }, 60_000);
+
+  it('should write every field on every report, null or empty where there is nothing', async () => {
+    const { out: stdout } = await sigil(
+      'build',
+      join(fixtures, 'buildable'),
+      '--out',
+      out,
+      '--json'
+    );
+
+    expect(Object.keys(JSON.parse(stdout)).sort()).toStrictEqual([
+      'bin',
+      'diagnostics',
+      'extension',
+      'files',
+      'inlined',
+      'notes',
+      'ok',
+      'out',
+      'shared',
+      'styles',
+      'types',
+    ]);
+  }, 60_000);
+
+  it('should write the same document for --format json as for --json', async () => {
+    const app = join(fixtures, 'buildable');
+    const json: Body = JSON.parse((await sigil('build', app, '--out', out, '--json')).out);
+    const format: Body = JSON.parse(
+      (await sigil('build', app, '--out', out, '--format', 'json')).out
+    );
+
+    // chunk names carry a hash of their content, which a rebuild reproduces
+    expect(format).toStrictEqual(json);
+  }, 60_000);
+
+  it('should still draw the tables and the summary when no format is asked for', async () => {
+    const { err, out: stdout } = await sigil('build', join(fixtures, 'buildable'), '--out', out);
+
+    // the tables on stdout and the summary on stderr, which is what a document is not
+    expect(() => JSON.parse(stdout)).toThrow();
+    expect(stdout).toContain('entry');
+    expect(err).toContain('4 commands');
+  }, 60_000);
+
+  it('should carry what a build says besides a diagnostic, rather than draw it', async () => {
+    // the `opaque` app asks for the utility sheet and names none of it, which is a note
+    const { err, out: stdout } = await sigil(
+      'build',
+      join(fixtures, 'opaque'),
+      '--out',
+      out,
+      '--json'
+    );
+    const body: Body = JSON.parse(stdout);
+
+    expect(body.ok).toBe(true);
+    expect(body.notes).toHaveLength(1);
+    expect(body.notes[0]).toContain('No utility class is named anywhere in this app');
+    expect(body.notes[0]).toContain('build.safelist');
+    expect(body.styles).toMatchObject({ kept: 0 });
+    expect(err).toBe('');
+  }, 60_000);
+
+  it('should carry a diagnostic found after the read, in the order the text form writes it', async () => {
+    // `build.addons` naming a package no addon is reached from is learned from the bundle, and
+    // this app has a warning of its own from the read: the read's comes first, as it is written
+    const app = linkedFixture(join(fixtures, 'app'), 'sigil-build-json-addons-');
+    writeFileSync(join(app, 'sigil.json'), JSON.stringify({ build: { addons: ['typo'] } }));
+
+    const { err, out: stdout } = await sigil('build', app, '--out', out, '--json');
+    const body: Body = JSON.parse(stdout);
+
+    expect(body.ok).toBe(true);
+    expect(body.diagnostics.map((d) => d.file)).toStrictEqual([
+      displayPath(join('commands', 'computed.js')),
+      'sigil.json',
+    ]);
+    expect(body.diagnostics.map((d) => d.severity)).toStrictEqual(['warning', 'warning']);
+    expect(body.diagnostics[1]!.message).toContain('"build.addons" lists "typo"');
+    expect(err).toBe('');
+    // a warning does not fail a build, in either form
+    expect(process.exitCode).toBeFalsy();
+  }, 60_000);
+
+  it('should write errors as diagnostics with ok false, build nothing, and exit 1', async () => {
+    const app = join(fixtures, 'typecheck', 'broken');
+    const { err, out: stdout } = await sigil('build', app, '--out', out, '--json');
+    const body: Body = JSON.parse(stdout);
+
+    expect(body.ok).toBe(false);
+    expect(body.diagnostics[0]).toMatchObject({ code: 'TS2322', severity: 'error' });
+    // nothing built, so nothing to name: present and empty, not absent
+    expect(body).toMatchObject({ bin: null, files: [], out: null });
+    expect(readdirSync(out)).toStrictEqual([]);
+    // the body takes the place of the failure line, so stderr is empty
+    expect(err).toBe('');
+    expect(process.exitCode).toBe(1);
+  }, 60_000);
+
+  it('should write a template the bundle refused as a diagnostic, and exit 1', async () => {
+    const app = linkedFixture(join(fixtures, 'templated'), 'sigil-build-json-bad-tpl-');
+    writeFileSync(
+      join(app, 'src', 'helper.ts'),
+      [
+        "import { ui } from '@ttylabs/sigil/template';",
+        '',
+        'export const one = () => ui`<text class="a ${\'b\'} c">x</text>`;',
+        '',
+      ].join('\n')
+    );
+    writeFileSync(
+      join(app, 'src', 'commands', 'greet.ts'),
+      [
+        "import { command, type AnyCommand } from '@ttylabs/sigil';",
+        "import { one } from '../helper.ts';",
+        '',
+        'const greet: AnyCommand = command({',
+        "  desc: 'Greet with a template that does not compile',",
+        '  run() {',
+        '    one();',
+        '  },',
+        '});',
+        '',
+        'export default greet;',
+        '',
+      ].join('\n')
+    );
+
+    const { err, out: stdout } = await sigil('build', app, '--json');
+    const body: Body = JSON.parse(stdout);
+
+    expect(body.ok).toBe(false);
+    expect(body.diagnostics).toContainEqual(
+      expect.objectContaining({
+        code: 'SIGIL_TEMPLATE_SYNTAX',
+        file: displayPath(join('src', 'helper.ts')),
+        severity: 'error',
+      })
+    );
+    expect(body.bin).toBeNull();
+    expect(err).toBe('');
+    expect(process.exitCode).toBe(1);
+    // what the refused build wrote is unwound, as it is in the text form
+    expect(existsSync(join(app, 'dist', 'templated.mjs'))).toBe(false);
+  }, 60_000);
+
+  it('should keep what was found before the bundle in a report of a refused bundle', async () => {
+    // the `sigil` key's warning is learned before the bundle, which then refuses a template:
+    // the report holds both, the warning first
+    const app = linkedFixture(join(fixtures, 'templated'), 'sigil-build-json-kept-');
+    const manifest = JSON.parse(readFileSync(join(app, 'package.json'), 'utf-8'));
+    writeFileSync(
+      join(app, 'package.json'),
+      JSON.stringify({ ...manifest, sigil: { extension: './nope.mjs' } })
+    );
+    writeFileSync(
+      join(app, 'src', 'helper.ts'),
+      [
+        "import { ui } from '@ttylabs/sigil/template';",
+        '',
+        'export const one = () => ui`<text class="a ${\'b\'} c">x</text>`;',
+        '',
+      ].join('\n')
+    );
+    writeFileSync(
+      join(app, 'src', 'commands', 'greet.ts'),
+      [
+        "import { command, type AnyCommand } from '@ttylabs/sigil';",
+        "import { one } from '../helper.ts';",
+        '',
+        'const greet: AnyCommand = command({',
+        "  desc: 'Greet with a template that does not compile',",
+        '  run() {',
+        '    one();',
+        '  },',
+        '});',
+        '',
+        'export default greet;',
+        '',
+      ].join('\n')
+    );
+
+    const body: Body = JSON.parse((await sigil('build', app, '--json')).out);
+
+    expect(body.ok).toBe(false);
+    // the key's own warnings, then the one error the bundle refused with
+    const refused = body.diagnostics.at(-1)!;
+    const before = body.diagnostics.slice(0, -1);
+
+    expect(before.length).toBeGreaterThan(0);
+    expect(before.every((d) => d.severity === 'warning' && d.file === 'package.json')).toBe(true);
+    expect(refused).toMatchObject({ code: 'SIGIL_TEMPLATE_SYNTAX', severity: 'error' });
+  }, 60_000);
+
+  it('should still refuse what is not an app as an error, in the serialized form on stderr', async () => {
+    const { err, out: stdout } = await sigil(
+      'build',
+      join(fixtures, 'discover', 'not-an-app'),
+      '--json'
+    );
+
+    expect(stdout).toBe('');
+    expect(JSON.parse(err).error.message).toContain('does not depend on @ttylabs/sigil');
+    expect(process.exitCode).toBe(1);
+  });
+
+  it('should refuse a --out it cannot empty as an error, with no document', async () => {
+    const app = linkedFixture(join(fixtures, 'buildable'), 'sigil-build-json-refuse-');
+    const { err, out: stdout } = await sigil('build', app, '--out', '.', '--json');
+
+    expect(stdout).toBe('');
+    expect(JSON.parse(err).error.message).toContain('Refusing');
+    expect(process.exitCode).toBe(1);
+  }, 60_000);
+
+  it('should name its own options, --json and --format among them', async () => {
+    const { out: stdout } = await sigil('build', '--help');
+
+    expect(stdout).toContain('--json');
+    expect(stdout).toContain('--format');
+  });
 });

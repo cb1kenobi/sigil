@@ -71,15 +71,16 @@ pty.write('q');
 const { code, signal } = await pty.exited;
 ```
 
-| Member               | What it does                                                                           |
-| -------------------- | -------------------------------------------------------------------------------------- |
-| `pid`                | The child's process id, which is also its process group and its session                |
-| `cols`, `rows`       | The terminal's size, as last set                                                       |
-| `onData(listener)`   | Calls `listener` with each chunk the child writes, as a `Uint8Array`; returns a stop   |
-| `write(data)`        | Writes a string or bytes to the terminal, as typing would                              |
-| `resize(cols, rows)` | Gives the terminal a new size; the child hears `SIGWINCH`. Below one cell is one cell  |
-| `kill(signal?)`      | Signals the child, `SIGHUP` by default. On Windows it ends the child, with no signal   |
-| `exited`             | Resolves with `{ code, signal }` once the child has ended and its output has been read |
+| Member               | What it does                                                                                                              |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `pid`                | The child's process id, which is also its process group and its session; `undefined` while it is not known, and never `0` |
+| `started`            | Resolves with `pid` once it is known, or `undefined` if the child ended first or none came in five seconds                |
+| `cols`, `rows`       | The terminal's size, as last set                                                                                          |
+| `onData(listener)`   | Calls `listener` with each chunk the child writes, as a `Uint8Array`; returns a stop                                      |
+| `write(data)`        | Writes a string or bytes to the terminal, as typing would                                                                 |
+| `resize(cols, rows)` | Gives the terminal a new size; the child hears `SIGWINCH`. Below one cell is one cell                                     |
+| `kill(signal?)`      | Signals the child, `SIGHUP` by default. On Windows it ends the child, with no signal                                      |
+| `exited`             | Resolves with `{ code, signal }` once the child has ended and its output has been read                                    |
 
 `exited` also carries `outputMayBeIncomplete: true` on macOS under Node when the terminal never
 closed by itself and node-pty reported the exit only when its own wait for that ran out, which is how
@@ -96,6 +97,16 @@ size.
 Data is **always bytes**, on both runtimes and every platform. A chunk can end in the
 middle of a multi-byte character, so read text through one streaming `TextDecoder`,
 as above, rather than decoding each chunk on its own.
+
+Everywhere but Node on Windows the `pid` is known as soon as `spawn()` returns. node-pty
+there learns it once the child has started, about thirty milliseconds later, so `pid` is
+`undefined` until then rather than `0`, which `process.kill()` reads as the caller's
+own process group. A caller that needs it awaits `started`:
+
+```js
+const pty = spawn('node', ['server.js']);
+const pid = await pty.started; // a number; undefined if the child ended first, or none came in five seconds
+```
 
 A command that cannot start is refused before anything runs, with the error Node's
 `spawn()` raises for one: `code` is `'ENOENT'` and `syscall` is `'spawn <command>'`.
