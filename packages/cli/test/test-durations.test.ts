@@ -420,6 +420,21 @@ describe('the script that reads them', () => {
     expect(body[0]).toMatch(/^Windows\s+22\s+100\s+50\.5\s+99\s+100\s+1100\s+1\s+@ttylabs\/sigil/);
   });
 
+  it('should count in its summary line only the jobs a filter kept, as the table does', () => {
+    const summary = (...args: string[]): string => read(...args).text.split('\n')[0]!;
+    // 103 jobs in all, 100 of them Windows on node 22 and three Linux on node 24
+    expect(summary()).toMatch(/^101 runs, 1 with no artifacts, 103 jobs, 3 case rows/);
+    expect(summary('--os', 'Linux')).toMatch(/^101 runs, 1 with no artifacts, 3 jobs, 2 case rows/);
+    expect(summary('--os', 'Windows', '--node', '22')).toMatch(/, 100 jobs, 1 case rows/);
+    expect(summary('--os', 'macOS')).toMatch(/, 0 jobs, 0 case rows/);
+    expect(summary('--node', '99')).toMatch(/, 0 jobs, 0 case rows/);
+    // --files changes the rows and not the jobs
+    expect(summary('--files', '--os', 'Linux')).toMatch(/, 3 jobs, 2 file rows/);
+    // a job that --file or --test leave no row of is still a job, as under --notes
+    expect(summary('--os', 'Windows', '--test', 'only here')).toMatch(/, 100 jobs, 0 case rows/);
+    expect(summary('--node', '24', '--file', 'b.test')).toMatch(/, 3 jobs, 1 case rows/);
+  });
+
   it('should cut a long name from its middle, so that the file and the test words both stay', () => {
     const { text } = read('--top', '1', '--test', 'slow one', '--width', '30');
     const name = text
