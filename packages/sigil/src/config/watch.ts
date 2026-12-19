@@ -99,7 +99,8 @@ const MIN_INTERVAL = 10;
  * has to land **after** the new stream is up: the file it reads then holds
  * whatever the old one dropped. A hundred is several times what a restart takes
  * on an idle machine (0 of 300 lost under load) and `debounce` adds its own wait
- * on top, so the read happens a debounce after this, not at it.
+ * on top, so the read happens a debounce after this -- or at this, where an
+ * event's read was already waiting and this one yielded to it; never before.
  *
  * Not `debounce` itself: that is the caller's number, down to zero, and a read at
  * zero is a read before the stream is back.
@@ -684,10 +685,13 @@ function realPath(path: string): string {
  * to a narrower question. It also makes `MAX_CLIMB` giving up recoverable
  * rather than final.
  *
- * What is **not** closed is the cold-start drop in the steady state: a write
- * that lands in the moment after `watch()` may wait for the next one. Named
- * rather than guarded, because the guard is a stat per second per layer forever,
- * which is `poll` -- and `poll` is the answer for anybody who cannot accept it.
+ * What is **not** closed is the cold-start drop in the steady state **for a layer
+ * holding an unsaved edit**: a write that lands in the moment after `watch()`
+ * may wait for the next one, since the re-read every arming schedules (see
+ * `REARM_SETTLE`) leaves such a layer alone. For a clean one it is closed, by
+ * that read. Named rather than guarded, because the guard is a stat per second
+ * per layer forever, which is `poll` -- and `poll` is the answer for anybody who
+ * cannot accept it.
  *
  * @param interval - How often to re-check while watching the wrong directory.
  * @returns The source.

@@ -34,6 +34,7 @@
  */
 
 import { createConfig, json, object, type ConfigChange } from '../../src/config/index.js';
+import { REARM_SETTLE } from '../../src/config/watch.js';
 import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -64,6 +65,23 @@ async function until(what: string, ok: () => boolean): Promise<void> {
     await new Promise((r) => setTimeout(r, 10));
   }
   throw new Error(`Timed out waiting for ${what}`);
+}
+
+/**
+ * Waits out the re-read every arming schedules, and nothing else.
+ *
+ * `fs.watch` sources ask for one read at `REARM_SETTLE` plus the debounce after
+ * `watch()`, so a first write that lands inside it is published by that read
+ * whether or not any event arrived -- and a test whose claim is that **events**
+ * arrive would pass with a watcher that hears nothing (found by review: the
+ * symlink test, whose whole claim is which directory is watched). The tests
+ * that carry such a claim call this first, so that what they write reaches a
+ * watcher that has had its re-read. A fixed wait, and the one this file is
+ * otherwise written against, but it is waiting for something to be *over*
+ * rather than for something to happen: a longer wait only makes it safer.
+ */
+async function warm(): Promise<void> {
+  await new Promise((r) => setTimeout(r, REARM_SETTLE + 150));
 }
 
 /** Replaces a file the way `writeAtomic()` does: a temp file and a rename. */
@@ -126,6 +144,7 @@ describe('a real watch over a real atomic write', () => {
     const config = await createConfig({ layers: [{ name: 'user', store: json(link) }] });
     const seen: ConfigChange[] = [];
     const stop = config.watch('a', (change) => seen.push(change));
+    await warm();
 
     try {
       // written to the **real** path, atomically, which is what an editor does
@@ -148,6 +167,7 @@ describe('a real watch over a real atomic write', () => {
 
     const seen: ConfigChange[] = [];
     const stop = config.watch('a', (change) => seen.push(change));
+    await warm();
 
     try {
       // the first change is the cold one; the two after it are the claim, and
@@ -179,6 +199,7 @@ describe('a real watch over a real atomic write', () => {
 
     const seen: ConfigChange[] = [];
     const stop = config.watch((changes) => seen.push(...changes));
+    await warm();
 
     try {
       config.set('a', 2);
@@ -264,6 +285,7 @@ describe('a real watch over a real atomic write', () => {
 
     const seen: ConfigChange[] = [];
     const stop = config.watch((changes) => seen.push(...changes));
+    await warm();
 
     try {
       // `a` is shadowed and `b` is not, so only `b` is published -- and writing
@@ -283,6 +305,7 @@ describe('a real watch over a real atomic write', () => {
 
     const seen: ConfigChange[] = [];
     const stop = config.watch((changes) => seen.push(...changes));
+    await warm();
     await changed(path, '{"a":2}', () => seen.length === 1);
 
     stop();
@@ -291,6 +314,7 @@ describe('a real watch over a real atomic write', () => {
     // arrives the stopped one has certainly had its chance at this one
     const after: ConfigChange[] = [];
     const again = config.watch((changes) => after.push(...changes));
+    await warm();
     try {
       await changed(path, '{"a":4}', () => after.length > 0);
       expect(seen).toHaveLength(1);

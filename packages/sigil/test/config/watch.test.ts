@@ -811,6 +811,47 @@ describe('watch()', () => {
       expect(config.get('a')).toBe(2);
     });
 
+    it('should stay a re-read through the save latch, which re-schedules it', async () => {
+      // the latch puts a read off while a save is out and must not turn it into
+      // an event's: an edit made after the save is as unsaved as any
+      const { config, source, store } = watched({ a: 1 });
+      config.watch(() => {});
+
+      let release: () => void = () => {};
+      store.hold(
+        () =>
+          new Promise<void>((r) => {
+            release = r;
+          })
+      );
+
+      config.set('a', 2);
+      const saving = config.save();
+      source.fire(true);
+      vi.advanceTimersByTime(50);
+      release();
+      await saving;
+
+      config.set('b', 9);
+      vi.advanceTimersByTime(50);
+      expect(config.get('b')).toBe(9);
+    });
+
+    it('should take anything but `true` for an event, as a source handing over fs.watch does', () => {
+      // `fs.watch(path, onEvent)` calls it with `('change', name)`, so the test
+      // is strict: a truthy one would make every such event a re-read that
+      // leaves an unsaved edit alone and reports nothing
+      const { config, source, store } = watched({ a: 1 });
+      config.watch('a', () => {});
+
+      config.set('a', 50);
+      store.set({ a: 2 });
+      source.fire('change' as never);
+      vi.advanceTimersByTime(50);
+
+      expect(config.get('a')).toBe(2);
+    });
+
     it('should neither retry nor report a read that fails', () => {
       const { config, errors, source, store } = watched({ a: 1 });
       config.watch('a', () => {});

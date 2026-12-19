@@ -413,7 +413,10 @@ export type ConfigPathHandler = (change: ConfigChange) => void;
  *
  * @param path - The file to watch.
  * @param onEvent - Called when it may have changed. Any call means re-read.
- * Called with `true` it says **nothing was seen to happen**: the source is asking
+ * A source that hands this straight to `fs.watch` must wrap it, `() => onEvent()`:
+ * `fs.watch` calls its listener with `('change', name)`, and only an argument
+ * that is exactly `true` is the next sentence. Called with `true` it says
+ * **nothing was seen to happen**: the source is asking
  * for a re-read in case it dropped an event, which a layer holding an unsaved
  * `set()` or `delete()` does not take, because there is no change to be
  * overwritten by and a read that finds none would only discard the edit.

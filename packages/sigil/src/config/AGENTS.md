@@ -2035,7 +2035,9 @@ sources; the state -- the handler set, the debounce, the reload -- is on
   narrower question. It also makes `MAX_CLIMB` giving up recoverable rather than
   final. What is **not** closed is the cold-start drop in the steady state, which
   is one stat per second per layer forever to guard -- which is `poll`, and `poll`
-  is the answer for anybody who cannot accept it.
+  is the answer for anybody who cannot accept it. (SIG-1312 closed it for a clean
+  layer, with a one-shot re-read after every arming rather than a guard; a layer
+  holding an unsaved edit still waits for the next event.)
 
 - **Polling turned out to be a different shape rather than the same one with a
   flag, and four measurements say so.** `fs.watchFile` polls **a path**, so each
@@ -2216,7 +2218,10 @@ that suspicion, and **it is real, on macOS, and it is a loss and not a delay.**
   moment `watch()` returned: **19 of 300 lost** (6%), and 1 of 140 at 1 ms, none
   of 140 at 2 or 4. A lost edit stays lost until the next write, which is the
   cold-start loss `watch-real.test.ts`'s `changed()` re-applies around, for
-  one of its causes.
+  one of its causes. It is closed for a clean layer now, which is why
+  `watch-real.test.ts` has a `warm()`: a first write inside the re-read's wait is
+  published by the re-read whether or not any event arrived, and four of its tests
+  would have passed with a watcher that hears nothing, the symlink one included.
 
 - **The fix is a re-read, from the source and not from `Config`.** `fsSource()`
   sets one unref'd, trailing timer (`REARM_SETTLE`, 100 ms) at every `fs.watch`
