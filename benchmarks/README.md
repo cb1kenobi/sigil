@@ -247,6 +247,38 @@ only a `spawn` result may. A result with a field this list does not name is refu
 always a sample that was measured. `n` is a sample count: calls for an in-process
 result, spawns for a spawn result.
 
+## Suites
+
+### primitives
+
+```sh
+pnpm bench primitives --quick     # every scenario, a short run; to see that it works
+pnpm bench primitives             # the real run: a few minutes, on an idle machine
+node suites/primitives/disagreements.mjs --write   # regenerate suites/primitives/DISAGREEMENTS.md
+```
+
+The terminal's small operations, in process, against the packages that do each of
+them. Every scenario is one operation on one input from `suites/primitives/corpus.mjs`
+(short and long ASCII, ten lines, nested SGR with 256-color and truecolor, OSC 8
+hyperlinks, CJK, emoji sequences, and a 10,000-line log), and its name says which:
+`wrap-cjk`, `truncate-middle-nested`, `strip-log`.
+
+| Operation | sigil                      | Against                                                                                                 |
+| --------- | -------------------------- | ------------------------------------------------------------------------------------------------------- |
+| style     | `createAnsi({ level: 3 })` | chalk, picocolors, ansis, kleur, colorette (truecolor: chalk and ansis only)                            |
+| strip     | `strip()`                  | strip-ansi, `util.stripVTControlCharacters`                                                             |
+| width     | `stringWidth()`            | string-width, fast-string-width, and `get-east-asian-width` per code point on text with no escape in it |
+| wrap      | `wrap()`                   | wrap-ansi with `hard: true`                                                                             |
+| truncate  | `truncate()`               | cli-truncate; slice-ansi from column 0 for `clip`                                                       |
+
+Every styler is forced to truecolor, so detecting the level is not what is timed.
+Where the packages do not do the same work for an input, the scenario says so in its
+result's `notes` and points at a row of
+[`suites/primitives/DISAGREEMENTS.md`](suites/primitives/DISAGREEMENTS.md), a table
+generated from the installed packages that shows what each answers. A sample is a
+batch of calls for a short input and every figure is divided back to one call; the
+result says so. The decisions are in [`AGENTS.md`](AGENTS.md).
+
 ## Files
 
 - [`AGENTS.md`](AGENTS.md): the decisions, and the measurements behind them.
