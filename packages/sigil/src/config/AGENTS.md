@@ -2311,11 +2311,13 @@ its 5 event-driven tests with a plain `Timed out`, in three runs, and skipped th
   should fail. Measured on this Mac it does not: 100 of 100 trials, five at a time, each re-applying the
   write with a fresh temp name as `changed()` does, were told about at least one
   of the temp names; inotify and Windows are expected to name the temp file too (a create and a
-  moved-from name; an added and a renamed one) but **were not measured**, and nothing
-  would report a platform that names only the destination: the config watcher reads
-  no filename, so it publishes and every test passes, and only a dead watcher there
-  would skip rather than fail. **Revisit it if a platform is found to report only the
-  destination.**
+  moved-from name; an added and a renamed one) but **were not measured** when this
+  was written, and nothing would have reported a platform that names only the
+  destination: the config watcher reads no filename, so it publishes and every test
+  passes, and only a dead watcher there would skip rather than fail. SIG-1311 added the
+  report and measured both: every platform names the temp file (the entry
+  below), so this rule stands. **Revisit it if a platform is found to report only the
+  destination**, which a job's summary now says.
 - **The mark forgets what came before.** `mark()` empties the expected names and the
   count together when a write starts, so a late event for the previous write's temp
   file is a stranger by the time the next one is waited on. `changed()` marks once
@@ -2363,8 +2365,10 @@ publishes, the wait succeeds, and every test passes with its control silently bl
   names. And the one told only an **earlier** write's temp name, which `mark()` had
   rightly forgotten as a stranger but which proves the platform names temp files. So a
   note needs the canary to have been told something, and nothing it was told to name a
-  temp file the test **ever** wrote on that directory (`Canary.written`, which a mark
-  does not clear); and a verdict waits `GRACE` (250 ms, what `ranOut()` gives the
+  temp file -- one the test **ever** wrote on that directory (`Canary.written`, which a
+  mark does not clear), or any name ending `.tmp`, since `config.save()` writes a temp
+  file of its own and the first CI run's one blind note was a canary told that and the
+  destination (macOS node 22, in the test that saves); and a verdict waits `GRACE` (250 ms, what `ranOut()` gives the
   watcher the other way) and is asked again, because the config watcher is first in line.
   The same 42 runs then carried none. The cost is that a blind platform whose canary
   was cold for a write is not noted for that wait, and it is noted for the others.
@@ -2387,8 +2391,26 @@ publishes, the wait succeeds, and every test passes with its control silently bl
   that one write began. That is the answer to "what does inotify, or Windows, name in a
   rename-over" and it is read from a run's durations artifacts. It cannot fail: it is a
   note, and a fixed wait for what is _reported_ rather than for what must not happen.
-- **What each platform reports for a rename-over: not measured yet.** The first CI run of
-  this entry measures it, and the figures replace this line.
+- **What each platform reports for a rename-over: the temp file, on all three.** Run
+  50524069307 (PR #1274, commit `65defd45e`), the one replace the second-replace test
+  records, read from each job's durations artifact, `<temp>` being the name the test wrote:
+
+  | platform         | events, in the order they arrived                                                             | jobs                                                                                               |
+  | ---------------- | --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+  | macOS (FSEvents) | `rename:<temp>`, `rename:config.json`, `rename:config.json`                                   | node 22 `yojimbo` 155895764583, node 24 `yojimbo-2` 155895764544, node 26 `yojimbo-3` 155895764558 |
+  | Linux (inotify)  | `rename:<temp>`, `change:<temp>`, `rename:<temp>`, `rename:config.json`                       | node 22 155895764603, node 24 155895764543, node 26 155895764579                                   |
+  | Windows          | `rename:<temp>`, `change:<temp>`, `rename:config.json`, `rename:<temp>`, `rename:config.json` | node 22 155895764577, node 24 155895764525, node 26 155895764609                                   |
+
+  Linux is the create, the modify, and then the moved-from name and the moved-to name,
+  and Windows the added, modified and renamed ones plus a second pair, which is what
+  SIG-1307 expected of both and had not measured. The temp name arrives on all nine jobs, so **no platform here reports the
+  destination alone**, the rule is kept as it is, and nothing about "a fresh config file
+  name per test" is needed. What a job lists is the events that landed within 300 ms of
+  the publish, and a platform may coalesce, so a list is what arrived in that window
+  and not a count of what happened. All nine
+  printed `Platform-silent checks: 0`. **The note is kept, and so is the one line that
+  records the replace**: it is one line per job, and it is what answers the question
+  again the day a runner image or a node version changes what a rename-over is named.
 
 #### A check that was excused is counted, and a count is reported rather than failed on (SIG-1305)
 

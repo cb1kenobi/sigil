@@ -195,8 +195,13 @@ function told(all: Iterable<Canary>): string {
  */
 function blindness(what: string): string | undefined {
   const all = [...canaries.values()];
+  // a temp file of anybody's: `config.save()` writes one of its own, which a canary hears
+  // late in the test that saves, and which is the platform naming a temp file all the same
   const named = (canary: Canary): boolean =>
-    canary.events.some((event) => canary.written.has(event.slice(event.indexOf(':') + 1)));
+    canary.events.some((event) => {
+      const name = event.slice(event.indexOf(':') + 1);
+      return canary.written.has(name) || name.endsWith('.tmp');
+    });
   if (
     !byEvents ||
     all.length === 0 ||
@@ -766,6 +771,18 @@ describe('a wait that succeeded while the second watcher heard nothing', () => {
 
     expect(notes).toEqual([]);
     expect(told([canary])).toBe('rename:<temp>, rename:config.json');
+  });
+
+  it('should say nothing when it was told a temp file somebody else wrote, as config.save() does', async () => {
+    // measured on the macOS runner: a canary told the save's own temp name, late, and the
+    // destination, in the test that saves before it writes
+    const canary = writing();
+    tell(canary, 'rename', 'config.json.ea7700d13e9a7bc3.tmp');
+    tell(canary, 'rename', 'config.json');
+
+    await noteIfBlind('a replace', 0);
+
+    expect(notes).toEqual([]);
   });
 
   it('should say nothing when there is no second watcher, or the test does not wait on events', async () => {

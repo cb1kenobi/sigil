@@ -105,7 +105,7 @@ let changes = [];
 let delivered = 0;
 const platform = watch(root, { persistent: false }, (_type, filename) => {
   told++;
-  if (filename && written.has(filename.toString())) {
+  if (filename && (written.has(filename.toString()) || filename.toString().endsWith('.tmp'))) {
     named = true;
   }
   if (!filename || expected.has(filename.toString())) {
