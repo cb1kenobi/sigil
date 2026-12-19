@@ -294,6 +294,7 @@ session does.
 | `app_wait`   | Waits for `text` to be on the screen, for `idle_ms` of quiet, or for the program to end            |
 | `app_resize` | Gives the terminal a new size, which the program hears as `SIGWINCH`, and answers with the screen  |
 | `app_stop`   | Hangs the program up (and kills it if it ignores that), answers how it ended and its screen        |
+| `app_list`   | Lists the sessions, running and ended, until `app_stop` forgets them; for when an id is lost       |
 
 A session of the `hello` example, as an agent sees it:
 
@@ -337,9 +338,13 @@ app_keys     { "session": "s1", "keys": "enter down enter" }
   wrote to stderr is in the screen with the rest, and `app_stop` returns the
   screen from just before it ended and what it left behind after.
 
-It starts **any program the server's user can run**, with the arguments and in the
-directory the client names, the way a shell tool does; there is no sandbox, and an
-MCP client's own approval of each tool call is the control. Every program is ended
+By default it starts **any program the server's user can run**, with the arguments and in
+the directory the client names, the way a shell tool does, and an MCP client's own
+approval of each tool call is the control. The host can narrow that in the server's
+arguments: `sigil mcp --cwd <dir>` holds every session to that directory or inside it,
+and `sigil mcp --allow <command>` (repeatable) starts only the commands it names. A
+refusal says what is allowed. Neither is a sandbox -- a program that was allowed can
+still do whatever the user can, and its arguments and environment are the client's. Every program is ended
 when the client closes its input, when the server gets `SIGTERM`, `SIGINT` or
 `SIGHUP`, and when it exits any other way -- a hangup first and a kill for what
 ignores it, with the process group of what it started. A server that is itself
