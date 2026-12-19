@@ -9,7 +9,7 @@
 import type { StartOptions } from './session.ts';
 import { whichSync } from '@ttylabs/sigil/which';
 import { lstatSync, realpathSync, statSync } from 'node:fs';
-import { resolve, sep } from 'node:path';
+import { relative, isAbsolute, resolve, sep } from 'node:path';
 
 /** What a server was started with. */
 export interface Limits {
@@ -94,7 +94,8 @@ function onDisk(path: string): string {
  */
 function inside(root: string, path: string): boolean {
   // the root of a drive already ends with one
-  return path === root || path.startsWith(root.endsWith(sep) ? root : `${root}${sep}`);
+  const rel = relative(root, path);
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
 /**
@@ -131,7 +132,10 @@ function nameOf(path: string): string | undefined {
  * @returns Whether they are.
  */
 function same(entry: string, found: string): boolean {
-  if (entry === found) {
+  if (
+    entry === found ||
+    (process.platform === 'win32' && entry.toLowerCase() === found.toLowerCase())
+  ) {
     return true;
   }
   const name = nameOf(entry);
