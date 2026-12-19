@@ -73,8 +73,7 @@ benchmarks/
     scenario.mjs   what both sides do (by convention)
     *.test.mjs     the scenario's correctness test
   suites/startup/  the cold-start suite: tree.mjs, generate.mjs, variants.mjs, scenarios.mjs
-
-  suites/tui/            sigil against Ink (see "The tui suite"): scenario.mjs, sigil.mjs, ink.mjs, child.mjs
+  suites/tui/      sigil against Ink (see "The tui suite"): scenario.mjs, sigil.mjs, ink.mjs, child.mjs
   results/         one JSON per run; ignored by git
 ```
 
@@ -180,128 +179,6 @@ const measured = await measureSpawn({
   command already has is kept. `env: { NODE_ENV: undefined }` takes a variable away.
 - A command that does not exit with `expectExit` (default 0) fails the run, with what
   it wrote to stderr, and one that does not exit in `timeoutMs` is killed.
-
-## The parse suite
-
-`pnpm bench parse` times argument parsing in process, with startup left out (cold
-start is its own suite), against **Commander** (the headline row), yargs, cac,
-citty, Clipanion and `node:util`'s `parseArgs()`. The decisions behind it, and what
-each framework is n/a for and why, are in [`AGENTS.md`](AGENTS.md).
-
-| Scenario      | What every framework is given                                                         |
-| ------------- | ------------------------------------------------------------------------------------- |
-| `flags`       | Five booleans and two valued options on one command                                   |
-| `typed`       | An int, a number, a `choices` list and a repeated option (`--tag a --tag b`), coerced |
-| `subcommands` | `app db migrate up --dry-run --env staging`: three levels, options on the leaf        |
-| `inherited`   | The same tree, with `--verbose` declared on the root and used after `up`              |
-| `wide-tree`   | Fifty sibling commands with ten options each, dispatching to the last one             |
-| `variadic`    | `<files...>` given a hundred entries, and a flag                                      |
-| `errors`      | An unknown command, timed to the point where the error exists, and not rendered       |
-
-Each scenario writes up to three results, and they are never one table:
-
-- `<scenario>` is **build + parse**: every call builds the program and parses. It is
-  the only comparison sigil is in, because `parse()` is not exported and `main()`
-  initializes the schema it is handed on every call.
-- `<scenario>-prebuilt` is **parse against a program built once**, for the frameworks
-  that allow it. sigil is n/a.
-- `floor-<scenario>` is the raw tokenizers (minimist, mri, yargs-parser), which have no
-  commands and validate nothing, so they do less than any framework above. They are a
-  floor to read the tables against and not competitors.
-
-`construction` is the build of the wide tree alone, which is what "build + parse"
-includes and "prebuilt" leaves out, and its result says so: its mode is `construction`
-and every competitor's note names the build rather than a parse. Before anything is timed, every framework is
-checked to have produced the scenario's values, and a reused program is checked to
-carry nothing from the argv before it; `pnpm test` runs the same checks. What
-"equivalent" means per scenario is `expected` in `suites/parse/scenarios.mjs`.
-
-**n/a**, and never emulated:
-
-| Framework        | Scenarios it cannot take, and why                                                                        |
-| ---------------- | -------------------------------------------------------------------------------------------------------- |
-| `util.parseArgs` | `typed` (strings only, no `choices`), `subcommands`, `inherited`, `wide-tree`, `errors` (no commands)    |
-| cac              | `typed` (no `choices`), `subcommands` and `inherited` (no nesting), `errors` (an event and not an error) |
-| citty            | `typed` (no number type, no repeated option), `inherited` (options are not inherited), `variadic`        |
-| Clipanion        | `inherited` (a base class declares them again on each command)                                           |
-| sigil            | the prebuilt results: no public entry parses against a schema built once                                 |
-
-### What the numbers say, and what they do not
-
-Read this before quoting anything: the figures below are from one run on a loaded,
-shared machine (load average 11 to 15 throughout) and are **not quotable**. The
-baseline is a run on an idle machine. They are here for the shape, which is the part
-that does not move.
-
-- **sigil's `main()` is slower than Commander on every build + parse scenario: about
-  7x on `flags`, 8x on `typed`, 10x on `subcommands`, 9x on `inherited`, 13x on
-  `variadic`, 5x on `wide-tree` and 5x on `errors`** (27 microseconds against 4 on
-  `flags`). That is sigil doing more against Commander doing less, and the `notes` on
-  each result say so: `main()` initializes and validates the whole schema, parses,
-  calls the matched command's `run()` and resolves with a `RunResult`, and it is
-  always async. Most of the gap looks like initialization: a CPU profile of a loop of
-  `flags` calls puts about a third of the time in functions of the option registry
-  chunk (declaring and validating options) and 13 percent in garbage collection. The
-  profile is of the minified `dist/`, so it names the file and not the function.
-- **The prebuilt rows show what a program that builds once would pay, and sigil has no
-  such row.** Commander parses `flags` against a built program in about 2 microseconds
-  and its build + parse is about 4, so most of what it spends in "build + parse" is the
-  build; the wide tree shows it most (0.19 ms against 0.004 ms). That is the cost
-  sigil pays on every call and cannot avoid today. **A public parse against a schema
-  built once would complete the comparison**, and is the follow-up.
-- **yargs is the slowest framework on every scenario but `wide-tree`**: 30 to 180x
-  Commander on build + parse and 6 to 230x on a prebuilt program. Two causes show:
-  building a yargs instance is itself expensive (`flags`, which has no commands, is
-  131 microseconds to build and parse and 28 prebuilt), and a command's builder runs
-  when the command is reached, so a tree declares its options during the parse even
-  when the instance was built once.
-- **Clipanion is slowest on the wide tree and on variadic arguments** (1.5 ms and 0.7
-  ms), and the prebuilt rows are the same figures as build + parse. That one is
-  Clipanion's design: `Cli#process()` compiles every registered command into a state
-  machine on each call, so a program built once is compiled again by every parse, and
-  the compile grows with the number of commands and options.
-- **`util.parseArgs` is the fastest framework on `flags`** (about a microsecond) and
-  mri the fastest tokenizer (0.3 microseconds); Commander is faster than
-  `parseArgs` on `variadic`.
-- A slowdown that is a defect, rather than the design above, was not found here: that
-  sigil initializes its schema on every `main()` call is the `init*()` rule (copy,
-  never decorate), and a CLI calls `main()` once per process. The wide tree is one
-  size, so how the cost grows with the tree is not measured.
-
-## The tui suite
-
-sigil's renderer against [Ink](https://github.com/vadimdemedes/ink) 8 and React 19, on
-what a full-screen app goes through. `pnpm bench tui` runs it; `pnpm bench tui --quick`
-proves that it works and is not a run to quote.
-
-| Scenario             | What one sample is                                                                                                          |
-| -------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `static-render`      | One call: a 40-element tree (boxes, borders, flex rows, text) rendered to a string at 80 columns                            |
-| `stress-frame`       | One frame: SIG-933's screen, a thousand rows sorted in the frame and four chart panels as strings, 200 by 60                |
-| `incremental-update` | One update: a counter in one row of a 500-row list changes, and the frame it causes                                         |
-| `list-scroll`        | One frame: a 10,000-item list scrolled by one row                                                                           |
-| `first-frame`        | One run: from just before the process starts on a pty until the first frame is on it, with the peak memory of separate runs |
-
-Ink runs in React's production and development builds and with `incrementalRendering` on
-and off, and each of those is a contender with its own row. `bytes` is bytes written to
-the terminal per frame, which is where a terminal spends its time and what a paint diff is
-for; `allocated` is V8 heap bytes per frame, and reading the counter allocates a little
-itself (a read costs roughly 0.2 to 0.35 MiB), which is in every frame sample of every
-contender: read `allocated` as a comparison between rows, and a small allocation as
-below its floor.
-
-Before anything is timed, `verify()` mounts every contender, reads the screen back
-through a terminal emulator and compares it with sigil's: the same screen, row for row,
-for the static tree, the update and the scroll, and for the stress frame the same chart
-panels (their words, numbers and curves; rules and border glyphs are taken out) and the
-same table rows (see `AGENTS.md` for what differs on purpose). `first-frame` is the
-exception: its heading is checked, not its screen. The same check is the suite's test,
-so `pnpm test` runs it.
-
-`first-frame` needs a real terminal for both sides and uses `@ttylabs/pty`, which is
-`link:../packages/pty` here and needs `pnpm build` at the root. Its children are run with
-truecolor and without `CI` set, whatever the shell has: Ink does not draw until it ends
-when it thinks it is in CI.
 
 ## The result format
 
@@ -416,6 +293,93 @@ result's `notes` and points at a row of
 generated from the installed packages that shows what each answers. A sample is a
 batch of calls for a short input and every figure is divided back to one call; the
 result says so. The decisions are in [`AGENTS.md`](AGENTS.md).
+
+## The parse suite
+
+`pnpm bench parse` times argument parsing in process, with startup left out (cold
+start is its own suite), against **Commander** (the headline row), yargs, cac,
+citty, Clipanion and `node:util`'s `parseArgs()`. The decisions behind it, and what
+each framework is n/a for and why, are in [`AGENTS.md`](AGENTS.md).
+
+| Scenario      | What every framework is given                                                         |
+| ------------- | ------------------------------------------------------------------------------------- |
+| `flags`       | Five booleans and two valued options on one command                                   |
+| `typed`       | An int, a number, a `choices` list and a repeated option (`--tag a --tag b`), coerced |
+| `subcommands` | `app db migrate up --dry-run --env staging`: three levels, options on the leaf        |
+| `inherited`   | The same tree, with `--verbose` declared on the root and used after `up`              |
+| `wide-tree`   | Fifty sibling commands with ten options each, dispatching to the last one             |
+| `variadic`    | `<files...>` given a hundred entries, and a flag                                      |
+| `errors`      | An unknown command, timed to the point where the error exists, and not rendered       |
+
+Each scenario writes up to three results, and they are never one table:
+
+- `<scenario>` is **build + parse**: every call builds the program and parses. It is
+  the only comparison sigil is in, because `parse()` is not exported and `main()`
+  initializes the schema it is handed on every call.
+- `<scenario>-prebuilt` is **parse against a program built once**, for the frameworks
+  that allow it. sigil is n/a.
+- `floor-<scenario>` is the raw tokenizers (minimist, mri, yargs-parser), which have no
+  commands and validate nothing, so they do less than any framework above. They are a
+  floor to read the tables against and not competitors.
+
+`construction` is the build of the wide tree alone, which is what "build + parse"
+includes and "prebuilt" leaves out, and its result says so: its mode is `construction`
+and every competitor's note names the build rather than a parse. Before anything is timed, every framework is
+checked to have produced the scenario's values, and a reused program is checked to
+carry nothing from the argv before it; `pnpm test` runs the same checks. What
+"equivalent" means per scenario is `expected` in `suites/parse/scenarios.mjs`.
+
+**n/a**, and never emulated:
+
+| Framework        | Scenarios it cannot take, and why                                                                        |
+| ---------------- | -------------------------------------------------------------------------------------------------------- |
+| `util.parseArgs` | `typed` (strings only, no `choices`), `subcommands`, `inherited`, `wide-tree`, `errors` (no commands)    |
+| cac              | `typed` (no `choices`), `subcommands` and `inherited` (no nesting), `errors` (an event and not an error) |
+| citty            | `typed` (no number type, no repeated option), `inherited` (options are not inherited), `variadic`        |
+| Clipanion        | `inherited` (a base class declares them again on each command)                                           |
+| sigil            | the prebuilt results: no public entry parses against a schema built once                                 |
+
+### What the numbers say, and what they do not
+
+Read this before quoting anything: the figures below are from one run on a loaded,
+shared machine (load average 11 to 15 throughout) and are **not quotable**. The
+baseline is a run on an idle machine. They are here for the shape, which is the part
+that does not move.
+
+- **sigil's `main()` is slower than Commander on every build + parse scenario: about
+  7x on `flags`, 8x on `typed`, 10x on `subcommands`, 9x on `inherited`, 13x on
+  `variadic`, 5x on `wide-tree` and 5x on `errors`** (27 microseconds against 4 on
+  `flags`). That is sigil doing more against Commander doing less, and the `notes` on
+  each result say so: `main()` initializes and validates the whole schema, parses,
+  calls the matched command's `run()` and resolves with a `RunResult`, and it is
+  always async. Most of the gap looks like initialization: a CPU profile of a loop of
+  `flags` calls puts about a third of the time in functions of the option registry
+  chunk (declaring and validating options) and 13 percent in garbage collection. The
+  profile is of the minified `dist/`, so it names the file and not the function.
+- **The prebuilt rows show what a program that builds once would pay, and sigil has no
+  such row.** Commander parses `flags` against a built program in about 2 microseconds
+  and its build + parse is about 4, so most of what it spends in "build + parse" is the
+  build; the wide tree shows it most (0.19 ms against 0.004 ms). That is the cost
+  sigil pays on every call and cannot avoid today. **A public parse against a schema
+  built once would complete the comparison**, and is the follow-up.
+- **yargs is the slowest framework on every scenario but `wide-tree`**: 30 to 180x
+  Commander on build + parse and 6 to 230x on a prebuilt program. Two causes show:
+  building a yargs instance is itself expensive (`flags`, which has no commands, is
+  131 microseconds to build and parse and 28 prebuilt), and a command's builder runs
+  when the command is reached, so a tree declares its options during the parse even
+  when the instance was built once.
+- **Clipanion is slowest on the wide tree and on variadic arguments** (1.5 ms and 0.7
+  ms), and the prebuilt rows are the same figures as build + parse. That one is
+  Clipanion's design: `Cli#process()` compiles every registered command into a state
+  machine on each call, so a program built once is compiled again by every parse, and
+  the compile grows with the number of commands and options.
+- **`util.parseArgs` is the fastest framework on `flags`** (about a microsecond) and
+  mri the fastest tokenizer (0.3 microseconds); Commander is faster than
+  `parseArgs` on `variadic`.
+- A slowdown that is a defect, rather than the design above, was not found here: that
+  sigil initializes its schema on every `main()` call is the `init*()` rule (copy,
+  never decorate), and a CLI calls `main()` once per process. The wide tree is one
+  size, so how the cost grows with the tree is not measured.
 
 ## The startup suite
 
@@ -579,6 +543,41 @@ baseline run (SIG-1283) and are not quoted here.
 
 The byte counts are for macOS with a Unicode locale; sigil draws ASCII spinner frames
 where `unicodeSupported()` says no.
+
+## The tui suite
+
+sigil's renderer against [Ink](https://github.com/vadimdemedes/ink) 8 and React 19, on
+what a full-screen app goes through. `pnpm bench tui` runs it; `pnpm bench tui --quick`
+proves that it works and is not a run to quote.
+
+| Scenario             | What one sample is                                                                                                          |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `static-render`      | One call: a 40-element tree (boxes, borders, flex rows, text) rendered to a string at 80 columns                            |
+| `stress-frame`       | One frame: SIG-933's screen, a thousand rows sorted in the frame and four chart panels as strings, 200 by 60                |
+| `incremental-update` | One update: a counter in one row of a 500-row list changes, and the frame it causes                                         |
+| `list-scroll`        | One frame: a 10,000-item list scrolled by one row                                                                           |
+| `first-frame`        | One run: from just before the process starts on a pty until the first frame is on it, with the peak memory of separate runs |
+
+Ink runs in React's production and development builds and with `incrementalRendering` on
+and off, and each of those is a contender with its own row. `bytes` is bytes written to
+the terminal per frame, which is where a terminal spends its time and what a paint diff is
+for; `allocated` is V8 heap bytes per frame, and reading the counter allocates a little
+itself (a read costs roughly 0.2 to 0.35 MiB), which is in every frame sample of every
+contender: read `allocated` as a comparison between rows, and a small allocation as
+below its floor.
+
+Before anything is timed, `verify()` mounts every contender, reads the screen back
+through a terminal emulator and compares it with sigil's: the same screen, row for row,
+for the static tree, the update and the scroll, and for the stress frame the same chart
+panels (their words, numbers and curves; rules and border glyphs are taken out) and the
+same table rows (see `AGENTS.md` for what differs on purpose). `first-frame` is the
+exception: its heading is checked, not its screen. The same check is the suite's test,
+so `pnpm test` runs it.
+
+`first-frame` needs a real terminal for both sides and uses `@ttylabs/pty`, which is
+`link:../packages/pty` here and needs `pnpm build` at the root. Its children are run with
+truecolor and without `CI` set, whatever the shell has: Ink does not draw until it ends
+when it thinks it is in CI.
 
 ## Files
 
