@@ -214,6 +214,10 @@ export function createStress({
       return formatted;
     },
     sheets: [stylesheet],
+    // the two halves of `step()`: the machine's reading, and writing it to the screen, so
+    // that a measurement can time one and not the other (see `timeWrites` in `measure.js`)
+    produce: () => machine.step(),
+    apply: write,
     step: () => write(machine.step()),
   };
 }
