@@ -1,6 +1,7 @@
+import { writeExecutable } from '../../sigil/test/executable.ts';
 import { tempDir } from './temp.js';
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -724,7 +725,8 @@ describe('the script that counts what the platform excused', () => {
       const bin = join(kept, 'bin');
       const log = join(kept, 'gh.log');
       mkdirSync(bin);
-      writeFileSync(
+      // through `writeExecutable()`, which never holds the stub open for writing here (SIG-482)
+      writeExecutable(
         join(bin, 'gh'),
         [
           '#!/bin/sh',
@@ -735,7 +737,6 @@ describe('the script that counts what the platform excused', () => {
           '',
         ].join('\n')
       );
-      chmodSync(join(bin, 'gh'), 0o755);
       // run ids that are named on the command line and already downloaded (`.done`), so
       // that the only thing `gh` can be asked for is a run's jobs
       const data = join(kept, 'data');

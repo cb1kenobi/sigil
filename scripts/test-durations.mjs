@@ -354,7 +354,8 @@ function latestRuns(limit, branch, since) {
 /**
  * Keeps what a run's jobs say about where they ran, in `dir/<run>/.jobs.json`, once:
  * the name, the attempt, the runner and whether it is self-hosted. A file written before
- * SIG-1310 does not hold any of it, and only a run with one is asked about. A failure is a line on stderr and no file, so the next look asks again.
+ * SIG-1310 does not hold any of it, and only a run with one is asked about. A failure is a
+ * line on stderr and no file, so the next look asks again.
  */
 function fetchJobs(dir, run) {
   const file = join(dir, run, '.jobs.json');

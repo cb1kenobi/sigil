@@ -13,8 +13,8 @@
  * `runnerEnvironment` are `RUNNER_NAME` and `RUNNER_ENVIRONMENT` (`github-hosted` or
  * `self-hosted`), which GitHub Actions sets on every job, and are in the file only where
  * the variable is set and not empty: a run on a person's machine has neither key.
- * `cost` is the milliseconds the reporter spent reading the results. Each module is `{ project, file, ms, tests }`
- * and each test is `[name, state, ms, retries]`: `state` is `p`, `f` or `s` (skipped, which
+ * `cost` is the milliseconds the reporter spent reading the results. Each module is
+ * `{ project, file, ms, tests }` and each test is `[name, state, ms, retries]`: `state` is `p`, `f` or `s` (skipped, which
  * includes a todo), `ms` is the test's own duration to 0.01 ms, and `retries`
  * is how many retries it took. A test that said something about itself has a
  * fifth element, `notes`, a list of strings: the reason a skipped test gave to
@@ -35,8 +35,8 @@ import { dirname } from 'node:path';
 const STATES = { passed: 'p', failed: 'f', skipped: 's', pending: 's' };
 
 /**
- * What a variable of the job says about the runner it is on, as an object to spread into the
- * document: the key when the variable is a non-empty string, and nothing when it is not.
+ * A job's variable as an object to spread into the document: `{ [key]: value }` when the
+ * variable is a non-empty string, and `{}` when it is not set or is empty.
  *
  * @param {string} key
  * @param {string | undefined} value
