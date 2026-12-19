@@ -35,7 +35,7 @@ describe('the runtime cache a test reaches', () => {
     expect(unsafeCache({ XDG_CACHE_HOME: said })).toBeUndefined();
   });
 
-  it('should be one this file owns, with no cache of sigil in it yet', () => {
+  it('should be a directory this file owns, which setup.ts made for it', () => {
     expect(unsafeCache(process.env)).toBeUndefined();
     expect(process.env.XDG_CACHE_HOME).toContain('sigil-xdg-cache-');
   });

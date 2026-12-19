@@ -23,8 +23,10 @@ process.env.XDG_CACHE_HOME = tempDir('sigil-xdg-cache-');
 // a guard asking `tmpdir()` on every test would then measure against that one
 const TMP = tmpdir();
 
-// and a test that takes it away, or points it somewhere real, fails there and then rather than
-// after it has written
+// and a test that takes it away, or leaves it pointing somewhere real, fails the next test in the
+// file rather than letting that one write there. It is checked before each test and not after
+// the one that did it, so the last test of a file is not covered: `vi.unstubAllEnvs()` hands back
+// the value above, which is what a test that stubs and restores leaves behind
 beforeEach(() => {
   const why = unsafeCache(process.env, TMP);
 

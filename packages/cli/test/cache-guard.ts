@@ -11,6 +11,10 @@ import { isAbsolute } from 'node:path';
  * the variable resolves a Bun there, marks it used, and fetches into it when it is not there.
  * That was the suite doing to a developer's machine what no probe is allowed to (SIG-1298).
  *
+ * Lexical, like `isInside()`: a directory spelled through `realpath` (`/private/var/...` for
+ * `/var/...` on macOS, a long name for `RUNNER~1` on Windows) is reported as outside. Stub the
+ * path `tempDir()` returned, and not a resolved copy of it.
+ *
  * Only the variable is asked, and a missing one fails: the fallback is a directory the test did
  * not choose, and it differs by platform, so the one answer that is safe everywhere is the
  * variable naming a directory under the temporary one.

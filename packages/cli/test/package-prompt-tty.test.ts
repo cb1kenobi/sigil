@@ -2,7 +2,15 @@ import { binaryName, hostTarget } from '../src/build/compile.ts';
 import { TTY_PRELOAD, typeKeys } from './tty-child.ts';
 import { whichSync } from '@ttylabs/sigil/which';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -203,9 +211,16 @@ describe('sigil package with no runtime named', () => {
 
       // SIG-1298: built with the Bun that is installed, so nothing was fetched into the cache
       // this run was given. A listing that named a newer Bun would have put it there
-      expect(existsSync(join(process.env.XDG_CACHE_HOME ?? '', 'sigil', 'runtimes', 'bun'))).toBe(
-        false
-      );
+      const runtimes = join(process.env.XDG_CACHE_HOME ?? '', 'sigil', 'runtimes');
+
+      expect(existsSync(join(runtimes, 'bun'))).toBe(false);
+
+      // and no registry was asked, which would have rewritten the listing: a fetch that found
+      // the installed Bun already the newest release would fetch nothing into `bun/` either
+      expect(
+        (JSON.parse(readFileSync(join(runtimes, 'bun-versions.json'), 'utf-8')) as { releases: [] })
+          .releases
+      ).toEqual([]);
     },
     200_000
   );

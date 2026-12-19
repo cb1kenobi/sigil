@@ -11562,14 +11562,16 @@ written down; this was the suite breaking it.
   next one to be written without it. A test that wants a cache of its own still stubs the variable
   (`package-command.test.ts`, `package-addon.test.ts`), and `vi.unstubAllEnvs()` hands back this one,
   not the developer's.
-- **A guard fails a test that takes it away.** `beforeEach` in `setup.ts` asks `unsafeCache()`
+- **A guard fails the test after one that takes it away.** `beforeEach` in `setup.ts` asks `unsafeCache()`
   (`test/cache-guard.ts`) about `process.env` and throws, naming the remedy, when `XDG_CACHE_HOME` is
   unset, relative, or not inside `os.tmpdir()`. This is the guard the ticket asked for, moved to where it
   reaches most: there is no shared spawn helper to put it in -- the tests spawn through `spawn`,
   `spawnSync`, `execFile` and a handful of local `run()`s -- and the one thing they all share is the
-  environment they spread. What it does **not** do is look at an environment a test builds by hand
-  without `process.env`; those were read, and each either sets `XDG_CACHE_HOME` itself (`addon-hook`,
-  `build-hook`, `package-addon`, `update-check`), runs no `package`, or points `HOME` into a box
+  environment they spread. It is checked before each test, so the last test of a file is not covered, and a lexical check:
+  a `realpath` of the temporary directory is reported as outside it. What it does **not** do is look
+  at a child's environment. Those were read: most spread `process.env`; `package-addon` and
+  `update-check` spread it and set the variable themselves; `addon-hook` and `build-hook` build theirs
+  from nothing and set it; the rest run no `package` or point `HOME` into a box
   (`completion-install-tty`). A new spawn that builds its environment from nothing and runs
   `sigil package` has to set the variable itself, and `unsafeCache()` is the check to write beside it.
   `cache-isolation.test.ts` pins both halves: a child given `process.env` unchanged resolves its cache
