@@ -82,8 +82,9 @@ function notAvailable(list, scenario) {
 /**
  * @param {object} options
  * @param {boolean} [options.quick] - A short run, to see that it works.
- * @param {string[]} [options.only] - Run these scenarios and not the rest, and not
- *   `construction`. A test uses it; `scripts/run.mjs` does not pass it.
+ * @param {string[]} [options.only] - Run these scenarios and not the rest, and
+ *   `construction` only if it is named. A test uses it; `scripts/run.mjs` does not
+ *   pass it.
  * @returns {Promise<import('../../lib/results.mjs').Result[]>}
  */
 export async function run({ quick = false, only } = {}) {
@@ -102,9 +103,14 @@ export async function run({ quick = false, only } = {}) {
    * @param {string[]} plan.notes
    * @param {() => Promise<void>} [plan.check] - Instead of the scenario's own check.
    * @param {(framework: any) => () => unknown} [plan.contenderFor]
+   * @param {string} [plan.modeLabel] - The settings' `mode`, instead of the one `mode` implies.
+   * @param {(framework: any) => string} [plan.noteFor] - Each competitor's note, instead of
+   *   the parse call and what it does beyond parsing.
    */
   async function measure(plan) {
     const { scenario, resultScenario, list, mode, description, notes, check, contenderFor } = plan;
+    const label = plan.modeLabel ?? (mode === 'build' ? 'build + parse' : 'prebuilt parse');
+    const note = plan.noteFor ?? noteFor;
     const machine = describeMachine();
     const startedAt = new Date().toISOString();
     const taking = list.filter((framework) => specFor(framework, scenario, mode));
@@ -123,12 +129,12 @@ export async function run({ quick = false, only } = {}) {
         scenario: resultScenario,
         description,
         kind: 'in-process',
-        settings: { ...settings, mode: mode === 'build' ? 'build + parse' : 'prebuilt parse' },
+        settings: { ...settings, mode: label },
         startedAt,
         machine,
         competitors: taking.map((framework, index) => ({
           package: framework.packageName,
-          notes: noteFor(framework),
+          notes: note(framework),
           ...measured[index],
         })),
         notes,
@@ -136,7 +142,7 @@ export async function run({ quick = false, only } = {}) {
     );
   }
 
-  for (const scenario of only ?? scenarioNames) {
+  for (const scenario of only?.filter((entry) => entry !== 'construction') ?? scenarioNames) {
     const data = scenarioData[scenarioKey(scenario)];
     const checks = scenario === 'typed' ? await verifyRefusals(frameworks) : [];
     const rejected =
@@ -181,7 +187,7 @@ export async function run({ quick = false, only } = {}) {
     }
   }
 
-  if (only === undefined) {
+  if (only === undefined || only.includes('construction')) {
     await measure({
       scenario: 'wide-tree',
       resultScenario: 'construction',
@@ -199,6 +205,10 @@ export async function run({ quick = false, only } = {}) {
         "yargs declares a command's options in a builder that runs when the command is reached, so its construction here is the instance and fifty command registrations and not the options.",
       ],
       contenderFor: (framework) => () => framework.scenarios['wide-tree'].build(),
+      // what was timed is the build alone, so neither the label nor a note may
+      // say a parse or a handler call was
+      modeLabel: 'construction',
+      noteFor: () => "timed: the wide tree's build() alone; nothing is parsed and no handler runs.",
     });
   }
 

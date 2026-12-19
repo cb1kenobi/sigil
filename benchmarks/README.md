@@ -206,7 +206,8 @@ Each scenario writes up to three results, and they are never one table:
   floor to read the tables against and not competitors.
 
 `construction` is the build of the wide tree alone, which is what "build + parse"
-includes and "prebuilt" leaves out. Before anything is timed, every framework is
+includes and "prebuilt" leaves out, and its result says so: its mode is `construction`
+and every competitor's note names the build rather than a parse. Before anything is timed, every framework is
 checked to have produced the scenario's values, and a reused program is checked to
 carry nothing from the argv before it; `pnpm test` runs the same checks. What
 "equivalent" means per scenario is `expected` in `suites/parse/scenarios.mjs`.

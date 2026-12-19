@@ -152,4 +152,19 @@ describe('the parse suite', () => {
       }
     }
   }, 120_000);
+
+  it('should say construction timed the build alone, and not a parse or a handler', async () => {
+    const results = await run({ quick: true, only: ['construction'] });
+
+    expect(results.map((result) => result.scenario)).toStrictEqual(['construction']);
+    const [result] = results;
+    expect(validateResult(result)).toStrictEqual([]);
+    expect(result.settings.mode).toBe('construction');
+    expect(result.competitors.length).toBeGreaterThan(1);
+    for (const competitor of result.competitors) {
+      // the parse runs' notes name the parse call and the handler it reaches
+      expect(competitor.notes, competitor.name).toMatch(/^timed: the wide tree's build\(\) alone/);
+      expect(competitor.notes, competitor.name).not.toMatch(/handler is called|action/);
+    }
+  }, 120_000);
 });
