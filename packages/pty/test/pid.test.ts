@@ -106,7 +106,7 @@ describe('a pid that is never 0 (SIG-1296)', () => {
   });
 
   describe('spawn()', () => {
-    it('should answer undefined for a pid its backend has not got, and hand on \`started\`', async () => {
+    it('should answer undefined for a pid its backend has not got, and hand on `started`', async () => {
       unnamed.on = true;
       unnamed.started = Promise.resolve(7);
       try {
