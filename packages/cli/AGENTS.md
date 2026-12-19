@@ -11915,9 +11915,11 @@ file system's, and `realpathSync.native()` is how to ask it.
   (`Cannot find`, `does not exist`) where it says it is two; the Kelvin look-alike is
   accepted where `mkdir` says `EEXIST` and refused as `outside` or as not on the list where
   it made a second one. So the one test asserts an acceptance on APFS and a refusal on NTFS
-  and ext4, and nothing is skipped. The Windows run is what proves the refusal half:
-  sabotaged by putting `toLowerCase()` back, which no macOS run can fail on the Kelvin
-  pair. Locally the `realpathSync()` sabotage (node's own walk) fails all four case tests
+  and ext4, and nothing is skipped. The Windows run is what proves the refusal half, and
+  it was run: with `toLowerCase()` and `relative()` put back, on a throwaway branch (run
+  50417641737, job 155559817988) exactly the two Kelvin tests failed (`promise resolved ...
+  instead of rejecting`), where macOS cannot fail them; the real change passed all three
+  Windows jobs (run 50418729869, node 22 job 155563542556, node 24 job 155563542869). Locally the `realpathSync()` sabotage (node's own walk) fails all four case tests
   and the identity-for-files one fails the hard link test, identity for links the
   hard-link-to-a-symlink one, and starting what the client typed the entry ones.
   `limit()` is called directly: nothing there starts a program.
