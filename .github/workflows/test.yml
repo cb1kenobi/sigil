@@ -116,7 +116,7 @@ jobs:
   test:
     name: Test on node ${{ matrix.node }} and ${{ matrix.os }}
     needs: changes
-    if: false # SIG-1312 diagnostic, reverted
+    if: needs.changes.outputs.packages == 'true'
     # macOS runs on a self-hosted machine (the Mac mini), and Linux and Windows
     # run on GitHub's runners. The Linux file server is set up the same way and
     # switched off: its `include` entry is commented out below, and putting it
@@ -328,7 +328,7 @@ jobs:
   leaks:
     name: Temp directory leaks on ${{ matrix.os }}
     needs: changes
-    if: false # SIG-1312 diagnostic, reverted
+    if: needs.changes.outputs.packages == 'true'
     runs-on: ${{ matrix.os }}
     # the same reason as the matrix job's, and the same 45: this job runs the suite
     # one project at a time and takes about as long as one matrix job (SIG-1254)
