@@ -126,6 +126,7 @@ const { createSource, REARM_SETTLE } = await import('../../src/config/watch.js')
 // resolves with `realPathOf()`, so a fixture that spelled the expected path any
 // other way is comparing against a second answer to the same question
 const { realPathOf } = await import('../../src/config/atomic.js');
+const realConfig = await import('../../src/config/index.js');
 
 let root: string;
 
@@ -836,6 +837,101 @@ describe('the re-read after the source changed what it watches', () => {
     expect(calls.slice(-2)).to.deep.equal([`watch ${sub}`, `watch ${two}`]);
     vi.advanceTimersByTime(REARM_SETTLE);
     expect(one.told()).toBe(2);
+  });
+
+  it('should re-read every directory when the app says it changed a watch of its own', () => {
+    // SIG-1320: the app opened or closed an `fs.watch` this source knows nothing
+    // about, which restarts the same stream. No `fs.watch` of ours was called, so
+    // the answer is the one timer, asked for by name
+    const source = createSource({});
+    const one = counted('one', source);
+    const two = counted('two', source);
+    vi.advanceTimersByTime(REARM_SETTLE);
+    expect([one.told(), two.told()]).to.deep.equal([1, 1]);
+    const watches = calls.length;
+
+    source.recheck?.();
+    expect(vi.getTimerCount()).toBe(1);
+    vi.advanceTimersByTime(REARM_SETTLE - 1);
+    expect([one.told(), two.told()]).to.deep.equal([1, 1]);
+    vi.advanceTimersByTime(1);
+    expect([one.told(), two.told()]).to.deep.equal([2, 2]);
+    // said as nothing seen, so a layer holding an unsaved edit keeps it
+    expect(one.last()).toBe(true);
+    // and it asked the filesystem for nothing: it is a re-read, not a re-arm
+    expect(calls).to.have.length(watches);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('should make calls close together one re-read, from the last of them', () => {
+    const source = createSource({});
+    const one = counted('one', source);
+    vi.advanceTimersByTime(REARM_SETTLE);
+
+    source.recheck?.();
+    vi.advanceTimersByTime(REARM_SETTLE - 40);
+    source.recheck?.();
+    vi.advanceTimersByTime(REARM_SETTLE - 1);
+    expect(one.told()).toBe(1);
+    vi.advanceTimersByTime(1);
+    expect(one.told()).toBe(2);
+    vi.advanceTimersByTime(REARM_SETTLE * 10);
+    expect(one.told()).toBe(2);
+  });
+
+  it("should share the timer with the source's own restarts", () => {
+    // one close of ours and one call of the app's, near each other, are one read
+    const source = createSource({});
+    const one = counted('one', source);
+    const two = counted('two', source);
+    vi.advanceTimersByTime(REARM_SETTLE);
+    expect([one.told(), two.told()]).to.deep.equal([1, 1]);
+
+    two.stop();
+    source.recheck?.();
+    expect(vi.getTimerCount()).toBe(1);
+    vi.advanceTimersByTime(REARM_SETTLE);
+    expect(one.told()).toBe(2);
+  });
+
+  it('should set no timer while nothing is watched', () => {
+    // the last disposer cleared it, and one set now would fire over no listener
+    const source = createSource({});
+    expect(vi.getTimerCount()).toBe(0);
+    source.recheck?.();
+    expect(vi.getTimerCount()).toBe(0);
+
+    const one = counted('one', source);
+    one.stop();
+    source.recheck?.();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('should have no recheck on the poll source, which loses nothing to a restart', () => {
+    expect(createSource({ poll: true }).recheck).toBe(undefined);
+  });
+
+  it('should be what Config.recheck() reaches over the default source', () => {
+    // the wiring and nothing else: `Config` asks the source it built, the built-in
+    // source has a `recheck()`, and a write the platform never told anybody of
+    // is read once the settle has passed
+    const { createConfigSync, json } = realConfig;
+    const file = join(root, 'config.json');
+    writeFileSync(file, '{ "a": 1 }');
+    const config = createConfigSync({ layers: [{ name: 'user', store: json(file) }], env: {} });
+    const seen: unknown[] = [];
+    config.watch('a', (change) => seen.push(change.value));
+    vi.advanceTimersByTime(REARM_SETTLE + 50);
+    expect(seen).to.deep.equal([]);
+
+    writeFileSync(file, '{ "a": 2 }');
+    // no event: the watcher is a fake that was never fired
+    vi.advanceTimersByTime(REARM_SETTLE * 10);
+    expect(seen).to.deep.equal([]);
+
+    config.recheck();
+    vi.advanceTimersByTime(REARM_SETTLE + 50);
+    expect(seen).to.deep.equal([2]);
   });
 
   it('should forget a pending re-read when the last listener goes', () => {

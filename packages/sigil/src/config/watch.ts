@@ -924,7 +924,7 @@ function fsSource(interval: number): WatchSource {
     return entry.at !== was;
   };
 
-  return (path, onEvent) => {
+  const source: WatchSource = (path, onEvent) => {
     // the **real** file's directory, which is where its entry changes. A
     // symlinked config is a supported layout rather than an exotic one -- it is
     // what every dotfile manager makes of one, and `writeAtomic()` deliberately
@@ -996,4 +996,18 @@ function fsSource(interval: number): WatchSource {
       }
     };
   };
+
+  // what `Config.recheck()` calls: the app opened or closed a watcher of its own,
+  // which restarts libuv's one stream under ours exactly as our own `fs.watch`
+  // does, so the answer is the same trailing re-read through the same timer --
+  // and a call made close to one of ours, or to another of its own, is one read
+  // rather than two. Nothing to ask while nothing is watched: the last
+  // disposer cleared the timer, and one set now would fire over no listener
+  source.recheck = (): void => {
+    if (dirs.size > 0) {
+      rearmed();
+    }
+  };
+
+  return source;
 }

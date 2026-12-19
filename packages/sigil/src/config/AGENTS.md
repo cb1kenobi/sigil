@@ -2299,6 +2299,73 @@ that suspicion, and **it is real, on macOS, and it is a loss and not a delay.**
   claim in a suite that runs on nine node-and-os combinations is the flakiest
   thing there is.
 
+#### An app tells `Config` it changed a watch: `config.recheck()` (SIG-1320)
+
+The last paragraph of the section above says what the re-read cannot reach: a
+watcher the app opens or closes itself. `recheck()` is the answer for the ones
+the app can name, and it is deliberately the smallest thing that is one.
+
+- **It is `Config.recheck(): void`, and the source does the work.** The settle
+  timer is the source's -- `rearmed()` in `fsSource()`, trailing, unref'd, one for
+  every directory -- so a second timer in `Config` would be a second mechanism
+  with its own idea of when "settled" is, and the two would double-read. So
+  `WatchSource` gained an **optional** `recheck?: () => void` property
+  (`WatchSource` is the call signature intersected with it, so a bare function is
+  still one), `Config` keeps the source it built in `#source` from `#start()` to
+  `#stop()`, and `recheck()` is `this.#source?.recheck?.()`. The source's is
+  `rearmed()` behind a `dirs.size > 0` check: the last disposer clears the timer,
+  and one set after it would fire over nobody.
+- **Everything else is what the source's own restarts already do, because it is
+  the same call.** One trailing re-read, so calls close together and one close to
+  the source's own are one read; listeners told `onEvent(true)`, so a layer with
+  an unsaved edit keeps it; `Config` yields to an event's timer already waiting
+  and says nothing of a read that fails. Not re-tested as new behaviour: the
+  `Config`-side guards have their own tests above, and `recheck()`'s are about
+  whether and when it asks.
+- **Where it does nothing, on purpose.** Before the first `watch()` and after the
+  last disposer (there is no source; the first `watch()` re-reads on its own);
+  under `poll: true` (the poll source has no `recheck`, because a `stat` on a
+  timer loses nothing to a restart); and over a custom `source` that does not
+  carry one (the app wrote it and knows what it can drop). The last is a decision
+  and not an oversight: a fallback in `Config` that scheduled the read itself
+  would be the second mechanism, over a source whose notion of settling is its
+  own. A `recheck()` that **throws** goes to `onError`, as a source that refuses to
+  start does: a method called from an app's own watcher setup should not be what
+  kills it.
+- **Not gated on `darwin`**, for the reason the Linux and Windows paragraph gives
+  the re-read: a platform check is a second mechanism, and the cost elsewhere is
+  one `readFileSync` and a compare.
+- **Named after the flag, not after a verb of the app's.** `onEvent(recheck)` is
+  already what the source says when it asks for a re-read with nothing seen, and
+  this is the same ask from the other side. An alternative that was weighed is a
+  method on the `watch()` disposer; refused, because a disposer says nothing
+  about what the app did and a config can have many.
+- **Sigil's own other `fs.watch` users: there are none.** Searched every
+  `packages/*/src`, `examples/*/src` and `demos/` for `fs.watch`, `watchFile`, the
+  `node:fs/promises` iterator and `chokidar` -- the file picker, the extensions
+  installer, `sigil build` and the log browser read a directory when asked and
+  never watch one. The only call in the tree is `config/watch.ts`'s own, which
+  already re-reads after what it opens and closes. So nothing in the framework
+  calls `recheck()`, and the one that would is an app that opens a watcher
+  beside a watching `Config`. Recorded so the next search starts from the answer;
+  a new `fs.watch` user in the same loop as a watching `Config` should call it.
+- **The limit, as the ticket asked it stated.** It narrows the window for
+  watchers the app tells it about and does nothing for ones it does not. It is
+  also only as good as the settle: an event lost to a restart slower than
+  `REARM_SETTLE` and the debounce together is still lost, and a loss on a layer
+  holding an unsaved edit still waits for the next event.
+- **The tests.** `config.recheck()` in `watch.test.ts` (through a fake source:
+  asks once per call, publishes through the debounce, keeps an unsaved set, does
+  not replace an event's timer, nothing before or after the watch, a source
+  without it, a throwing one) and `the re-read after the source changed what it
+  watches` in `watch-fs.test.ts` (every directory told once with `true`,
+  trailing, one timer shared with the source's own, no timer while nothing is
+  watched, no `recheck` on the poll source, and a real `Config` over the default
+  source). Each was sabotaged: no ask, `#source` never set or never cleared, no
+  `catch`, an unguarded optional call, no `dirs.size` check, an untrailing timer,
+  a call without `true`, the downgrade guard removed, and the property not
+  attached.
+
 #### How it is tested without a flaky suite
 
 - **The source is injectable, so everything but the filesystem is tested with no

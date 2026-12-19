@@ -421,8 +421,22 @@ export type ConfigPathHandler = (change: ConfigChange) => void;
  * `set()` or `delete()` does not take, because there is no change to be
  * overwritten by and a read that finds none would only discard the edit.
  * @returns A disposer, which must be safe to call more than once.
+ *
+ * ## `recheck`, which an app calls for a watch the source cannot see
+ *
+ * The function may carry a `recheck()` property, and `Config.recheck()` calls it
+ * while the config is being watched. It means: **the app has just opened or
+ * closed a watcher of its own** -- which can drop an event in flight under this
+ * one, on macOS -- so do what you do after changing what you watch: ask every
+ * listener to re-read once, a moment from now, with `onEvent(true)`. Optional, so
+ * a source written without it keeps working and `Config.recheck()` is a no-op
+ * over it; the built-in `fs.watch` source has one and the `poll` source does not,
+ * because a poll stats the file on a timer and loses nothing to a restart.
+ * Trailing, like the source's own: calls close together cost one re-read.
  */
-export type WatchSource = (path: string, onEvent: (recheck?: boolean) => void) => () => void;
+export type WatchSource = ((path: string, onEvent: (recheck?: boolean) => void) => () => void) & {
+  recheck?: () => void;
+};
 
 /** How to watch. */
 export interface WatchOptions {
