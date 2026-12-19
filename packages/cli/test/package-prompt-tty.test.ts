@@ -120,6 +120,34 @@ describe('sigil package with no runtime named', () => {
     expect(ran.stderr).toContain('sigil.json');
   }, 200_000);
 
+  it.each([
+    ['on a terminal', true],
+    ['where there is nobody to ask', false],
+  ])(
+    'should refuse with --json and no runtime, as an error on stderr, %s',
+    async (_where, tty) => {
+      // SIG-1294: a format is a request for one document on stdout, so a picker drawn over
+      // it is the wrong answer even where somebody could answer it. `--json` refuses
+      // exactly as it does with no terminal at all. `Enter` is typed anyway, so a prompt
+      // that fired would be answered and the run would build -- the assertions below fail
+      // on that, where a run that merely hung would fail on the watchdog.
+      const ran = await run(out, ['--json'], { keys: ['\r'], tty });
+
+      expect(ran.code).toBe(1);
+      expect(ran.stdout).toBe('');
+      expect(ran.stdout + ran.stderr).not.toContain('Which runtime');
+
+      const { error } = JSON.parse(ran.stderr) as { error: { message: string; name: string } };
+
+      expect(error.name).toBe('CLIError');
+      expect(error.message).toContain('--runtime is required');
+      // and it says how to get the question back, which is to leave the format off
+      expect(error.message).toContain('without --json or --format');
+      expect(readdirSync(out)).toEqual([]);
+    },
+    200_000
+  );
+
   it.skipIf(!hasBun)(
     'should ask on a terminal, and build what was answered',
     async () => {

@@ -11635,9 +11635,9 @@ serializer's and the text report is **not also drawn**; and a fatal result is re
   error is. Everything the text form throws that is about the request -- not an app, an `--out` that
   would empty the source, `--runtime` missing where nobody can be asked, a target Bun cannot build,
   a runtime that cannot be fetched -- is still thrown, so under a format it is the serialized error
-  on stderr with stdout empty, which `check` does for `--bin`. A package at a terminal with no
-  runtime named is still asked: a prompt is the one thing a format does not silence, because the
-  alternative is a refusal for someone who can answer.
+  on stderr with stdout empty, which `check` does for `--bin`. A package with no runtime named is
+  refused under a format at a terminal as anywhere else, which the next entry records (it was asked
+  here at first, and SIG-1294 reversed that).
 - **What the text form draws on stderr is a note, and a note is kept.** `createNotes()` in
   `_inspect.ts` is where a build or a package `say()`s one: it draws it, which `writeNote()` does
   not do under a format because a format implies quiet, and keeps its words for `notes`. Drawing and
@@ -11665,6 +11665,41 @@ is one document and stderr is empty, the exit code is the text form's, and the c
 only note is the download line. Sabotaged: drawing the read's diagnostics under a format, dropping
 `process.exitCode`, dropping what a refused bundle returns, dropping `notes` and passing `checkReport()`
 no `more` each fail a test in `build-command.test.ts` or `package-command.test.ts`.
+
+#### A format means nobody is asked (SIG-1294)
+
+`sigil package --json` with no runtime from a flag or `sigil.json` asked which runtime to embed
+when stdin was a terminal, over the one document the format promises. The rule is now one sentence:
+**a command that takes a format never prompts**, at a terminal or without one. `--json` with no
+runtime refuses exactly as a run with no terminal does -- `--runtime is required where there is
+nobody to ask`, thrown, so under a format it is the serialized error on stderr, stdout empty, exit 1.
+A person at a terminal who wants the question leaves the format off, and the message says so
+(`run this at a terminal without --json or --format and it will ask`).
+
+- **A format is a request for data, and a prompt is not data.** A script or an agent that selects one
+  is the caller least able to answer, and a picker drawn on a terminal it holds through a pty is
+  output nobody asked for. The alternative -- ask, since somebody might be there -- is the "refusal
+  for someone who can answer" that SIG-1286 argued for, and it made `--json` mean two things
+  depending on a fact about the stream. One behavior everywhere is what makes the flag safe to put
+  in a script written at a terminal.
+- **Where it is asked.** `chooseRuntime()` in `commands/package.ts` takes the `data` flag `run()`
+  already computes (`format !== undefined`, the one question `build.ts` records that `run()` asks)
+  and throws `required(true)` before `askRuntime()` is reached, so the registries are not asked
+  for their release lists either. `askRuntime()` and its `canReadKeys()` check are unchanged,
+  because the text form still asks at a terminal.
+- **The other commands that prompt take no format, so the rule has nothing to do there.** Of the
+  toolchain's commands, `check`, `build` and `package` are the only ones with `format: true`. `sigil new`
+  (`select`, `text` and `confirm` for each unanswered option, `--yes` takes the defaults) and
+  `sigil add` (`confirm`, `--yes` writes) prompt and have no `--json`; `sigil completion` asks
+  before editing a startup file and has none either. They are out of scope, and a format added to one
+  of them later takes this rule with it. `check` and `build` never prompted.
+- **Not changed:** the note `Using bun from sigil.json. ... remove "package.runtime" to be asked`
+  still says "to be asked" in a report's `notes`. It is the text form's sentence and true of it; a
+  format only changes what happens once the runtime is gone, which the error says.
+
+Covered by `package-prompt-tty.test.ts`, which spawns on a faked terminal and without one and types
+Enter either way, so a prompt that fired would be answered and the run would build. Sabotaged by
+skipping the `data` check: both cases fail, the terminal one on the picker.
 
 ### `sigil mcp`: an agent runs a full-screen app and reads its screen (SIG-1268)
 

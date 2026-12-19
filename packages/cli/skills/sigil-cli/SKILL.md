@@ -73,7 +73,8 @@ sigil completion zsh                           # a named shell prints the script
   empty.
 - `sigil package` with no runtime from a flag or `sigil.json`, and nobody to
   ask, stops and explains the two choices. There is no default runtime on
-  purpose.
+  purpose. A format (`--json`, `--format`) counts as nobody to ask: it refuses at a
+  terminal too, so a script or an agent never meets a prompt. Leave the format off to be asked.
 - `sigil completion` with no shell named is an installer that edits a shell
   startup file after asking. Without a terminal it prints the instructions and
   exits 1. Name the shell (`bash` or `zsh`) to get the script on stdout.
@@ -425,7 +426,8 @@ size in bytes, and `signed` as the Signed column says (`ad-hoc`, the `--sign` id
 that `sigil.json` chose the runtime, and that a runtime is being downloaded. A type error or a
 template the bundle refused is `ok: false`, with `binaries` empty and `runtime` and `out`
 `null`, and exit 1; every refusal below, and `--runtime` missing where nobody can be asked,
-is an error on stderr with stdout empty.
+is an error on stderr with stdout empty. A format means nobody is asked, even at a terminal:
+`--json` with no runtime from a flag or `sigil.json` refuses the same way, so name the runtime.
 
 - The runtime is required: `--runtime bun` or `--runtime node`, optionally
   pinned (`bun@<version>`), or `package.runtime` in `sigil.json`. A runtime that
