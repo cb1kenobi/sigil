@@ -1,5 +1,5 @@
 import { spawn } from '../src/index.js';
-import { discardsUnreadOutput, endsReadAtHangup, nodeExit } from '../src/node.js';
+import { discardsUnreadOutput, endsReadAtHangup, nodeExit, spawnNode } from '../src/node.js';
 import { events, fixture, read } from './helpers.js';
 import { strip } from '@ttylabs/sigil/ansi';
 import { spawnSync } from 'node:child_process';
@@ -241,6 +241,61 @@ describe('spawn() under Node', () => {
 
       expect(exit).toStrictEqual({ code: 3, signal: null });
       expect(atExit).toBe(503);
+    }
+  );
+
+  it.skipIf(windows)(
+    'should hand over what a child wrote and ended before the host held its terminal (SIG-1309)',
+    async () => {
+      // a host the scheduler took away between starting the child and holding its terminal
+      // for as long as a quick child takes to write and end. Opening the terminal's other
+      // end after that threw the output away on macOS, and node-pty then reported the exit
+      // 200 ms later as though the child had written nothing: `sigil mcp` told an agent a
+      // program that printed one line had printed none. The wait is where the host is
+      // blocked, so nothing is read, held or reported until it is over
+      const env: Record<string, string> = {};
+      for (const [key, value] of Object.entries(process.env)) {
+        if (value !== undefined) {
+          env[key] = value;
+        }
+      }
+      const chunks: Uint8Array[] = [];
+      const backend = spawnNode(
+        {
+          args: [fixture('flood.mjs'), '10'],
+          cols: 80,
+          command: process.execPath,
+          cwd: undefined,
+          env,
+          rows: 24,
+          verbatim: false,
+        },
+        (data) => {
+          chunks.push(data);
+        },
+        (pid) => {
+          // where the child cannot be asked, half a second is far longer than a node takes to
+          // start and end, and on a machine too busy for that the test passes having
+          // asked nothing, which is the one way it can be quiet and wrong
+          const pause = new Int32Array(new SharedArrayBuffer(4));
+          const start = Date.now();
+          while (
+            process.platform === 'linux'
+              ? !ended(pid) && Date.now() < start + 10_000
+              : Date.now() < start + 500
+          ) {
+            Atomics.wait(pause, 0, 0, 5);
+          }
+        }
+      );
+      let atExit = '';
+      const exit = await backend.exited.then((e) => {
+        atExit = Buffer.concat(chunks).toString();
+        return e;
+      });
+
+      expect(exit).toStrictEqual({ code: 3, signal: null });
+      expect(atExit).toBe('xxxxxxxxxxEND');
     }
   );
 
