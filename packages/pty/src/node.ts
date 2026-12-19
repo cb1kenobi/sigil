@@ -17,7 +17,8 @@ interface NodePtyChild {
 
 /** The part of a stream this listens to. */
 interface Hangup {
-  on(event: 'end' | 'error', listener: () => void): unknown;
+  on(event: 'end', listener: () => void): unknown;
+  on(event: 'error', listener: (err: unknown) => void): unknown;
 }
 
 /** The part of `@lydell/node-pty` this calls. */
@@ -222,7 +223,12 @@ function watchHangup(child: NodePtyChild): () => boolean {
     ended = true;
   };
   socket.on('end', mark);
-  socket.on('error', mark);
+  // node-pty's own handler lets `EAGAIN` go by without closing, so it is not an end either
+  socket.on('error', (err) => {
+    if (!String((err as { code?: unknown } | undefined)?.code).includes('EAGAIN')) {
+      mark();
+    }
+  });
   return () => !ended;
 }
 

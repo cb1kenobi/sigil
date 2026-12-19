@@ -73,7 +73,7 @@ async function runWithHostAway(
       // where the child cannot be asked, a quarter of a second (the default) is far longer than a node
       // takes to start and end, and on a machine too busy for that the test passes having
       // asked nothing, which is the one way it can be quiet and wrong. Not longer: macOS
-      // throws unread output away about 600 ms after the child ends, before any hold
+      // throws unread output away about 650 ms after the child ends, before any hold
       // could exist, and a block that reached it would fail for that instead
       const pause = new Int32Array(new SharedArrayBuffer(4));
       const start = Date.now();
@@ -328,7 +328,10 @@ describe('spawn() under Node', () => {
       // close was over. The output was recovered here, which is the case the flag is allowed
       // to be set for without anything having been lost; elsewhere nothing is held after the
       // child has ended in a way that discards, so the exit says nothing
-      const { exit } = await runWithHostAway();
+      // blocked for 450 ms where the child cannot be asked: a child still running when the hold
+      // is taken closes its terminal as usual and has no flag, so the block has to outlast a
+      // node's start on a busy runner, and stay under the 650 ms the kernel keeps output for
+      const { exit } = await runWithHostAway(450);
 
       expect(exit).toStrictEqual({
         code: 3,

@@ -13,11 +13,10 @@ export interface PtyExit extends ChildExit {
    * never set on a run whose terminal closed by itself, which is every ordinary one,
    * a program that printed nothing included.
    *
-   * It can be set when nothing was lost: a host that was slow enough for node-pty's
-   * 200 ms wait to run out before the end of the terminal was read, a child whose own
-   * child kept the terminal open, and a run whose output the read before the hold did
-   * recover, because a child that had ended by the time the hold was taken leaves a
-   * terminal that cannot close. Absent is not a
+   * It can be set when nothing was lost: a run whose output the read before the
+   * hold did recover, because a child that had ended by the time the hold was taken
+   * leaves a terminal that cannot close, and a host starved for 200 ms after node-pty
+   * learned the child had ended, before it read the end of the terminal. Absent is not a
    * promise: Bun and Windows have no such signal, and neither has a node-pty whose
    * stream this cannot find.
    */

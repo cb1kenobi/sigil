@@ -321,10 +321,13 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
   nothing. It **is** set on runs where nothing was lost, and cannot tell them from the ones
   that lost something: 300 runs of `/usr/bin/true` were flagged 20 times, since a child that ended
   before the hold leaves a terminal that cannot close whatever it wrote, and a run whose output
-  the read before the hold did recover is flagged for the same reason. A host slow enough for the
-  200 ms to run out before the end of the terminal was read is flagged too, which is also the
-  slowness that loses output, and so is a child whose own child kept the terminal open. The
-  alternatives were an exit with zero bytes delivered, which flags every quiet program and
+  the read before the hold did recover is flagged for the same reason. A host starved for the
+  200 ms between node-pty learning that the child had ended and reading the end of the terminal
+  is flagged too, which is also the slowness that loses output; a host that was merely blocked
+  after the spawn is not, and was measured not to be (0 of 60 runs blocked for 300 ms, 1 s and
+  2.5 s, in review). A grandchild holding the terminal was expected to be flagged and is not:
+  on macOS the session leader's exit ends the terminal whatever a descendant holds (0 of 40
+  runs of five shell shapes, in review). The alternatives were an exit with zero bytes delivered, which flags every quiet program and
   misses a program that wrote and lost its tail, and a time threshold, which has nothing to be
   measured from. Bun has no such signal: it reads the output itself and hands over the last of it
   before `exited` resolves, so it is never set there, and neither on Windows, where nothing is
