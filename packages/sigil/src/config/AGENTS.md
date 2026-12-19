@@ -2253,8 +2253,8 @@ that suspicion, and **it is real, on macOS, and it is a loss and not a delay.**
   for nothing; and a retarget inside the source is invisible to `Config`, which
   sees `source()` called once. Not `debounce`, because that is the caller's
   number and may be zero, and a read at zero is a read before the stream is back.
-  Not gated on `darwin`, which would be a second mechanism for a saving of one
-  read per arm: it is the same few milliseconds on every platform.
+  Not gated on `darwin`, for the reason the Linux and Windows paragraph below
+  gives.
 
 - **What it does not fix is a watcher this source did not add.** Another
   `fs.watch` in the app, or another `Config`, starting or closing within about
@@ -2266,8 +2266,22 @@ that suspicion, and **it is real, on macOS, and it is a loss and not a delay.**
   thread's restart time: 0 of 300 at load 7 to 37, and a restart slower than it
   and the debounce together reopens the loss with nothing to say so.
 
-- **Linux and Windows:** not measured yet; this paragraph is replaced with the
-  figures, with the run and job ids, by the commit after the diagnostic run.
+- **Linux and Windows lose nothing, as the source says they would.** One
+  throwaway CI run (run 50526091747 on PR #1277, since reverted; a probe script
+  and a workflow of its own, with the `test` and `leaks` jobs switched off) ran
+  the same bare probe on GitHub's hosted images, node 24.24.0 (libuv 1.52.1),
+  30 trials per offset at -200, -20, -5, 0, 5, 10, 20 and 50 ms, in the four
+  modes: **0 of 240 missed in each of control, add, close and cold on both
+  platforms, and none arrived late either**. Ubuntu (job 155901947946, kernel
+  7.0.0-1024-azure) heard every event in under 4 ms; Windows (job 155901947681,
+  10.0.26100) in a median of 1 ms, 64 ms at the worst. Linux gives each
+  `fs.watch` its own `inotify` watch and Windows its own
+  `ReadDirectoryChangesW`, so neither has a shared stream to restart -- it is
+  libuv's macOS file alone. So the re-read is a read for nothing there, a
+  `readFileSync` and a compare per arm, and it is left ungated for that price:
+  a platform check would be a second mechanism, and a source that behaved
+  differently by platform is how the suite comes to pass on the one it was
+  written on.
 
 - **The tests.** `the re-read after the source changed what it watches` in
   `watch-fs.test.ts` is deterministic (a wrapped `node:fs`, fake timers) and
