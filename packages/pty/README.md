@@ -74,7 +74,7 @@ const { code, signal } = await pty.exited;
 | Member               | What it does                                                                                                              |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------- |
 | `pid`                | The child's process id, which is also its process group and its session; `undefined` while it is not known, and never `0` |
-| `started`            | Resolves with `pid` once it is known, or `undefined` if the child ended without one                                       |
+| `started`            | Resolves with `pid` once it is known, or `undefined` if the child ended first or none came in five seconds                |
 | `cols`, `rows`       | The terminal's size, as last set                                                                                          |
 | `onData(listener)`   | Calls `listener` with each chunk the child writes, as a `Uint8Array`; returns a stop                                      |
 | `write(data)`        | Writes a string or bytes to the terminal, as typing would                                                                 |
@@ -99,7 +99,7 @@ own process group. A caller that needs it awaits `started`:
 
 ```js
 const pty = spawn('node', ['server.js']);
-const pid = await pty.started; // a number, or undefined if the child ended first
+const pid = await pty.started; // a number; undefined if the child ended first, or none came in five seconds
 ```
 
 A command that cannot start is refused before anything runs, with the error Node's

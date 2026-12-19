@@ -11747,7 +11747,7 @@ signal handling around `serveTools()`.
   SIG-1289 -- and an agent that signals 0 signals its own process group, which is how one
   of that ticket's probes ended its own test runner. SIG-1268 waited in `Session.start()`,
   polling every 10 ms; that was a decision about a pty made in the toolchain, so it moved
-  into `@ttylabs/pty` (see "A pid that is never 0" in `packages/pty/AGENTS.md`) and
+  into `@ttylabs/pty` (see "`pid` is never `0`, and `started` is the wait for it" in `packages/pty/AGENTS.md`) and
   `Session.start()` awaits `pty.started`. `Session.pid` is `number | undefined` now, and
   the answer says `pid: null` when the pty could not name one -- the child ended first, or
   five seconds passed -- rather than naming 0. `should answer the pid of the program it

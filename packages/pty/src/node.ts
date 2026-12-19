@@ -157,7 +157,7 @@ function holdSlave(child: NodePtyChild): (() => void) | undefined {
  * It arrives with ConPTY's connection, 22 to 64 ms after the spawn on CI; the bound is node-pty's
  * own for a connection that never completes, which it reports as an exit of its own.
  */
-export const PID_WAIT_MS = 5000;
+const PID_WAIT_MS = 5000;
 
 /** How often the pid is asked for, while it is waited for. */
 const PID_POLL_MS = 5;

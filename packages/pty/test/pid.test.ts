@@ -137,7 +137,7 @@ describe('a pid that is never 0 (SIG-1296)', () => {
     });
 
     it('should settle `started` for a child that ends at once, with a pid or with none but never 0', async () => {
-      const pty = spawn(process.execPath, ['-e', '0']);
+      const pty = spawn(process.execPath, [fixture('flood.mjs'), '1']);
       const pid = await pty.started;
       await pty.exited;
       expect(pid === undefined || pid > 0).toBe(true);
