@@ -177,20 +177,18 @@ describe('guardSpawns()', () => {
     }
   );
 
-  it('should guard execFile with a callback, and the promisified form of it', () => {
+  it('should guard execFile with a callback, and the promisified form of it', async () => {
     const { calls, guarded } = fake();
     const callback = (): void => {};
 
     expect(() => guarded.execFile(process.execPath, ['a'], { env: unsafe }, callback)).toThrow(
       /not an absolute path/
     );
-    expect(() =>
-      (promisify(guarded.execFile) as (file: string, args: string[], o: object) => unknown)(
-        process.execPath,
-        ['a'],
-        { env: unsafe }
-      )
-    ).toThrow(/not an absolute path/);
+    await expect(
+      (
+        promisify(guarded.execFile) as (file: string, args: string[], o: object) => Promise<unknown>
+      )(process.execPath, ['a'], { env: unsafe })
+    ).rejects.toThrow(/not an absolute path/);
     expect(calls).toHaveLength(0);
   });
 

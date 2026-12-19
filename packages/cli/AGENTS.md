@@ -11581,15 +11581,22 @@ written down; this was the suite breaking it.
   noise that gets the check switched off. Read from what the tests and `src/` spawn today: node by
   `process.execPath` nearly everywhere and `bun` by name in a few, and the rest are neither. Not
   checked: a call with `shell` set, whose program is a line of shell and not a file, and `exec` and
-  `execSync`, which always go through one -- `pnpm exec sigil package` is a hole nothing here spawns.
-  The first time the check ran it refused one thing in the whole suite: `pinnedEnvironment()` builds a
-  demo's environment from nothing, and a demo has no use for a cache, so `XDG_CACHE_HOME` joined its
-  `KEPT` list.
+  `execSync`, which always go through one -- `pnpm exec sigil package` is a hole nothing here spawns, and so is a launcher in front of node
+  (`env`, `npx`, `bunx`, `npm run`) or a `sigil` bin spawned by its path, which are not named `node` or
+  `bun`. The variable is read by its exact name, so another case in an explicit `env` is refused on
+  Windows, where the child would have seen it, which fails safe. The
+  promisified `execFile` rejects rather than throwing, as the real one does.
+  The first time the check ran it refused one thing in the whole suite: `demos.test.ts` runs a pinned
+  demo in an environment built from nothing, and a demo has no use for a cache, so that call passes
+  `XDG_CACHE_HOME` on top of `pinnedEnvironment()`. It is the call site and not the function's `KEPT` list,
+  because the website's capture scripts use that function outside any setup file and would be handed a
+  developer's real cache variable.
   It is `vi.mock('node:child_process')` in the setup file and not a spawn helper, because a mock in a
   setup file reaches every test file **and** the toolchain's `src/` that a test imports (measured: both
   saw the wrapper), so no call site opts in and the sixty files that spawn are not edited. What it does
   not reach is code vite does not process: `dist/` and `node_modules` import the real module, so a
-  spawn made by `@ttylabs/sigil/testing`'s helpers is not seen. Those start the app under test, which
+  spawn made by `@ttylabs/sigil/testing`'s helpers is not seen, and neither is a module taken with
+  `createRequire()` or `process.getBuiltinModule()`. Those start the app under test, which
   resolves no runtime. `execFile` is wrapped on its `util.promisify.custom` too, since that is a function
   of its own that calls the original and would be a way past. The wrapper hands back the same module as
   `default`, so a default import is guarded.

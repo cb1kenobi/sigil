@@ -139,7 +139,12 @@ export function guardSpawns<T extends typeof import('node:child_process')>(
       Object.defineProperty(wrapped, promisify.custom, {
         ...custom,
         value: function (this: unknown, file: unknown, ...rest: unknown[]): unknown {
-          check(file, rest);
+          // a rejection and not a throw, as the real one always answers with a promise
+          try {
+            check(file, rest);
+          } catch (error) {
+            return Promise.reject(error);
+          }
           return (custom.value as (...args: unknown[]) => unknown).call(this, file, ...rest);
         },
       });
