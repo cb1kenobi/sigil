@@ -5,6 +5,13 @@
  *
  *     SIGIL_TEST_DURATIONS=<file> node scripts/platform-skips.mjs
  *
+ * A second thing is listed beside it and is **not** in the number: a wait that succeeded
+ * while the test's second watcher heard nothing about the write (`CANARY_BLIND`). The
+ * config watcher published, so nothing was excused; what is said is that the control
+ * which separates a dead watcher from a silent platform was blind there, which is a
+ * fact about what the platform names in a rename-over and not about the platform's
+ * hour. It is its own line so that the number keeps its one meaning.
+ *
  * The count is two things: a test that skipped itself with a reason holding
  * `PLATFORM_SILENT` (`packages/sigil/test/config/watch-real.test.ts`), and a note
  * holding it on a test that passed (`packages/cli/test/demos.test.ts` puts one for
@@ -36,10 +43,17 @@ import { fileURLToPath } from 'node:url';
 export const PLATFORM_SILENT = 'the platform delivered no event';
 
 /**
+ * The words of a note on a wait that **succeeded** while the second watcher heard nothing
+ * about the write. It must not hold `PLATFORM_SILENT`, and it is spelled out in the test
+ * and the demo for the reason that one is: `platform-skips.test.ts` reads both.
+ */
+export const CANARY_BLIND = 'the second watcher heard nothing about a write that was published';
+
+/**
  * Reads a durations file's contents and says what in it was excused by the platform.
  *
  * @param {unknown} data - The parsed file.
- * @returns {{ skipped: { name: string, note: string }[], steps: { name: string, note: string }[], tests: number, reason: string, node: string, platform: string }}
+ * @returns {{ skipped: { name: string, note: string }[], steps: { name: string, note: string }[], blind: { name: string, note: string }[], tests: number, reason: string, node: string, platform: string }}
  */
 export function count(data) {
   if (data === null || typeof data !== 'object' || !Array.isArray(data.modules)) {
@@ -47,6 +61,7 @@ export function count(data) {
   }
   const skipped = [];
   const steps = [];
+  const blind = [];
   let tests = 0;
   for (const module of data.modules) {
     for (const test of module.tests ?? []) {
@@ -55,6 +70,8 @@ export function count(data) {
       for (const note of Array.isArray(notes) ? notes : []) {
         if (typeof note === 'string' && note.includes(PLATFORM_SILENT)) {
           (state === 's' ? skipped : steps).push({ name: `${module.file} > ${name}`, note });
+        } else if (typeof note === 'string' && note.includes(CANARY_BLIND)) {
+          blind.push({ name: `${module.file} > ${name}`, note });
         }
       }
     }
@@ -62,6 +79,7 @@ export function count(data) {
   return {
     skipped,
     steps,
+    blind,
     tests,
     reason: String(data.reason ?? '?'),
     node: String(data.node ?? '?'),
@@ -108,6 +126,19 @@ export function summarize(where, file, read = (path) => readFileSync(path, 'utf-
   if (total > 0) {
     lines.push('');
     for (const { name, note } of [...found.skipped, ...found.steps]) {
+      lines.push(`- \`${name}\`: ${note.replace(/\s+/g, ' ')}`);
+    }
+  }
+  if (found.blind.length > 0) {
+    // beside the number and not in it: nothing here was excused, the watcher published
+    lines.push(
+      '',
+      `The second watcher heard nothing about ${found.blind.length} write${found.blind.length === 1 ? '' : 's'} ` +
+        'that were published, so it could not have told a dead watcher from a silent platform ' +
+        '(not counted above):',
+      ''
+    );
+    for (const { name, note } of found.blind) {
       lines.push(`- \`${name}\`: ${note.replace(/\s+/g, ' ')}`);
     }
   }

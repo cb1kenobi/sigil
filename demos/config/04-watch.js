@@ -144,6 +144,11 @@ const stopAll = config.watch((moved) => {
  * told either. With a live platform and a dead watcher the second one still sees the
  * event and the step still throws, which is the check this demo is.
  *
+ * A step that **did** publish while the second `fs.watch` heard nothing about its write
+ * says that too, on a line of its own: the check could not have told a dead watcher from
+ * a silent platform there, and it passed because the watcher published. It is not the
+ * line above and `scripts/platform-skips.mjs` counts it apart (`CANARY_BLIND`).
+ *
  * A step with no file in it, `apply()` of a layer that has none, expects `'now'`:
  * it publishes synchronously and no platform is involved, so nothing excuses it
  * and it throws on the spot.
@@ -169,6 +174,10 @@ async function step(title, change, expect) {
     // the platform reported something at the very end of the wait, so the watcher
     // is owed its debounce before it is called dead
     await new Promise((r) => setTimeout(r, 250));
+  }
+
+  if (changes.length > 0 && delivered === 0 && expect === 'change') {
+    console.log('  (the second watcher heard nothing about a write that was published)');
   }
 
   if (changes.length === 0) {

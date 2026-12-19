@@ -2333,6 +2333,46 @@ its 5 event-driven tests with a plain `Timed out`, in three runs, and skipped th
   skip and the failure are each also pinned without a platform, by handing a canary
   with no watcher in it names and asking `ranOut()` for the verdict.
 
+#### A wait that succeeded while the second watcher heard nothing is reported, apart from the excused ones (SIG-1311)
+
+**The rule above has a blind spot it could not see itself: a platform that names a
+rename-over by its destination alone.** The second watcher counts an event only if it
+names a temp file the test wrote, so on a platform that reports `config.json` and never
+the temp name it hears nothing, and a dead config watcher there would **skip**
+instead of fail. A healthy run hides it, since the config watcher reads no filename: it
+publishes, the wait succeeds, and every test passes with its control silently blind.
+
+- **A wait that succeeds with `heard === 0` leaves a note.** `until()` and `changed()`
+  call `noteIfBlind()` on the way out, which writes `the second watcher heard nothing about
+  a write that was published (waiting for <what>; it was told: <events>)` into
+  `task.meta.notes`, and `scenario()` hands the list to the durations reporter. Nothing
+  fails and nothing skips -- the watcher published, which is the thing under test. The
+  demo prints the same words on a line of its own for a `change` step that published
+  while its second watcher heard nothing, and `demos.test.ts` keeps that line as a note
+  beside the excused ones. The `it was told` half is what answers the ticket's question
+  on the next run: the events the second watcher _did_ get since the write began, as
+  `type:name`, with a temp file this test wrote written `<temp>`.
+- **Its phrase is its own and it is not in the platform-silent number.** `CANARY_BLIND` in
+  `scripts/platform-skips.mjs` is the third spelling, held in place by
+  `platform-skips.test.ts` for the test and the demo, and a test that the two phrases
+  do not contain each other. The summary's number means **a check was excused** -- the
+  platform said nothing, so nothing was tested and a skip is the honest verdict. This is
+  the other thing: the check _was_ made, the watcher published, and what was lost is the
+  control that tells a dead watcher from a silent platform. Counting it as excused would
+  make the number say both, and a rise in it would mean either a bad hour on a runner or
+  a platform that names things differently, which want different answers. It is listed
+  on its own paragraph under the number, as `The second watcher heard nothing about N
+  writes that were published (not counted above)`, only when N is above 0; a job that
+  has none prints the summary it printed before.
+- **One replace per run is recorded, and it is a measurement, not an assertion.** The
+  second-replace test waits 300 ms after its second replace and puts `what the second
+  watcher was told for one atomic replace: <events>` in the notes, with the events since
+  that one write began. That is the answer to "what does inotify, or Windows, name in a
+  rename-over" and it is read from a run's durations artifacts. It cannot fail: it is a
+  note, and a fixed wait for what is _reported_ rather than for what must not happen.
+- **What each platform reports for a rename-over: not measured yet.** The first CI run of
+  this entry measures it, and the figures replace this line.
+
 #### A check that was excused is counted, and a count is reported rather than failed on (SIG-1305)
 
 **A skip is the right verdict for one run and says nothing about a hundred of them.**
