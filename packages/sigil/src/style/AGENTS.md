@@ -1840,7 +1840,7 @@ dependency. Regenerate with `node scripts/generate-utilities.mjs` from inside
   a decision rather than an accident. The same evidence is why a prefix like
   `` `last:${id}` `` on a string that is no class keeps `last:*`: over-keeping, the
   safe direction, and a build whose every real class is dynamic can read `0 of 383
-  utility rules, plus 383 variant rules` and not be warned -- `warnEmptyShake()`
+  utility rules, plus 383 variant rules` and not be warned -- `emptyShakeNotes()`
   counts a variant as something kept.
 
   **An app run from source gets the base set and no variant, and that is the
