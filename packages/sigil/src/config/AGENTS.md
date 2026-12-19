@@ -2321,7 +2321,14 @@ count from, which is never printed as `0`.
 - **What turns the summary on for a skip is not the sabotage the ticket named.**
   Pointing only the second watcher at an empty directory skips nothing on a healthy
   platform, because a wait that the config watcher satisfies never reaches the
-  question the second watcher answers. The throwaway commit on this branch made the
-  config watcher's `fs.watch` callback pass nothing on **and** put the second watcher on
-  an empty directory, which is "the platform delivered nothing" as far as both checks
-  can tell, and reverted it afterwards.
+  question the second watcher answers (measured: nine watch tests passed). A throwaway
+  commit made the config watcher's `fs.watch` callback pass nothing on **and** put the
+  second watcher on an empty directory, which is "the platform delivered nothing" as
+  far as both checks can tell, and was reverted in the commit after it. Run 50507777967:
+  every `Test on ...` job that finished printed `8` -- five skipped watch tests and
+  the demo's three steps -- in the step's log and so in its job summary, macOS
+  (`yojimbo-2`, node 22, job 155845115058) as well as Linux and Windows. Those jobs
+  were red as well, which is the sabotage and not the count: the two watch tests that
+  hold no second watcher, and any test that really needs an event, fail on a platform
+  that is told nothing, as they should. The reverted tree prints `0` on a platform
+  that delivers.

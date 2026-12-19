@@ -39,7 +39,7 @@ export const PLATFORM_SILENT = 'the platform delivered no event';
  * Reads a durations file's contents and says what in it was excused by the platform.
  *
  * @param {unknown} data - The parsed file.
- * @returns {{ skipped: { name: string, note: string }[], steps: { name: string, note: string }[], tests: number, node: string, platform: string }}
+ * @returns {{ skipped: { name: string, note: string }[], steps: { name: string, note: string }[], tests: number, reason: string, node: string, platform: string }}
  */
 export function count(data) {
   if (data === null || typeof data !== 'object' || !Array.isArray(data.modules)) {
@@ -63,6 +63,7 @@ export function count(data) {
     skipped,
     steps,
     tests,
+    reason: String(data.reason ?? '?'),
     node: String(data.node ?? '?'),
     platform: String(data.platform ?? '?'),
   };
@@ -97,6 +98,13 @@ export function summarize(where, file, read = (path) => readFileSync(path, 'utf-
       `out of ${found.tests} tests (node ${found.node}, ${found.platform}). ` +
       `A check is counted when it says "${PLATFORM_SILENT}".`,
   ];
+  if (found.reason !== 'passed') {
+    // a run that failed or was interrupted may not have reached the checks it would have excused
+    lines.push(
+      '',
+      `The run ended as \`${found.reason}\`, so a count of 0 may be a count of checks that did not run.`
+    );
+  }
   if (total > 0) {
     lines.push('');
     for (const { name, note } of [...found.skipped, ...found.steps]) {
@@ -143,11 +151,24 @@ function main() {
   }
 }
 
-// `argv[1]` is the path as typed and `import.meta.url` is the real one, so a symlink (a
-// worktree under `/tmp` on macOS) would make a plain comparison read as imported
-if (
-  process.argv[1] !== undefined &&
-  realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))
-) {
+/**
+ * Whether this file is the one node was started on, and not an import of it.
+ * `argv[1]` is the path as typed and `import.meta.url` is the real one, so a symlink (a
+ * worktree under `/tmp` on macOS) would make a plain comparison read as imported. A
+ * path that cannot be resolved says yes: running and reporting the count unknown is
+ * what a broken lookup should cost, and not a throw out of a step that never fails.
+ */
+function isMain() {
+  try {
+    return (
+      process.argv[1] !== undefined &&
+      realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))
+    );
+  } catch {
+    return true;
+  }
+}
+
+if (isMain()) {
   main();
 }

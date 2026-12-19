@@ -1869,6 +1869,9 @@ was excused is counted" in `packages/sigil/src/config/AGENTS.md`.
   vitest carries to the reporter in the main process. It is typed `TaskMeta`, an open
   interface, so a test casts it where it sets `notes`. Anything in `meta.notes` that
   is not a non-empty string is dropped, so a test cannot put anything but text in the file.
+- **A note survives a retry.** A note set by a first attempt that failed stays on the row
+  when the retry passes, so a count over retried tests errs towards too many. No project
+  here sets `retry`, and a project that does should read the count with that in mind.
 - **Tested** by two more cases in `test-durations.test.ts`'s fixtures (a skip with a
   reason and a pass with two notes), which assert the fifth element is there for those two
   and absent for a plain skip, and by `platform-skips.test.ts` for the reader.

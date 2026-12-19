@@ -24,13 +24,13 @@ const { PLATFORM_SILENT } = (await import(pathToFileURL(script).href)) as {
 };
 
 /** A durations file with the given modules, in the shape the reporter writes. */
-function durations(modules: unknown[]): string {
+function durations(modules: unknown[], reason = 'passed'): string {
   return JSON.stringify({
     format: 1,
     node: '24.0.0',
     platform: 'darwin',
     vitest: '5.1.2',
-    reason: 'passed',
+    reason,
     cost: 1,
     modules,
   });
@@ -181,6 +181,17 @@ describe('the count of what the platform excused', () => {
     }
   });
 
+  it('should say that a run which did not pass may not have reached its checks', () => {
+    const { stdout } = run(
+      durations(
+        [{ project: 'sigil', file: 'a.test.ts', ms: 1, tests: [['one', 'f', 1, 0]] }],
+        'failed'
+      )
+    );
+    expect(stdout).toContain('The run ended as `failed`');
+    expect(run(durations([])).stdout).not.toContain('The run ended');
+  });
+
   it('should say so when no file is named', () => {
     const { stdout, code } = run(undefined, { SIGIL_TEST_DURATIONS: '' });
     expect(code).toBe(0);
@@ -193,5 +204,32 @@ describe('the count of what the platform excused', () => {
     expect(code).toBe(0);
     expect(stdout).toContain('Platform-silent checks');
     expect(summary).toBe('');
+  });
+});
+
+describe('the step that runs it', () => {
+  // a workflow line is the one place a later edit drops a check without anything failing
+  const workflow = readFileSync(join(root, '.github', 'workflows', 'test.yml'), 'utf-8').replace(
+    /\r\n/g,
+    '\n'
+  );
+  const steps = (job: string): string[] => {
+    const body =
+      new RegExp(`^  ${job}:\\n([\\s\\S]*?)(?=^  \\S|(?![\\s\\S]))`, 'm').exec(workflow)?.[1] ?? '';
+    return body.split(/^      - name: /m).slice(1);
+  };
+
+  it('should run in the test job after the tests, whatever they came to, over the durations file', () => {
+    const all = steps('test');
+    const index = (name: string) => all.findIndex((step) => step.startsWith(name));
+    const counting = all[index('Count the checks the platform excused')];
+    expect(counting, 'the step is missing').toBeDefined();
+    expect(index('Count the checks the platform excused')).toBeGreaterThan(index('Run tests'));
+    expect(counting).toMatch(/^ {8}if: always\(\)$/m);
+    expect(counting).toContain('run: node scripts/platform-skips.mjs');
+    // the file the tests wrote and the file this reads are one path
+    const path = (step: string) => /SIGIL_TEST_DURATIONS: (.+)$/m.exec(step)?.[1];
+    expect(path(counting!)).toBeDefined();
+    expect(path(counting!)).toBe(path(all[index('Run tests')]!));
   });
 });
