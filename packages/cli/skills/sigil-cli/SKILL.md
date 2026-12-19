@@ -1,6 +1,6 @@
 ---
 name: sigil-cli
-description: Explains the sigil toolchain, the `sigil` command from `@ttylabs/cli` - check, build, package, add, reference, new and completion - for an agent working in an app built on `@ttylabs/sigil`. Covers what each command reads, writes and refuses, how to run each one without a terminal, what `sigil.json` means, and the toolchain behavior that looks like a bug and is deliberate - the build type-checks with the app's own tsconfig, reads modules without running them, empties its output directory, and adds `--version`. Use it before building or packaging an app, ejecting a component with `sigil add`, generating a command reference, editing `sigil.json`, or acting on an error or warning that `sigil check` or `sigil build` printed.
+description: Explains the sigil toolchain, the `sigil` command from `@ttylabs/cli` - check, build, package, add, reference, new, completion and mcp - for an agent working in an app built on `@ttylabs/sigil`. Covers what each command reads, writes and refuses, how to run each one without a terminal, what `sigil.json` means, and the toolchain behavior that looks like a bug and is deliberate - the build type-checks with the app's own tsconfig, reads modules without running them, empties its output directory, and adds `--version`. Use it before building or packaging an app, ejecting a component with `sigil add`, generating a command reference, editing `sigil.json`, or acting on an error or warning that `sigil check` or `sigil build` printed.
 ---
 
 # The sigil toolchain
@@ -17,15 +17,16 @@ file is the short version plus the things an agent tends to get wrong.
 
 ## Commands at a glance
 
-| Command            | Reads                  | Writes                         | Prompts?                        |
-| ------------------ | ---------------------- | ------------------------------ | ------------------------------- |
-| `sigil check`      | the app, never runs it | nothing                        | no                              |
-| `sigil build`      | the app, never runs it | `dist/`, emptied first         | no                              |
-| `sigil package`    | the app, never runs it | `release/`                     | for the runtime, unless told    |
-| `sigil add`        | the installed registry | `src/components/` (by default) | to confirm, unless `--yes`      |
-| `sigil reference`  | **imports** the app    | stdout, or where `--out` says  | no                              |
-| `sigil new`        | nothing                | a new directory                | for every choice, unless passed |
-| `sigil completion` | nothing                | stdout when a shell is named   | when no shell is named          |
+| Command            | Reads                  | Writes                          | Prompts?                        |
+| ------------------ | ---------------------- | ------------------------------- | ------------------------------- |
+| `sigil check`      | the app, never runs it | nothing                         | no                              |
+| `sigil build`      | the app, never runs it | `dist/`, emptied first          | no                              |
+| `sigil package`    | the app, never runs it | `release/`                      | for the runtime, unless told    |
+| `sigil add`        | the installed registry | `src/components/` (by default)  | to confirm, unless `--yes`      |
+| `sigil reference`  | **imports** the app    | stdout, or where `--out` says   | no                              |
+| `sigil new`        | nothing                | a new directory                 | for every choice, unless passed |
+| `sigil completion` | nothing                | stdout when a shell is named    | when no shell is named          |
+| `sigil mcp`        | nothing                | nothing: it serves MCP on stdio | no                              |
 
 - `check`, `build`, `package` and `reference` take the app's root as an
   optional `[dir]` argument and default to the working directory. `add` takes no
@@ -537,6 +538,44 @@ delete the keys to opt out, and
 install and `git init`. See
 [Running without a terminal](#running-without-a-terminal) for the flags that
 replace each question.
+
+## `sigil mcp`
+
+An MCP server that lets an agent **run a full-screen app and see its screen**:
+it starts a program under a pseudo-terminal, presses keys, and returns what is
+drawn as text. It is not for `sigil`'s own commands -- an agent runs `check` and
+`build` in a shell -- and it is not `mcpCommand()` from `@ttylabs/mcp`, which
+serves an app's commands and runs each call in a fresh process.
+
+```sh
+claude mcp add sigil -- npx sigil mcp
+```
+
+The tools are `app_start` (a `command`, `args`, `cwd`, `env`, `cols`, `rows`; answers
+a session id), `app_keys` (`keys` in the spelling a key binding is written in: `down enter ctrl+c`),
+`app_type` (`text`), `app_screen`, `app_wait` (`text`, `idle_ms` or `exit`, and a
+`timeout_ms`), `app_resize` and `app_stop`. `app_keys`, `app_type` and `app_resize` answer
+with the screen once the output has gone quiet; `format: "styled"` on any of the
+screen-returning ones adds the runs of cells that are bold, coloured or highlighted,
+which is where a focus shows.
+
+- **Build the app first, then drive what it built.** A JSX app only runs as
+  `sigil build` wrote it, so `app_start` runs `node dist/<name>.mjs`; a `ui`-tag app
+  runs from source with `node src/ui.ts`. There is no shell: `command` is one program,
+  and `sh -c "..."` is how to run a line.
+- **Wait before the first key.** A program can draw before it reads the keyboard:
+  `app_wait` with its `text`, then once more with nothing, which waits for a quiet
+  moment. A program that animates never goes quiet, so wait on its text.
+- **A timeout is a result, not an error.** `app_wait` says why it ended: the text
+  appeared, the screen went quiet, the program ended or it timed out.
+- **A session lives until `app_stop`.** There are at most 16 at once. Every one is
+  killed when the client closes stdin, on `SIGTERM`, `SIGINT` and `SIGHUP`, and when
+  the server exits. A pty has one output stream, so stderr is in the screen.
+- **It runs any program the user can run**, in any directory they can reach. The
+  client's own approval of each tool call is the control.
+
+The tools in full are in the section "Let an agent see a full-screen app" of
+`node_modules/@ttylabs/sigil/docs/agent-friendly.md`.
 
 ## `sigil completion`
 

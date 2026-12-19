@@ -31,10 +31,32 @@ argument and asks about the rest; [Getting started](https://github.com/cb1kenobi
 | `sigil add`                | Copies a component's source into your app, so you own it                                                                                               |
 | `sigil completion [shell]` | Prints a completion script for bash or zsh, or installs one for the shell you are in — this one is the framework's, and every app it builds has it too |
 | `sigil reference`          | Writes a markdown command reference, or a stable JSON snapshot of the command surface                                                                  |
+| `sigil mcp`                | Serves an MCP server that runs a full-screen app for an agent: start it, press keys, read the screen                                                   |
 
 `build` runs `check`'s pass rather than replacing it, so an app that builds is
 one that checks out, and `package` runs `build`. One pass, three commands that
 cannot disagree about what a valid app is.
+
+## An agent that can see the screen: `sigil mcp`
+
+```sh
+claude mcp add sigil -- npx sigil mcp
+```
+
+An MCP server over stdio whose tools start a program under a pseudo-terminal, press
+keys, wait for text or for the output to go quiet, resize, and read the screen back
+as text -- `app_start`, `app_keys`, `app_type`, `app_screen`, `app_wait`,
+`app_resize` and `app_stop`. The sessions live between calls, which is what
+`mcpCommand()` in `@ttylabs/mcp` (a fresh process per call) cannot give. Keys are
+spelled as a key binding is, the screen comes with the cursor and title and, on
+request, the colours and styles, and every program is killed when the server ends.
+It starts whatever program the client names, with the power of the user running it.
+[Let an agent see a full-screen app](https://github.com/cb1kenobi/sigil/blob/main/packages/sigil/docs/agent-friendly.md#let-an-agent-see-a-full-screen-app-sigil-mcp)
+has the tools in full.
+
+It is built on `@ttylabs/pty` for the terminal, which is a dependency of this
+package and is loaded on the first `app_start`, and on `@ttylabs/mcp/protocol` for
+the protocol.
 
 ## A full-screen app in the scaffold
 

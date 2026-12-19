@@ -92,6 +92,17 @@ full.
   line reader and `JSON.stringify`, and a tool server answers five methods. The
   official SDK would be the package's only dependency and most of its size; what
   writing it costs is tracking revisions here, which is `PROTOCOL_VERSIONS`.
+- **The protocol layer is a subpath of its own (SIG-1268).** `serveTools()` in `src/protocol.ts`,
+  published as `@ttylabs/mcp/protocol`, is the JSON-RPC lines, the negotiation and the five
+  methods over a table of tools, and knows nothing of a child process. `serve()` in `server.ts`
+  hands it tools whose call spawns one; `sigil mcp` in `@ttylabs/cli` hands it tools whose
+  call drives a pty. One definition of the protocol, as the root `AGENTS.md` asks of every
+  helper, and the reason it is a subpath and not a copy is that a copy is where two servers
+  would come to disagree about `2025-11-25`. A tool's `call` is given an `AbortSignal` rather
+  than the child to kill: a cancelled call and a closed input both abort it, a call that was
+  cancelled is answered with nothing even if it then throws, and `serveTools()` resolves once
+  every call has settled. The protocol is what `test/protocol.test.ts` asserts over streams in
+  memory, and `test/mcp.test.ts` is the same code through a real app.
 - **A child process per call, because nothing else keeps the protocol clean.** A
   command that prints writes into the JSON-RPC stream if it runs in the server,
   and process-wide state -- `process.exitCode`, the quiet axis, the locale, the

@@ -29,7 +29,8 @@ import { answerCall } from './child.js';
 import { CALL_FLAG, serve, type McpOptions } from './server.js';
 import type { AnyCommand } from '@ttylabs/sigil';
 
-export { PROTOCOL_VERSIONS, toolName, type McpOptions } from './server.js';
+export { PROTOCOL_VERSIONS } from './protocol.js';
+export { toolName, type McpOptions } from './server.js';
 
 /**
  * The command that serves an app over MCP. Add it to the schema under the name a
