@@ -13,7 +13,7 @@
  * @property {string} id - Names the install directory.
  * @property {string} [source] - A directory under `stacks/` with the lockfile; none for sigil,
  *   which has no dependency to lock.
- * @property {('sigil' | 'cli')[]} [tarballs] - Packages of this checkout installed on top.
+ * @property {('sigil' | 'cli' | 'mcp' | 'pty')[]} [tarballs] - Packages of this checkout installed on top.
  *
  * @typedef {object} Contender
  * @property {string} name - The result's name for it.
@@ -42,7 +42,7 @@ export const stacks = [
   { id: 'citty', source: 'citty' },
   { id: 'typical-cli', source: 'typical-cli' },
   { id: 'ink-app', source: 'ink-app' },
-  { id: 'toolchain', source: 'toolchain', tarballs: ['cli', 'sigil'] },
+  { id: 'toolchain', source: 'toolchain', tarballs: ['cli', 'mcp', 'pty', 'sigil'] },
 ];
 
 /**
@@ -160,12 +160,13 @@ export const scenarios = [
           'A devDependency: it builds and packages an app and is not part of what the app ships.',
       },
       {
-        name: 'rolldown + oxc-parser',
+        name: 'rolldown + oxc-parser + node-pty',
         stack: 'toolchain',
         package: 'rolldown',
-        entries: ['rolldown', 'oxc-parser'],
+        entries: ['rolldown', 'oxc-parser', '@lydell/node-pty'],
         footprint: false,
-        notes: 'What `sigil build` loads: the same install as the row above.',
+        notes:
+          'What `sigil build` loads, and the pty `sigil mcp` drives an app through: the same install as the row above.',
       },
     ],
     notes: [

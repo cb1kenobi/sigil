@@ -88,6 +88,8 @@ export async function run({ quick = false } = {}) {
         join(scratch.dir, 'tarballs')
       ),
       cli: await packPackage(join(repository, 'packages', 'cli'), join(scratch.dir, 'tarballs')),
+      mcp: await packPackage(join(repository, 'packages', 'mcp'), join(scratch.dir, 'tarballs')),
+      pty: await packPackage(join(repository, 'packages', 'pty'), join(scratch.dir, 'tarballs')),
     };
 
     /** @type {Map<string, Installed>} */

@@ -416,13 +416,13 @@ wrote this paragraph.
 `pnpm bench footprint` weighs sigil against the stacks it replaces and times the import of
 each. It needs a network (npm installs each stack) and `pnpm build` at the root.
 
-| Scenario         | sigil                                    | Against                                                                   |
-| ---------------- | ---------------------------------------- | ------------------------------------------------------------------------- |
-| `parser-only`    | `@ttylabs/sigil`                         | commander, yargs, `@oclif/core`, cac, citty, one install each             |
-| `typical-cli`    | the root, `/ansi`, `/components`         | commander, chalk, ora, cli-table3, `@inquirer/prompts`, dotenv, debug     |
-| `full-screen`    | `/app`, `/components`, `/jsx-runtime`    | ink, react, ink-text-input, ink-select-input                              |
-| `toolchain`      | `@ttylabs/cli`, reported on its own      | (the `rolldown` and `oxc-parser` it loads; a devDependency, not compared) |
-| `sigil-subpaths` | every public subpath of `@ttylabs/sigil` | (itself: what an app pays for what it imports)                            |
+| Scenario         | sigil                                    | Against                                                                                                             |
+| ---------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `parser-only`    | `@ttylabs/sigil`                         | commander, yargs, `@oclif/core`, cac, citty, one install each                                                       |
+| `typical-cli`    | the root, `/ansi`, `/components`         | commander, chalk, ora, cli-table3, `@inquirer/prompts`, dotenv, debug                                               |
+| `full-screen`    | `/app`, `/components`, `/jsx-runtime`    | ink, react, ink-text-input, ink-select-input                                                                        |
+| `toolchain`      | `@ttylabs/cli`, reported on its own      | (`rolldown` and `oxc-parser`, which it loads, and `@ttylabs/mcp` and `@ttylabs/pty`; a devDependency, not compared) |
+| `sigil-subpaths` | every public subpath of `@ttylabs/sigil` | (itself: what an app pays for what it imports)                                                                      |
 
 Each stack is installed into a fresh directory under `os.tmpdir()` with **npm**, from the
 `package.json` and `package-lock.json` in `suites/footprint/stacks/<stack>/` (`npm ci`, install

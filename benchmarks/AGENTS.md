@@ -522,10 +522,13 @@ what it replaces. Every one of these was a choice the ticket left open.
   is what `pnpm -r publish` ships: it adds the root `LICENSE` and writes the version
   where `workspace:*` was, and an `npm pack` of `@ttylabs/cli` leaves a dependency npm
   cannot resolve. sigil has no dependency, so it has nothing to lock and its stack is the
-  tarball alone. The toolchain is the registry lockfile for `rolldown` and `oxc-parser`
-  (`stacks/toolchain`) with the two tarballs installed on top with `--no-save`, which
-  lands flat; `the committed stacks` asks for the versions `packages/cli/package.json`
-  asks for, so a bump there fails a test instead of installing a second copy of each.
+  tarball alone. The toolchain is the registry lockfile for `rolldown`, `oxc-parser` and
+  `@lydell/node-pty` (`stacks/toolchain`) with four tarballs installed on top with
+  `--no-save`, which lands flat: `@ttylabs/cli` and the three workspace packages it
+  depends on, `@ttylabs/mcp`, `@ttylabs/pty` and `@ttylabs/sigil`. `the committed
+  stacks` asks for the registry versions those manifests ask for and for a tarball per
+  workspace dependency, so a bump or a new dependency there fails a test instead of
+  installing a second copy, or an unlocked one, or failing the install.
 - **The toolchain is reported on its own.** Its rows are labelled a devDependency, it is
   not set against a runtime stack, and its native bindings (25.8 MB of the 35.1 MB unpacked
   on the machine this was written on) are on the platform that ran it: a result is a claim

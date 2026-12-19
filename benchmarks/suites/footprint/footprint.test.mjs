@@ -80,7 +80,7 @@ describe('the committed stacks', () => {
     const lock = readJson(join(stacksDir, dir, 'package-lock.json'));
 
     for (const [name, version] of Object.entries(manifest.dependencies)) {
-      expect(version, `${dir}: ${name}`).toMatch(/^\d+\.\d+\.\d+$/);
+      expect(version, `${dir}: ${name}`).toMatch(/^\d+\.\d+\.\d+(?:-[\w.]+)?$/);
       expect(lock.packages[`node_modules/${name}`]?.version, `${dir}: ${name} in the lock`).toBe(
         version
       );
@@ -89,15 +89,29 @@ describe('the committed stacks', () => {
     expect(manifest.devDependencies).toBeUndefined();
   });
 
-  it('should ask for the versions of rolldown and oxc-parser the toolchain asks for', () => {
-    // the toolchain is installed from its tarball over this lockfile, so a version the
-    // toolchain moved to would otherwise leave a second copy of each in the tree
-    const cli = readJson(join(repository, 'packages', 'cli', 'package.json'));
+  it('should ask for every registry version the toolchain and its workspace packages ask for', () => {
+    // the toolchain and the workspace packages it depends on are installed from their
+    // tarballs over this lockfile, so a version one of them moved to would otherwise leave a
+    // second copy in the tree, and a dependency added to one would be installed unlocked
+    const tarballs = ['cli', 'mcp', 'pty'].map((name) =>
+      readJson(join(repository, 'packages', name, 'package.json'))
+    );
+    const asked = Object.fromEntries(
+      tarballs
+        .flatMap((manifest) => Object.entries(manifest.dependencies ?? {}))
+        .filter(([, version]) => !version.startsWith('workspace:'))
+    );
+    // and every workspace package the toolchain depends on is one the stack packs
+    const workspace = Object.entries(tarballs[0].dependencies)
+      .filter(([, version]) => version.startsWith('workspace:'))
+      .map(([name]) => name.replace('@ttylabs/', ''))
+      .sort();
 
-    expect(declaredVersions('toolchain')).toStrictEqual({
-      'oxc-parser': cli.dependencies['oxc-parser'],
-      rolldown: cli.dependencies.rolldown,
-    });
+    expect(declaredVersions('toolchain')).toStrictEqual(asked);
+    expect(stacks.find((stack) => stack.id === 'toolchain')?.tarballs).toStrictEqual([
+      'cli',
+      ...workspace,
+    ]);
   });
 
   it('should not name a package outside the benchmarks directory in the root manifest', () => {
@@ -442,7 +456,7 @@ describe.skipIf(process.env.SIGIL_BENCH_OFFLINE)('the footprint suite', () => {
     expect(byName.get('commander')).toBe(declaredVersions('commander').commander);
     expect(byName.get('ink')).toBe(declaredVersions('ink-app').ink);
     expect(byName.get('@ttylabs/sigil')).toBe(sigil.version);
-    // the toolchain row weighs the cli, sigil, rolldown, oxc-parser and what they bring
+    // the toolchain row weighs the cli, mcp, pty, sigil, node-pty, rolldown, oxc-parser and what they bring
     const toolchain = results.find((result) => result.scenario === 'toolchain');
     expect(toolchain?.competitors[0].footprint?.packages).toBeGreaterThanOrEqual(4);
   }, 600_000);
