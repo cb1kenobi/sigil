@@ -608,3 +608,119 @@ a version typed beside the code is what `versions.mjs` exists to prevent.
   not repeatable offline, and it is the part that cannot move: a tarball at an exact version
   does not change. A run without a network fails at `npm ci` and says so; the suite's
   end-to-end test is skipped with `SIGIL_BENCH_OFFLINE=1`.
+
+### The components suite: one fake terminal for everyone, and the differences are reported (SIG-1281)
+
+`suites/components/`. The epic's rule is that each package is used the way its README
+shows and the work is checked before it is timed; what a component suite adds is that
+the libraries draw on a terminal, so there has to be one, and they do not do the same
+work, so what differs has to be said.
+
+- **The terminal is a counting sink that claims to be a TTY, and it is the same one for
+  every library.** `fake-tty.mjs`: an output stream that counts bytes and writes and
+  keeps nothing unless a check asks (`retain`), and an input a script types into, one
+  read per key. sigil is given a `Terminal` built over the same two streams with
+  `createTerminal()` from `@ttylabs/sigil/terminal`, with a stub `proc` for the reason
+  `createTestTerminal()` records. `createTestTerminal()` itself is not used for the
+  timed runs: it writes into a `Screen`, and the cost of the model would be in sigil's
+  number and in nobody else's. No competitor needed a real pty -- ora, cli-progress,
+  Inquirer, Clack, Enquirer and prompts all ran against the fake through the option their
+  docs name -- so `@ttylabs/pty` and Bun's terminal are not used here.
+- **`@ttylabs/sigil/testing`'s `Screen` cannot read what the competitors write, so the
+  checks replay with `replay.mjs`.** `Screen` throws `unmodelled sequence` for `CSI G`
+  (ora, Inquirer), `CSI D` (Clack) and `ESC 7`/`ESC 8` (cli-progress). `replay.mjs` is the
+  smaller thing a check needs, cursor moves and erases over rows of text, and it skips
+  what it does not know rather than throwing. It is not a second `Screen`: it has no
+  graphemes, no wrapping model and every cell is one column, which is true of what the
+  scenarios print. `KEYS` from the testing subpath is used for the key bytes and
+  `strip()` from `@ttylabs/sigil/ansi` for reading colour off.
+- **Colour is truecolor and is held while anything draws** (`competitors.mjs`).
+  `FORCE_COLOR=3` has to be in the environment for the imports, because most stylers
+  decide there, **and** for the drawing, because cli-table3 decides when it draws -- found
+  by putting the environment back after the imports and seeing its table come out plain.
+  `withTruecolor()` puts it back afterwards, so the suites that run after this one in
+  `scripts/run.mjs`'s one process, and the spawn scenarios here, are not given it. A
+  library another suite imported first keeps what it decided then, which is why every
+  check that depends on colour reads the output (`assertColoured()`) and fails rather
+  than measuring something else. cli-progress and `console.table()` draw no colour by
+  default and are not asked to; sigil's bar is coloured, and the note says so. The table
+  check asks it of both cli-table3 rows and of sigil's, since cells are compared without
+  colour and a plain table would otherwise pass. `TERM=dumb` is lifted while colour is
+  held, because kleur, which `prompts` draws with, is off under it whatever `FORCE_COLOR`
+  says.
+- **A thousand updates are a thousand paints where the library can paint them.** ora's
+  `text` setter only stores a string and paints from a timer, so the scenario calls
+  `render()`, which its README documents as "manually render a new frame", after each
+  assignment; sigil paints from its setter. cli-progress has no such call: it paints from
+  a timer, and nothing in its options paints on every update, so it writes the first frame
+  and the last and the result says so in each side's `notes`. That is a difference in
+  work, reported with the bytes and writes of each side, and not a reason to emulate a
+  paint per update by calling its internal `render()`. `discardStdin: false` is set on
+  ora because its default attaches to the real `process.stdin` of whoever runs the
+  benchmark when it is a terminal; ora also hooks `process.stdout` and `process.stderr`
+  while it spins, which is part of what it costs and is left in. `isEnabled` is the fake
+  stream's `isTTY`, because ora otherwise asks `is-interactive`, which says no under `CI`
+  or `TERM=dumb` whatever the stream claims: `spinner-tty` then failed its check in CI,
+  and without the check would have timed ora's pipe mode.
+- **The pipe scenarios assert the documented rules, so a change in either library is
+  noticed.** sigil writes a line per spinner change and a line per ten percent of a bar;
+  ora writes the start and the end, and cli-progress writes nothing unless
+  `noTTYOutput` is on. `verify()` takes `isTTY` and the pipe scenarios are checked
+  against those rules before they are timed, as the terminal ones are against the screen
+  they leave, so a library that stopped writing them fails the run rather than being
+  timed doing less. The opposite of normalizing them away.
+- **The table has no bordered row for sigil, and says so.** `table()` is written for a
+  build tool's log and has no `border` option, so a bordered table is not-applicable and
+  is not emulated. The like-for-like row is cli-table3 with the borderless recipe from its
+  own README; cli-table3 with its default borders is in the result as a second row, and
+  `console.table()` is the floor. Each side gets the same rows in the shape it takes:
+  arrays for sigil and cli-table3, objects for `console.table()`, which needs keys to
+  print headings, built before the timed call. The check reads the cells back out of
+  each output -- escape sequences stripped, box drawing read as a gap, split on
+  whitespace -- and compares them, in order, with the data: content and not bytes. Cells
+  hold no spaces and no box-drawing character so that a cell is one token;
+  `console.table()` quotes strings and adds an index column, and its row says to take
+  both off.
+- **A prompt's figure is the one the contender reports, through tinybench's own
+  `overriddenDuration`, so the harness needed no change.** A prompt call is setup, the
+  thing being measured and a teardown, and only the middle is the figure. tinybench takes
+  `{ overriddenDuration, overriddenIterationCost }` from a task: the first is recorded
+  as the sample and the second is what the time budget is spent on, which is the whole
+  call. Without the second, a prompt that takes 5 ms and reports 0.05 would be run two
+  hundred times to fill the budget. The terminal is built before the clock starts: a
+  terminal is the app's and not a prompt's, and building sigil's costs sigil alone.
+- **"First frame" is the first write that holds the question, not the first write.**
+  A prompt writes a cursor escape before it draws, and that is not a frame; the question's
+  text is the thing the user has to see, so `waitForText()` resolves on the write that
+  holds it. It has to arrive inside one write, which a word on a line does. The prompt is
+  then answered with its defaults rather than cancelled, and that is not timed.
+  Cancelling is a different thing in each library -- and Enquirer's Ctrl-C throws
+  `ERR_USE_AFTER_CLOSE` on node 26, because its keypress handler pauses a readline
+  interface the same keypress closed, as an unhandled rejection; its Escape takes
+  half a second to resolve.
+- **"Answer" is the first key until the value.** Keys are one read each with two turns of
+  the event loop after, for every library, so what differs is how long each takes to act.
+  The same typed keys have to give every library the same value (`select` moves down 25
+  and takes the 26th of 200; `multiselect` toggles the 4th, 12th and 33rd; `confirm`
+  types `n`), which `verify()` asserts before anything is timed. Enquirer answers with
+  a choice's `name`, so the name is the index and its answer is mapped back; Clack
+  refuses an empty `multiselect`, so the teardown picks one before Enter. Each
+  library draws different things and the figures include that: they are the cost of the
+  prompt, not of an agreed picture, and the first-frame bytes are not compared.
+- **Import cost is the entry a README names, from an ES module.** sigil is imported by
+  the component's subpath, which is how `sigil add` copies and how an app imports one,
+  and not through the root. `@inquirer/prompts` is the umbrella package its README leads
+  with (its individual packages are cheaper and are not what is measured).
+  cli-progress, Enquirer and prompts are CommonJS and pay node's interop. An empty file
+  is the floor of every group. A fixture checks that what it imports is a function, so a
+  package that failed to load fails the run and is not the fastest.
+- **A competitor too new for pnpm's release-age policy is pinned to an older version, and no
+  exclusion is ever added.** `@inquirer/prompts` 10.0.1 (and the packages under it) was
+  published the day before and pnpm refused it, so it is pinned to 9.0.0, the newest
+  version that passes; `minimumReleaseAgeExclude` switches off a supply-chain safeguard
+  and stays out of `pnpm-workspace.yaml`. Move the pin when a newer version is old enough.
+- **Not covered, and why.** sigil's `tasks()`, `log`, `data-table` and the other
+  components have no counterpart among these libraries. `dotenv`, `debug` and string
+  utilities are the primitives suite's. Bytes written is in a note and not a field,
+  because the result format takes no new fields (a typed one is a follow-up for the
+  harness). A prompt's frame bytes are not measured.
