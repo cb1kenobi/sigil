@@ -2273,6 +2273,63 @@ what settled it is the measurement.
   event, and reports it; a **dead** watcher on a healthy platform is still a
   failure, which is the property the tests are for.
 
+#### The second watcher counts what it was asked about, not what the platform said (SIG-1307)
+
+**"An event since the write began" counted the platform's late news about things that
+happened before it.** The second `fs.watch` in `watch-real.test.ts` and `04-watch.js`
+was a counter of every event on the directory after a mark, and a bare watcher is
+told things nobody asked about. Measured on this Mac (load average 3 to 7), a
+watcher armed on a fresh `mkdtempSync()` directory with **nothing written** was told
+`change`, `filename` = the directory's own name, 12 ms after it was armed; one armed
+after a `writeFileSync()` was told `rename` for that file about 15 ms after, and
+one armed beside a `mkdir` was told that name too. Every test here writes its config
+file and then arms the second watcher, so each had an event of its own waiting. With the
+config watcher made deaf and the second watcher on an empty, fresh directory -- the
+sabotage SIG-1305 expected to skip everything -- the old test failed 3, 4 and 4 of
+its 5 event-driven tests with a plain `Timed out`, in three runs, and skipped the rest.
+
+- **An event counts only if it names a temp file this test wrote, or names nothing.**
+  The test and the demo each write a temp file and rename it, and write the temp
+  **name** down on the second watcher before the write (`expected`). A temp name is
+  the one thing the platform cannot have reported earlier: it did not exist, and
+  it is never reused (the demo's was `<path>.tmp` every time, so an earlier step's
+  late event could be mistaken for a later step's, and it counts up now). The
+  directory's name, the config file's own name and any other file are not the
+  platform delivering **this** write. A `null`, `undefined` or empty `filename`
+  counts: a platform that does not say what moved has still moved something, and
+  that errs toward failing, which is the direction a verdict should be wrong in.
+  `isAboutTheWrite()` is the decision, a function of `(expected, filename)` that a test
+  calls directly, so the claim is proved by handing it names and not by waiting for
+  a platform.
+- **The config file's name does not count, though the ticket said it should.** The
+  measurement above is the reason: a `rename` for `config.json` arrived after the
+  watcher was armed for the `writeFileSync()` that **made** the file, and the first
+  atomic replace follows microseconds after arming, so the late event for the first
+  write would sit after the mark and be counted as the second. Only the
+  temp name tells the two writes apart. The cost is a platform that reports the
+  rename's destination and never its source, which would skip where a dead watcher
+  should fail. Measured on this Mac it does not: 100 of 100 trials, five at a time, each re-applying the
+  write with a fresh temp name as `changed()` does, were told about at least one
+  of the temp names; inotify reports a created and a moved-from name and Windows an
+  added and a renamed one. **Revisit it if a platform is found to report only the
+  destination.**
+- **The mark forgets what came before.** `mark()` empties the expected names and the
+  count together when a write starts, so a late event for the previous write's temp
+  file is a stranger by the time the next one is waited on. `changed()` marks once
+  before its re-applies, so an event for any of the twenty temp files counts.
+- **No warm-up, and nothing armed early.** The ticket offered arming the second
+  watcher when the directory is made, to give a pre-write event time to arrive.
+  It would not be enough -- the config file's own creation can arrive after any
+  such delay on a runner that delivers seconds late -- and a delay is the shape
+  the file's header rules out. Filtering by name needs neither.
+- **Both directions, by hand.** With the config watcher's own callback made to return
+  at once: against a live platform 5 of the 5 event-driven tests fail (three runs), with
+  `Timed out waiting for ...`; with the second watcher moved onto an empty fresh
+  directory as well, all 5 skip (three runs) and the demo prints the undelivered
+  line for its steps, where with the live platform it throws on its first. The
+  skip and the failure are each also pinned without a platform, by handing a canary
+  with no watcher in it names and asking `ranOut()` for the verdict.
+
 #### A check that was excused is counted, and a count is reported rather than failed on (SIG-1305)
 
 **A skip is the right verdict for one run and says nothing about a hundred of them.**
