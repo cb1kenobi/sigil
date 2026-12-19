@@ -8,7 +8,7 @@
  * a JSON-RPC error: the protocol was fine, the call was wrong.
  */
 
-import { screenText, styleRuns } from './screen.ts';
+import { INCOMPLETE_OUTPUT, screenText, styleRuns } from './screen.ts';
 import { sizeOf, type Session, type WaitReason } from './session.ts';
 import { Sessions } from './sessions.ts';
 import { type ProtocolTool, type ToolResult } from '@ttylabs/mcp/protocol';
@@ -559,7 +559,7 @@ export function driveTools(sessions: Sessions): ProtocolTool[] {
             {
               text: `${session.id} ${
                 exit.signal ? `ended by ${exit.signal}` : `exited with code ${exit.code}`
-              }.\n\nThe screen just before it was stopped:\n${body(before)}${
+              }${exit.outputMayBeIncomplete === true ? `; ${INCOMPLETE_OUTPUT}` : ''}.\n\nThe screen just before it was stopped:\n${body(before)}${
                 drew
                   ? `\n\nThe screen after it ended, where it left something behind:\n${body(after)}`
                   : ''

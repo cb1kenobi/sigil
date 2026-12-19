@@ -81,6 +81,12 @@ const { code, signal } = await pty.exited;
 | `kill(signal?)`      | Signals the child, `SIGHUP` by default. On Windows it ends the child, with no signal   |
 | `exited`             | Resolves with `{ code, signal }` once the child has ended and its output has been read |
 
+`exited` also carries `outputMayBeIncomplete: true` on macOS under Node when the terminal never
+closed by itself and node-pty reported the exit only when its own wait for that ran out, which is how
+an exit looks after the kernel has thrown unread output away. It is absent on every ordinary run,
+one that wrote nothing included, and absent under Bun and on Windows, which have no such signal. It
+can be set when nothing was lost (see `PtyExit`).
+
 `spawn()` takes `cols` and `rows` (80 and 24 by default), `cwd`, and `env`, which is
 laid over the parent's environment, with `undefined` removing a variable. `TERM` is
 `xterm-256color` unless `env` names one, and is always set, because node-pty sets

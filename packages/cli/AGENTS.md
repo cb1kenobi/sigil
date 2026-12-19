@@ -11689,6 +11689,24 @@ signal handling around `serveTools()`.
   behind. A full-screen app leaves the alternate screen as it ends, so what it was showing is
   gone from the emulator by the time `exited` has resolved -- measured, the first version
   returned a blank "last screen" for `hello`.
+- **A program whose output may be incomplete says so (SIG-1321).** An empty screen after an exit
+  was the one answer an agent could not act on: it is what a program that printed nothing leaves,
+  and what a program leaves whose output the kernel threw away on macOS (SIG-1309), so an agent
+  driving a short program was told the screen was the truth. `@ttylabs/pty`'s exit carries
+  `outputMayBeIncomplete: true` when node-pty gave up waiting for the terminal to close (see
+  "The exit says when the output may be incomplete" in `packages/pty/AGENTS.md`, which also says
+  when it is set for a run that lost nothing). `Session` keeps it on `exit`, and so the
+  structured result's `exit` has it, and `footer()` adds `INCOMPLETE_OUTPUT` beside how the
+  program ended, which is every screen-returning tool: `app_wait` answers it with `exit`, and
+  `app_stop` with `; output may be incomplete: ...` on the line that says how it ended. The
+  wording says what happened, where (macOS), and what to do -- run it again, or keep it running
+  a moment after it prints, `sh -c 'program; sleep 1'`, which the pty measurement shows ends by
+  the terminal closing -- because "may be incomplete" alone leaves an agent to guess. No tool's
+  arguments changed, and nothing is added where the flag is absent: Bun and Windows cannot say, and
+  an exit with no note is not a promise. `test/drive-incomplete.test.ts` replaces the pty with a
+  fake whose exit the test sets, so the wording holds on every platform; the flag itself is the
+  pty package's test. Sabotaged: `Session` dropping the flag fails the two tool tests, and
+  `footer()` ignoring it fails all three.
 - **What it may start is anything, and the description says so.** `app_start` takes a
   `command`, `args`, `cwd`, `env`, `cols` and `rows`, runs it with the user's power in any
   directory they can reach, and is annotated `openWorldHint`. There is no shell: `command` is

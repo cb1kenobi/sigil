@@ -330,6 +330,12 @@ app_keys     { "session": "s1", "keys": "enter down enter" }
   then for a quiet moment (`app_wait` with nothing else) before the first key.
   Waiting for `text` is what to do for a program that animates, since it never
   goes quiet; a timeout is a result that says so, not an error.
+- **A program that ended with "output may be incomplete" on its footer is not one that
+  printed nothing.** On macOS a program that writes and exits before the server has read its
+  terminal can lose what it wrote, and the screen is then blank or short. The footer and
+  `app_stop` say so, and `structuredContent.exit.outputMayBeIncomplete` is `true`; run it
+  again, or keep it running for a moment after it prints (`sh -c 'program; sleep 1'`). Without
+  the note the screen is what the pty delivered, which is not a promise on Windows.
 - **There is one output stream.** A pty gives a program one terminal, so what it
   wrote to stderr is in the screen with the rest, and `app_stop` returns the
   screen from just before it ended and what it left behind after.

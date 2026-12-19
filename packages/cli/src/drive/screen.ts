@@ -19,6 +19,14 @@ export interface ScreenOptions {
   readonly scrollback?: number;
 }
 
+/**
+ * What an agent is told when the pty says a program's output may not all have arrived
+ * (SIG-1321). It is the one thing that tells an empty screen that is the truth from one
+ * that is not, so it says what to do about it and not only that it happened.
+ */
+export const INCOMPLETE_OUTPUT =
+  "output may be incomplete: on macOS a program that ends before its terminal is read can lose what it printed, so a blank or short screen may not be all it wrote. Run it again, or keep it running for a moment after it prints, as sh -c 'program; sleep 1' does";
+
 /** The attribute names, in the order they are listed. */
 const ATTRIBUTES: readonly (readonly [string, number])[] = [
   ['bold', ATTR.bold],
@@ -113,6 +121,7 @@ export function footer(emulator: Emulator, exit: Exit | undefined, history = 0):
       : exit.signal
         ? `ended by ${exit.signal}`
         : `exited with code ${exit.code}`,
+    ...(exit?.outputMayBeIncomplete === true ? [INCOMPLETE_OUTPUT] : []),
   ];
   return `-- ${parts.join(' | ')}${history > 0 ? ` | ${history} lines of history above the screen` : ''}`;
 }
