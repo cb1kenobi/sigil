@@ -1872,6 +1872,12 @@ was excused is counted" in `packages/sigil/src/config/AGENTS.md`.
 - **A note survives a retry.** A note set by a first attempt that failed stays on the row
   when the retry passes, so a count over retried tests errs towards too many. No project
   here sets `retry`, and a project that does should read the count with that in mind.
+- **A file that keeps notes says so (SIG-1308).** The format is not bumped, but the
+  document has a top-level `notes: true`, because a count read from the notes needs to
+  tell a file from before them (no data) from one that excused nothing (0), and the cases
+  cannot: a test with nothing to say has no fifth element in either. `hasCount()` in
+  `scripts/platform-skips.mjs` reads it, and `test-durations.mjs --platform-silent` is
+  its caller; see "The count over runs" in `packages/sigil/src/config/AGENTS.md`.
 - **Tested** by two more cases in `test-durations.test.ts`'s fixtures (a skip with a
   reason and a pass with two notes), which assert the fifth element is there for those two
   and absent for a plain skip, and by `platform-skips.test.ts` for the reader.

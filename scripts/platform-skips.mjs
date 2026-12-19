@@ -36,6 +36,32 @@ import { fileURLToPath } from 'node:url';
 export const PLATFORM_SILENT = 'the platform delivered no event';
 
 /**
+ * Whether a count read from a durations file is a count. A file written before SIG-1305
+ * has no notes to read and so no excused check in it whatever the run did, and reading
+ * that as 0 would say the job tested everything. The reporter marks a file with a
+ * top-level `notes: true`, and a file from before that marker that has a note anywhere
+ * is read as one that does too. A run that was `interrupted` (a stall's end, a cancel)
+ * may not have reached the checks it would have excused, so its count is not one either.
+ * `scripts/test-durations.mjs` is the reader that asks; the job's own summary does not,
+ * because the file it reads was written by this commit's reporter a step before.
+ *
+ * @param {unknown} data - The parsed file.
+ * @returns {boolean}
+ */
+export function hasCount(data) {
+  if (data === null || typeof data !== 'object' || !Array.isArray(data.modules)) {
+    return false;
+  }
+  if (data.reason === 'interrupted') {
+    return false;
+  }
+  return (
+    data.notes === true ||
+    data.modules.some((module) => (module.tests ?? []).some((test) => Array.isArray(test[4])))
+  );
+}
+
+/**
  * Reads a durations file's contents and says what in it was excused by the platform.
  *
  * @param {unknown} data - The parsed file.
