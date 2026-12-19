@@ -2,12 +2,13 @@ import { describeMachine, finishMachine } from './machine.mjs';
 import {
   assertResult,
   createResult,
+  FOOTPRINT_KEYS,
   formatResult,
   validateResult,
   writeResult,
 } from './results.mjs';
 import { summarize } from './stats.mjs';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -168,6 +169,77 @@ describe('validateResult', () => {
   it('should refuse something that is not an object', () => {
     expect(validateResult(null)).toStrictEqual(['a result must be an object']);
     expect(() => assertResult([])).toThrow('Not a valid benchmark result');
+  });
+});
+
+describe('the footprint of a competitor', () => {
+  it('should be accepted with the fields it names, and survive JSON', () => {
+    const result = sample();
+    result.competitors[0].footprint = { packedBytes: 10, packages: 3, installScripts: 0 };
+
+    expect(validateResult(JSON.parse(JSON.stringify(result)))).toStrictEqual([]);
+  });
+
+  it.each([
+    [
+      'a field it does not name',
+      { weight: 1 },
+      'competitors[0].footprint.weight is not a field of competitors[0].footprint',
+    ],
+    [
+      'a negative size',
+      { packedBytes: -1 },
+      'competitors[0].footprint.packedBytes must be a non-negative integer',
+    ],
+    ['a fraction', { files: 1.5 }, 'competitors[0].footprint.files must be a non-negative integer'],
+    ['a string', { files: '3' }, 'competitors[0].footprint.files must be a non-negative integer'],
+    ['nothing at all', {}, 'competitors[0].footprint must be an object with at least one field'],
+  ])('should refuse %s', (_, footprint, message) => {
+    const result = sample();
+    result.competitors[0].footprint = footprint;
+
+    expect(validateResult(result)).toStrictEqual([message]);
+  });
+
+  it('should be named in the README, every field of it', () => {
+    const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+
+    for (const key of FOOTPRINT_KEYS) {
+      expect(readme, key).toContain(key);
+    }
+  });
+
+  it('should print beside the time', () => {
+    const result = sample();
+    result.competitors[1].footprint = { packages: 1234 };
+
+    expect(formatResult(result)).toMatch(/b\s+\S+\s+median.*packages 1,234/);
+  });
+
+  it('should take the version of a competitor from the install it names', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sigil-bench-from-'));
+    dirs.push(dir);
+    mkdirSync(join(dir, 'node_modules', 'elsewhere'), { recursive: true });
+    writeFileSync(
+      join(dir, 'node_modules', 'elsewhere', 'package.json'),
+      JSON.stringify({ name: 'elsewhere', version: '7.7.7' })
+    );
+
+    const result = sample({
+      competitors: [
+        { name: 'a', package: 'node:util', timing: summarize([1, 2, 3]), rounds: [2, 2] },
+        {
+          name: 'b',
+          package: 'elsewhere',
+          from: dir,
+          timing: summarize([2, 4, 6]),
+          rounds: [4, 4],
+        },
+      ],
+    });
+
+    expect(result.competitors[1]).toMatchObject({ package: 'elsewhere', version: '7.7.7' });
+    expect(result.competitors[1]).not.toHaveProperty('from');
   });
 });
 

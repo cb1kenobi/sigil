@@ -497,3 +497,114 @@ that look arbitrary:
   samples a command after 2 warmup rounds, and 3 memory runs, for 12 commands and 5
   scenarios), and `--quick` about 25 seconds (both measured on a loaded machine, load 7 to 12). `sigil build` and `oclif manifest`
   are part of the setup and are not timed.
+
+### The footprint stacks are installed with npm, from a lockfile each, and sigil from the tarball a publish ships (SIG-1282)
+
+`suites/footprint/` weighs what a user has after installing sigil and after installing
+what it replaces. Every one of these was a choice the ticket left open.
+
+- **npm, not pnpm.** npm is what most users of these packages run, and a flat
+  `node_modules` is the tree a user of Commander sees; pnpm's symlinked store would
+  have made "files" and "unpacked size" depend on what the store already held. The
+  installer is `npm ci` for what is locked, so a version cannot move, and it runs with
+  `--ignore-scripts`: none of the stacks has an install script, which is what the
+  `installScripts` count says, and running one would time its installer. A stack that
+  grows one is a number in the result and a reason to decide again.
+- **One directory under `stacks/` per registry stack, with `package.json` and
+  `package-lock.json`,** and `suites/footprint/footprint.test.mjs` plus `should pin
+  what every footprint stack installs` in `packages/cli/test/cli.test.ts` hold them to
+  exact versions and a lockfile whose root says what the manifest says. Nothing is
+  generated into the repository: an install happens in a fresh directory under
+  `os.tmpdir()` with npm's cache, its user and global config and its registry all set
+  inside or to npmjs.org, so `~/.npm` and the machine's `~/.npmrc` are not involved. The
+  one `npm ci` cache is shared by the stacks of a run, so a package is fetched once.
+- **sigil and the toolchain are packed with `pnpm pack`, not `npm pack`,** because that
+  is what `pnpm -r publish` ships: it adds the root `LICENSE` and writes the version
+  where `workspace:*` was, and an `npm pack` of `@ttylabs/cli` leaves a dependency npm
+  cannot resolve. sigil has no dependency, so it has nothing to lock and its stack is the
+  tarball alone. The toolchain is the registry lockfile for `rolldown`, `oxc-parser` and
+  `@lydell/node-pty` (`stacks/toolchain`) with four tarballs installed on top with
+  `--no-save`, which lands flat: `@ttylabs/cli` and the three workspace packages it
+  depends on, `@ttylabs/mcp`, `@ttylabs/pty` and `@ttylabs/sigil`. `the committed
+  stacks` asks for the registry versions those manifests ask for and for a tarball per
+  workspace dependency, so a bump or a new dependency there fails a test instead of
+  installing a second copy, or an unlocked one, or failing the install.
+- **The toolchain is reported on its own.** Its rows are labelled a devDependency, it is
+  not set against a runtime stack, and its native bindings (25.8 MB of the 35.1 MB unpacked
+  on the machine this was written on) are on the platform that ran it: a result is a claim
+  about one OS.
+- **sigil's size is reported two ways, and the split is in the result.** `packedBytes` and
+  `unpackedBytes` are the whole tarball; `codeBytes` is its `.js`, `.mjs` and `.cjs`,
+  which for sigil is the runtime in `dist/`. The note on every sigil row lists the tarball
+  by part -- `dist/` `.mjs` files, `dist/` declarations, `registry/`, `docs/`, `skills/`,
+  and the files at the root -- from `sizeByPart()`, since the ticket asked for the runtime
+  `dist/` separately from the whole.
+- **sigil's per-subpath cost is `staticGraph()` over the installed copy.**
+  `packages/sigil/test/static-graph.ts` is the one definition the ceilings in `dist.test.ts`
+  and `scripts/entry-cost.mjs` already share, and it imports only `node:` builtins, so a
+  `.mjs` here imports it by relative path and node strips the types. It is given the installed
+  `dist/` as its second argument, so what is counted is what was packed and not whatever the
+  checkout holds. Nothing under `packages/` changed. The per-component subpaths
+  (`./components/<name>`, ninety-nine) and `./internal/*` are not rows: an app imports a
+  component one at a time and `./components` is all of them.
+
+### A footprint is a field of a competitor, and the time beside it is an import
+
+The result shape has `timing` required on every competitor, and a footprint is not a time.
+Two ways were open: make `timing` optional when something else is there, or put the
+weight beside a time that means something. It is the second, and the smallest change to
+the shared format: a competitor may carry `footprint`, an object of non-negative integers
+with a closed list of keys (`FOOTPRINT_KEYS` in `lib/results.mjs`), and every competitor
+in this suite also has the time a fresh node takes to import its entry points. That is
+the ticket's "import time", and it is a spawn result, so it has `rss` too. `createResult()`
+also takes `from`, a directory with its own `node_modules`, for the version: the stacks are
+installed into scratch directories that `import.meta.resolve()` from `lib/` cannot see, and
+a version typed beside the code is what `versions.mjs` exists to prevent.
+
+- **`node -e ''` is in every table, and so is `node` running the fixture with nothing to
+  import.** The first is the ticket's floor. The second is the same shape as every
+  other row (a script file, through the module loader), so the difference between a row and
+  it is the import and not also a file read; the two differ by about a millisecond.
+  Neither is subtracted: a result is raw, and a report subtracts.
+- **The floor and the contenders run with `NODE_ENV=production`,** which React and Ink
+  recommend and which the others ignore, and the setting is in the result.
+- **What sigil's import time is, and is not.** `main()` loads the parser and the help
+  screen through `import()`, so importing `@ttylabs/sigil` and calling nothing is less
+  work than importing Commander, which has done its work by the time `import` returns. The
+  `import` is the ticket's measure and it is what every `notes` says it is; the
+  cold-start suite is where a command is run through `main()`.
+- **A scenario's check is that every package a stack installs is imported.** A stack that
+  installed seven packages and imported one would be weighed as seven and timed as
+  one: `should import every package a competing stack installs, and nothing it does not`
+  fails on that. A contender also runs once, with its output kept, before anything is
+  timed, so a command that fails at once is not the fastest. And the walk of
+  `node_modules` is checked against the hidden lockfile npm writes (`readInstalled()`):
+  a package one of them has and the other does not is a footprint that is wrong, and
+  `run()` throws.
+
+### What a footprint counts, and what it leaves out
+
+- **`packedBytes` is the tarballs, from the registry's own `content-length`.** A
+  `HEAD` of registry.npmjs.org answers without one, so `remoteSize()` is a `GET` that reads
+  the header and drops the body. It is the sum over the hidden lockfile, a package at a
+  time, so a package that is in the tree twice counts twice, like its files. A local
+  tarball is its file's size. A package with no `resolved` is refused and not counted as
+  nothing. The first version of the sum was `total += await size(url)` from eight
+  workers, which reads `total` before it waits: yargs, fifteen packages, weighed 14,982
+  bytes, which is one of them. It is `should not lose a size to the packages being read at
+  the same time`, sabotaged back to that line.
+- **`unpackedBytes` is apparent size, not disk blocks.** Blocks depend on the filesystem
+  and its cluster size, which is a fact about the machine and not about the package, and
+  `files` is there for a reader who wants to multiply. Symlinks are skipped (`.bin`'s
+  shims are not the package's own bytes), and so are `.bin` and `.package-lock.json`.
+- **`packages` counts a nested copy again.** The count of packages is `node_modules` entries
+  with a manifest, wherever they are, which is the number npm reports as "added N packages".
+  It is a count of what is on disk and not of distinct names, which is the figure a
+  reviewer of a dependency tree is afraid of.
+- **`installScripts` is `preinstall`, `install`, `postinstall` or a `binding.gyp`,** which
+  is the rule npm uses for `hasInstallScript`. The ticket asked "yes or no"; a count says
+  that and which stack it was.
+- **The registry is asked at bench time,** which is the only part of this suite that is
+  not repeatable offline, and it is the part that cannot move: a tarball at an exact version
+  does not change. A run without a network fails at `npm ci` and says so; the suite's
+  end-to-end test is skipped with `SIGIL_BENCH_OFFLINE=1`.
