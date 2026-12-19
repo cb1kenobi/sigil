@@ -31,12 +31,12 @@ devDependency, and not by way of the workspace either.
   here are the identity of a result -- a report that says "commander 14.0.0" has to
   stay true -- so they move when someone decides to re-run the suite, not on a
   schedule.
-- **It is not copied out the way `docs/ink-opentui/` is.** That directory is
-  installed by copy with `npm ci` so that no `node_modules` ever appears in the
+- **It is not copied out the way `docs/ink-opentui/` was.** That directory was
+  installed by copy with `npm ci` so that no `node_modules` ever appeared in the
   tree, for reasons recorded in
   [`docs/history/a-full-screen-performance-budget.md`](../docs/history/a-full-screen-performance-budget.md).
   An in-place install was tried first, as the ticket asked, and nothing above
-  failed, so the copy-out is not needed. SIG-1280 owns moving the Ink half in.
+  failed, so the copy-out is not needed. SIG-1280 moved the Ink half in, as `suites/tui/`.
 - **`@ttylabs/sigil` is `link:../packages/sigil`.** A benchmark imports the built
   package by name through its `exports` map, as an app does, so `pnpm build` at
   the root has to come first and the README says so. `link:` and not `workspace:`
@@ -721,6 +721,143 @@ work, so what differs has to be said.
   and stays out of `pnpm-workspace.yaml`. Move the pin when a newer version is old enough.
 - **Not covered, and why.** sigil's `tasks()`, `log`, `data-table` and the other
   components have no counterpart among these libraries. `dotenv`, `debug` and string
-  utilities are the primitives suite's. Bytes written is in a note and not a field,
-  because the result format takes no new fields (a typed one is a follow-up for the
-  harness). A prompt's frame bytes are not measured.
+  utilities are the primitives suite's. Bytes written is in a note and not in
+  the `bytes` field the TUI suite added (SIG-1280): that field is a summary of one sample
+  per timed iteration, while this is one count from one untimed run, with the number of
+  writes beside it. A prompt's frame bytes are not measured.
+
+### The TUI suite: one process per contender, and the frames both sides are asked for (SIG-1280)
+
+`suites/tui/` is sigil's renderer against Ink 8 and React 19. What was decided, in the
+order a reader meets it.
+
+- **Every contender of every scenario runs in a process of its own, once per round,
+  and tells its samples to the parent** (`child.mjs`, `rounds.mjs`). React reads
+  `NODE_ENV` when it loads, so its production and development builds cannot both be
+  measured in one process, and Ink's heap, JIT and timers stay out of sigil's. The
+  parent pools every round's frames for the summary and keeps each round's median in
+  `rounds`. That is why the suite does not use `lib/bench.mjs`, which times calls in
+  the process it runs in, or `measureSpawn()`, which times a process and not what is
+  in it; `runOnce()` from `lib/spawn.mjs`, which builds the environment with `childEnv()`, is
+  what it spawns with, and `first-frame` uses neither: it spawns on a pty. A
+  child prints one `TUI_BENCH ` line and exits itself, because Ink leaves handles
+  behind a frame loop. `should load the %s build of React` pins that `NODE_ENV`
+  reaches React: the build is told by `React.act`, which only the development build
+  exports, and not by the module cache, because node loads both files of
+  `react/index.js` to read the names it exports.
+- **Ink is four contenders: production and development, incremental on and off.**
+  Production is what `NODE_ENV=production` gives a deployed app and is the
+  headline; development is `NODE_ENV=development`, the build an unset `NODE_ENV` gives, which was every figure quoted
+  from SIG-290 to SIG-933, and costs Ink about a third of its frame. The static render
+  has two, since `renderToString()` has no incremental mode. sigil is told
+  `NODE_ENV=production` and does not read it.
+- **The harness gained two optional fields, `bytes` and `allocated`**, because the
+  ticket makes bytes written a first-class column and the format had nowhere to put it.
+  They are summaries like `timing`, on any result. Nothing else about the format moved,
+  so `schema` is still 1: a result written before this has neither and validates.
+- **Every contender is asked for the same colour: truecolor.** `FORCE_COLOR=3` for
+  every child, where `docs/ink-opentui/run.sh` ran Ink piped and so uncoloured apart
+  from the strings it was handed. Ink's own bold now paints, as sigil's does. The
+  stress frame still hands Ink chart strings that carry their colour and sigil the
+  uncoloured set (SIG-933, kept as it was): a `text` paints no escape sequence, so
+  sigil's bytes differ from Ink's by that colour and nothing else. Measured with
+  the chart colour level made a parameter, Ink's frame is 15,973 bytes coloured and
+  15,661 uncoloured (2%, incremental 11,248 and 10,948) and 3.3 against 3.2 ms (3%), so
+  the two sides' bytes and times can be read as comparable to that much, and the
+  result's note says so.
+- **The frames are proven alike before they are timed, and that is a test**
+  (`verify.mjs`, SIG-933's check made a function). sigil's screen is read from the
+  test terminal in this process and Ink's from a child in the configuration that will
+  be timed, replayed through `createEmulator()` from `@ttylabs/sigil/vt` with a line
+  feed mapped to a carriage return as a terminal's output processing does. `Screen`
+  from `@ttylabs/sigil/testing` throws on the `CSI G` Ink writes. The static tree,
+  the update and the scroll are compared **row for row, exactly**. The stress frame
+  cannot be: its panels put a title on the border in sigil and a row inside it in Ink,
+  the `DataTable` has a sort indicator, a pointer and a scrollbar, and it fits one
+  row more than Ink's panel, so the chart panels are compared as their words and
+  numbers (spaces and rules taken out, which is what SIG-933 compared) and the table
+  row by row after what the `DataTable` adds is taken off, for at least 40 rows. That is
+  looser than "the same screen" in two ways worth knowing: the rules and border glyphs
+  are taken out even where they are the chart's axis, so a missing axis is not seen, and
+  whitespace is collapsed, so the columns' alignment is not compared (the two tables
+  align their headings differently today). The curves, the bars, the numbers and the
+  row order are compared, and swapped chart rows were caught. `first-frame` is the
+  exception to the whole paragraph: it checks that its heading arrived, and not the
+  screen. sigil's frames are read in this process through a test terminal and are timed
+  through `countingTerminal` and `view.frame()` after a `settle()`, which is not the same
+  path; `should draw something in every timed %s frame` pins that the timed path draws,
+  which a `settle()` that was too short would not.
+  Sabotaged four ways, each caught: Ink given 41 rows (SIG-933's own defect), the
+  update on the wrong row, sigil scrolling two rows, and the gutter missing from
+  Ink's scroll rows.
+- **`allocated` has a floor.** Reading `getHeapStatistics()` allocates (two reads with
+  nothing between them differ by 0.2 to 0.35 MiB), and each frame sample is one read
+  pair, so it is in every frame's figure on both sides, and Ink's window also spans the
+  2 ms wait that gets past its throttle, which allocates a timer. The static render
+  batches 50 calls and is clear of it. The column compares contenders and does not
+  measure an allocation smaller than its floor. Reading it that way is recorded in the
+  README and the notes, and was not engineered away: subtracting a floor would be a
+  second thing to defend.
+- **The timer is the change and the frame it causes, and it begins before the
+  change.** For the update and the scroll sigil times `change()`, the microtasks it
+  schedules and `view.frame()`; Ink times from the state update to `onRender`, which
+  it calls after writing. Both are the whole of what an update costs, and neither side's
+  timer begins after the work started. The stress frame is `measureFrames()` from
+  `examples/system-monitor/stress/`, imported and not copied, with its opt-in
+  `timeWrites`: the machine's reading is taken outside both timers (the feed is
+  nobody's cost), and the timer starts at the write of it, so sigil's signal writes, the
+  effects they run and the frame are inside, as Ink's state update, React's reconcile
+  and the frame are inside its. That was not so at first: `measureFrames()` is SIG-290's
+  budget instrument and times the frame alone, which left sigil's effects outside a timer
+  that had React's reconcile inside, in sigil's favour. The cost of it measured at
+  nothing the noise would not hide (2.3 to 2.5 ms either way), and it is what the
+  fairness rule says whatever it costs. The default is unchanged, so the budget's numbers
+  are, and the option needs a workload that splits `step()` into `produce()` and
+  `apply()`, which `createStress()` now does. `should time the effects a reading runs, and
+  not only the frame it causes` pins it with an effect that takes 5 ms, and fails if
+  `t0` is taken after the write.
+- **`incremental-update`: sigil holds a `State` per row, Ink memoizes the rows.** One
+  counter changes in one row in view, at the 21st of 500, in a box that clips. React
+  re-renders only the row whose props changed, the standard answer to a long list, and
+  Ink is not handicapped by a row re-render of 500. Ink's clipping box needed a
+  `flexShrink: 0` column inside a box with a fixed height: Ink gives every child a
+  `flexShrink` of 1, so five hundred rows in a box forty tall were squeezed into it, most
+  of them to no height (it drew every thirteenth row), and the header went with them.
+  That is a fact about Ink's defaults and the reason the scenario's equality test
+  compares the whole screen.
+- **`list-scroll`: each side uses its idiomatic virtualization.** sigil's `ListView`
+  builds only the rows in view and is scrolled by its scroll box (`scrollBy()` on the
+  control's viewport), with no scrollbar. Ink has no list component, and the windowing
+  pattern is the offset in state and the slice in view. Ink's rows carry the two-cell
+  gutter a `ListView`'s pointer column occupies, so that the screens are the same.
+  sigil's first runs were slower than Ink's slice on this scenario, under load and not
+  quotable: that is a finding for the report (SIG-1283), and nothing here is tuned to it.
+- **`first-frame` runs on a pty, through `@ttylabs/pty`, with the environment pinned** (`link:../packages/pty`),
+  because `runApp()` refuses a pipe and Ink's alternate screen wants a terminal, and
+  Bun's `terminal` is not available under node. The clock starts before `spawn()` and
+  stops at the first chunk whose visible text holds the frame's heading. Both sides
+  call their framework as its README does (`runApp(App)` with its defaults, which
+  also asks the terminal what it is, and `render(<App />, { alternateScreen: true })`),
+  and end themselves 150 ms after, so a memory run reads a process that exited. Peak
+  RSS is read by `lib/rss-preload.mjs` on separate runs, which works under a pty
+  because node-pty starts the child as ours. `bytes` is everything the process wrote. The
+  pty lays the child's environment over the shell's, and Ink reads `CI` and
+  `CONTINUOUS_INTEGRATION` to decide it is not interactive, which on a CI runner made
+  its first frame wait for the unmount (281 ms against 126 to 143, with nothing
+  failing): the children are given truecolor and no `CI`, as the frame scenarios'
+  are, and `should run a contender the same whether or not the shell is in CI` pins it.
+- **Not here: OpenTUI, `charts-only.mjs` and blessed.** OpenTUI's renderer is native
+  Zig behind FFI, so it left the formal set (SIG-1275) and went with the directory;
+  what it measured is in `docs/history/a-full-screen-performance-budget.md`. The
+  chart-drawing-alone script measured sigil's chart functions and not Ink, and
+  `examples/system-monitor/stress/benchmark.js` still measures sigil's live-chart
+  frame. blessed 0.1.81 and neo-blessed 0.2.0 **run on node 26.15.1 unpatched**
+  (a box on a fake stream writes 217 bytes), so nothing excludes them; they are
+  not in this PR, and what a fair row for each would be is a `list` for the update and
+  the scroll and nothing for the static render and the stress frame, which they have
+  no string renderer or table for. It is a follow-up and not a gap in what ships.
+- **The stress frame depends on `examples/system-monitor/stress/`** for the machine,
+  the workload and `measureFrames()`, imported by path from the repository root and not
+  copied (one definition per function). A change to that directory moves this
+  scenario, and `examples/system-monitor/test/stress.test.js` is the budget on the same
+  frame.

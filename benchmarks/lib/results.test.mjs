@@ -87,6 +87,36 @@ describe('validateResult', () => {
     ]);
   });
 
+  it('should take bytes written and bytes allocated on a result that was not spawned', () => {
+    const result = sample({
+      competitors: [
+        {
+          name: 'a',
+          package: 'node:util',
+          timing: summarize([1, 2, 3]),
+          rounds: [2, 2],
+          bytes: summarize([100, 120]),
+          allocated: summarize([4096, 8192]),
+        },
+        { name: 'b', package: 'tinybench', timing: summarize([2, 4, 6]), rounds: [4, 4] },
+      ],
+    });
+
+    expect(validateResult(result)).toStrictEqual([]);
+    expect(result.competitors[0].bytes.median).toBe(100);
+  });
+
+  it('should refuse bytes whose statistics are out of order, as it does a time', () => {
+    const result = sample();
+    result.competitors[0].bytes = { n: 2, min: 5, median: 1, mean: 3, p95: 9, max: 9 };
+    result.competitors[1].allocated = 12;
+
+    expect(validateResult(result)).toStrictEqual([
+      expect.stringContaining('competitors[0].bytes must satisfy min <= median <= p95 <= max'),
+      'competitors[1].allocated must be an object',
+    ]);
+  });
+
   it('should refuse a machine without a load average, which is what makes a figure honest', () => {
     const result = sample();
     delete result.machine.load;
@@ -299,5 +329,26 @@ describe('formatResult', () => {
     expect(text).toContain('unit / sample');
     expect(text).toMatch(/a\s+v\d+\.\d+\.\d+\S*\s+median 2\.0000 ms.* x1\.00/);
     expect(text).toMatch(/b\s+\d+\.\d+\.\d+\s+median 4\.0000 ms.* x2\.00/);
+  });
+
+  it('should say how much a competitor wrote and allocated when it was measured', () => {
+    const text = formatResult(
+      sample({
+        competitors: [
+          {
+            name: 'a',
+            package: 'node:util',
+            timing: summarize([1, 2, 3]),
+            rounds: [2, 2],
+            bytes: summarize([3545]),
+            allocated: summarize([6.5 * 1024 * 1024]),
+          },
+          { name: 'b', package: 'tinybench', timing: summarize([2, 4, 6]), rounds: [4, 4] },
+        ],
+      })
+    );
+
+    expect(text).toMatch(/a .*written 3545 B  allocated 6\.50 MiB/);
+    expect(text.split('\n').at(-1)).not.toContain('written');
   });
 });

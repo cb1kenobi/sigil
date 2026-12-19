@@ -23,6 +23,7 @@ pnpm install                      # its own install, its own lockfile
 pnpm test                         # the correctness tests
 pnpm bench                        # every suite; writes results/*.json and prints a table
 pnpm bench smoke --quick          # one suite, a short run to see that it works
+pnpm bench tui                    # sigil against Ink: five scenarios, a few minutes
 node scripts/run.mjs --out /tmp/results smoke    # results somewhere else
 ```
 
@@ -72,6 +73,7 @@ benchmarks/
     scenario.mjs   what both sides do (by convention)
     *.test.mjs     the scenario's correctness test
   suites/startup/  the cold-start suite: tree.mjs, generate.mjs, variants.mjs, scenarios.mjs
+  suites/tui/      sigil against Ink (see "The tui suite"): scenario.mjs, sigil.mjs, ink.mjs, child.mjs
   results/         one JSON per run; ignored by git
 ```
 
@@ -178,6 +180,122 @@ const measured = await measureSpawn({
 - A command that does not exit with `expectExit` (default 0) fails the run, with what
   it wrote to stderr, and one that does not exit in `timeoutMs` is killed.
 
+## The result format
+
+One JSON file per scenario per run, `results/<suite>_<scenario>_<yyyymmddThhmmss.mmmZ>.json`.
+The specification is `validateResult()` in `lib/results.mjs`, and `writeResult()`
+refuses a result it does not accept. Later suites add scenarios and competitors, not
+fields; a change to a field's meaning moves `schema`.
+
+```jsonc
+{
+  "schema": 1,
+  "suite": "smoke", // lower case, digits, dashes
+  "scenario": "three-flags",
+  "description": "Parse --verbose --port 8080 --name widget into three values.",
+  "kind": "in-process", // or "spawn"
+  "startedAt": "2026-12-18T09:51:01.000Z",
+  "finishedAt": "2026-12-18T09:51:03.000Z",
+  "settings": { "rounds": 5, "timeMs": 300, "warmupMs": 200 },
+  "machine": {
+    "os": "darwin",
+    "release": "27.2.0",
+    "arch": "arm64",
+    "cpu": "the first core's model",
+    "cores": 16,
+    "memoryBytes": 68719476736,
+    "node": "v26.15.1",
+    "load": { "before": [1.2, 3.4, 5.6], "after": [1.9, 3.5, 5.6] }, // 1, 5, 15 minute; zeros on Windows
+  },
+  "revision": { "commit": "467ffb6c12de45cc60c634cb5f1392fe5b437cd3", "dirty": false }, // null commit when not a git checkout
+  "competitors": [
+    // at least two, names unique
+    {
+      "name": "util.parseArgs",
+      "package": "node:util",
+      "version": "v26.15.1", // read from the installed package.json; a builtin is node's
+      "timing": {
+        "n": 400000,
+        "min": 0.0007,
+        "median": 0.0027,
+        "mean": 0.003,
+        "p95": 0.004,
+        "max": 1.2,
+      },
+      "rounds": [0.0027, 0.0027, 0.0028, 0.0027, 0.0027], // median of each round
+      "notes": "optional: what this side does that another does not",
+    },
+    {
+      "name": "sigil main()",
+      "package": "@ttylabs/sigil",
+      "version": "0.0.1",
+      "timing": {
+        "n": 9000,
+        "min": 0.05,
+        "median": 0.11,
+        "mean": 0.12,
+        "p95": 0.2,
+        "max": 9.1,
+      },
+      "rounds": [0.11, 0.11, 0.12, 0.11, 0.11],
+    },
+  ],
+  "notes": ["optional: what a reader needs to know that the figures do not say"],
+}
+```
+
+A `spawn` result's competitors also carry `rss`, a summary of the same shape in bytes, and
+only a `spawn` result may. A competitor may also carry `footprint`, what installing or
+importing it weighs, as non-negative integers: `packedBytes` (the tarballs of everything
+in the installed tree), `unpackedBytes`, `codeBytes` (`.js`, `.mjs` and `.cjs`),
+`nativeBytes` (`.node`, `.wasm`, `.so`, `.dylib`), `packages`, `files`, `installScripts`,
+`modules` and `staticBytes` (the bundles a static `import` of one entry loads). No other
+key is accepted. `from` in `createResult()` names a directory with its own `node_modules`
+to read a competitor's version from, for a suite that installs what it measures somewhere
+of its own.
+
+Any result's competitors, not only a `spawn` result's, may also carry `bytes` (bytes written
+per iteration: to the terminal for a frame, the length of a string for a render) and
+`allocated` (bytes V8 allocated per iteration, `v8.getHeapStatistics().total_allocated_bytes`,
+so the heap and nothing native), summaries of the same shape as `timing`, where a sample is
+one iteration. A competitor key this section does not name is refused.
+
+`timing` and `rounds` are milliseconds. A percentile is the nearest rank, so it is
+always a sample that was measured. `n` is a sample count: calls for an in-process
+result, spawns for a spawn result.
+
+## Suites
+
+### primitives
+
+```sh
+pnpm bench primitives --quick     # every scenario, a short run; to see that it works
+pnpm bench primitives             # the real run: a few minutes, on an idle machine
+node suites/primitives/disagreements.mjs --write   # regenerate suites/primitives/DISAGREEMENTS.md
+```
+
+The terminal's small operations, in process, against the packages that do each of
+them. Every scenario is one operation on one input from `suites/primitives/corpus.mjs`
+(short and long ASCII, ten lines, nested SGR with 256-color and truecolor, OSC 8
+hyperlinks, CJK, emoji sequences, and a 10,000-line log), and its name says which:
+`wrap-cjk`, `truncate-middle-nested`, `strip-log`.
+
+| Operation | sigil                      | Against                                                                                                 |
+| --------- | -------------------------- | ------------------------------------------------------------------------------------------------------- |
+| style     | `createAnsi({ level: 3 })` | chalk, picocolors, ansis, kleur, colorette (truecolor: chalk and ansis only)                            |
+| strip     | `strip()`                  | strip-ansi, `util.stripVTControlCharacters`                                                             |
+| width     | `stringWidth()`            | string-width, fast-string-width, and `get-east-asian-width` per code point on text with no escape in it |
+| wrap      | `wrap()`                   | wrap-ansi with `hard: true`                                                                             |
+| truncate  | `truncate()`               | cli-truncate; slice-ansi from column 0 for `clip`                                                       |
+
+Every styler is forced to truecolor, so detecting the level is not what is timed.
+Where the packages do not do the same work for an input, the scenario says so in its
+result's `notes` and points at a row of
+[`suites/primitives/DISAGREEMENTS.md`](suites/primitives/DISAGREEMENTS.md), a table
+generated from the installed packages that shows what each answers. A sample is a
+batch of calls for a short input and every figure is divided back to one call; the
+result says so. The decisions are in [`AGENTS.md`](AGENTS.md).
+
 ## The parse suite
 
 `pnpm bench parse` times argument parsing in process, with startup left out (cold
@@ -264,115 +382,6 @@ that does not move.
   sigil initializes its schema on every `main()` call is the `init*()` rule (copy,
   never decorate), and a CLI calls `main()` once per process. The wide tree is one
   size, so how the cost grows with the tree is not measured.
-
-## The result format
-
-One JSON file per scenario per run, `results/<suite>_<scenario>_<yyyymmddThhmmss.mmmZ>.json`.
-The specification is `validateResult()` in `lib/results.mjs`, and `writeResult()`
-refuses a result it does not accept. Later suites add scenarios and competitors, not
-fields; a change to a field's meaning moves `schema`.
-
-```jsonc
-{
-  "schema": 1,
-  "suite": "smoke", // lower case, digits, dashes
-  "scenario": "three-flags",
-  "description": "Parse --verbose --port 8080 --name widget into three values.",
-  "kind": "in-process", // or "spawn"
-  "startedAt": "2026-12-18T09:51:01.000Z",
-  "finishedAt": "2026-12-18T09:51:03.000Z",
-  "settings": { "rounds": 5, "timeMs": 300, "warmupMs": 200 },
-  "machine": {
-    "os": "darwin",
-    "release": "27.2.0",
-    "arch": "arm64",
-    "cpu": "the first core's model",
-    "cores": 16,
-    "memoryBytes": 68719476736,
-    "node": "v26.15.1",
-    "load": { "before": [1.2, 3.4, 5.6], "after": [1.9, 3.5, 5.6] }, // 1, 5, 15 minute; zeros on Windows
-  },
-  "revision": { "commit": "467ffb6c12de45cc60c634cb5f1392fe5b437cd3", "dirty": false }, // null commit when not a git checkout
-  "competitors": [
-    // at least two, names unique
-    {
-      "name": "util.parseArgs",
-      "package": "node:util",
-      "version": "v26.15.1", // read from the installed package.json; a builtin is node's
-      "timing": {
-        "n": 400000,
-        "min": 0.0007,
-        "median": 0.0027,
-        "mean": 0.003,
-        "p95": 0.004,
-        "max": 1.2,
-      },
-      "rounds": [0.0027, 0.0027, 0.0028, 0.0027, 0.0027], // median of each round
-      "notes": "optional: what this side does that another does not",
-    },
-    {
-      "name": "sigil main()",
-      "package": "@ttylabs/sigil",
-      "version": "0.0.1",
-      "timing": {
-        "n": 9000,
-        "min": 0.05,
-        "median": 0.11,
-        "mean": 0.12,
-        "p95": 0.2,
-        "max": 9.1,
-      },
-      "rounds": [0.11, 0.11, 0.12, 0.11, 0.11],
-    },
-  ],
-  "notes": ["optional: what a reader needs to know that the figures do not say"],
-}
-```
-
-A `spawn` result's competitors also carry `rss`, a summary of the same shape in bytes, and
-only a `spawn` result may. A result with a field this list does not name is refused.
-A competitor may also carry `footprint`, what installing or importing it weighs, as
-non-negative integers: `packedBytes` (the tarballs of everything in the installed tree),
-`unpackedBytes`, `codeBytes` (`.js`, `.mjs` and `.cjs`), `nativeBytes` (`.node`,
-`.wasm`, `.so`, `.dylib`), `packages`, `files`, `installScripts`, `modules` and
-`staticBytes` (the bundles a static `import` of one entry loads). No other key is accepted.
-`from` in `createResult()` names a directory with its own `node_modules` to read a
-competitor's version from, for a suite that installs what it measures somewhere of its own.
-`timing` and `rounds` are milliseconds. A percentile is the nearest rank, so it is
-always a sample that was measured. `n` is a sample count: calls for an in-process
-result, spawns for a spawn result.
-
-## Suites
-
-### primitives
-
-```sh
-pnpm bench primitives --quick     # every scenario, a short run; to see that it works
-pnpm bench primitives             # the real run: a few minutes, on an idle machine
-node suites/primitives/disagreements.mjs --write   # regenerate suites/primitives/DISAGREEMENTS.md
-```
-
-The terminal's small operations, in process, against the packages that do each of
-them. Every scenario is one operation on one input from `suites/primitives/corpus.mjs`
-(short and long ASCII, ten lines, nested SGR with 256-color and truecolor, OSC 8
-hyperlinks, CJK, emoji sequences, and a 10,000-line log), and its name says which:
-`wrap-cjk`, `truncate-middle-nested`, `strip-log`.
-
-| Operation | sigil                      | Against                                                                                                 |
-| --------- | -------------------------- | ------------------------------------------------------------------------------------------------------- |
-| style     | `createAnsi({ level: 3 })` | chalk, picocolors, ansis, kleur, colorette (truecolor: chalk and ansis only)                            |
-| strip     | `strip()`                  | strip-ansi, `util.stripVTControlCharacters`                                                             |
-| width     | `stringWidth()`            | string-width, fast-string-width, and `get-east-asian-width` per code point on text with no escape in it |
-| wrap      | `wrap()`                   | wrap-ansi with `hard: true`                                                                             |
-| truncate  | `truncate()`               | cli-truncate; slice-ansi from column 0 for `clip`                                                       |
-
-Every styler is forced to truecolor, so detecting the level is not what is timed.
-Where the packages do not do the same work for an input, the scenario says so in its
-result's `notes` and points at a row of
-[`suites/primitives/DISAGREEMENTS.md`](suites/primitives/DISAGREEMENTS.md), a table
-generated from the installed packages that shows what each answers. A sample is a
-batch of calls for a short input and every figure is divided back to one call; the
-result says so. The decisions are in [`AGENTS.md`](AGENTS.md).
 
 ## The startup suite
 
@@ -537,8 +546,43 @@ baseline run (SIG-1283) and are not quoted here.
 The byte counts are for macOS with a Unicode locale; sigil draws ASCII spinner frames
 where `unicodeSupported()` says no.
 
+## The tui suite
+
+sigil's renderer against [Ink](https://github.com/vadimdemedes/ink) 8 and React 19, on
+what a full-screen app goes through. `pnpm bench tui` runs it; `pnpm bench tui --quick`
+proves that it works and is not a run to quote.
+
+| Scenario             | What one sample is                                                                                                          |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `static-render`      | One call: a 40-element tree (boxes, borders, flex rows, text) rendered to a string at 80 columns                            |
+| `stress-frame`       | One frame: SIG-933's screen, a thousand rows sorted in the frame and four chart panels as strings, 200 by 60                |
+| `incremental-update` | One update: a counter in one row of a 500-row list changes, and the frame it causes                                         |
+| `list-scroll`        | One frame: a 10,000-item list scrolled by one row                                                                           |
+| `first-frame`        | One run: from just before the process starts on a pty until the first frame is on it, with the peak memory of separate runs |
+
+Ink runs in React's production and development builds and with `incrementalRendering` on
+and off, and each of those is a contender with its own row. `bytes` is bytes written to
+the terminal per frame, which is where a terminal spends its time and what a paint diff is
+for; `allocated` is V8 heap bytes per frame, and reading the counter allocates a little
+itself (a read costs roughly 0.2 to 0.35 MiB), which is in every frame sample of every
+contender: read `allocated` as a comparison between rows, and a small allocation as
+below its floor.
+
+Before anything is timed, `verify()` mounts every contender, reads the screen back
+through a terminal emulator and compares it with sigil's: the same screen, row for row,
+for the static tree, the update and the scroll, and for the stress frame the same chart
+panels (their words, numbers and curves; rules and border glyphs are taken out) and the
+same table rows (see `AGENTS.md` for what differs on purpose). `first-frame` is the
+exception: its heading is checked, not its screen. The same check is the suite's test,
+so `pnpm test` runs it.
+
+`first-frame` needs a real terminal for both sides and uses `@ttylabs/pty`, which is
+`link:../packages/pty` here and needs `pnpm build` at the root. Its children are run with
+truecolor and without `CI` set, whatever the shell has: Ink does not draw until it ends
+when it thinks it is in CI.
+
 ## Files
 
 - [`AGENTS.md`](AGENTS.md): the decisions, and the measurements behind them.
-- [`../docs/ink-opentui/`](../docs/ink-opentui): the Ink and OpenTUI comparison that
-  predates this directory, still run by hand from a copy until its suite moves in.
+- [`../docs/history/a-full-screen-performance-budget.md`](../docs/history/a-full-screen-performance-budget.md):
+  what the Ink and OpenTUI comparison that `suites/tui/` came from ran, and found.
