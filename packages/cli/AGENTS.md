@@ -11846,7 +11846,8 @@ again.
 Five unconditional `console.log`s were how the table above was read off CI, and once its figures
 were here they were noise in every local and CI run that said nothing a failure would not. What
 fails if a platform one day leaves something behind is `left()`'s `toStrictEqual`, the shell
-case's `survived` and the detached case's own assertion; a green run prints nothing. To measure
+case's `survived`, the killed-outright case's `survived` on Windows and the detached case's own
+assertion; a green run prints nothing. To measure
 again -- a new Windows image, a new node -- put a `console.log` of what `left()`, `gone()` or
 `alive()` answered back where it was, push, and read the Windows job's log with `gh api
 --allow-escape-sequences repos/cb1kenobi/sigil/actions/jobs/<id>/logs`; it does not need to be
