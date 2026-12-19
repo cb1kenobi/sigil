@@ -8,6 +8,7 @@
  * a JSON-RPC error: the protocol was fine, the call was wrong.
  */
 
+import { describeLimits } from './limits.ts';
 import { footer, screenText, styleRuns } from './screen.ts';
 import { MAX_SCREENSHOT_CELLS, screenPng } from './screenshot.ts';
 import { sizeOf, type Session, type WaitReason } from './session.ts';
@@ -215,6 +216,23 @@ async function settle(session: Session, idleMs: number, signal: AbortSignal): Pr
 }
 
 /**
+ * A word of a command line, or a directory, as it is listed: quoted where it holds anything a line
+ * could not carry, so an argument with a line break in it cannot write a line of its own.
+ *
+ * @param word - A command, an argument or a directory.
+ * @returns It, or its JSON string.
+ */
+function shown(word: string): string {
+  return /^[\w@%+=:,./\\-]+$/.test(word)
+    ? word
+    : // JSON leaves DEL, the C1 controls (U+009B is CSI) and the two Unicode line separators alone
+      JSON.stringify(word).replaceAll(
+        /[\u007f-\u009f\u2028\u2029]/g,
+        (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`
+      );
+}
+
+/**
  * Turns a thrown error into the tool result the agent reads.
  *
  * @param err - What was thrown.
@@ -251,8 +269,7 @@ export function driveTools(sessions: Sessions): ProtocolTool[] {
   return [
     tool({
       annotations: { destructiveHint: false, idempotentHint: false, openWorldHint: true },
-      description:
-        'Start a program under a pseudo-terminal and give it a session id. It runs until app_stop or until this server exits, when every session is killed. There is no shell: command is one program and args are its arguments, so to run a shell line use command "sh" with args ["-c", "..."]. This starts any program the server\'s user can run, in any directory they can reach. Follow with app_wait to see its first screen.',
+      description: `Start a program under a pseudo-terminal and give it a session id. It runs until app_stop or until this server exits, when every session is killed. There is no shell: command is one program and args are its arguments, so to run a shell line use command "sh" with args ["-c", "..."]. ${describeLimits(sessions.limits)} Follow with app_wait to see its first screen.`,
       inputSchema: {
         additionalProperties: false,
         properties: {
@@ -272,7 +289,10 @@ export function driveTools(sessions: Sessions): ProtocolTool[] {
             description: 'The program: a name looked up on PATH, or a path.',
             type: 'string',
           },
-          cwd: { description: "The working directory. Default: the server's.", type: 'string' },
+          cwd: {
+            description: `The working directory. Default: ${sessions.limits.cwd ?? "the server's"}.`,
+            type: 'string',
+          },
           env: {
             additionalProperties: { type: 'string' },
             description: "Environment variables, over the server's own.",
@@ -600,6 +620,54 @@ export function driveTools(sessions: Sessions): ProtocolTool[] {
         };
       },
       title: 'Stop a program',
+    }),
+
+    tool({
+      annotations: {
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+        readOnlyHint: true,
+      },
+      description:
+        "List the sessions this server holds: each one's id, command, working directory, size and whether it is running or how it ended. Ended sessions stay until app_stop forgets them. Use it when a session id is lost.",
+      inputSchema: { additionalProperties: false, properties: {}, type: 'object' },
+      name: 'app_list',
+      run: async () => {
+        const all = sessions.list();
+        const lines = all.map((info) => {
+          const state =
+            info.exit === undefined
+              ? 'running'
+              : info.exit.signal
+                ? `ended by ${info.exit.signal}`
+                : `exited with code ${info.exit.code}`;
+          const command = [info.command, ...info.args].map(shown).join(' ');
+          return `${info.id} ${state}: ${command} (pid ${info.pid}), ${info.cols}x${info.rows}, in ${shown(info.cwd)}`;
+        });
+        return {
+          content: [
+            {
+              text: lines.length > 0 ? lines.join('\n') : 'There are no sessions.',
+              type: 'text',
+            },
+          ],
+          structuredContent: {
+            sessions: all.map((info) => ({
+              args: info.args,
+              cols: info.cols,
+              command: info.command,
+              cwd: info.cwd,
+              exit: info.exit ?? null,
+              id: info.id,
+              pid: info.pid,
+              rows: info.rows,
+              running: info.exit === undefined,
+            })),
+          },
+        };
+      },
+      title: 'List the sessions',
     }),
   ];
 }

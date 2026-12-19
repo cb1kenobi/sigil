@@ -11837,7 +11837,88 @@ signal handling around `serveTools()`.
 - **Not done.** Progress and elicitation (SIG-722) -- nothing a session does is
   a question. Windows was measured afterwards (SIG-1289, below).
   A `sigil mcp --cwd` or an allow-list of commands: the ticket's proposal was whatever the
-  client names, documented as having exactly that power.
+  client names, documented as having exactly that power. SIG-1288 added both, as flags that
+  are off by default; see "What `app_start` may run" below.
+
+#### What `app_start` may run, and `app_list` (SIG-1288)
+
+`app_start` still runs whatever the client names, because that is what the host asked for
+when it added the server: a developer's own agent in their own checkout, with the power of
+a shell tool. The ticket asked whether the default should become the app's own bin plus
+`node`, and it did not -- a default that cannot run `sh`, `npm` or a test runner makes the
+tool useless for the first thing an agent tries, and an agent that is refused would be sent
+to the shell tool, which has no limits at all. The limits are the host's to opt into, in the
+server's own arguments, where an MCP host's config already holds them. `src/drive/limits.ts`
+is the whole of it; `Sessions.start()` applies it, so no path to a spawn skips it.
+
+- **`--cwd <dir>` holds the working directory, and a symlink or `..` does not escape it.**
+  The directory is `realpath()`ed once as the server starts (and the server refuses to start
+  on one that is not a directory, an empty `--cwd=` included). Every start resolves `cwd` against it -- so a relative `cwd` is
+  relative to the root and the default is the root, not wherever the host started the server --
+  takes `realpath()` of that, and refuses what `relative()` says is not inside. What is
+  started is the real path that was checked, not the spelling, so a link changed between the
+  check and the spawn is not followed; the window left is the directory itself being swapped,
+  which a program that already runs as the user can do anyway. `..foo` is a name and `..` is
+  not, and a path on another drive is not inside, which is `relative()` answering with an
+  absolute path.
+- **`--allow <command>` is repeatable and matches paths, not names, and an entry is read
+  once.** The client's command and each entry are resolved the way a shell would, with
+  `whichSync()` against the **server's** `PATH` (a path-like command against the session's
+  directory), and the two resolved paths are compared exactly, case-insensitively on Windows.
+  The entries are resolved **as the server starts** and the absolute paths are what is kept
+  and what a refusal lists: looked up again at every start, an entry means whatever file wins
+  the lookup then, and a `PATH` with an empty or relative entry -- or Windows, which searches
+  the working directory first -- let a file written into the server's directory become
+  `--allow node` (found by the review, and tested with a planted `node`). An entry that
+  resolves to nothing stops the server, as a `--cwd` that is not there does, since it would
+  otherwise refuse every start and say nothing; the cost is that a program built after the
+  server started needs the server restarted. So `--allow node` allows `node` and
+  `/usr/local/bin/node` where `PATH` says they are one file, and what is started is the
+  path that was compared rather than the name, so the `PATH` a client puts in `env` does
+  not choose which program that is. A relative entry resolves against the server's directory
+  and a relative command against the session's, so with `--cwd` the two can name one file
+  with different spellings; the refusal lists the resolved paths, and the absolute one
+  always matches. A **link is another name** and is refused, the one place the two flags differ in
+  how they read a link: following it would let an entry for busybox's `ls` start its `sh`,
+  and the cost of refusing is that a link has to be allowed by its own path. A command that
+  is not there says so (`Cannot find`) and one that is not on the list names the list. Under
+  `--allow` the session's command is the resolved absolute path, so `app_list` shows that.
+- **Neither is a sandbox, and the docs say so in those words.** `--allow node` lets the
+  program run `node -e ...`, its `args` and `env` are the client's (`NODE_OPTIONS` included,
+  and the `PATH` an allowed `#!/usr/bin/env node` script looks `node` up in), and a program
+  started in the directory can `cd` out of it. They say where an app may run and
+  which one, which is what a project-scoped agent wants. Making them contain anything would
+  mean a mechanism per platform, and an allow-list of `node` is the case that cannot be
+  contained at all.
+- **No `sigil.json` key.** The server's arguments are one place to say it and an MCP host's
+  config already holds them; a key would be a second place, in a file the app owns and the
+  host does not read.
+- **The refusal names what is allowed**, and so do the server's instructions and `app_start`'s
+  description, which are built from the limits: the agent cannot find out before a call fails
+  otherwise. With no limits they say what they said, and the instructions now also name
+  `app_list`.
+- **`app_list` takes nothing and lists every session until `app_stop` removes it**, running
+  or ended, in the order they started: the id, the command and its arguments, the working
+  directory, the size, the pid and how it ended, one line each, with a word that holds a space, a line break or nothing quoted
+  so an argument or a directory name cannot write a line of its own (DEL, the C1 controls and U+2028/U+2029 are escaped as well, which JSON leaves alone). Ended ones stay because that is how
+  `sessions.ts` has always kept them and `app_wait` on one still answers; there is no
+  expiry, so an agent that does not stop what ended keeps a slot of the sixteen, and this is
+  how it finds them. The environment is not listed, since it can hold secrets. The working
+  directory and arguments are kept by `Sessions` rather than `Session`, which keeps neither.
+- **Tested end to end** in `test/drive-limits.test.ts` over a real server, with a root, a
+  sibling outside it and a junction (a directory link Windows makes without a privilege)
+  leading out. Sabotaged seven ways, each failing the test named for it: `inside()` always
+  true (the directory and the combined test), `realpath()` taken out (the link, and the
+  sessions that report one), the command started as written rather than as resolved (the
+  `PATH` test), links followed in `--allow` (the link test), an entry looked up again at every
+  start (the planted-`node` test and the missing-command one), `shown()` taken out (the listing
+  test) and the directory check taken out (the `--cwd` start test). The link test is skipped on
+  Windows, where making a file link needs a privilege a runner may not have.
+- **Known and left.** `canonical()` is `toLowerCase()`, which is not NTFS's fold (the Kelvin
+  sign lowercases to `k` and NTFS keeps them distinct), so a look-alike spelling of an allowed
+  path could compare equal; it needs write access beside the allowed program, which is
+  already past what the flag promises. The message "There are already 16 sessions running"
+  counts ended ones, as `MAX_SESSIONS` always has.
 
 #### `app_screen` takes `format: "png"`, drawn by `@ttylabs/screenshot` (SIG-1287)
 

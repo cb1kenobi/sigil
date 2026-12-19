@@ -554,7 +554,8 @@ claude mcp add sigil -- npx sigil mcp
 The tools are `app_start` (a `command`, `args`, `cwd`, `env`, `cols`, `rows`; answers
 a session id), `app_keys` (`keys` in the spelling a key binding is written in: `down enter ctrl+c`),
 `app_type` (`text`), `app_screen`, `app_wait` (`text`, `idle_ms` or `exit`, and a
-`timeout_ms`), `app_resize` and `app_stop`. `app_keys`, `app_type` and `app_resize` answer
+`timeout_ms`), `app_resize`, `app_stop` and `app_list` (the sessions, running and ended, for when an id is lost -- it
+takes nothing). `app_keys`, `app_type` and `app_resize` answer
 with the screen once the output has gone quiet; `format: "styled"` on any of the
 screen-returning ones adds the runs of cells that are bold, coloured or highlighted,
 which is where a focus shows. `app_screen` alone takes `format: "png"`: an image of
@@ -574,8 +575,19 @@ layout, colour and alignment (a screen over 20,000 cells is refused, and it take
 - **A session lives until `app_stop`.** There are at most 16 at once. Every one is
   killed when the client closes stdin, on `SIGTERM`, `SIGINT` and `SIGHUP`, and when
   the server exits. A pty has one output stream, so stderr is in the screen.
-- **It runs any program the user can run**, in any directory they can reach. The
-  client's own approval of each tool call is the control.
+- **By default it runs any program the user can run**, in any directory they can reach.
+  The client's own approval of each tool call is the control. Two flags on the server
+  narrow that, and they are the host's to set, in the server's arguments
+  (`claude mcp add sigil -- npx sigil mcp --cwd . --allow node`), not the agent's:
+  `--cwd <dir>` holds every session's working directory to that directory or inside it
+  (a symlink or `..` that leaves it is refused, and `cwd` is relative to it), and
+  `--allow <command>`, repeatable, starts only the commands it names, as written or as
+  `PATH` resolves them. A refusal says what is allowed, and so do the server's
+  instructions. `--allow` entries are read as the server starts, and one that resolves to
+  nothing stops it. Neither is a sandbox: `--allow node` lets the program run `node -e`
+  with the user's power, `args` and `env` are the client's, and what a program does once
+  started is not limited. They
+  say where an app may run and which app, which is what a project's own agent wants.
 
 The tools in full are in the section "Let an agent see a full-screen app" of
 `node_modules/@ttylabs/sigil/docs/agent-friendly.md`.
