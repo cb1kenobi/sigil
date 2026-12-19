@@ -2235,10 +2235,12 @@ what settled it is the measurement.
   0.3 s for the whole of `pnpm coverage`, with a sampler beside it (load, `fseventsd`'s CPU,
   the other runners' processes by working directory, free space, and a recursive
   `fs.watch` counting file events), all written under `RUNNER_TEMP`. What it found:
-  - **The failures were a period, and it ended.** Of the 285 macOS jobs in the 100
-    most recent `test.yml` runs on 2026-12-19, **none of the 87 that started and passed before
-    02:46:39Z failed** and **66 of the 85 that started after it did** (the first is job
-    155608821437): 61 of the 66 name `04-watch.js`, 6 of those also `watch-real`, and
+  - **The failures were a period, and it ended.** The 100 most recent `test.yml` runs,
+    listed at 15:58Z on 2026-12-19, held 285 macOS jobs, the first started at
+    2026-12-18T21:59:28Z. **130 started before 02:46:39Z and none of them failed**: 87 passed
+    and 43 were cancelled. Of the 155 after it, **66 failed and 19 passed**, 23 were
+    cancelled, and 47 were still queued or running when the list was taken.
+    The first failure is job 155608821437. 61 of the 66 name `04-watch.js`, 6 of those also `watch-real`, and
     the other five are one `ENOSPC` job and four others (an `ENOSPC` first shows in a log at
     07:19:43Z, job 155642599183). They fell on all three runners, and on jobs between 09:00Z
     and 10:45Z that ran on two of them and took 5.2 minutes, so it was not three jobs at once. They stopped when the machine was fixed: the runner had run out of disk, and
