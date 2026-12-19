@@ -1,22 +1,19 @@
-// What the comparison shares between sigil's stress workload and the two
-// frameworks: the machine, the history, the sort and the chart strings. The
-// strings are drawn here, once, before anything is timed, so what a frame costs
-// is the framework's and not the charts'. The sort is not: it is every
-// framework's own work in the frame, as it is the DataTable's in sigil's.
-// SIGIL is the repository's root, and `pnpm build` has to have run in it.
-import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
-
-const root = process.env.SIGIL;
-if (!root) {
-  throw new Error('Set SIGIL to the repository root, built');
-}
-/** A module of the repository, by its path from the root: a file URL, so a drive letter imports. */
-export const load = (path) => import(pathToFileURL(join(root, path)).href);
+/**
+ * What the stress frame shares between sigil and Ink: the machine, the history, the
+ * sort and the chart strings. Moved here from `docs/ink-opentui/common.mjs`
+ * (SIG-933's frame) and changed in one way only: it finds the repository by where
+ * this file is, where the old one asked for `SIGIL` to be set.
+ *
+ * The strings are drawn once, before anything is timed, so what a frame costs is the
+ * framework's and not the charts'. The sort is not: it is every framework's own
+ * work in the frame, as it is the `DataTable`'s in sigil.
+ */
+import { createAnsi } from '@ttylabs/sigil/ansi';
+import * as charts from '@ttylabs/sigil/components';
+/** A module of this repository, by its path from the root: a file URL, so a drive letter imports. */
+const load = (path) => import(new URL(`../../../${path}`, import.meta.url).href);
 const { createMachine } = await load('examples/system-monitor/stress/machine.js');
 const { formatBytes } = await load('examples/system-monitor/src/data.js');
-export const charts = await load('packages/sigil/dist/components.mjs');
-export const { createAnsi } = await load('packages/sigil/dist/ansi.mjs');
 export { formatBytes };
 
 export const W = 200;
@@ -27,11 +24,6 @@ export const WARMUP = 30;
 /** The rows of the table that fit, with the title on the border: the border and the heading are not rows. */
 export const BODY_ROWS = H - CHART_ROWS - 3;
 export const WIDTHS = [7, 13, 6, 6, 9];
-
-export function percentile(values, p) {
-  const s = [...values].sort((a, b) => a - b);
-  return s[Math.min(s.length - 1, Math.max(0, Math.ceil((p / 100) * s.length) - 1))];
-}
 
 /** The table's order: busiest first. Called in the frame, on all of the rows. */
 export function sortRows(rows) {
@@ -56,7 +48,7 @@ function createReadings() {
 }
 
 /** The four charts as strings, at a panel's inner width. */
-export function drawCharts({ hist, snap }, ansi) {
+function drawCharts({ hist, snap }, ansi) {
   const width = W / 4 - 2;
   const { barChart, gauge, lineChart, sparkline } = charts;
   return [
@@ -105,26 +97,36 @@ export function cells(p) {
 }
 
 /** The mount's reading, the warm-up and the measured frames, and one over. */
-const READINGS = 1 + WARMUP + FRAMES + 1;
+export const READINGS = 1 + WARMUP + FRAMES + 1;
 
 /**
  * Every frame's four charts, drawn from a machine of their own before the run, at
  * a colour level. sigil's stress workload is given the same set (`strings`).
+ *
+ * @param {0 | 1 | 2 | 3} level
+ * @param {number} [count] - How many readings.
  */
-export function freezeCharts(level) {
+export function freezeCharts(level, count = READINGS) {
   const ansi = createAnsi({ level });
   const next = createReadings();
-  return Array.from({ length: READINGS }, () => drawCharts(next(), ansi));
+  return Array.from({ length: count }, () => drawCharts(next(), ansi));
 }
 
-/** A reading a frame, with the frame's frozen `charts` on it. */
-export function createFeed(level) {
-  const frozen = freezeCharts(level);
+/**
+ * A reading a frame, with the frame's frozen `charts` on it.
+ *
+ * @param {0 | 1 | 2 | 3} level
+ * @param {number} [count]
+ */
+export function createFeed(level, count = READINGS) {
+  const frozen = freezeCharts(level, count);
   const next = createReadings();
   let n = 0;
   return () => {
     const charts = frozen[n++];
-    if (!charts) throw new Error('more readings than were frozen');
+    if (!charts) {
+      throw new Error('more readings than were frozen');
+    }
     return { ...next(), charts };
   };
 }

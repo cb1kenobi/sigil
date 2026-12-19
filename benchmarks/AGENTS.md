@@ -31,12 +31,12 @@ devDependency, and not by way of the workspace either.
   here are the identity of a result -- a report that says "commander 14.0.0" has to
   stay true -- so they move when someone decides to re-run the suite, not on a
   schedule.
-- **It is not copied out the way `docs/ink-opentui/` is.** That directory is
-  installed by copy with `npm ci` so that no `node_modules` ever appears in the
+- **It is not copied out the way `docs/ink-opentui/` was.** That directory was
+  installed by copy with `npm ci` so that no `node_modules` ever appeared in the
   tree, for reasons recorded in
   [`docs/history/a-full-screen-performance-budget.md`](../docs/history/a-full-screen-performance-budget.md).
   An in-place install was tried first, as the ticket asked, and nothing above
-  failed, so the copy-out is not needed. SIG-1280 owns moving the Ink half in.
+  failed, so the copy-out is not needed. SIG-1280 moved the Ink half in, as `suites/tui/`.
 - **`@ttylabs/sigil` is `link:../packages/sigil`.** A benchmark imports the built
   package by name through its `exports` map, as an app does, so `pnpm build` at
   the root has to come first and the README says so. `link:` and not `workspace:`
@@ -299,3 +299,565 @@ result and no function to the harness.
 - **Not done: dotenv, `which` and `debug`.** They are not cheap: each needs its own
   correctness story (dotenv's expansion rules, which's PATHEXT) and `which`
   touches the file system. A follow-up, as the ticket allows.
+
+### The parse suite: build + parse for everyone, and what each framework is n/a for (SIG-1277)
+
+`suites/parse/`. Seven scenarios (flags, typed, subcommands, inherited, wide-tree,
+variadic, errors) over Commander, sigil, yargs, cac, citty, Clipanion and
+`util.parseArgs`, with the raw tokenizers (minimist, mri, yargs-parser) as a floor in
+results of their own.
+
+- **Every sigil row is "build + parse", because there is no entry that parses
+  against a schema built once.** `parse()` is not exported (the README says so), and
+  `main()` initializes the schema it is given on every call: an object literal built
+  outside the timed function saves the literal and not the initialization, so a
+  "prebuilt" sigil row would be a build + parse row under another name. The suite
+  therefore writes two results per scenario. `<scenario>` times the build and the
+  parse together, on every call, for everyone: each competitor builds its program
+  inside the timed function, so the comparison is like for like. `<scenario>-prebuilt`
+  builds once and times the parse, for every framework that allows it, and says in
+  its notes that sigil is n/a. `construction` times the build of the wide tree alone,
+  for the same frameworks. **A public parse against a prebuilt schema is the
+  follow-up that would fill the gap**; nothing under `packages/` was changed to make
+  one, because a benchmark measures sigil as it ships.
+- **"The same work" is `expected` in `scenarios.mjs`, written once per scenario,
+  and each framework's `shape()` turns its own result into it.** `shape()` runs in
+  `verify()` and never in a timed function, so the mapping costs nobody anything. A
+  boolean that was not given is `false` (sigil reports it, Commander does not), a
+  value not given is `null`, and the sigil differences that make "equal" mean
+  something per scenario are the ones in the `AGENTS.md` root: the default data type
+  is `string` (so a coerced scenario declares `int`/`number`), an option takes one
+  value per use (so `--tag a --tag b` is how a repeated option is spelled, and every
+  framework is given exactly that), and `<value>` makes the option required (so
+  sigil's valued options are `[value]`). The ported cases under
+  `packages/sigil/test/parser/commander/` and `yargs/` were read for what each
+  framework is expected to do and **are not fixtures**: they assert against sigil's
+  internal parse state (`state._`, `cmd.name`), which is not what a competitor
+  returns, so the scenarios were written for this suite.
+- **Valued options hold words and not numbers.** The first version of `flags` read
+  `--port 8080`, and cac cannot be told to keep it a string (`mri` makes it a number,
+  and a `type: [String]` makes it an array): the choice was to mark cac n/a for a
+  scenario it can plainly do, or to give the scenario a value that is a string for
+  everyone. `--name widget` and `--env staging` is the second, and coercion is the
+  `typed` scenario's business alone.
+- **A framework that cannot express a scenario is n/a, with the reason in its
+  `na` map, and nothing is emulated.** A test fails on a missing
+  scenario without a reason and on a reason for a scenario it does take. The calls: `util.parseArgs` has no commands, no
+  coercion and no `choices`; cac has no nesting, no `choices` and no error for an
+  unknown command (it dispatches a `command:*` event); citty has no number type, no
+  repeated option and no variadic positional, and does not inherit options (a root
+  option after a sub command is the sub command's own, and declaring it again is not
+  the same option); Clipanion has no inherited options (a base class declares them
+  again on each command). `typed` is only for frameworks that **refuse** a value
+  outside `choices`, which `verifyRefusals()` asserts, so a framework that accepts
+  `--mode bogus` is n/a and is not timed doing less.
+- **What is timed is the call that parses and matches, and where a framework can
+  only say what matched by calling a handler, the handler only records.** Commander
+  (`program.parse(argv, { from: 'user' })`), citty (`runCommand`) and sigil
+  (`main()`) call the matched command's handler, which stores what it was given.
+  cac (`parse()` with a no-op action: `{ run: false }` skips cac's validation of
+  unknown options and missing values, which would time it doing less) validates and
+  calls an action that does nothing. Clipanion (`cli.process()`) and yargs
+  (`parseSync()`, where a builder records the match) run no handler. A yargs check
+  that read `argv._` alone passed with every `.command()` deleted, since that is only
+  the positionals; recording in the builder is what makes the match checked. The result says
+  which in each competitor's `notes`. `main()` also resolves a `RunResult`, calls
+  hooks and awaits, so it is always async, as citty's `runCommand` is; the rest are synchronous and are
+  not charged a promise.
+- **An error is timed to the point where the object exists, and nothing renders
+  it.** Commander is given `exitOverride()` and a no-op `outputError`, which is how
+  its README says to throw and write nothing; sigil is given `settings.errorHandler:
+  false`, which rethrows what `main()` would have rendered; yargs is given
+  `strictCommands()` and `fail(false)`, which throws; citty and Clipanion throw out of
+  the call as they are. Each error's message must name the token, and a framework that
+  says something else fails the check.
+- **A reused program must be clean, and "prebuilt" is checked for it.** `verify()`
+  in `prebuilt` mode parses the scenario's argv, then `other` (a second argv whose
+  values share nothing with the first), then the first again, against one program:
+  a tag array that kept growing, or an option that stuck, fails. Commander's
+  repeatable default array is the case that would, and the test sabotaged it.
+- **yargs declares a command's options in a builder that runs when the command is
+  reached,** so even a "prebuilt" yargs instance declares them during the parse. That
+  is how yargs is written and is not emulated away; it is said in its `notes`.
+- **Clipanion is `4.0.0-rc.4` because that is npm's `latest` tag,** and it needs
+  `typanion` (a peer) for the `isNumber()`/`isEnum()` validators its README shows,
+  which is why `typanion` is a dependency here and not the root's. Its classes are
+  generated by a function, because fifty commands with ten options cannot be written
+  as fifty class bodies; a field initializer is a constructor assignment, so the
+  declarations are the same ones.
+- **The floor is a separate result and not a row.** minimist, mri and yargs-parser
+  tokenize and validate nothing, so a table that put them beside Commander would
+  tell the reader that they are faster at a smaller job. They are given the same
+  argv, with the hints each README shows, and are checked to produce the same values
+  (they guess a number from a numeric string, which the `typed` values rely on); only
+  `flags`, `typed` and `variadic` are things a tokenizer can be given.
+- **Unknown options are each framework's default, and the notes say so.** Commander,
+  cac, Clipanion and `parseArgs` refuse an undeclared option; sigil
+  (`allowUnknownOptions` is on), yargs and citty accept it. No scenario passes one, so
+  it is a difference in what the frameworks check and not in what is timed, and it is
+  in every scenario result's notes.
+
+### The startup suite: sixty commands written for eleven apps at bench time, and every one checked first (SIG-1278)
+
+`suites/startup/` is the cold-start suite: a CLI with 60 commands in three levels,
+spawned, for what a user feels between Enter and the first output. The decisions
+that look arbitrary:
+
+- **The apps are generated when the suite runs, into a directory git ignores.** One
+  description of the tree (`tree.mjs`) and one renderer per framework
+  (`generate.mjs`) write `suites/startup/apps/run-XXXX/<variant>/`, which is
+  removed when the run ends (`setupRun().cleanup()`; a run that was killed leaves
+  its directory, which is ignored and safe to delete). Committing them was refused:
+  eleven apps are about 1,700 files (and 27 MB, 3.8 MB of it sourcemaps from `sigil build`) that nobody reviews, that drift
+  from the description the day it changes, and the generator is the thing a review
+  can read. They have to sit **inside** `benchmarks/`, and not in a temp
+  directory, because a generated file's `import 'commander'` is resolved by walking
+  up to `benchmarks/node_modules`, which is the pinned install.
+- **"60 commands" is sixty that run.** 4 groups, 5 groups in each, 3 leaves in
+  each of those: the 60 leaves are what a user types last, and the 24 groups on the
+  way to them hold others and run nothing. The ticket's phrase "across three levels"
+  does not say which it meant, and counting leaves is the one that makes "a framework
+  that loads every command pays for sixty modules" true.
+- **Every leaf imports a stand-in of its own** (`standin.mjs`): 24 KiB of plain
+  functions and a table built at load, seeded by the leaf's id so that no two are
+  alike (a shared one would be loaded once and the eager apps would pay for one). The
+  size is a constant a test holds, and it is a choice, not a measurement of what a
+  real command imports: a result says `standinBytes` in its `settings`. Each has a
+  `'standin-NN'` string literal, which survives a bundler and is how the module trace
+  below counts them.
+- **A variant is a framework and a way of writing it, and the way is in its name.**
+  sigil three ways (a routed `commands/` from source, the same with a
+  `commands.json` per level, and `sigil build` output), Commander, yargs and citty
+  each eager and lazy, oclif without and with its manifest. "Lazy" is the deferral each
+  framework offers: `subCommands` as functions for citty and the manifest for oclif
+  are documented by them; a dynamic `import()` in an action or a handler, for
+  Commander and yargs, is the common hand-written pattern and is not in their READMEs
+  (Commander documents only stand-alone executables, which are not measured).
+  The lazy Commander and yargs apps declare the tree in the entry and put only the
+  body in a module, which is how a lazy app is written and means the tree exists
+  twice; the eager ones put everything in the module.
+- **cac is not measured, and the suite says so in every result and tests the claim.**
+  cac matches the first word of the command line against a command name, so
+  `db migrate create` is not declarable (`cli.command('db migrate create')` is never
+  matched: `db` is). Emulating three levels with flat names would be measuring
+  something else. "Where a framework cannot express a scenario, mark it n/a" is the
+  epic's rule, and a result competitor needs numbers, so the n/a is a result `notes`
+  entry plus a test that fails the day cac learns to match. Commander's
+  `executableDir` (a process per level) is likewise not measured; it is a different
+  shape from the others.
+- **Equivalence is "printed what it is for", not "printed the same text".** Help
+  differs by design. `scenarios.mjs` checks: the version; every top-level group's
+  name and, where the framework can say it, its description (`describesGroups`; a
+  routed sigil app lists names only until a module loads, which is what the suite
+  is about); the leaf's description and both its options; exactly the one line a leaf
+  prints; and for an unknown command a failure that names the word. The exit code of
+  that last one differs and is per variant (`unknownExit`: sigil and oclif 2,
+  Commander, yargs and citty 1), because a code is part of what a framework
+  promises. `check()` runs every variant through every scenario with output kept
+  before anything is timed, and the same function is the test. yargs is given
+  `.version()` explicitly: in ESM it looks for a `package.json` from the directory
+  holding the `node_modules` it was installed in, which here is `benchmarks/` and
+  printed `0.0.0` -- the check found it, which is what it is for.
+  The scenarios time one leaf, so `checkEveryLeaf()` also runs all 60 in every app
+  before anything is timed (about 700 spawns, 8 at a time). It exists because review
+  round 1 found the three sigil apps had 57: the tree had a group called `index`,
+  which a routed directory reads as the directory itself and never as a command, so
+  `db index *` was silently not there and `sigil check` said "80 commands" with no
+  warning. No node in the tree is called `index` now, and a test says so. The built
+  app's schema carries no `version`, because `sigil build` reads `package.json`
+  and adds the flag itself.
+- **Every spawned app sees a home of its own,** under `os.tmpdir()`: `HOME`,
+  `USERPROFILE` and the four XDG directories, and the working directory is there too.
+  `sigil build` and `oclif manifest` run in it as well. Nothing here can write to
+  `~/Library/Caches/sigil` or `~/.cache`, and an app that kept state between runs would be
+  measured against its own run's and not whatever the last user left (none of the
+  eleven writes anything today; the oclif CLI that writes the manifest did, an
+  update check that asked the npm registry, which `OCLIF_SKIP_NEW_VERSION_CHECK`
+  now turns off). `NO_COLOR=1` is set because citty writes SGR codes to a pipe and
+  the others do not.
+- **The module trace is what says whether "lazy" is true.** On a run that is not
+  timed, `trace-modules.mjs` is loaded with `--import` and a sync `load` hook counts
+  the distinct stand-ins whose source node read (`registerHooks`, node 22.15 and up,
+  covers `import` and `require`). It is the same question for an unbundled app and
+  a `sigil build` one, which a file count is not (a bundle names a chunk after its
+  leaf and nothing else). Each competitor's `notes` carries the count for that
+  scenario, and `startup.test.mjs` holds each variant to its `loads`: an eager app
+  reads 60 on every scenario including `--version`, a lazy one reads 0 on
+  `--version`, the root `--help` and an unknown command, at most 1 on a leaf's
+  `--help`, and exactly 1 on a run. Measured: oclif without a manifest is eager (it
+  loads every command to learn its flags), with one it is lazy; citty's lazy form
+  reads the leaf for `--help` where Commander's does not, because citty resolves a
+  command to describe it.
+- **sigil's competitor package is `@ttylabs/sigil`, not `@ttylabs/cli`.** The
+  toolchain is a devDependency (`link:../packages/cli`, same as the runtime) and is
+  what writes the `sigil build` app; its `exports` has no `.`, so `versionOf()`
+  could not read a version from it, and the app that runs is the runtime's. Both are
+  `0.0.1` and both are this checkout.
+- **A run takes about three minutes at full settings** (12 rounds of 3 runs, 36
+  samples a command after 2 warmup rounds, and 3 memory runs, for 12 commands and 5
+  scenarios), and `--quick` about 25 seconds (both measured on a loaded machine, load 7 to 12). `sigil build` and `oclif manifest`
+  are part of the setup and are not timed.
+
+### The footprint stacks are installed with npm, from a lockfile each, and sigil from the tarball a publish ships (SIG-1282)
+
+`suites/footprint/` weighs what a user has after installing sigil and after installing
+what it replaces. Every one of these was a choice the ticket left open.
+
+- **npm, not pnpm.** npm is what most users of these packages run, and a flat
+  `node_modules` is the tree a user of Commander sees; pnpm's symlinked store would
+  have made "files" and "unpacked size" depend on what the store already held. The
+  installer is `npm ci` for what is locked, so a version cannot move, and it runs with
+  `--ignore-scripts`: none of the stacks has an install script, which is what the
+  `installScripts` count says, and running one would time its installer. A stack that
+  grows one is a number in the result and a reason to decide again.
+- **One directory under `stacks/` per registry stack, with `package.json` and
+  `package-lock.json`,** and `suites/footprint/footprint.test.mjs` plus `should pin
+  what every footprint stack installs` in `packages/cli/test/cli.test.ts` hold them to
+  exact versions and a lockfile whose root says what the manifest says. Nothing is
+  generated into the repository: an install happens in a fresh directory under
+  `os.tmpdir()` with npm's cache, its user and global config and its registry all set
+  inside or to npmjs.org, so `~/.npm` and the machine's `~/.npmrc` are not involved. The
+  one `npm ci` cache is shared by the stacks of a run, so a package is fetched once.
+- **sigil and the toolchain are packed with `pnpm pack`, not `npm pack`,** because that
+  is what `pnpm -r publish` ships: it adds the root `LICENSE` and writes the version
+  where `workspace:*` was, and an `npm pack` of `@ttylabs/cli` leaves a dependency npm
+  cannot resolve. sigil has no dependency, so it has nothing to lock and its stack is the
+  tarball alone. The toolchain is the registry lockfile for `rolldown`, `oxc-parser` and
+  `@lydell/node-pty` (`stacks/toolchain`) with four tarballs installed on top with
+  `--no-save`, which lands flat: `@ttylabs/cli` and the three workspace packages it
+  depends on, `@ttylabs/mcp`, `@ttylabs/pty` and `@ttylabs/sigil`. `the committed
+  stacks` asks for the registry versions those manifests ask for and for a tarball per
+  workspace dependency, so a bump or a new dependency there fails a test instead of
+  installing a second copy, or an unlocked one, or failing the install.
+- **The toolchain is reported on its own.** Its rows are labelled a devDependency, it is
+  not set against a runtime stack, and its native bindings (25.8 MB of the 35.1 MB unpacked
+  on the machine this was written on) are on the platform that ran it: a result is a claim
+  about one OS.
+- **sigil's size is reported two ways, and the split is in the result.** `packedBytes` and
+  `unpackedBytes` are the whole tarball; `codeBytes` is its `.js`, `.mjs` and `.cjs`,
+  which for sigil is the runtime in `dist/`. The note on every sigil row lists the tarball
+  by part -- `dist/` `.mjs` files, `dist/` declarations, `registry/`, `docs/`, `skills/`,
+  and the files at the root -- from `sizeByPart()`, since the ticket asked for the runtime
+  `dist/` separately from the whole.
+- **sigil's per-subpath cost is `staticGraph()` over the installed copy.**
+  `packages/sigil/test/static-graph.ts` is the one definition the ceilings in `dist.test.ts`
+  and `scripts/entry-cost.mjs` already share, and it imports only `node:` builtins, so a
+  `.mjs` here imports it by relative path and node strips the types. It is given the installed
+  `dist/` as its second argument, so what is counted is what was packed and not whatever the
+  checkout holds. Nothing under `packages/` changed. The per-component subpaths
+  (`./components/<name>`, ninety-nine) and `./internal/*` are not rows: an app imports a
+  component one at a time and `./components` is all of them.
+
+### A footprint is a field of a competitor, and the time beside it is an import
+
+The result shape has `timing` required on every competitor, and a footprint is not a time.
+Two ways were open: make `timing` optional when something else is there, or put the
+weight beside a time that means something. It is the second, and the smallest change to
+the shared format: a competitor may carry `footprint`, an object of non-negative integers
+with a closed list of keys (`FOOTPRINT_KEYS` in `lib/results.mjs`), and every competitor
+in this suite also has the time a fresh node takes to import its entry points. That is
+the ticket's "import time", and it is a spawn result, so it has `rss` too. `createResult()`
+also takes `from`, a directory with its own `node_modules`, for the version: the stacks are
+installed into scratch directories that `import.meta.resolve()` from `lib/` cannot see, and
+a version typed beside the code is what `versions.mjs` exists to prevent.
+
+- **`node -e ''` is in every table, and so is `node` running the fixture with nothing to
+  import.** The first is the ticket's floor. The second is the same shape as every
+  other row (a script file, through the module loader), so the difference between a row and
+  it is the import and not also a file read; the two differ by about a millisecond.
+  Neither is subtracted: a result is raw, and a report subtracts.
+- **The floor and the contenders run with `NODE_ENV=production`,** which React and Ink
+  recommend and which the others ignore, and the setting is in the result.
+- **What sigil's import time is, and is not.** `main()` loads the parser and the help
+  screen through `import()`, so importing `@ttylabs/sigil` and calling nothing is less
+  work than importing Commander, which has done its work by the time `import` returns. The
+  `import` is the ticket's measure and it is what every `notes` says it is; the
+  cold-start suite is where a command is run through `main()`.
+- **A scenario's check is that every package a stack installs is imported.** A stack that
+  installed seven packages and imported one would be weighed as seven and timed as
+  one: `should import every package a competing stack installs, and nothing it does not`
+  fails on that. A contender also runs once, with its output kept, before anything is
+  timed, so a command that fails at once is not the fastest. And the walk of
+  `node_modules` is checked against the hidden lockfile npm writes (`readInstalled()`):
+  a package one of them has and the other does not is a footprint that is wrong, and
+  `run()` throws.
+
+### What a footprint counts, and what it leaves out
+
+- **`packedBytes` is the tarballs, from the registry's own `content-length`.** A
+  `HEAD` of registry.npmjs.org answers without one, so `remoteSize()` is a `GET` that reads
+  the header and drops the body. It is the sum over the hidden lockfile, a package at a
+  time, so a package that is in the tree twice counts twice, like its files. A local
+  tarball is its file's size. A package with no `resolved` is refused and not counted as
+  nothing. The first version of the sum was `total += await size(url)` from eight
+  workers, which reads `total` before it waits: yargs, fifteen packages, weighed 14,982
+  bytes, which is one of them. It is `should not lose a size to the packages being read at
+  the same time`, sabotaged back to that line.
+- **`unpackedBytes` is apparent size, not disk blocks.** Blocks depend on the filesystem
+  and its cluster size, which is a fact about the machine and not about the package, and
+  `files` is there for a reader who wants to multiply. Symlinks are skipped (`.bin`'s
+  shims are not the package's own bytes), and so are `.bin` and `.package-lock.json`.
+- **`packages` counts a nested copy again.** The count of packages is `node_modules` entries
+  with a manifest, wherever they are, which is the number npm reports as "added N packages".
+  It is a count of what is on disk and not of distinct names, which is the figure a
+  reviewer of a dependency tree is afraid of.
+- **`installScripts` is `preinstall`, `install`, `postinstall` or a `binding.gyp`,** which
+  is the rule npm uses for `hasInstallScript`. The ticket asked "yes or no"; a count says
+  that and which stack it was.
+- **The registry is asked at bench time,** which is the only part of this suite that is
+  not repeatable offline, and it is the part that cannot move: a tarball at an exact version
+  does not change. A run without a network fails at `npm ci` and says so; the suite's
+  end-to-end test is skipped with `SIGIL_BENCH_OFFLINE=1`.
+
+### The components suite: one fake terminal for everyone, and the differences are reported (SIG-1281)
+
+`suites/components/`. The epic's rule is that each package is used the way its README
+shows and the work is checked before it is timed; what a component suite adds is that
+the libraries draw on a terminal, so there has to be one, and they do not do the same
+work, so what differs has to be said.
+
+- **The terminal is a counting sink that claims to be a TTY, and it is the same one for
+  every library.** `fake-tty.mjs`: an output stream that counts bytes and writes and
+  keeps nothing unless a check asks (`retain`), and an input a script types into, one
+  read per key. sigil is given a `Terminal` built over the same two streams with
+  `createTerminal()` from `@ttylabs/sigil/terminal`, with a stub `proc` for the reason
+  `createTestTerminal()` records. `createTestTerminal()` itself is not used for the
+  timed runs: it writes into a `Screen`, and the cost of the model would be in sigil's
+  number and in nobody else's. No competitor needed a real pty -- ora, cli-progress,
+  Inquirer, Clack, Enquirer and prompts all ran against the fake through the option their
+  docs name -- so `@ttylabs/pty` and Bun's terminal are not used here.
+- **`@ttylabs/sigil/testing`'s `Screen` cannot read what the competitors write, so the
+  checks replay with `replay.mjs`.** `Screen` throws `unmodelled sequence` for `CSI G`
+  (ora, Inquirer), `CSI D` (Clack) and `ESC 7`/`ESC 8` (cli-progress). `replay.mjs` is the
+  smaller thing a check needs, cursor moves and erases over rows of text, and it skips
+  what it does not know rather than throwing. It is not a second `Screen`: it has no
+  graphemes, no wrapping model and every cell is one column, which is true of what the
+  scenarios print. `KEYS` from the testing subpath is used for the key bytes and
+  `strip()` from `@ttylabs/sigil/ansi` for reading colour off.
+- **Colour is truecolor and is held while anything draws** (`competitors.mjs`).
+  `FORCE_COLOR=3` has to be in the environment for the imports, because most stylers
+  decide there, **and** for the drawing, because cli-table3 decides when it draws -- found
+  by putting the environment back after the imports and seeing its table come out plain.
+  `withTruecolor()` puts it back afterwards, so the suites that run after this one in
+  `scripts/run.mjs`'s one process, and the spawn scenarios here, are not given it. A
+  library another suite imported first keeps what it decided then, which is why every
+  check that depends on colour reads the output (`assertColoured()`) and fails rather
+  than measuring something else. cli-progress and `console.table()` draw no colour by
+  default and are not asked to; sigil's bar is coloured, and the note says so. The table
+  check asks it of both cli-table3 rows and of sigil's, since cells are compared without
+  colour and a plain table would otherwise pass. `TERM=dumb` is lifted while colour is
+  held, because kleur, which `prompts` draws with, is off under it whatever `FORCE_COLOR`
+  says.
+- **A thousand updates are a thousand paints where the library can paint them.** ora's
+  `text` setter only stores a string and paints from a timer, so the scenario calls
+  `render()`, which its README documents as "manually render a new frame", after each
+  assignment; sigil paints from its setter. cli-progress has no such call: it paints from
+  a timer, and nothing in its options paints on every update, so it writes the first frame
+  and the last and the result says so in each side's `notes`. That is a difference in
+  work, reported with the bytes and writes of each side, and not a reason to emulate a
+  paint per update by calling its internal `render()`. `discardStdin: false` is set on
+  ora because its default attaches to the real `process.stdin` of whoever runs the
+  benchmark when it is a terminal; ora also hooks `process.stdout` and `process.stderr`
+  while it spins, which is part of what it costs and is left in. `isEnabled` is the fake
+  stream's `isTTY`, because ora otherwise asks `is-interactive`, which says no under `CI`
+  or `TERM=dumb` whatever the stream claims: `spinner-tty` then failed its check in CI,
+  and without the check would have timed ora's pipe mode.
+- **The pipe scenarios assert the documented rules, so a change in either library is
+  noticed.** sigil writes a line per spinner change and a line per ten percent of a bar;
+  ora writes the start and the end, and cli-progress writes nothing unless
+  `noTTYOutput` is on. `verify()` takes `isTTY` and the pipe scenarios are checked
+  against those rules before they are timed, as the terminal ones are against the screen
+  they leave, so a library that stopped writing them fails the run rather than being
+  timed doing less. The opposite of normalizing them away.
+- **The table has no bordered row for sigil, and says so.** `table()` is written for a
+  build tool's log and has no `border` option, so a bordered table is not-applicable and
+  is not emulated. The like-for-like row is cli-table3 with the borderless recipe from its
+  own README; cli-table3 with its default borders is in the result as a second row, and
+  `console.table()` is the floor. Each side gets the same rows in the shape it takes:
+  arrays for sigil and cli-table3, objects for `console.table()`, which needs keys to
+  print headings, built before the timed call. The check reads the cells back out of
+  each output -- escape sequences stripped, box drawing read as a gap, split on
+  whitespace -- and compares them, in order, with the data: content and not bytes. Cells
+  hold no spaces and no box-drawing character so that a cell is one token;
+  `console.table()` quotes strings and adds an index column, and its row says to take
+  both off.
+- **A prompt's figure is the one the contender reports, through tinybench's own
+  `overriddenDuration`, so the harness needed no change.** A prompt call is setup, the
+  thing being measured and a teardown, and only the middle is the figure. tinybench takes
+  `{ overriddenDuration, overriddenIterationCost }` from a task: the first is recorded
+  as the sample and the second is what the time budget is spent on, which is the whole
+  call. Without the second, a prompt that takes 5 ms and reports 0.05 would be run two
+  hundred times to fill the budget. The terminal is built before the clock starts: a
+  terminal is the app's and not a prompt's, and building sigil's costs sigil alone.
+- **"First frame" is the first write that holds the question, not the first write.**
+  A prompt writes a cursor escape before it draws, and that is not a frame; the question's
+  text is the thing the user has to see, so `waitForText()` resolves on the write that
+  holds it. It has to arrive inside one write, which a word on a line does. The prompt is
+  then answered with its defaults rather than cancelled, and that is not timed.
+  Cancelling is a different thing in each library -- and Enquirer's Ctrl-C throws
+  `ERR_USE_AFTER_CLOSE` on node 26, because its keypress handler pauses a readline
+  interface the same keypress closed, as an unhandled rejection; its Escape takes
+  half a second to resolve.
+- **"Answer" is the first key until the value.** Keys are one read each with two turns of
+  the event loop after, for every library, so what differs is how long each takes to act.
+  The same typed keys have to give every library the same value (`select` moves down 25
+  and takes the 26th of 200; `multiselect` toggles the 4th, 12th and 33rd; `confirm`
+  types `n`), which `verify()` asserts before anything is timed. Enquirer answers with
+  a choice's `name`, so the name is the index and its answer is mapped back; Clack
+  refuses an empty `multiselect`, so the teardown picks one before Enter. Each
+  library draws different things and the figures include that: they are the cost of the
+  prompt, not of an agreed picture, and the first-frame bytes are not compared.
+- **Import cost is the entry a README names, from an ES module.** sigil is imported by
+  the component's subpath, which is how `sigil add` copies and how an app imports one,
+  and not through the root. `@inquirer/prompts` is the umbrella package its README leads
+  with (its individual packages are cheaper and are not what is measured).
+  cli-progress, Enquirer and prompts are CommonJS and pay node's interop. An empty file
+  is the floor of every group. A fixture checks that what it imports is a function, so a
+  package that failed to load fails the run and is not the fastest.
+- **A competitor too new for pnpm's release-age policy is pinned to an older version, and no
+  exclusion is ever added.** `@inquirer/prompts` 10.0.1 (and the packages under it) was
+  published the day before and pnpm refused it, so it is pinned to 9.0.0, the newest
+  version that passes; `minimumReleaseAgeExclude` switches off a supply-chain safeguard
+  and stays out of `pnpm-workspace.yaml`. Move the pin when a newer version is old enough.
+- **Not covered, and why.** sigil's `tasks()`, `log`, `data-table` and the other
+  components have no counterpart among these libraries. `dotenv`, `debug` and string
+  utilities are the primitives suite's. Bytes written is in a note and not in
+  the `bytes` field the TUI suite added (SIG-1280): that field is a summary of one sample
+  per timed iteration, while this is one count from one untimed run, with the number of
+  writes beside it. A prompt's frame bytes are not measured.
+
+### The TUI suite: one process per contender, and the frames both sides are asked for (SIG-1280)
+
+`suites/tui/` is sigil's renderer against Ink 8 and React 19. What was decided, in the
+order a reader meets it.
+
+- **Every contender of every scenario runs in a process of its own, once per round,
+  and tells its samples to the parent** (`child.mjs`, `rounds.mjs`). React reads
+  `NODE_ENV` when it loads, so its production and development builds cannot both be
+  measured in one process, and Ink's heap, JIT and timers stay out of sigil's. The
+  parent pools every round's frames for the summary and keeps each round's median in
+  `rounds`. That is why the suite does not use `lib/bench.mjs`, which times calls in
+  the process it runs in, or `measureSpawn()`, which times a process and not what is
+  in it; `runOnce()` from `lib/spawn.mjs`, which builds the environment with `childEnv()`, is
+  what it spawns with, and `first-frame` uses neither: it spawns on a pty. A
+  child prints one `TUI_BENCH ` line and exits itself, because Ink leaves handles
+  behind a frame loop. `should load the %s build of React` pins that `NODE_ENV`
+  reaches React: the build is told by `React.act`, which only the development build
+  exports, and not by the module cache, because node loads both files of
+  `react/index.js` to read the names it exports.
+- **Ink is four contenders: production and development, incremental on and off.**
+  Production is what `NODE_ENV=production` gives a deployed app and is the
+  headline; development is `NODE_ENV=development`, the build an unset `NODE_ENV` gives, which was every figure quoted
+  from SIG-290 to SIG-933, and costs Ink about a third of its frame. The static render
+  has two, since `renderToString()` has no incremental mode. sigil is told
+  `NODE_ENV=production` and does not read it.
+- **The harness gained two optional fields, `bytes` and `allocated`**, because the
+  ticket makes bytes written a first-class column and the format had nowhere to put it.
+  They are summaries like `timing`, on any result. Nothing else about the format moved,
+  so `schema` is still 1: a result written before this has neither and validates.
+- **Every contender is asked for the same colour: truecolor.** `FORCE_COLOR=3` for
+  every child, where `docs/ink-opentui/run.sh` ran Ink piped and so uncoloured apart
+  from the strings it was handed. Ink's own bold now paints, as sigil's does. The
+  stress frame still hands Ink chart strings that carry their colour and sigil the
+  uncoloured set (SIG-933, kept as it was): a `text` paints no escape sequence, so
+  sigil's bytes differ from Ink's by that colour and nothing else. Measured with
+  the chart colour level made a parameter, Ink's frame is 15,973 bytes coloured and
+  15,661 uncoloured (2%, incremental 11,248 and 10,948) and 3.3 against 3.2 ms (3%), so
+  the two sides' bytes and times can be read as comparable to that much, and the
+  result's note says so.
+- **The frames are proven alike before they are timed, and that is a test**
+  (`verify.mjs`, SIG-933's check made a function). sigil's screen is read from the
+  test terminal in this process and Ink's from a child in the configuration that will
+  be timed, replayed through `createEmulator()` from `@ttylabs/sigil/vt` with a line
+  feed mapped to a carriage return as a terminal's output processing does. `Screen`
+  from `@ttylabs/sigil/testing` throws on the `CSI G` Ink writes. The static tree,
+  the update and the scroll are compared **row for row, exactly**. The stress frame
+  cannot be: its panels put a title on the border in sigil and a row inside it in Ink,
+  the `DataTable` has a sort indicator, a pointer and a scrollbar, and it fits one
+  row more than Ink's panel, so the chart panels are compared as their words and
+  numbers (spaces and rules taken out, which is what SIG-933 compared) and the table
+  row by row after what the `DataTable` adds is taken off, for at least 40 rows. That is
+  looser than "the same screen" in two ways worth knowing: the rules and border glyphs
+  are taken out even where they are the chart's axis, so a missing axis is not seen, and
+  whitespace is collapsed, so the columns' alignment is not compared (the two tables
+  align their headings differently today). The curves, the bars, the numbers and the
+  row order are compared, and swapped chart rows were caught. `first-frame` is the
+  exception to the whole paragraph: it checks that its heading arrived, and not the
+  screen. sigil's frames are read in this process through a test terminal and are timed
+  through `countingTerminal` and `view.frame()` after a `settle()`, which is not the same
+  path; `should draw something in every timed %s frame` pins that the timed path draws,
+  which a `settle()` that was too short would not.
+  Sabotaged four ways, each caught: Ink given 41 rows (SIG-933's own defect), the
+  update on the wrong row, sigil scrolling two rows, and the gutter missing from
+  Ink's scroll rows.
+- **`allocated` has a floor.** Reading `getHeapStatistics()` allocates (two reads with
+  nothing between them differ by 0.2 to 0.35 MiB), and each frame sample is one read
+  pair, so it is in every frame's figure on both sides, and Ink's window also spans the
+  2 ms wait that gets past its throttle, which allocates a timer. The static render
+  batches 50 calls and is clear of it. The column compares contenders and does not
+  measure an allocation smaller than its floor. Reading it that way is recorded in the
+  README and the notes, and was not engineered away: subtracting a floor would be a
+  second thing to defend.
+- **The timer is the change and the frame it causes, and it begins before the
+  change.** For the update and the scroll sigil times `change()`, the microtasks it
+  schedules and `view.frame()`; Ink times from the state update to `onRender`, which
+  it calls after writing. Both are the whole of what an update costs, and neither side's
+  timer begins after the work started. The stress frame is `measureFrames()` from
+  `examples/system-monitor/stress/`, imported and not copied, with its opt-in
+  `timeWrites`: the machine's reading is taken outside both timers (the feed is
+  nobody's cost), and the timer starts at the write of it, so sigil's signal writes, the
+  effects they run and the frame are inside, as Ink's state update, React's reconcile
+  and the frame are inside its. That was not so at first: `measureFrames()` is SIG-290's
+  budget instrument and times the frame alone, which left sigil's effects outside a timer
+  that had React's reconcile inside, in sigil's favour. The cost of it measured at
+  nothing the noise would not hide (2.3 to 2.5 ms either way), and it is what the
+  fairness rule says whatever it costs. The default is unchanged, so the budget's numbers
+  are, and the option needs a workload that splits `step()` into `produce()` and
+  `apply()`, which `createStress()` now does. `should time the effects a reading runs, and
+  not only the frame it causes` pins it with an effect that takes 5 ms, and fails if
+  `t0` is taken after the write.
+- **`incremental-update`: sigil holds a `State` per row, Ink memoizes the rows.** One
+  counter changes in one row in view, at the 21st of 500, in a box that clips. React
+  re-renders only the row whose props changed, the standard answer to a long list, and
+  Ink is not handicapped by a row re-render of 500. Ink's clipping box needed a
+  `flexShrink: 0` column inside a box with a fixed height: Ink gives every child a
+  `flexShrink` of 1, so five hundred rows in a box forty tall were squeezed into it, most
+  of them to no height (it drew every thirteenth row), and the header went with them.
+  That is a fact about Ink's defaults and the reason the scenario's equality test
+  compares the whole screen.
+- **`list-scroll`: each side uses its idiomatic virtualization.** sigil's `ListView`
+  builds only the rows in view and is scrolled by its scroll box (`scrollBy()` on the
+  control's viewport), with no scrollbar. Ink has no list component, and the windowing
+  pattern is the offset in state and the slice in view. Ink's rows carry the two-cell
+  gutter a `ListView`'s pointer column occupies, so that the screens are the same.
+  sigil's first runs were slower than Ink's slice on this scenario, under load and not
+  quotable: that is a finding for the report (SIG-1283), and nothing here is tuned to it.
+- **`first-frame` runs on a pty, through `@ttylabs/pty`, with the environment pinned** (`link:../packages/pty`),
+  because `runApp()` refuses a pipe and Ink's alternate screen wants a terminal, and
+  Bun's `terminal` is not available under node. The clock starts before `spawn()` and
+  stops at the first chunk whose visible text holds the frame's heading. Both sides
+  call their framework as its README does (`runApp(App)` with its defaults, which
+  also asks the terminal what it is, and `render(<App />, { alternateScreen: true })`),
+  and end themselves 150 ms after, so a memory run reads a process that exited. Peak
+  RSS is read by `lib/rss-preload.mjs` on separate runs, which works under a pty
+  because node-pty starts the child as ours. `bytes` is everything the process wrote. The
+  pty lays the child's environment over the shell's, and Ink reads `CI` and
+  `CONTINUOUS_INTEGRATION` to decide it is not interactive, which on a CI runner made
+  its first frame wait for the unmount (281 ms against 126 to 143, with nothing
+  failing): the children are given truecolor and no `CI`, as the frame scenarios'
+  are, and `should run a contender the same whether or not the shell is in CI` pins it.
+- **Not here: OpenTUI, `charts-only.mjs` and blessed.** OpenTUI's renderer is native
+  Zig behind FFI, so it left the formal set (SIG-1275) and went with the directory;
+  what it measured is in `docs/history/a-full-screen-performance-budget.md`. The
+  chart-drawing-alone script measured sigil's chart functions and not Ink, and
+  `examples/system-monitor/stress/benchmark.js` still measures sigil's live-chart
+  frame. blessed 0.1.81 and neo-blessed 0.2.0 **run on node 26.15.1 unpatched**
+  (a box on a fake stream writes 217 bytes), so nothing excludes them; they are
+  not in this PR, and what a fair row for each would be is a `list` for the update and
+  the scroll and nothing for the static render and the stress frame, which they have
+  no string renderer or table for. It is a follow-up and not a gap in what ships.
+- **The stress frame depends on `examples/system-monitor/stress/`** for the machine,
+  the workload and `measureFrames()`, imported by path from the repository root and not
+  copied (one definition per function). A change to that directory moves this
+  scenario, and `examples/system-monitor/test/stress.test.js` is the budget on the same
+  frame.

@@ -51,3 +51,6 @@ packages/*/.splice-*
 # one machine on one day, so a run's output is not committed by default; the report
 # that quotes results says which ones.
 benchmarks/results/
+# The startup suite writes the apps it measures here, at bench time, from one description
+# of the command tree (SIG-1278). About 1,700 generated files, never committed.
+benchmarks/suites/startup/apps/
