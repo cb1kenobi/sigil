@@ -11877,7 +11877,9 @@ allowed interpreter runs whatever it is handed (`node -e`, `sh -c`, `npx <packag
   `bun`, `deno`, `env`, the shells, the package runners (`npm`, `npx`, `pnpm`, `pnpx`, `yarn`,
   `bunx`, `corepack`, `tsx`, `ts-node`), `ruby`, `perl`, `php`, `py` and `python` in its spellings,
   by the name the file is called and by the name a link resolves to (`--allow` asks for a
-  link by its own path, so `runner -> node` is read as `node`; a wrapper script is not read; the folder and a `.exe`, `.cmd`, `.bat` or
+  link by its own path, so `runner -> node` is read as `node`, except a link to `busybox`, which acts
+  as the name it was started under, so on Alpine `--allow ls` is `ls` and not a false warning about
+  busybox; a wrapper script is not read; the folder and a `.exe`, `.cmd`, `.bat` or
   `.com` are dropped, case ignored, on every platform: one rule rather than one per
   platform), and `mcp.ts` writes it once. **That list is a courtesy and not a rule**: a name
   missing from it is not a claim that the program is closed -- a test runner runs the files it

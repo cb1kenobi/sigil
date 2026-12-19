@@ -233,7 +233,11 @@ function programName(path: string): string {
  *
  * An entry is named by its own file name and by what a link resolves to, since
  * `--allow` asks for a link by its own path and `runner -> node` is `node`. A
- * wrapper script is not read: a name that is not here claims nothing.
+ * wrapper script is not read: a name that is not here claims nothing. A link to
+ * `busybox` is the one target not named: BusyBox acts as the name it was started
+ * under, which the client cannot change, and on Alpine nearly every command is
+ * such a link, so `--allow ls` is `ls` and not a shell. `--allow busybox` itself
+ * still warns, and `/bin/sh` still warns by its own name.
  *
  * @param allow - What `resolveAllow()` read.
  * @returns A line for stderr, or `undefined` where nothing on the list is one.
@@ -241,7 +245,8 @@ function programName(path: string): string {
 export function interpreterWarning(allow: readonly string[]): string | undefined {
   const names = allow.flatMap((entry) => {
     try {
-      return [programName(entry), programName(realpathSync(entry))];
+      const target = programName(realpathSync(entry));
+      return target === 'busybox' ? [programName(entry)] : [programName(entry), target];
     } catch {
       return [programName(entry)];
     }

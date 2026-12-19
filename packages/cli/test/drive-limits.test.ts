@@ -398,6 +398,17 @@ describe('sigil mcp --allow and an interpreter (SIG-1292)', () => {
       symlinkSync(process.execPath, link);
       expect(interpreterWarning([link])).toContain('--allow node ');
       // a link to nothing is only its own name, and is not a reason to throw
+      // ...except one to busybox, which acts as the name it was started under, so
+      // `ls -> busybox` is `ls`; busybox by its own name, and `sh`, still warn
+      const bin = join(sandbox, 'busybox-bin');
+      mkdirSync(bin);
+      const busybox = join(bin, 'busybox');
+      writeFileSync(busybox, '');
+      symlinkSync(busybox, join(bin, 'ls'));
+      symlinkSync(busybox, join(bin, 'sh'));
+      expect(interpreterWarning([join(bin, 'ls')])).toBeUndefined();
+      expect(interpreterWarning([busybox])).toContain('--allow busybox ');
+      expect(interpreterWarning([join(bin, 'sh')])).toContain('--allow sh ');
       const dangling = join(sandbox, 'dangling');
       symlinkSync(join(sandbox, 'no-such-target'), dangling);
       expect(interpreterWarning([dangling])).toBeUndefined();
