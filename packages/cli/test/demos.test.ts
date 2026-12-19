@@ -1,4 +1,4 @@
-import { demos, pinnedEnvironment, relocated, root, scripts } from './demos.ts';
+import { demos, excused, pinnedEnvironment, relocated, root, scripts } from './demos.ts';
 import { run, STACK } from './spawned.ts';
 import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -305,6 +305,20 @@ function drawn(stdout: string): string {
   });
 }
 
+/**
+ * The words a demo says when the platform delivered no file event for a step, as
+ * `scripts/platform-skips.mjs` counts them. A demo cannot import them, so it spells
+ * them out, and `platform-skips.test.ts` fails when its spelling and this one part.
+ * Read from the script rather than imported, so that the test needs no declaration
+ * for a `.mjs` the build has no other reason to compile.
+ */
+async function platformSilent(): Promise<string> {
+  const { PLATFORM_SILENT } = (await import(
+    pathToFileURL(join(root, 'scripts', 'platform-skips.mjs')).href
+  )) as { PLATFORM_SILENT: string };
+  return PLATFORM_SILENT;
+}
+
 describe('running the demos', () => {
   for (const file of scripts(demos)) {
     // the keys above are written the way the repository spells a path
@@ -314,10 +328,16 @@ describe('running the demos', () => {
 
     // `expect` from the test's own context, since a snapshot taken by a concurrent test
     // needs to know which test took it
-    it.concurrent(`should run ${name}`, async ({ expect }) => {
+    it.concurrent(`should run ${name}`, async ({ expect, task }) => {
       const { code, stderr, stdout } = await run(file, root, [], pinned ? pinnedEnvironment() : {});
 
       expect(`${stdout}${stderr}`, 'a stack reached the output').not.toMatch(STACK);
+      // kept with the test's duration, so that a CI job can say how many steps the
+      // platform excused (`scripts/platform-skips.mjs`)
+      const notes = excused(stdout, await platformSilent());
+      if (notes.length > 0) {
+        (task.meta as { notes?: string[] }).notes = notes;
+      }
       expect(code, 'exit code').toBe(expected?.code ?? 0);
       if (expected) {
         expect(stderr).toMatch(expected.stderr);

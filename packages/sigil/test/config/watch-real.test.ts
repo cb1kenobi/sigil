@@ -122,7 +122,8 @@ function canaryOn(dir: string): Canary {
  * an event after the write and the config watcher still published nothing, the
  * watcher is dead and the test fails; if it saw nothing either, the config
  * watcher cannot have, because it is the same `fs.watch` on the same directory,
- * and the test is skipped for saying nothing. A skip is only ever the second
+ * and the test is skipped for saying nothing, with a reason that holds the words
+ * `scripts/platform-skips.mjs` counts it by. A skip is only ever the second
  * case, so a dead watcher on a healthy platform still fails -- which is the
  * claim these tests exist for.
  */
@@ -143,7 +144,7 @@ async function ranOut(what: string, ok: () => boolean): Promise<Error | undefine
   }
   if (all.every((it) => it.events === it.mark)) {
     return new Stalled(
-      `The platform delivered no event within ${WAIT} ms of the write, so there was nothing for the watcher to publish (waiting for ${what})`
+      `Nothing to publish: the platform delivered no event within ${WAIT} ms of the write (waiting for ${what})`
     );
   }
   await new Promise((r) => setTimeout(r, 250));

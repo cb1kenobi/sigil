@@ -2272,3 +2272,56 @@ what settled it is the measurement.
   its answer. A CI job that skips here has said the platform did not deliver an
   event, and reports it; a **dead** watcher on a healthy platform is still a
   failure, which is the property the tests are for.
+
+#### A check that was excused is counted, and a count is reported rather than failed on (SIG-1305)
+
+**A skip is the right verdict for one run and says nothing about a hundred of them.**
+The entry above turns a run where the platform delivered no file event into a skip
+(`watch-real.test.ts`) or a printed line and exit 0 (`04-watch.js`), and neither
+turns anything red. A runner that excused them on most runs would leave the
+watcher untested on macOS with every job green -- the "a check that is skipped is a
+check that rots" shape. So every `Test on ...` job now says how many checks it
+excused, in its summary: `### Platform-silent checks (macOS, yojimbo-2): 2`, then
+the checks by name and what each said, or `unknown` when the job has no durations file to
+count from, which is never printed as `0`.
+
+- **The count is read from the durations file, not from the log and not from a
+  second reporter.** `scripts/test-durations-reporter.mjs` already writes every
+  test's state, so it now also writes what a test said about itself: a skipped test's
+  reason and the strings in `task.meta.notes`, as a fifth element on the cases that
+  have any (see "The durations file keeps what a test said about itself" in
+  `packages/sigil/src/testing/AGENTS.md`). A test skips with `ctx.skip(reason)`; the demo's
+  steps arrive by `demos.test.ts`, which has the demo's stdout, and puts each
+  excused step in `task.meta.notes` of its own test. That test **passes**, which is why the
+  demo cannot be counted from states alone. `scripts/platform-skips.mjs` reads the file
+  after the tests, `if: always()`, and appends to `GITHUB_STEP_SUMMARY`. A grep in YAML
+  was refused: it is a second parser of a format a file already holds, and a
+  workflow line is the one place a later edit drops a check without anything failing.
+- **One phrase, `the platform delivered no event`, and a test that fails when the
+  spellings part.** The demo cannot import from `test/` or `scripts/`, so its line is a
+  literal, as is the test's reason, and `PLATFORM_SILENT` in the script is the third
+  spelling. `packages/cli/test/platform-skips.test.ts` reads the test and the demo and
+  fails when either stops containing it -- a reworded reason would otherwise be a skip
+  that counted as nothing, with the count at `0` and every job green, which is
+  the failure this exists to catch. A skip with some other reason is not counted, which is
+  the point of matching rather than counting every skip.
+- **It reports and does not fail, at any count.** A threshold -- every watch test
+  skipped on one job, the same test on every macOS job of a run -- would turn a job red
+  over the platform's bad hour on a runner that is not the change's, on a PR that touches
+  nothing here, which is the cost SIG-1302 measured (five unrelated PRs, then `main`).
+  The entry above already says the skip is the right verdict **per run**. What a
+  threshold needs is a rate that means something, and today it cannot have one: the
+  rate on `yojimbo` is a property of the machine's load and of what else it runs,
+  which is what SIG-1306 measures. Until that says what a normal rate is there is no
+  number to put in a workflow that would not be a guess, and a red job on a guess is
+  how a check gets turned off. A count in the summary is what makes the question
+  answerable at all: read it over the jobs of a few runs (the summaries are kept with
+  the run) and the threshold follows from what normal turned out to be. **Revisit it
+  when SIG-1306 has a figure.**
+- **What turns the summary on for a skip is not the sabotage the ticket named.**
+  Pointing only the second watcher at an empty directory skips nothing on a healthy
+  platform, because a wait that the config watcher satisfies never reaches the
+  question the second watcher answers. The throwaway commit on this branch made the
+  config watcher's `fs.watch` callback pass nothing on **and** put the second watcher on
+  an empty directory, which is "the platform delivered nothing" as far as both checks
+  can tell, and reverted it afterwards.
