@@ -77,6 +77,25 @@ function text(args: Record<string, unknown>, name: string): string {
 }
 
 /**
+ * An argument that, when there, must be a boolean. A client need not enforce the
+ * schema, and reading `"true"` as false does the opposite of what was asked
+ * without saying so: `paste` types the text key by key, so every line break is
+ * an Enter, and `force` hangs up a program the agent meant to kill.
+ *
+ * @param args - The call's arguments.
+ * @param name - Which one.
+ * @returns It, or `false` where it is not there.
+ * @throws Where it is there and not a boolean.
+ */
+function flag(args: Record<string, unknown>, name: string): boolean {
+  const value = args[name] ?? false;
+  if (typeof value !== 'boolean') {
+    throw new TypeError(`Expected ${name} to be true or false`);
+  }
+  return value;
+}
+
+/**
  * An argument that, when there, must be a whole number in a range.
  *
  * @param args - The call's arguments.
@@ -373,9 +392,10 @@ export function driveTools(sessions: Sessions): ProtocolTool[] {
       run: async (args, signal) => {
         const session = sessions.get(args.session);
         const typed = text(args, 'text');
+        const paste = flag(args, 'paste');
         const options = screenOptions(args);
         const idleMs = settleMs(args);
-        session.type(typed, args.paste === true);
+        session.type(typed, paste);
         await settle(session, idleMs, signal);
         return screenResult(session, options);
       },
@@ -453,8 +473,9 @@ export function driveTools(sessions: Sessions): ProtocolTool[] {
           throw new TypeError('Expected text to be something to wait for, not an empty string');
         }
         const options = screenOptions(args);
+        const exit = flag(args, 'exit');
         let idleMs = whole(args, 'idle_ms', 1, MAX_TIMEOUT_MS);
-        if (idleMs === undefined && wanted === undefined && args.exit !== true) {
+        if (idleMs === undefined && wanted === undefined && !exit) {
           idleMs = DEFAULT_IDLE_MS;
         }
         const waited = await session.wait({
@@ -520,8 +541,9 @@ export function driveTools(sessions: Sessions): ProtocolTool[] {
         // screen as it ends, so what it was showing is gone from the emulator
         // by the time it has exited
         const options = screenOptions({ scrollback: args.scrollback });
+        const force = flag(args, 'force');
         const before = screenResult(session, options);
-        const { exit } = await sessions.stop(args.session, args.force === true);
+        const { exit } = await sessions.stop(args.session, force);
         const after = screenResult(session, options);
         const body = (result: ToolResult): string => {
           const first = result.content[0];

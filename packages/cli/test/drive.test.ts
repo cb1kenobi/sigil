@@ -331,6 +331,10 @@ describe('sigil mcp', () => {
           client.call('app_keys', { keys: 'e', session: id, settle_ms: 999_999 }),
           client.call('app_type', { scrollback: -1, session: id, text: 't' }),
           client.call('app_type', { format: 'html', session: id, text: 'u' }),
+          // read as false, this would type the text key by key, its line break an Enter
+          client.call('app_type', { paste: 'true', session: id, text: 'p\n' }),
+          client.call('app_wait', { exit: 'true', session: id }),
+          client.call('app_stop', { force: 1, session: id }),
           client.call('app_resize', { cols: 50, rows: 12, session: id, settle_ms: -1 }),
         ]);
         for (const answer of refused) {

@@ -11755,7 +11755,9 @@ signal handling around `serveTools()`.
   `format` and `scrollback`, so `{ keys: 'enter', settle_ms: 5000 }` pressed Enter and then
   answered an error. A client need not enforce the schema, and an agent reads an error as
   nothing having happened, so its retry pressed Enter twice. `screenOptions()` and
-  `settleMs()` read them first now. `should send nothing to the program when a call is
+  `settleMs()` read them first now. The flags `paste`, `exit` and `force` are checked too, by
+  `flag()`: read as `=== true`, a `"true"` was a silent false, and `paste` then typed the text
+  key by key with every line break an Enter. `should send nothing to the program when a call is
   refused` is the guard; moving `app_keys`' write back above them fails it with `got:kedone`.
 - **The fixtures end themselves.** `hold.mjs` and `held.mjs` exit after two minutes, so a
   test that fails to kill them leaves nothing running on a developer's machine -- the
