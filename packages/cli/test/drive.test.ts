@@ -606,14 +606,20 @@ describe('a server that ends', () => {
       client.child.kill('SIGKILL');
       await client.exited;
       expect(await gone(program), 'the program').toBe(true);
-      // whether that child outlives its program is the platform's (macOS leaves it,
-      // Linux's hangup reaches it), so it is ended here and not asserted on
+      // whether that child outlives its program is the platform's on POSIX (macOS
+      // leaves it, Linux's hangup reaches it), so it is not asserted there. Windows
+      // leaves nothing (packages/cli/AGENTS.md), and that is asserted, before the
+      // cleanup kill could hide a child that survived
+      const survived = process.platform === 'win32' && !(await gone(held));
       try {
         process.kill(held, 'SIGKILL');
       } catch {
         // already gone
       }
       expect(await gone(held)).toBe(true);
+      if (process.platform === 'win32') {
+        expect(survived, 'what the program started').toBe(false);
+      }
     }
   );
 
