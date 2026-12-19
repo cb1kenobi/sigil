@@ -11787,16 +11787,15 @@ is the whole of it; `Sessions.start()` applies it, so no path to a spawn skips i
   The directory is `realpath()`ed once as the server starts (and the server refuses to start
   on one that is not a directory, an empty `--cwd=` included). Every start resolves `cwd` against it -- so a relative `cwd` is
   relative to the root and the default is the root, not wherever the host started the server --
-  takes `realpath()` of that, and refuses what `relative()` says is not inside. What is
+  takes the real path of that (SIG-1293) and refuses what is not inside. What is
   started is the real path that was checked, not the spelling, so a link changed between the
   check and the spawn is not followed; the window left is the directory itself being swapped,
   which a program that already runs as the user can do anyway. `..foo` is a name and `..` is
-  not, and a path on another drive is not inside, which is `relative()` answering with an
-  absolute path.
+  not, and a path on another drive is not inside.
 - **`--allow <command>` is repeatable and matches paths, not names, and an entry is read
   once.** The client's command and each entry are resolved the way a shell would, with
   `whichSync()` against the **server's** `PATH` (a path-like command against the session's
-  directory), and the two resolved paths are compared exactly, case-insensitively on Windows.
+  directory), and the two resolved paths are compared as the disk spells them (SIG-1293, below).
   The entries are resolved **as the server starts** and the absolute paths are what is kept
   and what a refusal lists: looked up again at every start, an entry means whatever file wins
   the lookup then, and a `PATH` with an empty or relative entry -- or Windows, which searches
@@ -11844,10 +11843,101 @@ is the whole of it; `Sessions.start()` applies it, so no path to a spawn skips i
   sessions that report one), the command started as written rather than as resolved (the
   `PATH` test), links followed in `--allow` (the link test), an entry looked up again at every
   start (the planted-`node` test and the missing-command one), `shown()` taken out (the listing
-  test) and the directory check taken out (the `--cwd` start test). The link test is skipped on
-  Windows, where making a file link needs a privilege a runner may not have.
-- **Known and left.** `canonical()` is `toLowerCase()`, which is not NTFS's fold (the Kelvin
-  sign lowercases to `k` and NTFS keeps them distinct), so a look-alike spelling of an allowed
-  path could compare equal; it needs write access beside the allowed program, which is
-  already past what the flag promises. The message "There are already 16 sessions running"
-  counts ended ones, as `MAX_SESSIONS` always has.
+  test) and the directory check taken out (the `--cwd` start test). The link test returns early on
+  Windows where the runner may not make a file link (`EPERM`).
+- **Known and left.** The message "There are already 16 sessions running" counts ended ones,
+  as `MAX_SESSIONS` always has. (`canonical()`'s `toLowerCase()` was recorded here and is
+  gone: SIG-1293, below.)
+
+#### `--allow` and `--cwd` compare names the way the disk spells them (SIG-1293)
+
+`canonical()` made a Windows path comparable with `toLowerCase()`, and `inside()` used
+`relative()`, which on win32 lowercases both sides the same way. Neither is NTFS's rule: the
+Kelvin sign (U+212A) lowercases to `k` and NTFS keeps the two names apart (measured, below),
+so a look-alike directory beside the root was inside it, and a look-alike file was the allowed
+program, in the one place that is an access check. There is no case rule left in
+`src/drive/limits.ts`, and that is the decision: the question "are these one name" is the
+file system's, and `realpathSync.native()` is how to ask it.
+
+- **Both flags read a path through `onDisk()`, which is `realpathSync.native()`.** Node's own
+  `realpath()` is a walk that hands back each name as it was typed; the native one asks the OS,
+  and what it returns is **the name as stored**: every link resolved, an 8.3 name
+  (`RUNNER~1`) made long, and every component in the case it is stored in. Two spellings of
+  one file are then one string, with no table of ours to be wrong about. It is the same call
+  on every platform, so macOS (APFS folds case and folds `ß` to `SS`, measured) is held to
+  the same rule as Windows and a test written for one runs on all three. `resolveRoot()` and
+  `limit()` use it for `--cwd`; the real path is still what is started.
+- **`inside()` is an exact prefix that stops at a separator.** Both paths are on-disk
+  spellings, so a case-sensitive compare is the right one -- `relative()` was the thing that
+  lowercased. `rootbeer` is not inside `root`, `root` itself is, and a drive root already
+  ends in a separator. There is no `..` to read, since a real path has none.
+- **`--allow` compares `onDisk()` spellings, and not a file's identity -- which is not what
+  the ticket preferred.** `statSync(path, { bigint: true })`'s `dev` and `ino` do work on
+  Windows (the file index; one file under three spellings of its case was one `dev`/`ino`,
+  and a different file differed), and the first design used them. They were refused for files
+  because **a hard link has the same `ino` as its target** (measured: `nlink` 2 and one
+  `ino`), and the rule this flag already had is that a link is another name, so a
+  name that is not on the list is refused. (Since the review, what is started is always the
+  entry, so the refusal no longer decides _which program_ runs -- busybox's `ls` entry cannot
+  be made to start its `sh` either way -- but it is still the answer to "was this name on
+  the list", which a host reads from the refusal.) Identity would have called the two names
+  one program; the on-disk path calls them two, which is also what the string compare did
+  before. A hard link to an allowed program is refused, on every platform, and
+  `should refuse a hard link to a program that is on the list` is the guard.
+- **A symlink is named by where it is, and never by its identity.** `onDisk()` sees
+  through a link, which would make a link its target and undo the rule above, so `nameOf()`
+  takes `lstat()` first: a symbolic link (a Windows junction reads as one) is named by the
+  directory it is in as the disk spells it and by its own name **as written**. An earlier
+  draft named it by `dev:ino` and **the review broke it**: a hard link to a symlink is
+  another name for the same inode (`ln -P`; on Linux `link(2)` never follows a symlink, and
+  `CreateHardLink` links the reparse point), so `evil/sh` was the allowed `bin/tool`, and
+  because the target is relative it ran whatever sat beside `evil/sh`. The cost of naming a
+  link by its spelling is that a link written in another case than the entry is refused,
+  which is the safe direction and rare -- a Windows file link needs a privilege. The entry
+  keeps the spelling `whichSync()` gave it at startup, `PATHEXT`'s upper case included, so
+  `--allow tool` for a link stored as `tool.exe` matches the bare name and refuses the
+  absolute path typed in the stored case; name the link in the case it is stored in. `ino` is not
+  used at all now, so the guard against a file system that reports 0 went with it.
+  `should refuse a hard link to a symlink that is on the list` is the guard (POSIX only:
+  Windows has no `ln -P`).
+- **What is started is the matching entry, and not the client's spelling.** A spelling can go
+  through a directory link the client made (`j/tool` for a `j` that points at the entry's
+  directory), which `onDisk()` sees through, so it matches -- and starting it would start
+  whatever `j` points at when the spawn happens. The entry is the path the host named and
+  resolved at startup, so it is the one thing that is not the client's to change, and it is
+  also what `app_list` shows. Before this change an accepted string was the entry itself,
+  so that was true by construction; the on-disk compare made it a thing to hold on purpose.
+  `should start the entry, and not a spelling through a directory link the client made`.
+- **Measured on GitHub's Windows runners** (run 50414746615, node 22 job 155550483893, a
+  probe that was removed again): `tmpdir()` is `C:\Users\RUNNER~1\AppData\Local\Temp`,
+  `realpathSync.native()` of it is `...\runneradmin\...` and `realpathSync()` of it is the
+  8.3 spelling again. `realpathSync.native('...\ÇAFÉ\TOOL.TXT')` is `...\Çafé\Tool.txt`, the
+  stored case, where `realpathSync()` returned the spelling it was given. `k` and U+212A,
+  `ß` and `SS`, and `İ` and `i` were each **distinct** directories on NTFS, so
+  `toLowerCase()` was wrong in the permissive direction for the first. A hard link had the
+  same `dev` and `ino` as its target and `nlink` 2. A junction and a file symlink both
+  read as symbolic links under `lstat()`, with an `ino` of their own, and `native()` of
+  each is its target. On macOS (APFS, measured locally) the Kelvin sign and `ß` are **one**
+  name with `k` and `SS`, and `native()` returns the stored case there too.
+- **The tests ask the file system rather than the platform.** A non-ASCII name in another
+  case (`Çafé` and `ÇAFÉ`) is accepted where the file system says it is one name and refused
+  (`Cannot find`, `does not exist`) where it says it is two; the Kelvin look-alike is
+  accepted where `mkdir` says `EEXIST` and refused as `outside` or as not on the list where
+  it made a second one. So the one test asserts an acceptance on APFS and a refusal on NTFS
+  and ext4, and nothing is skipped. The Windows run is what proves the refusal half, and
+  it was run: with `toLowerCase()` and `relative()` put back, on a throwaway branch (run
+  50417641737, job 155559817988) exactly the two Kelvin tests failed (`promise resolved ...
+  instead of rejecting`), where macOS cannot fail them; the real change passed all three
+  Windows jobs (run 50418729869, node 22 job 155563542556, node 24 job 155563542869). Locally the `realpathSync()` sabotage (node's own walk) fails all four case tests
+  and the identity-for-files one fails the hard link test, identity for links the
+  hard-link-to-a-symlink one, and starting what the client typed the entry ones.
+  `limit()` is called directly: nothing there starts a program.
+- **Known and left.** `realpathSync.native()` is `GetFinalPathNameByHandle` on Windows, which
+  is known to fail on a few volumes (a RAM disk, some `subst` and network drives) where node's
+  own `realpath()` works: `--cwd` there refuses to start as "not a directory that exists",
+  and `--allow` falls back to the exact string, which is refusal. An app execution alias
+  (`python.exe` under `WindowsApps`) is the same. The prefix and the string compare are exact, so a file system whose
+  `realpath` does not return the stored case (a case-insensitive Linux directory with
+  `casefold`, or a network share) would compare two spellings of one name as two -- refused,
+  which is the safe direction. Between the check and the spawn a path can still be swapped,
+  as the SIG-1288 entry says.
