@@ -195,6 +195,47 @@ function drainMaster(child: NodePtyChild): Uint8Array[] {
 /** The most `drainMaster()` takes: a bound on a loop that a child writing as fast as it is read could keep going. */
 const DRAIN_LIMIT = 1 << 20;
 
+/**
+ * How long a pid is waited for where node-pty names it after the spawn, which is Windows.
+ * It arrives with ConPTY's connection, 22 to 64 ms after the spawn on CI; the bound is node-pty's
+ * own for a connection that never completes, which it reports as an exit of its own.
+ */
+const PID_WAIT_MS = 5000;
+
+/** How often the pid is asked for, while it is waited for. */
+const PID_POLL_MS = 5;
+
+/**
+ * Resolves with the child's pid once node-pty has it, or `undefined` if the child ends
+ * first or the bound passes.
+ *
+ * node-pty on Windows learns it when ConPTY's output pipe connects, which is after
+ * `spawn()` has returned, and says so through nothing public: its `pid` is a plain
+ * property that is `0` until then. So it is asked for until it is named.
+ */
+export function pidOf(
+  child: Pick<NodePtyChild, 'pid'>,
+  exited: Promise<unknown>
+): Promise<number | undefined> {
+  if (child.pid !== 0) {
+    return Promise.resolve(child.pid);
+  }
+  return new Promise((resolve) => {
+    const settle = (): void => {
+      clearInterval(poll);
+      clearTimeout(bound);
+      resolve(child.pid || undefined);
+    };
+    const poll = setInterval(() => {
+      if (child.pid !== 0) {
+        settle();
+      }
+    }, PID_POLL_MS);
+    const bound = setTimeout(settle, PID_WAIT_MS);
+    void exited.then(settle);
+  });
+}
+
 /** A signal's name from its number, as `ChildProcess` reports one. */
 function signalName(signal: number): NodeJS.Signals | null {
   for (const [name, value] of Object.entries(constants.signals)) {
@@ -261,9 +302,14 @@ export function spawnNode(
   }
   afterSpawn?.(child.pid);
   // read before the terminal is held, for what a late hold would throw away: see
-  // `drainMaster()`. It is delivered with the first thing the event loop reports, a chunk
-  // or the exit, and in front of it: that is when output was always first delivered, so a
-  // listener added at any point before the loop turns still sees all of it, in order
+  // `drainMaster()`. It is delivered in front of the first thing the event loop reports, a
+  // chunk or the exit, or at the end of the loop's first turn if that comes sooner: never
+  // before the loop turns, which is when output was always first delivered, so a listener
+  // added at any point before then still sees all of it, in order. The turn is the half that
+  // is easy to leave out. A child that writes once and then waits -- a prompt, `ready` and
+  // nothing more until it is spoken to -- has nothing more for node-pty to report, so the
+  // output the drain took was held for an event that never came and the screen stayed
+  // empty: `drive.test.ts` waited 30 s on a macOS runner for a line the child had written
   let early = discardsUnreadOutput(process.platform) ? drainMaster(child) : [];
   const flushEarly = (): void => {
     const chunks = early;
@@ -272,6 +318,9 @@ export function spawnNode(
       deliver(chunk);
     }
   };
+  if (early.length > 0) {
+    setImmediate(flushEarly);
+  }
   // opened before anything is read, which is before the hangup of a child that has already
   // ended can be seen on Linux: the kernel asks whether the terminal is hung up when it is
   // polled
@@ -320,6 +369,7 @@ export function spawnNode(
     get pid() {
       return child.pid;
     },
+    started: windows ? pidOf(child, exited) : Promise.resolve(child.pid),
     resize(cols, rows) {
       try {
         child.resize(cols, rows);
