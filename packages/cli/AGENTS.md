@@ -11970,7 +11970,15 @@ allowed interpreter runs whatever it is handed (`node -e`, `sh -c`, `npx <packag
   an extension, a folder, a duplicate), the names that start like one and are not, and over a
   real server that the warning is a line on stderr and that a program that is not one gets
   none. `drive-client.ts` collects the server's stderr as `client.stderr` for that, where it
-  had inherited it, so a server that crashes under a test no longer prints its stack to the log. Sabotaged two ways: `PYTHON` as `/^python/` fails the not-one-of-them test
+  had inherited it, so a server that crashes under a test no longer printed its stack to the log
+  (SIG-1299). `endClients()`, which every drive test runs in `afterEach`, now writes each server's
+  stderr to the test's output **when that test failed** -- read from the context vitest hands the
+  hook, which is not a new mechanism -- and nothing when it passed. A server's exit code is not the
+  trigger, because tests exit servers non-zero on purpose (a refused `--cwd`, a `--allow` that names
+  no program, SIGTERM's 143) and each would print its refusal on a green run; a server that crashes
+  is one a test then fails over, which is the trigger. Sabotaged with an uncaught throw from the
+  `app_list` handler: the stack is in the failing test's output and the passing test beside it
+  prints nothing. The warning's own tests were sabotaged two ways: `PYTHON` as `/^python/` fails the not-one-of-them test
   and the extension strip taken out fails the spelling test.
 
 #### `app_screen` takes `format: "png"`, drawn by `@ttylabs/screenshot` (SIG-1287)
