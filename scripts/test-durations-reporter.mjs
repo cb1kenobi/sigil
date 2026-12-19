@@ -10,8 +10,8 @@
  *
  * The file is one JSON document: `{ format, notes, node, platform, vitest,
  * reason, cost, modules }`, `notes` being `true`. `cost` is the milliseconds the
- * reporter spent reading the results. Each module is `{ project, file, ms, tests }` and each test is
- * `[name, state, ms, retries]`: `state` is `p`, `f` or `s` (skipped, which
+ * reporter spent reading the results. Each module is `{ project, file, ms, tests }`
+ * and each test is `[name, state, ms, retries]`: `state` is `p`, `f` or `s` (skipped, which
  * includes a todo), `ms` is the test's own duration to 0.01 ms, and `retries`
  * is how many retries it took. A test that said something about itself has a
  * fifth element, `notes`, a list of strings: the reason a skipped test gave to

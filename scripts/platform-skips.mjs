@@ -42,8 +42,8 @@ export const PLATFORM_SILENT = 'the platform delivered no event';
  * top-level `notes: true`, and a file from before that marker that has a note anywhere
  * is read as one that does too. A run that was `interrupted` (a stall's end, a cancel)
  * may not have reached the checks it would have excused, so its count is not one either.
- * `scripts/test-durations.mjs` is the reader that asks; the job's own summary does not,
- * because the file it reads was written by this commit's reporter a step before.
+ * `scripts/test-durations.mjs` is the reader that asks. The job's own summary does not:
+ * the file it reads was written a step before, by a reporter that marks it.
  *
  * @param {unknown} data - The parsed file.
  * @returns {boolean}
