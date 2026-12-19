@@ -18,7 +18,10 @@ export interface Launch {
 
 /** What a backend gives back: the child, as the raw operations `Pty` is made of. */
 export interface Backend {
+  /** `0` while it is not known, which is node-pty on Windows until the child has started. */
   readonly pid: number;
+  /** The pid once it is known, or `undefined` if the child ended or never named one. */
+  readonly started: Promise<number | undefined>;
   /** Resolves when the child has ended and its last output has been delivered. */
   readonly exited: Promise<PtyExit>;
   write(data: string | Uint8Array): void;
@@ -246,7 +249,8 @@ export function spawn(
       };
     },
     get pid() {
-      return backend.pid;
+      // never 0, which `process.kill()` reads as the caller's own group
+      return backend.pid || undefined;
     },
     resize(width, height) {
       if (ended) {
@@ -259,6 +263,7 @@ export function spawn(
     get rows() {
       return rows;
     },
+    started: backend.started,
     write(data) {
       if (!ended) {
         backend.write(data);
