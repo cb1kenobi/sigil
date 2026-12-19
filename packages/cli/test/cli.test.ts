@@ -134,7 +134,7 @@ describe('@ttylabs/cli', () => {
       const dir = join(root, 'src', 'commands');
       const names = (readRoutes(dir)?.routes ?? []).map((route) => route.name).sort();
 
-      expect(names).toEqual(['add', 'build', 'check', 'new', 'package', 'reference']);
+      expect(names).toEqual(['add', 'build', 'check', 'mcp', 'new', 'package', 'reference']);
     });
 
     it('should keep the shared pass out of the command list', () => {
@@ -339,10 +339,19 @@ describe('@ttylabs/cli', () => {
       // nothing inlines a `.node`, so these have to stay imports and the
       // manifest has to declare them. `@ttylabs/sigil` is external for a
       // different reason: it is a real dependency npm installs, and
-      // inlining it made the bundle four times the size
+      // inlining it made the bundle four times the size. `@ttylabs/pty` is the
+      // first kind (node-pty is native, and its manifest says it cannot be
+      // inlined under Node) and `@ttylabs/mcp` the second: `sigil mcp` serves
+      // the protocol layer an app's own `mcpCommand()` shares (SIG-1268)
       const config = readSigilConfig(root);
 
-      for (const dep of ['@ttylabs/sigil', 'oxc-parser', 'rolldown']) {
+      for (const dep of [
+        '@ttylabs/mcp',
+        '@ttylabs/pty',
+        '@ttylabs/sigil',
+        'oxc-parser',
+        'rolldown',
+      ]) {
         expect(pkg.dependencies, dep).toHaveProperty(dep);
         expect(config.build?.external, dep).toContain(dep);
       }
@@ -367,6 +376,8 @@ describe('@ttylabs/cli', () => {
       // Written out rather than counted, so that taking a new one is an edit
       // somebody makes on purpose and can be asked about in review.
       expect(Object.keys(pkg.dependencies).sort()).toEqual([
+        '@ttylabs/mcp',
+        '@ttylabs/pty',
         '@ttylabs/sigil',
         'oxc-parser',
         'rolldown',

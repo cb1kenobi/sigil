@@ -5,7 +5,7 @@ const config: UserConfig = defineConfig({
   // on it makes: an app already has `@ttylabs/sigil`, and inlining it would ship
   // a second copy whose `main()` and registries are not the app's
   deps: { neverBundle: ['@ttylabs/sigil'] },
-  entry: { index: './src/index.ts' },
+  entry: { index: './src/index.ts', protocol: './src/protocol.ts' },
   format: ['es'],
   minify: true,
   platform: 'node',
