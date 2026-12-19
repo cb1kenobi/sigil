@@ -2408,12 +2408,15 @@ publishes, the wait succeeds, and every test passes with its control silently bl
   rounds then 6 then 3 more, the load average 12 to 29 over the runs (`uptime` quoted
   between rounds; other agents were on the machine, and 24 pairs is a heavy load of its
   own): **288 runs of each, 1 note**. A probe that logged every `.tmp` event the canary was
-  told that the test had not written, run over 72 of them, found one in **20** runs --
+  told that the test had not written, run over 72 of them, found one or more in **20** runs (21 events) --
   `config.save()`'s own temp file, heard late, which is the case the rule was written for --
-  and **all 21 were on a canary's first wait** (`Canary.marks` of 1), which the first-wait
-  rule does not ask. So the suffix was never load bearing once that rule existed, and
-  the demo, which asks no first-wait question, was told none that mattered: its save step
-  expects silence, which is never blind, and its next step writes a temp name of its own. The one note
+  and **all 21 events were on a canary's first wait** (`Canary.marks` of 1), which the first-wait
+  rule does not ask. So the suffix was never load bearing in the test once that rule
+  existed. The demo asks no first-wait question and was **not probed**: its 288 runs printed no
+  blind line, and its save step expects silence, which is never blind. A residual case is
+  left, and is a line rather than a failure: the save's own temp event arriving more than
+  `SETTLE` late, after the next step has reset what it counts, and that step's own temp
+  name then not being heard either. The one note
   was a canary told `rename:config.json` twice in a warm wait of
   `should stop seeing anything once the last handler goes` and no temp file at all -- a
   late or coalesced temp event, which the old rule would have noted too, and which is the
@@ -2423,8 +2426,9 @@ publishes, the wait succeeds, and every test passes with its control silently bl
   to be `config.save()`'s own temp-name function imported (`tempFor()`, which is not
   exported and would then be, for a test's sake) and not a suffix; nothing measured asks for
   it. `should not take a name ending .tmp for a temp file this test wrote` is the
-  regression, sabotaged by putting the suffix back, and the first-wait test now tells its
-  canary a stray temp name as well.
+  regression, sabotaged by putting the suffix back, and the first-wait test also tells its
+  canary a stray temp name, which documents the case and does not discriminate (a first wait
+  is not asked whatever it was told).
 - **One replace per run is recorded, and it is a measurement, not an assertion.** The
   second-replace test waits 300 ms after its second replace and puts `what the second
   watcher was told for one atomic replace: <events>` in the notes, with the events since
