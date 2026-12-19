@@ -39,6 +39,8 @@
     "type-check": "tsc --noEmit"
   },
   "dependencies": {
+    "@ttylabs/mcp": "workspace:*",
+    "@ttylabs/pty": "workspace:*",
     "@ttylabs/sigil": "workspace:*",
     "oxc-parser": "0.163.0",
     "rolldown": "1.5.0"

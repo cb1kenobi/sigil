@@ -476,6 +476,12 @@ importers:
 
   packages/cli:
     dependencies:
+      '@ttylabs/mcp':
+        specifier: workspace:*
+        version: link:../mcp
+      '@ttylabs/pty':
+        specifier: workspace:*
+        version: link:../pty
       '@ttylabs/sigil':
         specifier: workspace:*
         version: link:../sigil

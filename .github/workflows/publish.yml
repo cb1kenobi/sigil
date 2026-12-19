@@ -137,12 +137,12 @@ jobs:
       # exist. That is the hazard a single-package repo does not have, where
       # the version you can see in the release is the version that ships.
       #
-      # Every published package moves together -- all seven of them: the
-      # toolchain, the config stores, the mcp, pty and screenshot packages
-      # depend on the runtime at the same version, and lockstep is what one
-      # repository releasing them together can afford. Versioning them
-      # independently means tagging `@ttylabs/sigil@0.1.0` instead, and this
-      # check is where that decision would be written.
+      # Every published package moves together -- all eight of them: the
+      # toolchain, the config stores, the highlighter, and the mcp, pty and
+      # screenshot packages depend on the runtime at the same version, and
+      # lockstep is what one repository releasing them together can afford.
+      # Versioning them independently means tagging `@ttylabs/sigil@0.1.0`
+      # instead, and this check is where that decision would be written.
       #
       # The tag arrives through `env` rather than as `${{ }}` in the script: an
       # expression is pasted into the script text before bash reads it, so a
