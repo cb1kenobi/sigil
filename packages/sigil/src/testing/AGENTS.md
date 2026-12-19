@@ -1921,8 +1921,8 @@ was excused is counted" in `packages/sigil/src/config/AGENTS.md`.
     rows now, and a test pins both. `--file` and `--test` narrow the notes and not the jobs.
     The durations table's own line had said every file read (`artifacts.length`) too and was
     left alone here as being about cases; SIG-1328 made it the jobs `--os` and `--node` kept,
-    from `collect()` the way `collectNotes()` returns `jobs`, so `--os macOS` over 30 jobs
-    says 3 and not 30. A job `--file` or `--test` leave no row of still counts, as under
+    from `collect()` the way `collectNotes()` returns `jobs`, so `--os macOS` over a run of nine jobs
+    says 3 and not 9. A job `--file` or `--test` leave no row of still counts, as under
     `--notes`, and `--files` changes the rows and not the jobs.
   - **Newest run first is a sort and not the order the runs were named in**: an id grows
     with time, so `--notes` sorts on it and then on OS, node and attempt (node and attempt newest first, so a re-run precedes the first attempt), and
