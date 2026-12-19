@@ -121,7 +121,7 @@ vi.mock('node:fs', async (importOriginal) => {
   };
 });
 
-const { createSource } = await import('../../src/config/watch.js');
+const { createSource, REARM_SETTLE } = await import('../../src/config/watch.js');
 // after the mock and through it, exactly as the subject reaches it: the source
 // resolves with `realPathOf()`, so a fixture that spelled the expected path any
 // other way is comparing against a second answer to the same question
@@ -480,11 +480,39 @@ describe('the climb probe', () => {
   // microseconds earlier is exactly the cold one
   beforeEach(() => {
     vi.useFakeTimers();
+    intervals.clear();
+    // assigned rather than `vi.spyOn`'d: two of the tests below spy on these
+    // same two globals themselves, and a second spy on a spied function is the
+    // same spy, which then calls itself
+    const set = globalThis.setInterval;
+    const clear = globalThis.clearInterval;
+    globalThis.setInterval = ((...args: Parameters<typeof set>) => {
+      const handle = set(...args);
+      intervals.add(handle);
+      return handle;
+    }) as never;
+    globalThis.clearInterval = ((handle: Parameters<typeof clear>[0]) => {
+      intervals.delete(handle);
+      return clear(handle);
+    }) as never;
+    restore = () => {
+      globalThis.setInterval = set;
+      globalThis.clearInterval = clear;
+    };
   });
 
   afterEach(() => {
+    restore();
     vi.useRealTimers();
   });
+
+  /**
+   * The probes alive now, which `vi.getTimerCount()` cannot say: it counts the
+   * one-shot re-read that every arming leaves as well, and that is not a probe.
+   */
+  const intervals = new Set<unknown>();
+  let restore = (): void => {};
+  const probes = (): number => intervals.size;
 
   it('should re-target with no event at all once the directory appears', () => {
     const a = join(root, 'a');
@@ -504,14 +532,16 @@ describe('the climb probe', () => {
     let told = 0;
     createSource({ interval: 100 })(join(b, 'config.json'), () => told++);
 
-    // nothing has appeared, so there is nothing to say -- and a directory that
-    // never appears costs one statSync per interval rather than a read
+    // nothing has appeared, so the probe has nothing to say -- and a directory
+    // that never appears costs one statSync per interval rather than a read. The
+    // one thing told is the re-read the arming itself left, once and not once an
+    // interval
     vi.advanceTimersByTime(500);
-    expect(told).toBe(0);
+    expect(told).toBe(1);
 
     mkdirSync(b, { recursive: true });
     vi.advanceTimersByTime(100);
-    expect(told).toBe(1);
+    expect(told).toBe(2);
   });
 
   it('should keep one probe however many levels it climbs through', () => {
@@ -521,29 +551,29 @@ describe('the climb probe', () => {
     const a = join(root, 'a');
     const b = join(a, 'b');
     createSource({ interval: 100 })(join(b, 'config.json'), () => {});
-    expect(vi.getTimerCount()).toBe(1);
+    expect(probes()).toBe(1);
 
     mkdirSync(a);
     watching(root)?.fire();
     expect(calls.at(-1)).toBe(`watch ${a}`);
-    expect(vi.getTimerCount()).toBe(1);
+    expect(probes()).toBe(1);
 
     mkdirSync(b);
     watching(a)?.fire();
     expect(calls.at(-1)).toBe(`watch ${b}`);
-    expect(vi.getTimerCount()).toBe(0);
+    expect(probes()).toBe(0);
   });
 
   it('should stop the moment the directory it wants is reached', () => {
     const b = join(root, 'a', 'b');
     createSource({ interval: 100 })(join(b, 'config.json'), () => {});
-    expect(vi.getTimerCount()).toBe(1);
+    expect(probes()).toBe(1);
 
     mkdirSync(b, { recursive: true });
     vi.advanceTimersByTime(100);
 
     // self-limiting: it exists only in the degenerate state
-    expect(vi.getTimerCount()).toBe(0);
+    expect(probes()).toBe(0);
   });
 
   it('should run no timer at all where the directory already exists', () => {
@@ -551,27 +581,27 @@ describe('the climb probe', () => {
     const dir = join(root, 'cfg');
     mkdirSync(dir);
     createSource({})(join(dir, 'config.json'), () => {});
-    expect(vi.getTimerCount()).toBe(0);
+    expect(probes()).toBe(0);
   });
 
   it('should start again when the directory it was watching goes', () => {
     const dir = join(root, 'cfg');
     mkdirSync(dir);
     createSource({ interval: 100 })(join(dir, 'config.json'), () => {});
-    expect(vi.getTimerCount()).toBe(0);
+    expect(probes()).toBe(0);
 
     rmSync(dir, { recursive: true });
     watching(dir)?.fire();
     expect(calls.at(-1)).toBe(`watch ${root}`);
     // and it is now somewhere it does not want to be, so it keeps asking
-    expect(vi.getTimerCount()).toBe(1);
+    expect(probes()).toBe(1);
   });
 
   it('should keep asking after the climb gave up', () => {
     // which makes `MAX_CLIMB` recoverable rather than final
     failWatch = 1000;
     createSource({ interval: 100 })(join(root, 'cfg', 'config.json'), () => {});
-    expect(vi.getTimerCount()).toBe(1);
+    expect(probes()).toBe(1);
 
     failWatch = 0;
     mkdirSync(join(root, 'cfg'));
@@ -641,9 +671,153 @@ describe('the climb probe', () => {
   it('should forget the probe when the last listener goes', () => {
     const b = join(root, 'a', 'b');
     const stop = createSource({ interval: 100 })(join(b, 'config.json'), () => {});
-    expect(vi.getTimerCount()).toBe(1);
+    expect(probes()).toBe(1);
     stop();
+    expect(probes()).toBe(0);
+    // and the re-read the arming left, which is a timeout and so not a probe
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe('the re-read after the source changed what it watches', () => {
+  // libuv serves every `fs.watch` in a process on macOS from one FSEvents
+  // stream and destroys and recreates it whenever one is added or closed, so an
+  // event in flight at that moment is dropped for **every** watcher -- measured
+  // for a bare `fs.watch`, see "A watcher added or closed in the same process
+  // drops an event in flight" in `AGENTS.md`. That is a fact about the
+  // platform and is not asserted here; what is asserted is what the source
+  // does about it, which is to tell its listeners to re-read once the dust has
+  // settled, with **no event** having arrived to say so
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** A directory that exists, with one listener counting what it was told. */
+  function counted(
+    name: string,
+    source = createSource({})
+  ): { dir: string; told: () => number; stop: () => void } {
+    const dir = join(root, name);
+    mkdirSync(dir, { recursive: true });
+    let told = 0;
+    const stop = source(join(dir, 'config.json'), () => told++);
+    return { dir, stop, told: () => told };
+  }
+
+  it('should tell the listener to re-read once the watch was armed, with no event', () => {
+    const one = counted('one');
+    expect(one.told()).toBe(0);
+
+    vi.advanceTimersByTime(REARM_SETTLE - 1);
+    expect(one.told()).toBe(0);
+    vi.advanceTimersByTime(1);
+    expect(one.told()).toBe(1);
+
+    // once: it is a one-shot, and nothing is left running while the watch is steady
+    vi.advanceTimersByTime(REARM_SETTLE * 10);
+    expect(one.told()).toBe(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('should tell a directory that did not change when another was armed beside it', () => {
+    // the case the measurement is about: the second `fs.watch` restarts the
+    // stream under the first, whose directory never moved
+    const source = createSource({});
+    const one = counted('one', source);
+    vi.advanceTimersByTime(REARM_SETTLE);
+    expect(one.told()).toBe(1);
+
+    counted('two', source);
+    vi.advanceTimersByTime(REARM_SETTLE);
+    expect(one.told()).toBe(2);
+  });
+
+  it('should tell a directory that did not change when another was closed beside it', () => {
+    const source = createSource({});
+    const one = counted('one', source);
+    const two = counted('two', source);
+    vi.advanceTimersByTime(REARM_SETTLE);
+    expect([one.told(), two.told()]).to.deep.equal([1, 1]);
+
+    two.stop();
+    vi.advanceTimersByTime(REARM_SETTLE);
+    expect([one.told(), two.told()]).to.deep.equal([2, 1]);
+  });
+
+  it('should re-read once for layers armed one after another, from the last of them', () => {
+    // trailing: each layer of one `watch()` arms in turn, and a read apiece
+    // would be one per layer to say the same thing
+    const source = createSource({});
+    const one = counted('one', source);
+    vi.advanceTimersByTime(REARM_SETTLE - 40);
+    counted('two', source);
+    vi.advanceTimersByTime(REARM_SETTLE - 1);
+    expect(one.told()).toBe(0);
+    vi.advanceTimersByTime(1);
+    expect(one.told()).toBe(1);
+  });
+
+  it('should re-read after an event moved the watch, because that restarted the stream too', () => {
+    const a = join(root, 'a');
+    const b = join(a, 'b');
+    let told = 0;
+    createSource({ interval: 10_000 })(join(b, 'config.json'), () => told++);
+    vi.advanceTimersByTime(REARM_SETTLE);
+    expect(told).toBe(1);
+
+    mkdirSync(a);
+    watching(root)?.fire();
+    // the event's own notification, now
+    expect(told).toBe(2);
+    vi.advanceTimersByTime(REARM_SETTLE);
+    expect(told).toBe(3);
+  });
+
+  it('should arm nothing, and so re-read nothing, for a second file in a directory already watched', () => {
+    const source = createSource({});
+    const one = counted('one', source);
+    vi.advanceTimersByTime(REARM_SETTLE);
+
+    source(join(one.dir, 'other.json'), () => {});
+    expect(calls).to.deep.equal([`watch ${one.dir}`]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('should forget a pending re-read when the last listener goes', () => {
+    const one = counted('one');
+    expect(vi.getTimerCount()).toBe(1);
+    one.stop();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('should hold no timer the process has to wait for', () => {
+    const unreffed: boolean[] = [];
+    const real = globalThis.setTimeout;
+    const spy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((
+      ...args: Parameters<typeof real>
+    ) => {
+      const handle = real(...args) as ReturnType<typeof real> & { unref?: () => unknown };
+      const index = unreffed.push(false) - 1;
+      const own = handle.unref;
+      if (own) {
+        handle.unref = () => {
+          unreffed[index] = true;
+          return own.call(handle) as never;
+        };
+      }
+      return handle;
+    }) as never);
+
+    try {
+      counted('one');
+      expect(unreffed).to.deep.equal([true]);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
 

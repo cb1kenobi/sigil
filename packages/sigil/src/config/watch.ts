@@ -88,6 +88,25 @@ export const DEFAULT_INTERVAL = 1000;
 const MIN_INTERVAL = 10;
 
 /**
+ * How long after the source changed what it watches before every listener is
+ * told to re-read, in milliseconds.
+ *
+ * On macOS libuv serves every `fs.watch` in a process from one FSEvents stream
+ * and destroys and recreates it whenever any watcher is added or closed, and an
+ * event not yet delivered when the stream goes is dropped, not replayed -- see
+ * "A watcher added or closed in the same process drops an event in flight" in
+ * `AGENTS.md`. The re-read is what makes that a delay instead of a loss, so it
+ * has to land **after** the new stream is up: the file it reads then holds
+ * whatever the old one dropped. A hundred is several times what a restart takes
+ * on an idle machine and it sits **under** `debounce`, which adds its own wait
+ * on top -- so the read happens a debounce after this, not at it.
+ *
+ * Not `debounce`: that is the caller's number, down to zero, and a read at zero
+ * is a read before the stream is back.
+ */
+export const REARM_SETTLE = 100;
+
+/**
  * How many times the climb may fail before it gives up.
  *
  * It fails only where the directory it just found has vanished between the
@@ -688,6 +707,41 @@ function fsSource(interval: number): WatchSource {
 
   const dirs = new Map<string, Dir>();
 
+  /** The one pending re-read, which every change to what is watched resets. */
+  let rearm: ReturnType<typeof setTimeout> | undefined;
+
+  /** Forgets the pending re-read. */
+  const unrearm = (): void => {
+    if (rearm !== undefined) {
+      clearTimeout(rearm);
+      rearm = undefined;
+    }
+  };
+
+  /**
+   * Tells **every** directory's listeners to re-read once, a moment from now.
+   *
+   * Called wherever this source changed what it is watching: a watch added or
+   * closed restarts libuv's one stream on macOS, and every directory this
+   * source watches was deaf while it did -- not only the one that moved.
+   * Trailing, so the layers of one `watch()` arming one after another cost one
+   * re-read after the last of them rather than one each. A one-shot and not a
+   * poll: it is set by a change and clears itself, so nothing here runs while
+   * the watch is steady. What it cannot see is a watch **somebody else's** code
+   * adds or closes in this process, which is outside this source and is the
+   * limit `AGENTS.md` records.
+   */
+  const rearmed = (): void => {
+    unrearm();
+    rearm = setTimeout(() => {
+      rearm = undefined;
+      for (const entry of dirs.values()) {
+        notify(entry);
+      }
+    }, REARM_SETTLE);
+    rearm.unref?.();
+  };
+
   /** Closes a directory's watcher, if it has one. */
   const close = (dir: Dir): void => {
     const { watcher } = dir;
@@ -855,7 +909,11 @@ function fsSource(interval: number): WatchSource {
     }
 
     settle(dir, entry);
-    return entry.at !== was;
+    const moved = entry.at !== was;
+    if (moved) {
+      rearmed();
+    }
+    return moved;
   };
 
   return (path, onEvent) => {
@@ -922,6 +980,13 @@ function fsSource(interval: number): WatchSource {
           held.probe = undefined;
         }
         dirs.delete(dir);
+        // the close restarted the stream under every directory still watched,
+        // and under none where this was the last
+        if (dirs.size > 0) {
+          rearmed();
+        } else {
+          unrearm();
+        }
       }
     };
   };
