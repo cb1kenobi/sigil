@@ -10,10 +10,12 @@ import { standinSource } from './standin.mjs';
  * the install the suite pinned. Everything written is plain JavaScript: type
  * stripping is a startup cost, and a `.ts` fixture on one side would skew it.
  *
- * Each app is written the way its framework's own README writes one, and where a
- * framework has a documented way to defer work (a dynamic `import()` in a
- * command's action, a lazy `subCommands` entry, a manifest) there is a second
- * app that uses it, labelled. `variants.mjs` says which is which.
+ * Each app is written the way its framework's own README writes one. Where a
+ * framework documents a way to defer work (citty's lazy `subCommands` entry,
+ * oclif's manifest), or where there is a common hand-written one that its README
+ * does not show (a dynamic `import()` in a Commander action or a yargs handler),
+ * there is a second app that uses it, labelled. `variants.mjs` says which is
+ * which.
  *
  * A renderer returns a `Map` of path to text and does nothing else, so a test
  * can read every file without running anything; `prepare()` is the part that
