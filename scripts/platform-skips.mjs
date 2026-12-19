@@ -133,8 +133,8 @@ export function summarize(where, file, read = (path) => readFileSync(path, 'utf-
     // beside the number and not in it: nothing here was excused, the watcher published
     lines.push(
       '',
-      `The second watcher heard nothing about ${found.blind.length} write${found.blind.length === 1 ? '' : 's'} ` +
-        'that were published, so it could not have told a dead watcher from a silent platform ' +
+      `The second watcher heard nothing about ${found.blind.length} published write${found.blind.length === 1 ? '' : 's'}, ` +
+        'so it could not have told a dead watcher from a silent platform ' +
         '(not counted above):',
       ''
     );

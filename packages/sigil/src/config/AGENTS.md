@@ -2342,8 +2342,8 @@ the temp name it hears nothing, and a dead config watcher there would **skip**
 instead of fail. A healthy run hides it, since the config watcher reads no filename: it
 publishes, the wait succeeds, and every test passes with its control silently blind.
 
-- **A wait that succeeds with `heard === 0` leaves a note.** `until()` and `changed()`
-  call `noteIfBlind()` on the way out, which writes `the second watcher heard nothing about
+- **A wait that succeeds while the canary was told things and none was a temp file leaves a
+  note.** `until()` and `changed()` call `noteIfBlind()` on the way out, which writes `the second watcher heard nothing about
   a write that was published (waiting for <what>; it was told: <events>)` into
   `task.meta.notes`, and `scenario()` hands the list to the durations reporter. Nothing
   fails and nothing skips -- the watcher published, which is the thing under test. The
@@ -2352,6 +2352,22 @@ publishes, the wait succeeds, and every test passes with its control silently bl
   beside the excused ones. The `it was told` half is what answers the ticket's question
   on the next run: the events the second watcher _did_ get since the write began, as
   `type:name`, with a temp file this test wrote written `<temp>`.
+- **"Blind" is narrower than `heard === 0`, because the first version said it of a
+  healthy Mac.** Run 42 times at once on this one (load average 18 to 21), 7 of 42 runs of
+  `watch-real.test.ts` carried a note, all of them with every test passing and no skip,
+  and the platform does name temp files (`rename:<temp>, rename:config.json,
+  rename:config.json` for one replace, in 39 of 42). Two causes, both a canary and not a
+  platform. The canary was **told nothing** (6 of 7: `mark(canaryOn(dir))` makes it
+  microseconds before the first write, so it is cold, and the config watcher is already
+  warm and publishes first), which is the platform's hour and says nothing about what it
+  names. And the one told only an **earlier** write's temp name, which `mark()` had
+  rightly forgotten as a stranger but which proves the platform names temp files. So a
+  note needs the canary to have been told something, and nothing it was told to name a
+  temp file the test **ever** wrote on that directory (`Canary.written`, which a mark
+  does not clear); and a verdict waits `GRACE` (250 ms, what `ranOut()` gives the
+  watcher the other way) and is asked again, because the config watcher is first in line.
+  The same 42 runs then carried none. The cost is that a blind platform whose canary
+  was cold for a write is not noted for that wait, and it is noted for the others.
 - **Its phrase is its own and it is not in the platform-silent number.** `CANARY_BLIND` in
   `scripts/platform-skips.mjs` is the third spelling, held in place by
   `platform-skips.test.ts` for the test and the demo, and a test that the two phrases
@@ -2361,9 +2377,10 @@ publishes, the wait succeeds, and every test passes with its control silently bl
   control that tells a dead watcher from a silent platform. Counting it as excused would
   make the number say both, and a rise in it would mean either a bad hour on a runner or
   a platform that names things differently, which want different answers. It is listed
-  on its own paragraph under the number, as `The second watcher heard nothing about N
-  writes that were published (not counted above)`, only when N is above 0; a job that
-  has none prints the summary it printed before.
+  in its own paragraph under the number, as `The second watcher heard nothing about N
+  published writes, so it could not have told a dead watcher from a silent platform (not
+  counted above)`, only when N is above 0; a job that has none prints the summary it
+  printed before.
 - **One replace per run is recorded, and it is a measurement, not an assertion.** The
   second-replace test waits 300 ms after its second replace and puts `what the second
   watcher was told for one atomic replace: <events>` in the notes, with the events since

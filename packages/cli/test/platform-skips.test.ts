@@ -210,13 +210,27 @@ describe('the count of what the platform excused', () => {
     // the heading's number is checks that were excused, and nothing was
     expect(stdout).toContain('### Platform-silent checks (macOS, yojimbo-2): 0');
     expect(stdout).toContain('0 tests skipped and 0 demo steps excused, out of 3 tests');
-    expect(stdout).toContain('The second watcher heard nothing about 2 writes that were published');
+    expect(stdout).toContain('The second watcher heard nothing about 2 published writes');
     expect(stdout).toContain('`test/config/watch-real.test.ts > a watcher > survives a replace`');
     expect(stdout).toContain('it was told: rename:config.json');
     expect(stdout).toContain(
       '`test/demos.test.ts > should run demos/config/04-watch.js`: the step'
     );
     expect(stdout).not.toContain('::warning::');
+  });
+
+  it('should say one published write in the singular', () => {
+    const { stdout } = run(
+      durations([
+        {
+          project: 'sigil',
+          file: 'a.test.ts',
+          ms: 1,
+          tests: [['one', 'p', 1, 0, [`${CANARY_BLIND} (waiting for a replace)`]]],
+        },
+      ])
+    );
+    expect(stdout).toContain('heard nothing about 1 published write,');
   });
 
   it('should say nothing about a blind control when there was none', () => {

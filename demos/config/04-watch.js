@@ -52,6 +52,20 @@ const config = await createConfig({
  */
 const expected = new Set();
 
+/**
+ * Every temp file this demo has written, never cleared: an event for an earlier step's
+ * file is not about the write in hand, but it does show that the platform names them.
+ */
+const written = new Set();
+
+/**
+ * How many events the second watcher was told since the step began, and whether one of
+ * them named a temp file the demo wrote. A watcher told nothing is a cold or late one and
+ * is not evidence about what the platform names.
+ */
+let told = 0;
+let named = false;
+
 /** How many temp files have been written, so that no two share a name. */
 let writes = 0;
 
@@ -65,6 +79,7 @@ let writes = 0;
 function atomically(path, text) {
   const temp = `${path}.${++writes}.tmp`;
   expected.add(basename(temp));
+  written.add(basename(temp));
   writeFileSync(temp, text);
   renameSync(temp, path);
 }
@@ -89,6 +104,10 @@ let changes = [];
 // the same AGENTS.md
 let delivered = 0;
 const platform = watch(root, { persistent: false }, (_type, filename) => {
+  told++;
+  if (filename && written.has(filename.toString())) {
+    named = true;
+  }
   if (!filename || expected.has(filename.toString())) {
     delivered++;
   }
@@ -144,9 +163,10 @@ const stopAll = config.watch((moved) => {
  * told either. With a live platform and a dead watcher the second one still sees the
  * event and the step still throws, which is the check this demo is.
  *
- * A step that **did** publish while the second `fs.watch` heard nothing about its write
- * says that too, on a line of its own: the check could not have told a dead watcher from
- * a silent platform there, and it passed because the watcher published. It is not the
+ * A step that **did** publish while the second `fs.watch` was told something and none of it
+ * a temp file this demo wrote says that too, on a line of its own: the check could not
+ * have told a dead watcher from a silent platform there, and it passed because the
+ * watcher published. It is not the
  * line above and `scripts/platform-skips.mjs` counts it apart (`CANARY_BLIND`).
  *
  * A step with no file in it, `apply()` of a layer that has none, expects `'now'`:
@@ -162,6 +182,8 @@ async function step(title, change, expect) {
   changes = [];
   expected.clear();
   delivered = 0;
+  told = 0;
+  named = false;
   await change();
 
   // by the clock rather than by counting ticks, which run long on a busy machine
@@ -176,8 +198,15 @@ async function step(title, change, expect) {
     await new Promise((r) => setTimeout(r, 250));
   }
 
-  if (changes.length > 0 && delivered === 0 && expect === 'change') {
-    console.log('  (the second watcher heard nothing about a write that was published)');
+  // told something and none of it a temp file the demo wrote: the platform names this
+  // write by something else. Asked again after a moment, since the config watcher is
+  // first in line and the second one's own event may be a few milliseconds behind it
+  const blind = () => changes.length > 0 && delivered === 0 && told > 0 && !named;
+  if (expect === 'change' && blind()) {
+    await new Promise((r) => setTimeout(r, 250));
+    if (blind()) {
+      console.log('  (the second watcher heard nothing about a write that was published)');
+    }
   }
 
   if (changes.length === 0) {
