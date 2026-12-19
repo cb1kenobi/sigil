@@ -721,9 +721,10 @@ work, so what differs has to be said.
   and stays out of `pnpm-workspace.yaml`. Move the pin when a newer version is old enough.
 - **Not covered, and why.** sigil's `tasks()`, `log`, `data-table` and the other
   components have no counterpart among these libraries. `dotenv`, `debug` and string
-  utilities are the primitives suite's. Bytes written is in a note and not a field,
-  because the result format takes no new fields (a typed one is a follow-up for the
-  harness). A prompt's frame bytes are not measured.
+  utilities are the primitives suite's. Bytes written is in a note and not in
+  the `bytes` field the TUI suite added (SIG-1280): that field is a summary of one sample
+  per timed iteration, while this is one count from one untimed run, with the number of
+  writes beside it. A prompt's frame bytes are not measured.
 
 ### The TUI suite: one process per contender, and the frames both sides are asked for (SIG-1280)
 

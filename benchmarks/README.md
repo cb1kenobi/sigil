@@ -245,19 +245,21 @@ fields; a change to a field's meaning moves `schema`.
 ```
 
 A `spawn` result's competitors also carry `rss`, a summary of the same shape in bytes, and
-only a `spawn` result may. A result with a field this list does not name is refused.
-A competitor may also carry `footprint`, what installing or importing it weighs, as
-non-negative integers: `packedBytes` (the tarballs of everything in the installed tree),
-`unpackedBytes`, `codeBytes` (`.js`, `.mjs` and `.cjs`), `nativeBytes` (`.node`,
-`.wasm`, `.so`, `.dylib`), `packages`, `files`, `installScripts`, `modules` and
-`staticBytes` (the bundles a static `import` of one entry loads). No other key is accepted.
-`from` in `createResult()` names a directory with its own `node_modules` to read a
-competitor's version from, for a suite that installs what it measures somewhere of its own.
+only a `spawn` result may. A competitor may also carry `footprint`, what installing or
+importing it weighs, as non-negative integers: `packedBytes` (the tarballs of everything
+in the installed tree), `unpackedBytes`, `codeBytes` (`.js`, `.mjs` and `.cjs`),
+`nativeBytes` (`.node`, `.wasm`, `.so`, `.dylib`), `packages`, `files`, `installScripts`,
+`modules` and `staticBytes` (the bundles a static `import` of one entry loads). No other
+key is accepted. `from` in `createResult()` names a directory with its own `node_modules`
+to read a competitor's version from, for a suite that installs what it measures somewhere
+of its own.
 
-only a `spawn` result may. Any result's competitors may carry `bytes` (bytes written per
-iteration: to the terminal for a frame, the length of a string for a render) and `allocated`
-(bytes V8 allocated per iteration, `v8.getHeapStatistics().total_allocated_bytes`, so the
-heap and nothing native), summaries of the same shape, where a sample is one iteration. A result with a field this list does not name is refused.
+Any result's competitors, not only a `spawn` result's, may also carry `bytes` (bytes written
+per iteration: to the terminal for a frame, the length of a string for a render) and
+`allocated` (bytes V8 allocated per iteration, `v8.getHeapStatistics().total_allocated_bytes`,
+so the heap and nothing native), summaries of the same shape as `timing`, where a sample is
+one iteration. A competitor key this section does not name is refused.
+
 `timing` and `rounds` are milliseconds. A percentile is the nearest rank, so it is
 always a sample that was measured. `n` is a sample count: calls for an in-process
 result, spawns for a spawn result.
