@@ -367,7 +367,21 @@ describe('sigil mcp --allow', () => {
 
 describe('sigil mcp --allow and an interpreter (SIG-1292)', () => {
   it('should warn for what runs its arguments, however the file is spelled', () => {
-    for (const name of ['node', 'Node.EXE', 'bun', 'sh', 'cmd.exe', 'pwsh', 'npx', 'python3.12']) {
+    for (const name of [
+      'node',
+      'Node.EXE',
+      'bun',
+      'sh',
+      'cmd.exe',
+      'pwsh',
+      'npx',
+      'python3.12',
+      'env',
+      'pnpm',
+      'tsx',
+      'py',
+      'dash',
+    ]) {
       expect(interpreterWarning([join(sandbox, name)]), name).toContain('not a sandbox');
     }
     const warning = interpreterWarning([join(sandbox, 'node'), join(sandbox, 'sh'), 'node']);
@@ -376,6 +390,19 @@ describe('sigil mcp --allow and an interpreter (SIG-1292)', () => {
     expect(warning).not.toContain(sandbox);
     expect(warning).not.toContain('\n');
   });
+
+  it.skipIf(process.platform === 'win32')(
+    'should read a link by what it points at, since --allow asks for a link by its own path',
+    () => {
+      const link = join(sandbox, 'runner');
+      symlinkSync(process.execPath, link);
+      expect(interpreterWarning([link])).toContain('--allow node ');
+      // a link to nothing is only its own name, and is not a reason to throw
+      const dangling = join(sandbox, 'dangling');
+      symlinkSync(join(sandbox, 'no-such-target'), dangling);
+      expect(interpreterWarning([dangling])).toBeUndefined();
+    }
+  );
 
   it('should say nothing for a program that is not one of them', () => {
     // `pythonic` and `node-gyp` start with a name on the list and are not it
@@ -386,19 +413,20 @@ describe('sigil mcp --allow and an interpreter (SIG-1292)', () => {
   });
 
   it(
-    'should warn on stderr as the server starts, and keep it out of what the agent reads',
+    'should warn on stderr as the server starts, and keep it out of the instructions',
     {
       timeout: SLOW,
     },
     async () => {
       const client = await server(['--allow', process.execPath]);
       const init = await client.initialize();
-      expect(client.stderr).toContain('not a sandbox');
-      expect(client.stderr.trimEnd().split('\n')).toHaveLength(1);
       // the agent is not who typed the flag, and its instructions are a tool answer
       expect(String(init.instructions)).not.toContain('sandbox');
       client.close();
       await client.exited;
+      // read once the pipes have closed, so it is all of it
+      expect(client.stderr).toContain('not a sandbox');
+      expect(client.stderr.trimEnd().split('\n')).toHaveLength(1);
     }
   );
 
@@ -406,8 +434,8 @@ describe('sigil mcp --allow and an interpreter (SIG-1292)', () => {
     const app = join(sandbox, process.platform === 'win32' ? 'myapp.exe' : 'myapp');
     writeExecutable(app, '#!/bin/sh\nexit 0\n');
     const client = await server(['--allow', app]);
-    expect(client.stderr).toBe('');
     client.close();
     await client.exited;
+    expect(client.stderr).toBe('');
   });
 });

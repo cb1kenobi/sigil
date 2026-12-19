@@ -54,8 +54,8 @@ It starts whatever program the client names, with the power of the user running 
 unless the server is started with `--cwd <dir>` (programs run there or inside it) or
 `--allow <command>` (repeatable; only those commands). Neither is a sandbox: `--allow` limits
 which program starts, not what it does, so `--allow node` still runs `node -e` and a client's
-`env` (`NODE_OPTIONS`) still loads code. The server says so on stderr when an entry is an
-interpreter.
+`env` (`NODE_OPTIONS`) still loads code. The server says so on stderr when an entry is a
+common interpreter; silence is not a promise that the program is closed.
 [Let an agent see a full-screen app](https://github.com/cb1kenobi/sigil/blob/main/packages/sigil/docs/agent-friendly.md#let-an-agent-see-a-full-screen-app-sigil-mcp)
 has the tools in full.
 

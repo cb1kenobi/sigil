@@ -11865,8 +11865,10 @@ allowed interpreter runs whatever it is handed (`node -e`, `sh -c`, `npx <packag
   decision SIG-1288 took stands.
 - **A warning for an interpreter, on stderr, as the server starts.** `interpreterWarning()`
   in `src/drive/limits.ts` names each `--allow` entry whose program is `node`, `nodejs`,
-  `bun`, `deno`, `sh`, `bash`, `zsh`, `pwsh`, `powershell`, `cmd`, `npm`, `npx` or
-  `python[N[.N]]`, by the name the file is called (the folder and a `.exe`, `.cmd`, `.bat` or
+  `bun`, `deno`, `env`, the shells, the package runners (`npm`, `npx`, `pnpm`, `pnpx`, `yarn`,
+  `bunx`, `corepack`, `tsx`, `ts-node`), `ruby`, `perl`, `php`, `py` and `python` in its spellings,
+  by the name the file is called and by the name a link resolves to (`--allow` asks for a
+  link by its own path, so `runner -> node` is read as `node`; a wrapper script is not read; the folder and a `.exe`, `.cmd`, `.bat` or
   `.com` are dropped, case ignored, on every platform: one rule rather than one per
   platform), and `mcp.ts` writes it once. **That list is a courtesy and not a rule**: a name
   missing from it is not a claim that the program is closed -- a test runner runs the files it
@@ -11879,12 +11881,12 @@ allowed interpreter runs whatever it is handed (`node -e`, `sh -c`, `npx <packag
 - **Said more prominently where the flag is read.** `--allow`'s own description now ends
   "It limits which program starts, not what the program does", and so do the `sigil mcp`
   section of the README, the skill and `agent-friendly.md`, each of which already said
-  "not a sandbox". The surface snapshot and the website reference were regenerated for the
-  description. The server's instructions and `app_start`'s description are not changed: they are
+  "not a sandbox". The website reference was regenerated for the description (`command-surface.json`
+  holds no descriptions and did not change). The server's instructions and `app_start`'s description are not changed: they are
   for the agent, which gains nothing from being told what its own arguments can do.
 - **Tested** in `test/drive-limits.test.ts`: the names that warn however spelled (a case and
   an extension, a folder, a duplicate), the names that start like one and are not, and over a
   real server that the warning is a line on stderr and that a program that is not one gets
   none. `drive-client.ts` collects the server's stderr as `client.stderr` for that, where it
-  had inherited it. Sabotaged two ways: `PYTHON` as `/^python/` fails the not-one-of-them test
+  had inherited it, so a server that crashes under a test no longer prints its stack to the log. Sabotaged two ways: `PYTHON` as `/^python/` fails the not-one-of-them test
   and the extension strip taken out fails the spelling test.

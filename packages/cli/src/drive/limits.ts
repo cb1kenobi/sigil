@@ -8,6 +8,7 @@
 
 import type { StartOptions } from './session.ts';
 import { whichSync } from '@ttylabs/sigil/which';
+import { realpathSync } from 'node:fs';
 import { realpath, stat } from 'node:fs/promises';
 import { basename, isAbsolute, relative, resolve, sep } from 'node:path';
 
@@ -181,20 +182,36 @@ export function describeLimits(limits: Limits): string {
 const INTERPRETERS: ReadonlySet<string> = new Set([
   'bash',
   'bun',
+  'bunx',
+  'busybox',
   'cmd',
+  'corepack',
+  'dash',
   'deno',
+  'env',
+  'fish',
+  'ksh',
   'node',
   'nodejs',
   'npm',
   'npx',
+  'perl',
+  'php',
+  'pnpm',
+  'pnpx',
   'powershell',
   'pwsh',
+  'py',
+  'ruby',
   'sh',
+  'ts-node',
+  'tsx',
+  'yarn',
   'zsh',
 ]);
 
-/** `python`, `python3` and `python3.12`. */
-const PYTHON = /^python\d*(?:\.\d+)*$/;
+/** `python`, `python3`, `python3.12`, `python3.13t`, `pythonw` and `pypy3`. */
+const PYTHON = /^(?:python|pythonw|pypy)\d*(?:\.\d+)*t?$/;
 
 /** What a program is called, without the folder and without the extension Windows adds. */
 function programName(path: string): string {
@@ -205,7 +222,7 @@ function programName(path: string): string {
 
 /**
  * What to tell the person starting the server when `--allow` names an
- * interpreter, which is the one case the flag cannot mean what it seems to:
+ * interpreter, which is where the flag is most plainly not what it seems to:
  * `--allow node` starts `node -e '<anything>'`.
  *
  * The program's arguments and environment are the client's whichever program it
@@ -214,14 +231,24 @@ function programName(path: string): string {
  * may run" in `packages/cli/AGENTS.md` -- so this is the only thing it says
  * about them, once, where the person who typed the entry is looking.
  *
+ * An entry is named by its own file name and by what a link resolves to, since
+ * `--allow` asks for a link by its own path and `runner -> node` is `node`. A
+ * wrapper script is not read: a name that is not here claims nothing.
+ *
  * @param allow - What `resolveAllow()` read.
  * @returns A line for stderr, or `undefined` where nothing on the list is one.
  */
 export function interpreterWarning(allow: readonly string[]): string | undefined {
-  const names = allow.map(programName);
+  const names = allow.flatMap((entry) => {
+    try {
+      return [programName(entry), programName(realpathSync(entry))];
+    } catch {
+      return [programName(entry)];
+    }
+  });
   const found = [...new Set(names.filter((name) => INTERPRETERS.has(name) || PYTHON.test(name)))];
   if (found.length === 0) {
     return undefined;
   }
-  return `sigil mcp: --allow ${found.join(', ')} lets a client run whatever it passes as arguments (node -e, sh -c). --allow says which program starts and not what it does: it is not a sandbox.`;
+  return `sigil mcp: --allow ${found.join(', ')} lets a client run whatever it passes as arguments or sets in env (node -e, sh -c, NODE_OPTIONS). --allow says which program starts and not what it does: it is not a sandbox.`;
 }

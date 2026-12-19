@@ -343,7 +343,7 @@ and `sigil mcp --allow <command>` (repeatable) starts only the commands it names
 refusal says what is allowed. Neither is a sandbox -- `--allow` limits which program starts and not what it does: a program that was allowed can
 still do whatever the user can, `--allow node` still runs `node -e`, and its arguments and environment are the client's
 (`NODE_OPTIONS` and `LD_PRELOAD` load code before the program's own first line). The server prints one line on stderr as it starts when an
-entry is an interpreter such as `node` or `sh`. Every program is ended
+entry is a common interpreter such as `node` or `sh`; silence is not a promise that the program is closed. Every program is ended
 when the client closes its input, when the server gets `SIGTERM`, `SIGINT` or
 `SIGHUP`, and when it exits any other way -- a hangup first and a kill for what
 ignores it, with the process group of what it started. A server that is itself
