@@ -2317,7 +2317,8 @@ its 5 event-driven tests with a plain `Timed out`, in three runs, and skipped th
   passes, and only a dead watcher there would skip rather than fail. SIG-1311 added the
   report and measured both: every platform names the temp file (the entry
   below), so this rule stands. **Revisit it if a platform is found to report only the
-  destination**, which a job's summary now says.
+  destination** -- the replace line in a job's durations artifact says so, and a job's
+  summary does when no temp name is told at all.
 - **The mark forgets what came before.** `mark()` empties the expected names and the
   count together when a write starts, so a late event for the previous write's temp
   file is a stranger by the time the next one is waited on. `changed()` marks once
@@ -2367,11 +2368,24 @@ publishes, the wait succeeds, and every test passes with its control silently bl
   note needs the canary to have been told something, and nothing it was told to name a
   temp file -- one the test **ever** wrote on that directory (`Canary.written`, which a
   mark does not clear), or any name ending `.tmp`, since `config.save()` writes a temp
-  file of its own and the first CI run's one blind note was a canary told that and the
+  file of its own and run 50524069307's one blind note was a canary told that and the
   destination (macOS node 22, in the test that saves); and a verdict waits `GRACE` (250 ms, what `ranOut()` gives the
   watcher the other way) and is asked again, because the config watcher is first in line.
-  The same 42 runs then carried none. The cost is that a blind platform whose canary
-  was cold for a write is not noted for that wait, and it is noted for the others.
+  The same 42 runs then carried none, and that was a sample: 120 runs, 24 at once, still
+  carried one. It was the first wait of a canary, in `should publish nothing for a real
+  change a higher layer shadows`, told only `rename:config.json`. `changed()` arms the
+  canary a few milliseconds after the test wrote `config.json`, and a watcher armed that
+  soon is told that write late (12 of 192 at a gap of 0 to 2 ms, none of 96 at 10 ms,
+  measured with a bare `fs.watch`) -- an event, and not a temp file, so a lost or late
+  temp event after it read as a destination-only platform. So a canary is not asked on
+  its **first** wait (`Canary.marks`): the waits after it, on a canary that has been
+  through a mark, are the ones a platform's naming shows in, and a job makes several (the
+  second and third replace, the second `changed()` of the last test). The cost is
+  that a blind platform is not noted for a test's first wait, and is for the others. What
+  the rule detects is narrow and is meant to be: a platform that never names the temp
+  file **anywhere** in a warm wait. One that names the temp file for its creation and only
+  the destination for the rename still has `heard > 0`, and says so in the `<events>`
+  line of the replace it records, which is where such a platform would show.
 - **Its phrase is its own and it is not in the platform-silent number.** `CANARY_BLIND` in
   `scripts/platform-skips.mjs` is the third spelling, held in place by
   `platform-skips.test.ts` for the test and the demo, and a test that the two phrases
@@ -2401,9 +2415,10 @@ publishes, the wait succeeds, and every test passes with its control silently bl
   | Linux (inotify)  | `rename:<temp>`, `change:<temp>`, `rename:<temp>`, `rename:config.json`                       | node 22 155895764603, node 24 155895764543, node 26 155895764579                                   |
   | Windows          | `rename:<temp>`, `change:<temp>`, `rename:config.json`, `rename:<temp>`, `rename:config.json` | node 22 155895764577, node 24 155895764525, node 26 155895764609                                   |
 
-  Linux is the create, the modify, and then the moved-from name and the moved-to name,
-  and Windows the added, modified and renamed ones plus a second pair, which is what
-  SIG-1307 expected of both and had not measured. The temp name arrives on all nine jobs, so **no platform here reports the
+  Linux reads as the create, the modify, then the moved-from and the moved-to name, which
+  is what SIG-1307 expected and had not measured. Windows lists the temp name three times
+  and the destination twice; which Win32 action each one is was not asked. The temp name
+  arrives on all nine jobs, so **no platform here reports the
   destination alone**, the rule is kept as it is, and nothing about "a fresh config file
   name per test" is needed. What a job lists is the events that landed within 300 ms of
   the publish, and a platform may coalesce, so a list is what arrived in that window

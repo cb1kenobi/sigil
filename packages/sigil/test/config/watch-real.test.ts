@@ -102,6 +102,13 @@ interface Canary {
    * one thing a blind note says it does not.
    */
   written: Set<string>;
+  /**
+   * How many times the canary has been marked. A canary armed microseconds after the config
+   * file was written is told a stale `rename:config.json` for **that** write -- 12 of 192 at a
+   * gap of 0 to 2 ms, none of 96 at 10 ms -- which is an event and not a temp file, so the
+   * first wait on a canary cannot say what the platform names. See `blindness()`.
+   */
+  marks: number;
   heard: number;
   watcher: FSWatcher;
 }
@@ -146,6 +153,7 @@ function mark(canary: Canary): void {
   canary.expected.clear();
   canary.events.length = 0;
   canary.heard = 0;
+  canary.marks++;
 }
 
 /**
@@ -183,6 +191,13 @@ function told(all: Iterable<Canary>): string {
  * write, when one names an earlier write's temp file, when the canary was told nothing at
  * all, when the test is not about events, or when there is no canary to ask.
  *
+ * A canary on its **first** wait is not asked either: `changed()` arms it a few milliseconds
+ * after the test wrote `config.json`, and a watcher armed that soon is told a stale
+ * `rename:config.json` for that write -- an event, and not a temp file -- so a lost or late
+ * temp event after it reads as a destination-only platform (reproduced once in 120 runs under
+ * load). The waits after it, on a canary that has been through a mark, are what a
+ * platform's naming shows in, and every job makes several.
+ *
  * Told **nothing** is not blind: it is a canary that was cold or late, which a loaded
  * machine makes of one (measured: 6 of 42 runs under load, in the test that makes its
  * canary and writes microseconds later), and that is the platform's hour and not what the
@@ -205,7 +220,7 @@ function blindness(what: string): string | undefined {
   if (
     !byEvents ||
     all.length === 0 ||
-    !all.every((it) => it.heard === 0 && it.events.length > 0 && !named(it))
+    !all.every((it) => it.marks > 1 && it.heard === 0 && it.events.length > 0 && !named(it))
   ) {
     return undefined;
   }
@@ -243,6 +258,7 @@ function canaryOn(dir: string): Canary {
       expected: new Set(),
       events: [],
       heard: 0,
+      marks: 0,
       written: new Set(),
       watcher: watch(dir, { persistent: false }, (type, filename) => {
         made.events.push(`${type}:${filename ?? '(none)'}`);
@@ -622,6 +638,7 @@ function silent(): Canary {
     expected: new Set(),
     events: [],
     heard: 0,
+    marks: 2,
     written: new Set(),
     watcher: { close() {} } as unknown as FSWatcher,
   };
@@ -783,6 +800,22 @@ describe('a wait that succeeded while the second watcher heard nothing', () => {
     await noteIfBlind('a replace', 0);
 
     expect(notes).toEqual([]);
+  });
+
+  it('should say nothing on the first wait of a canary, whose only event may be a stale one', async () => {
+    // reproduced once in 120 runs under load: armed a few ms after config.json was written,
+    // told that write late, and then not told the temp file within the grace
+    const canary = writing();
+    canary.marks = 1;
+    tell(canary, 'rename', 'config.json');
+
+    await noteIfBlind('a replace', 0);
+    expect(notes).toEqual([]);
+
+    mark(canary);
+    tell(canary, 'rename', 'config.json');
+    await noteIfBlind('a replace', 0);
+    expect(notes).toHaveLength(1);
   });
 
   it('should say nothing when there is no second watcher, or the test does not wait on events', async () => {
