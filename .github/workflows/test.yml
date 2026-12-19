@@ -73,7 +73,6 @@ jobs:
   # pre-commit hook already runs; the lint and type-check it repeats are seconds
   # against the matrix beside it.
   check:
-    if: false
     name: Check
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -145,8 +144,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: [22]
-        os: [macos-latest]
+        node: [22, 24, 26]
+        os: [macos-latest, ubuntu-latest, windows-latest]
         include:
           - os: macos-latest
             self-hosted: '["self-hosted", "macOS", "bench"]'
@@ -205,13 +204,11 @@ jobs:
       # ran (SIG-1139). `runner.temp` belongs to the runner and is emptied for
       # every job.
       - name: Install pnpm
-        if: false
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           dest: ${{ runner.temp }}/setup-pnpm
 
       - name: Install dependencies
-        if: false
         run: pnpm install
 
       # `completion-words.test.ts` runs `quoteWord()`'s output through every bash
@@ -243,12 +240,17 @@ jobs:
       # Windows reads `USERPROFILE` instead and is unaffected, which is fine: it only
       # ever runs on GitHub's fresh VMs.
       - name: Install Bun
-        if: false
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         env:
           HOME: ${{ runner.temp }}
         with:
           bun-version: 1.4.4
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Type check
+        run: pnpm type-check
 
       # vitest runs a worker per core but one, which is 23 on the self-hosted
       # Linux machine's 24 cores against 3 on GitHub's 4. The tests that time
@@ -278,13 +280,8 @@ jobs:
       # suite finishes a test every few tens of milliseconds, so a quiet ten minutes is a hang
       # and not a slow run.
       - name: Run tests
-        shell: bash
-        run: bash .github/diag/run.sh
+        run: pnpm coverage
         env:
-          DIAG_NODE: ${{ matrix.node }}
-          DIAG_CMD: bash .github/diag/volume.sh
-          DIAG_QUIET: 30
-          DIAG_TAIL: 30
           SIGIL_TEST_DURATIONS: ${{ runner.temp }}/test-durations.json
           SIGIL_TEST_STALL_MS: 600000
           VITEST_MAX_WORKERS: ${{ runner.environment == 'self-hosted' && '8' || '' }}
@@ -293,16 +290,6 @@ jobs:
       # the same run, and an artifact name cannot be used twice there. `if-no-files-found:
       # ignore` because a run killed before vitest ended has no file, and that must
       # not turn a job red that was not.
-      - name: Keep SIG-1306 diagnostic data
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: diag-node${{ matrix.node }}-a${{ github.run_attempt }}
-          path: ${{ runner.temp }}/diag
-          if-no-files-found: ignore
-          retention-days: 3
-
       - name: Keep test durations
         if: ${{ !cancelled() }}
         # an artifact service that is down must not turn a green job red
@@ -341,7 +328,7 @@ jobs:
   leaks:
     name: Temp directory leaks on ${{ matrix.os }}
     needs: changes
-    if: false
+    if: needs.changes.outputs.packages == 'true'
     runs-on: ${{ matrix.os }}
     # the same reason as the matrix job's, and the same 45: this job runs the suite
     # one project at a time and takes about as long as one matrix job (SIG-1254)
