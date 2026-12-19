@@ -138,14 +138,19 @@ describe("a contender's process", () => {
     // a pipe takes tens of kilobytes at a time and a process that exits at once leaves the rest
     // of the line behind, which a full run met and a quick one, with a tenth of the samples, did
     // not. The line is what has to be big, not the sample count, which is the machine's speed:
-    // three seconds wrote 230 KB here, so a machine three times slower still writes past 64 KiB
-    const result = await runChild('static', { name: 'sigil', framework: 'sigil' }, [
-      '--static-ms',
-      '3000',
-    ]);
+    // three seconds wrote 230 KB here and under 64 KiB with five suites running at once, so a
+    // line that came out short is asked for again over twice as long
+    let length = 0;
+    for (let ms = 3000; ms <= 24_000 && length <= 65_536; ms *= 2) {
+      const result = await runChild('static', { name: 'sigil', framework: 'sigil' }, [
+        '--static-ms',
+        String(ms),
+      ]);
+      length = JSON.stringify(result).length;
+    }
 
-    expect(JSON.stringify(result).length).toBeGreaterThan(65_536);
-  });
+    expect(length).toBeGreaterThan(65_536);
+  }, 120_000);
 });
 
 describe('an Ink contender', () => {
