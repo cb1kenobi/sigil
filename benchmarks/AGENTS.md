@@ -206,3 +206,96 @@ data type, so neither is asked to coerce what the other leaves alone, and
 `normalize()` absorbs the one difference (sigil reports a flag that was not given
 as `false`). `completion`, `schema` and `updates` are off in the schema because no
 benchmark is about the commands and the check `main()` would otherwise add.
+
+### The primitives suite times two packages only where they do the same work (SIG-1279)
+
+`suites/primitives/` is styling, stripping, display width, wrapping and truncating,
+in process, against chalk, picocolors, ansis, kleur and colorette; strip-ansi and
+`util.stripVTControlCharacters`; string-width, fast-string-width and
+get-east-asian-width; wrap-ansi; cli-truncate and slice-ansi. It adds no field to the
+result and no function to the harness.
+
+- **Equal means two things, and a scenario says which.** Strip and width compare
+  exactly: the same string, the same number. Styling, wrapping and truncating compare
+  **what a terminal would draw**, by `sgr-model.mjs`: one entry per character with
+  the attributes and the hyperlink in effect when it is drawn. Bytes would call
+  `kleur` closing bold and underline in the other order a difference, and nothing
+  would call a lost color the same. The model is written in the suite and does not
+  borrow `createSgrState` from `@ttylabs/sigil/wrap`: that is one of the things under
+  test, and judging sigil by sigil's reading of a sequence is agreeing with itself.
+  A newline is a character with a style, so a color left open across one -- which is
+  how picocolors, kleur and colorette write a two-line text -- is a difference, which
+  is what bleeding into the margin is.
+- **`agree` is committed and checked in both directions.** A scenario marked
+  `agree: true` throws in `verify()` if any competitor differs, and one marked
+  `agree: false` throws if they all agree, so a footnote cannot outlive the
+  disagreement it describes. A disagreement is timed anyway, with a footnote in the
+  result's `notes` naming who differs, and it must name a row in `probes.mjs` that
+  really differs. Six scenarios are disagreements today: `style-basic-nested`
+  (sigil opens the color again after a close it finds inside the text, including a
+  combined `22;39` and a reset; the others replace their own close code only),
+  `style-basic-multiline` (the three that write one color around the whole text),
+  `width-emoji` (get-east-asian-width, which is per code point), `wrap-hyperlinks`
+  (sigil leaves a link open across a newline where wrap-ansi closes and opens it
+  again), and `truncate-start-nested` and `-middle-nested` (sigil's marker takes the
+  style of what it replaced, cli-truncate's is plain).
+- **`DISAGREEMENTS.md` is generated** by `suites/primitives/disagreements.mjs` from
+  `probes.mjs` and the installed packages, and `primitives.test.mjs` fails when the
+  committed file is not what the generator prints. So a package upgrade that moves an
+  answer is a diff somebody reads. It is in `.oxfmtrc.json`'s `ignorePatterns`, as
+  `packages/cli/command-surface.json` is, because the formatter pads a table's columns
+  and a generated file has to be byte-for-byte what the generator prints. It says what differs and not which side is right:
+  the reasons for sigil's answers are in `packages/sigil/src/width/AGENTS.md`,
+  `packages/sigil/src/wrap/AGENTS.md` and the root `AGENTS.md`. Every invisible
+  character in it is written as an escape (the emoji and CJK stay), because
+  `sources.test.ts` refuses a literal ZWJ or variation selector in a tracked file.
+  That comparison is the generator against itself, so it cannot tell a table that
+  ran the wrong call. One did: rows that share their packages share a table, and
+  every row was run with the first row's adapters, so the start and middle truncate
+  rows ran at the end and said `same`. `should run each row with its own adapters`
+  works out each row's answers on its own and looks for them in the table.
+- **Every styler is forced to truecolor, with its own switch.** sigil
+  `createAnsi({ level: 3 })`, chalk `new Chalk({ level: 3 })`, ansis `new Ansis(3)`,
+  and `createColors(true)`, `kleur.enabled = true` and `createColors({ useColor: true })`
+  for the three that only know on or off. A test runs them in a child with
+  `NO_COLOR=1`, `TERM=dumb` and `FORCE_COLOR=0` and still expects red, because the
+  point is that detecting the level is not timed. picocolors, kleur and colorette write
+  the 16 basic colors and nothing else, so the truecolor scenario has three
+  competitors. A chain is built inside the timed function for every package, as its
+  README writes it (`chalk.bold.underline.red(t)`, `kleur.bold().underline().red(t)`,
+  nested calls for picocolors and colorette, which have no chain).
+- **A sample is a batch of calls for short input, and the result says so.** The
+  harness's per-call timer costs about 40 ns, which is as much as a 60-column
+  `stringWidth()`. The batch is a rule of the input's size -- about 5,000 characters of
+  input per sample, between 1 and 200 calls, one call for the log -- and is the same
+  for every competitor of a scenario. Each figure is divided back to one call, so
+  `min`, `p95` and `max` are over batches, and `n` counts batches; `settings.batch` and a
+  `notes` line say it. Each answer is stored in a variable that outlives the call, so no
+  call is one the engine can drop.
+- **The log scenarios call once per line and collect.** `width-log` and
+  `truncate-end-log` run every competitor once per line of the 10,000 and add the
+  widths or join the text, so the loop and the collecting are identical on both sides.
+  `strip-log` and `wrap-log` pass the whole log as one 950 KB string, which is how a
+  stripper or a wrapper is used on a file.
+- **`wrap-ansi` is given `hard: true`**, which is what sigil does unconditionally
+  (a word longer than the line is broken); without it the two would differ on every
+  scenario with a word longer than the line, as `wrap-cjk` does. Everything else is the
+  package's default, so `trim` is left on and indentation differs (see the table).
+- **`slice-ansi` is only run from column 0.** sigil has no slice from an offset, so
+  that is not a scenario: it would be sigil emulated by hand, or n/a. `clip` is its
+  equivalent, with `cli-truncate` given an empty truncation character. `cutAt()` is
+  arithmetic with no text in it and has no competitor.
+- **The corpus is committed code, pinned by hash.** The log is a seeded generator, so
+  a megabyte of lines is not in the repository, and `primitives.test.mjs` pins its
+  sha256 so a change is a decision. Styled inputs are written from escapes here and
+  not made with sigil's styler, which would be timing sigil on its own output.
+- **Versions.** `strip-ansi` is 7.2.0 and `cli-truncate` 6.2.0 and not the newest
+  (8.0.0 and 6.2.1, released one day before the install): pnpm's release-age policy
+  refused them, and the policy is not loosened to take a package on the day it is
+  published. Each package is measured with the dependencies it ships, so slice-ansi
+  and cli-truncate use `string-width` 8.3.0 and the top-level one is 9.0.0. `fast-string-width`
+  last published on 2025-09-30; it is in because it is the fast one people name, and
+  its age is said here and not a reason to leave it out. `fast-wrap-ansi` is not.
+- **Not done: dotenv, `which` and `debug`.** They are not cheap: each needs its own
+  correctness story (dotenv's expansion rules, which's PATHEXT) and `which`
+  touches the file system. A follow-up, as the ticket allows.
