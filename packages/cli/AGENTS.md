@@ -11543,6 +11543,58 @@ listing spells `'9.9.9'` and never names them. A read seam written `afterRead?.(
 with it. A file that names none of the helpers is not required to import the fixture, and a
 digest field (`sha256:`) is not a name.
 
+#### The suite never reaches the developer's runtime cache (SIG-1298)
+
+`package-prompt-tty.test.ts` spawns `sigil package` with `{ ...process.env }` and answers the runtime
+prompt with Enter, so it builds a real Bun binary. The child reads the cache from `@ttylabs/sigil/paths`:
+`XDG_CACHE_HOME`, or on a machine that does not set it the platform's own directory -- `~/Library/Caches`
+on macOS. So a local `pnpm test` used the developer's real runtime cache: during the 2026-12-18 batch it
+moved the mtime of `.sigil-used` in a cached Bun, which is the last-use marker the dormant-entry sweep
+reads, and a Bun the machine did not have would have been fetched into it. CI never saw it, because a
+runner has no cache worth protecting. The rule that no test, probe or reviewer writes there was already
+written down; this was the suite breaking it.
+
+- **Every test file gets a cache of its own, set in `test/setup.ts` before the file loads.**
+  `process.env.XDG_CACHE_HOME = tempDir('sigil-xdg-cache-')`, unconditionally -- a developer who has the
+  variable set has it pointing at the real cache -- and removed with the rest of the file's directories.
+  It is the setup file and not each spawn because the spawns are the thing that was forgotten: nearly
+  every test here passes `...process.env` to its child, and fixing call sites one by one would leave the
+  next one to be written without it. A test that wants a cache of its own still stubs the variable
+  (`package-command.test.ts`, `package-addon.test.ts`), and `vi.unstubAllEnvs()` hands back this one,
+  not the developer's.
+- **A guard fails a test that takes it away.** `beforeEach` in `setup.ts` asks `unsafeCache()`
+  (`test/cache-guard.ts`) about `process.env` and throws, naming the remedy, when `XDG_CACHE_HOME` is
+  unset, relative, or not inside `os.tmpdir()`. This is the guard the ticket asked for, moved to where it
+  reaches most: there is no shared spawn helper to put it in -- the tests spawn through `spawn`,
+  `spawnSync`, `execFile` and a handful of local `run()`s -- and the one thing they all share is the
+  environment they spread. What it does **not** do is look at an environment a test builds by hand
+  without `process.env`; those were read, and each either sets `XDG_CACHE_HOME` itself (`addon-hook`,
+  `build-hook`, `package-addon`, `update-check`), runs no `package`, or points `HOME` into a box
+  (`completion-install-tty`). A new spawn that builds its environment from nothing and runs
+  `sigil package` has to set the variable itself, and `unsafeCache()` is the check to write beside it.
+  `cache-isolation.test.ts` pins both halves: a child given `process.env` unchanged resolves its cache
+  inside the temporary directory, and `unsafeCache()` refuses unset, empty, relative and outside.
+- **The prompt test fetches nothing, and that took one seeded file.** An empty temporary cache made the
+  picker's first row the newest release the registries listed -- Bun 1.5.0 that day -- so the test downloaded
+  138 MB from the network into the cache it was now given, on every run, and what it built depended on
+  what had been published. `seedListings()` writes a fresh, empty `bun-versions.json` and
+  `node-versions.json` into that cache, which is the file `remember()` writes and `latest()` reuses for a
+  day: the same seam the product has, so the picker offers what is installed and the test builds with the
+  Bun it already has. The two other options the ticket names were refused. Pinning with `--runtime bun`
+  would stop the test exercising the prompt, which is its subject. Seeding the temporary cache from the
+  installed binary (a copy or a symlink under `bun/<version>`) needs the record `sigil-verified.json` to
+  pass `distrust()`, which is the check that a cached runtime is the bytes a registry published -- a
+  forged one in a test is a second implementation of what that check is for, and a copy of the real one
+  reads the developer's cache. The test asserts that `<cache>/sigil/runtimes/bun` was never created.
+- **Measured.** The whole `packages/cli` suite was run with `HOME` pointing into a scratch directory and
+  no `XDG_CACHE_HOME`, which is where the platform default lands, before and after: before, it wrote
+  `runtimes/bun/1.5.0` and both listings, from this one file; after, nothing at all under `Library/Caches/sigil`.
+  A full `pnpm test` with the developer's own `HOME` and no `XDG_CACHE_HOME` leaves nothing under
+  `~/Library/Caches/sigil` newer than a marker made before it.
+- **Not changed.** Nothing under `packages/cli/src/`: the variable a child reads is the one the paths
+  module already honors. The shared listing is the product's cache and the picker's behavior with it is
+  unchanged. Other packages' suites run no `sigil package`.
+
 ### `sigil check` returns its report as data (SIG-1267)
 
 `check` is the command an agent runs most often after an edit, and it declared `readOnly` and
