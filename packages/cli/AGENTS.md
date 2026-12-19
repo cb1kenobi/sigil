@@ -11630,8 +11630,10 @@ written down; this was the suite breaking it.
 - **Measured.** The whole `packages/cli` suite was run with `HOME` pointing into a scratch directory and
   no `XDG_CACHE_HOME`, which is where the platform default lands, before and after: before, it wrote
   `runtimes/bun/1.5.0` and both listings, from this one file; after, nothing at all under `Library/Caches/sigil`.
-  A full `pnpm test` with the developer's own `HOME` and no `XDG_CACHE_HOME` leaves nothing under
-  `~/Library/Caches/sigil` newer than a marker made before it.
+  A full `pnpm test` with the developer's own `HOME` was **not** run, because a run that could
+  write to the real cache is what this change exists to prevent: the scratch `HOME` stands for it,
+  since the platform default is `$HOME/Library/Caches`, and the real cache was only read, with a
+  `find ~/Library/Caches/sigil -newer` against a marker made before the work.
 - **Not changed.** Nothing under `packages/cli/src/`: the variable a child reads is the one the paths
   module already honors. The shared listing is the product's cache and the picker's behavior with it is
   unchanged. Other packages' suites run no `sigil package`.
