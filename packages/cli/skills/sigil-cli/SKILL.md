@@ -487,7 +487,10 @@ a session id), `app_keys` (`keys` in the spelling a key binding is written in: `
 `timeout_ms`), `app_resize` and `app_stop`. `app_keys`, `app_type` and `app_resize` answer
 with the screen once the output has gone quiet; `format: "styled"` on any of the
 screen-returning ones adds the runs of cells that are bold, coloured or highlighted,
-which is where a focus shows.
+which is where a focus shows. `app_screen` alone takes `format: "png"`: an image of
+the screen at the terminal's own size, with the one status line and no rows, for judging
+layout, colour and alignment (a screen over 20,000 cells is refused, and it takes no
+`scrollback`).
 
 - **Build the app first, then drive what it built.** A JSX app only runs as
   `sigil build` wrote it, so `app_start` runs `node dist/<name>.mjs`; a `ui`-tag app
