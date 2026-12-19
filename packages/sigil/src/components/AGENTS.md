@@ -19554,6 +19554,22 @@ Enter.
   more, which is a fraction of a millisecond. A box laid out to nothing clears the layout too,
   where it used to keep the last one, so a collapsed map took arrows and picked
   tiles nobody could see.
+- **The two tests of that window hold it open, because a frame is a 33 ms timer and
+  a loaded machine can stall that long (SIG-1317).** `should read a click against
+  what is drawn, though a key has seen a newer root` failed on a macOS runner with
+  `expected '/root/x' to be '/root/a'`, and the component was right: a frame that
+  landed between `root.set()` and the click had drawn the new root, so `x` was what
+  was on screen and what the click hit -- the rule above, kept. The test assumed no
+  frame would land in a window it did not control. Reproduced by stalling the event
+  loop 50 ms between `root.set()` and the key (the same message, every run), where
+  36 busy loops on 18 cores and twenty runs of the one test never failed: it takes
+  the stall _between those two lines_, which load only makes likely. The mount takes
+  `frameMs: HELD`, so the only frames are the ones `frame()` forces, and the test
+  asserts the window is open (the screen still names `a` and not `x`) rather than
+  assuming it; the sibling test that moves on the root a key finds had the same
+  assumption, in the way that does not fail -- a frame that landed made it pass
+  without testing the window -- and has the same hold and assertion. The rest of
+  the file forces a frame after every change it asserts on.
 - **Enter is `onActivate(key)`, and going back out is not the map's.** In the
   example Enter maps a directory and Backspace maps the one above, and both are a
   new `root`, which is the app's ("zooming" under "Not done" above). Enter has
