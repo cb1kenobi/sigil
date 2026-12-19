@@ -2420,7 +2420,7 @@ the cap.
   call after the read` and `should clear the cap with the last listener, so the
   next burst starts fresh`, in `watch-fs.test.ts` beside the coalescing tests,
   which are unchanged. Sabotaged: no cap (the first two fail), no `min` against
-  the cap (the second), the burst start never reset (the third), and a pure
+  the cap (the second), the burst start never reset (the third), the last listener not clearing the timer (the fourth and the older one beside it), and a pure
   leading wait (six, the coalescing tests among them).
 
 #### How it is tested without a flaky suite

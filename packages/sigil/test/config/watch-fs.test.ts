@@ -916,11 +916,12 @@ describe('the re-read after the source changed what it watches', () => {
       source.recheck?.();
       vi.advanceTimersByTime(50);
       if (one.told() !== before) {
-        heard.push(at);
+        // when it was heard, after the advance, so the bound below is the cap's own
+        heard.push(at + 50);
         before = one.told();
       }
     }
-    // the first read is no later than the cap after the first call
+    // the first read is no later than the cap after the first call, which was at 0
     expect(heard[0]).toBeLessThanOrEqual(REARM_MAX_WAIT);
     // one per burst and not one per call: forty calls, four or so reads
     expect(heard.length).toBeGreaterThanOrEqual(3);
@@ -946,8 +947,8 @@ describe('the re-read after the source changed what it watches', () => {
 
     source.recheck?.();
     // calls inside the settle each move the timer, but never past the cap, so the
-    // last of them, a settle short of the cap's end, is read **at** the cap and
-    // not a settle after its own call
+    // last of them, a few ms short of the cap, is read **at** the cap and not a
+    // settle after its own call
     let elapsed = 0;
     while (elapsed + 60 <= REARM_MAX_WAIT - 20) {
       vi.advanceTimersByTime(60);
@@ -968,9 +969,16 @@ describe('the re-read after the source changed what it watches', () => {
     const one = counted('one', source);
     vi.advanceTimersByTime(REARM_SETTLE);
 
+    // keep the burst alive up to the cap, so the read is the cap's and not the settle's
     source.recheck?.();
-    vi.advanceTimersByTime(REARM_MAX_WAIT - 1);
-    source.recheck?.();
+    let elapsed = 0;
+    while (elapsed + 60 <= REARM_MAX_WAIT - 20) {
+      vi.advanceTimersByTime(60);
+      elapsed += 60;
+      source.recheck?.();
+    }
+    vi.advanceTimersByTime(REARM_MAX_WAIT - elapsed - 1);
+    expect(one.told()).toBe(1);
     vi.advanceTimersByTime(1);
     expect(one.told()).toBe(2);
 
@@ -985,8 +993,14 @@ describe('the re-read after the source changed what it watches', () => {
   it('should clear the cap with the last listener, so the next burst starts fresh', () => {
     const source = createSource({});
     const one = counted('one', source);
-    source.recheck?.();
-    vi.advanceTimersByTime(REARM_MAX_WAIT - 10);
+    // a burst still live, near its cap, when the last listener goes
+    let elapsed = 0;
+    while (elapsed + 60 <= REARM_MAX_WAIT - 20) {
+      source.recheck?.();
+      vi.advanceTimersByTime(60);
+      elapsed += 60;
+    }
+    expect(one.told()).toBe(0);
     one.stop();
     expect(vi.getTimerCount()).toBe(0);
 

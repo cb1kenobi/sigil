@@ -118,9 +118,9 @@ export const REARM_SETTLE = 100;
  * would stay lost for as long as it kept up. Five times the settle: long enough
  * that ordinary bursts -- a `watch()` arming several layers, a pane opening a
  * handful of watchers -- are still one read, short enough that a loss waits
- * half a second at worst before the read that finds it, which is below what a
- * person notices in a config that changed. See "A re-read has a maximum wait"
- * in `AGENTS.md`.
+ * half a second at worst before the read that finds it, and a burst that long
+ * is read twice a second at a `readFileSync` and a compare per layer. See "A
+ * re-read has a maximum wait" in `AGENTS.md`.
  */
 export const REARM_MAX_WAIT: number = REARM_SETTLE * 5;
 
@@ -728,7 +728,7 @@ function fsSource(interval: number): WatchSource {
 
   const dirs = new Map<string, Dir>();
 
-  /** The one pending re-read, which every change to what is watched resets. */
+  /** The one pending re-read, which a change to what is watched moves, up to the cap. */
   let rearm: ReturnType<typeof setTimeout> | undefined;
 
   /** When the first change of the current burst was asked, by `performance.now()`. */
