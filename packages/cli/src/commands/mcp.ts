@@ -15,6 +15,7 @@
 import { interpreterWarning, resolveAllow, resolveRoot } from '../drive/limits.ts';
 import { serveDriver } from '../drive/server.ts';
 import { command, type AnyCommand, CLIError } from '@ttylabs/sigil';
+import { writeTo } from '@ttylabs/sigil/output';
 import { readFileSync } from 'node:fs';
 
 /** This toolchain's own manifest, for the version the server reports. */
@@ -50,7 +51,7 @@ const mcp: AnyCommand = command({
     if (warning !== undefined) {
       // stderr, once: stdout is the protocol, and a tool answer would reach the agent
       // when the person who typed the flag is who needs to read it
-      process.stderr.write(`${warning}\n`);
+      writeTo(process.stderr, `${warning}\n`);
     }
     await serveDriver(toolchainVersion(), { allow, cwd });
   },
