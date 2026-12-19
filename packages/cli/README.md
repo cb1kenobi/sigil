@@ -49,7 +49,7 @@ as text -- `app_start`, `app_keys`, `app_type`, `app_screen`, `app_wait`,
 `app_resize`, `app_stop` and `app_list`. The sessions live between calls, which is what
 `mcpCommand()` in `@ttylabs/mcp` (a fresh process per call) cannot give. Keys are
 spelled as a key binding is, the screen comes with the cursor and title and, on
-request, the colours and styles, and every program is killed when the server ends.
+request, the colours and styles or a PNG, and every program is killed when the server ends.
 It starts whatever program the client names, with the power of the user running it,
 unless the server is started with `--cwd <dir>` (programs run there or inside it) or
 `--allow <command>` (repeatable; only those commands). Neither is a sandbox: `--allow` limits
@@ -60,7 +60,8 @@ common interpreter; silence is not a promise that the program is closed.
 has the tools in full.
 
 It is built on `@ttylabs/pty` for the terminal, which is a dependency of this
-package and is loaded on the first `app_start`, and on `@ttylabs/mcp/protocol` for
+package and is loaded on the first `app_start`, on `@ttylabs/screenshot` for the PNG,
+loaded on the first one, and on `@ttylabs/mcp/protocol` for
 the protocol.
 
 ## A full-screen app in the scaffold
