@@ -11787,7 +11787,7 @@ is the whole of it; `Sessions.start()` applies it, so no path to a spawn skips i
 - **`--allow <command>` is repeatable and matches paths, not names, and an entry is read
   once.** The client's command and each entry are resolved the way a shell would, with
   `whichSync()` against the **server's** `PATH` (a path-like command against the session's
-  directory), and the two resolved paths are compared exactly, case-insensitively on Windows.
+  directory), and the two resolved paths are compared as the disk spells them (SIG-1293, below).
   The entries are resolved **as the server starts** and the absolute paths are what is kept
   and what a refusal lists: looked up again at every start, an entry means whatever file wins
   the lookup then, and a `PATH` with an empty or relative entry -- or Windows, which searches
@@ -11837,8 +11837,77 @@ is the whole of it; `Sessions.start()` applies it, so no path to a spawn skips i
   start (the planted-`node` test and the missing-command one), `shown()` taken out (the listing
   test) and the directory check taken out (the `--cwd` start test). The link test is skipped on
   Windows, where making a file link needs a privilege a runner may not have.
-- **Known and left.** `canonical()` is `toLowerCase()`, which is not NTFS's fold (the Kelvin
-  sign lowercases to `k` and NTFS keeps them distinct), so a look-alike spelling of an allowed
-  path could compare equal; it needs write access beside the allowed program, which is
-  already past what the flag promises. The message "There are already 16 sessions running"
-  counts ended ones, as `MAX_SESSIONS` always has.
+- **Known and left.** The message "There are already 16 sessions running" counts ended ones,
+  as `MAX_SESSIONS` always has. (`canonical()`'s `toLowerCase()` was recorded here and is
+  gone: SIG-1293, below.)
+
+#### `--allow` and `--cwd` compare names the way the disk spells them (SIG-1293)
+
+`canonical()` made a Windows path comparable with `toLowerCase()`, and `inside()` used
+`relative()`, which on win32 lowercases both sides the same way. Neither is NTFS's rule: the
+Kelvin sign (U+212A) lowercases to `k` and NTFS keeps the two names apart (measured, below),
+so a look-alike directory beside the root was inside it, and a look-alike file was the allowed
+program, in the one place that is an access check. There is no case rule left in
+`src/drive/limits.ts`, and that is the decision: the question "are these one name" is the
+file system's, and `realpathSync.native()` is how to ask it.
+
+- **Both flags read a path through `onDisk()`, which is `realpathSync.native()`.** Node's own
+  `realpath()` is a walk that hands back each name as it was typed; the native one asks the OS,
+  and what it returns is **the name as stored**: every link resolved, an 8.3 name
+  (`RUNNER~1`) made long, and every component in the case it is stored in. Two spellings of
+  one file are then one string, with no table of ours to be wrong about. It is the same call
+  on every platform, so macOS (APFS folds case and folds `ß` to `SS`, measured) is held to
+  the same rule as Windows and a test written for one runs on all three. `resolveRoot()` and
+  `limit()` use it for `--cwd`; the real path is still what is started.
+- **`inside()` is an exact prefix that stops at a separator.** Both paths are on-disk
+  spellings, so a case-sensitive compare is the right one -- `relative()` was the thing that
+  lowercased. `rootbeer` is not inside `root`, `root` itself is, and a drive root already
+  ends in a separator. There is no `..` to read, since a real path has none.
+- **`--allow` compares `onDisk()` spellings, and not a file's identity -- which is not what
+  the ticket preferred.** `statSync(path, { bigint: true })`'s `dev` and `ino` do work on
+  Windows (the file index; one file under three spellings of its case was one `dev`/`ino`,
+  and a different file differed), and the first design used them. They were refused for files
+  because **a hard link has the same `ino` as its target** (measured: `nlink` 2 and one
+  `ino`), and the rule this flag already had is that a link is another name -- busybox acts
+  on the name it is run by, so an entry for its `ls` must not start its `sh`. Identity would
+  have called them one program; the on-disk path calls them two, which is also what the
+  string compare did before. A hard link to an allowed program is refused, on every
+  platform, and `should refuse a hard link to a program that is on the list` is the guard.
+- **A symlink is told apart by its identity.** `onDisk()` sees through a link, which would
+  make a link its target and undo the rule above, so `nameOf()` takes `lstat()` first: a
+  symbolic link (a Windows junction reads as one) is named by `dev:ino` of its own, which
+  needs no spelling, and anything else by its `onDisk()` path. An `ino` of 0 is a file
+  system that has no identity to give and is every file's, so it names nothing -- the entry
+  then matches only the exact string it was resolved to. A path that cannot be read at all
+  names nothing either, so an exact string match is the only way through. Exact equality is
+  also tried first, which is what keeps `--allow /a/b` and a command of `/a/b` from touching
+  the disk twice.
+- **What is started is the spelling that was resolved, not the on-disk one**, as before:
+  `app_list` shows the path the client's command found, which is the one `PATH` and
+  `PATHEXT` spelled. The `--cwd` check does start the real path, as it always did.
+- **Measured on GitHub's Windows runners** (run 50414746615, node 22 job 155550483893, a
+  probe that was removed again): `tmpdir()` is `C:\Users\RUNNER~1\AppData\Local\Temp`,
+  `realpathSync.native()` of it is `...\runneradmin\...` and `realpathSync()` of it is the
+  8.3 spelling again. `realpathSync.native('...\ÇAFÉ\TOOL.TXT')` is `...\Çafé\Tool.txt`, the
+  stored case, where `realpathSync()` returned the spelling it was given. `k` and U+212A,
+  `ß` and `SS`, and `İ` and `i` were each **distinct** directories on NTFS, so
+  `toLowerCase()` was wrong in the permissive direction for the first. A hard link had the
+  same `dev` and `ino` as its target and `nlink` 2. A junction and a file symlink both
+  read as symbolic links under `lstat()`, with an `ino` of their own, and `native()` of
+  each is its target. On macOS (APFS, measured locally) the Kelvin sign and `ß` are **one**
+  name with `k` and `SS`, and `native()` returns the stored case there too.
+- **The tests ask the file system rather than the platform.** A non-ASCII name in another
+  case (`Çafé` and `ÇAFÉ`) is accepted where the file system says it is one name and refused
+  (`Cannot find`, `does not exist`) where it says it is two; the Kelvin look-alike is
+  accepted where `mkdir` says `EEXIST` and refused as `outside` or as not on the list where
+  it made a second one. So the one test asserts an acceptance on APFS and a refusal on NTFS
+  and ext4, and nothing is skipped. The Windows run is what proves the refusal half:
+  sabotaged by putting `toLowerCase()` back, which no macOS run can fail on the Kelvin
+  pair. Locally the `realpathSync()` sabotage (node's own walk) fails all four case tests
+  and the identity-for-files one fails the hard link test. `limit()` is called directly:
+  nothing there starts a program.
+- **Known and left.** The prefix and the string compare are exact, so a file system whose
+  `realpath` does not return the stored case (a case-insensitive Linux directory with
+  `casefold`, or a network share) would compare two spellings of one name as two -- refused,
+  which is the safe direction. Between the check and the spawn a path can still be swapped,
+  as the SIG-1288 entry says.

@@ -316,22 +316,26 @@ describe('sigil mcp --allow', () => {
     }
   );
 
-  it.skipIf(process.platform === 'win32')(
-    'should refuse a link to a program that is on the list',
-    { timeout: SLOW },
-    async () => {
-      // a link is another name, and a list that followed it would let busybox's
-      // `ls` entry start busybox's `sh`
-      const link = join(sandbox, 'node-link');
-      symlinkSync(process.execPath, link);
-      const client = await server(['--allow', process.execPath]);
-      expect(await refused(client, { args: [where], command: link })).toContain(
-        'not one of the commands'
-      );
-      client.close();
-      await client.exited;
+  it('should refuse a link to a program that is on the list', { timeout: SLOW }, async () => {
+    // a link is another name, and a list that followed it would let busybox's
+    // `ls` entry start busybox's `sh`
+    const link = join(sandbox, process.platform === 'win32' ? 'node-link.exe' : 'node-link');
+    try {
+      symlinkSync(process.execPath, link, 'file');
+    } catch (err) {
+      // Windows makes a file link only with a privilege, which a runner may not have
+      if (process.platform === 'win32' && (err as NodeJS.ErrnoException).code === 'EPERM') {
+        return;
+      }
+      throw err;
     }
-  );
+    const client = await server(['--allow', process.execPath]);
+    expect(await refused(client, { args: [where], command: link })).toContain(
+      'not one of the commands'
+    );
+    client.close();
+    await client.exited;
+  });
 
   it(
     "should not let a file written into the server's directory become an entry",
