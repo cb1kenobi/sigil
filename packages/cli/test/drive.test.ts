@@ -334,6 +334,9 @@ describe('sigil mcp', () => {
           client.call('app_keys', { keys: 'e', session: id, settle_ms: 999_999 }),
           client.call('app_type', { scrollback: -1, session: id, text: 't' }),
           client.call('app_type', { format: 'html', session: id, text: 'u' }),
+          // an image is app_screen's alone, and asking for one here sends nothing either
+          client.call('app_keys', { format: 'png', keys: 'n', session: id }),
+          client.call('app_type', { format: 'png', session: id, text: 'g' }),
           // read as false, this would type the text key by key, its line break an Enter
           client.call('app_type', { paste: 'true', session: id, text: 'p\n' }),
           client.call('app_wait', { exit: 'true', session: id }),
