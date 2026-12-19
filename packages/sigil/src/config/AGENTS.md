@@ -2305,19 +2305,29 @@ that suspicion, and **it is real, on macOS, and it is a loss and not a delay.**
   sleeps.** The debounce, the compare, the retry, the diff, the dispatch, the
   latch, the handler sets and every refusal run against a function that fires on
   demand, with vitest's fake timers for the debounce -- which is the repository's
-  own idiom rather than a new seam. 64 tests in tens of milliseconds.
+  own idiom rather than a new seam. That is `watch.test.ts` (73 tests as of
+  SIG-1319, in about half a second of a one-file run, most of it the import).
+  Its `fakeSource()` follows what `WatchSource` documents -- `onEvent()` and
+  `onEvent(true)`, never another argument -- and `fireRaw()` is the one way a
+  test breaks that on purpose; `watch-source-types.test.ts` is the compiler's
+  half, an `@ts-expect-error` on a source that hands `onEvent` straight to
+  `fs.watch`.
 - **The fs source's climb, refcount and re-target run against a wrapped
   `node:fs`**, which is `atomic-temp.test.ts`'s and `shake-walk.test.ts`'s own
   technique and for their reason: which directory the source ended up watching is
   visible nowhere outside, and the alternative is a seam whose only reader would
-  be that file. 38 tests, likewise.
-- **Seven integration tests await real events, sequenced rather than slept.** A
+  be that file. That is `watch-fs.test.ts` (48 tests as of SIG-1319), likewise.
+- **The integration tests in `watch-real.test.ts` await real events, sequenced rather than slept.** A
   negative is asserted by waiting for a **later** event and then counting, never
   by waiting a fixed time and hoping -- so "our own `save()` published nothing" is
   established by an external write afterwards whose own publish arrives, by which
-  time the save's event has certainly been handled. About 800ms for those seven,
-  against tens of milliseconds for the 106 above them, which is what says
-  the injectable source is worth having.
+  time the save's event has certainly been handled. Seven of
+  them as of SIG-1319, about 2.5 s at a load average of 18 (about 800 ms when
+  the first was written), against tens of milliseconds for the files above them
+  and `watch-debug.test.ts`, which is what says the injectable source is worth
+  having. A count here is anchored to the change that took it and is no claim
+  about the tree today: re-derive it with `pnpm vitest run <file>` rather than
+  trusting it.
 - **And the first change in each of them is re-applied until it lands**, which is
   not a sleep dressed up: every one writes microseconds after `watch()`, so every
   one is in the cold-start window by construction. Re-applying is safe because the
