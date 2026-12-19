@@ -11741,15 +11741,18 @@ signal handling around `serveTools()`.
   of one `spawn`. The `#sweep()` in `Session.kill()` is not covered either -- it is reached
   only by `killNow()` on a program that has ended and left a child, which is a crash after
   `stop()` would have swept it -- and is kept as the same rule at the other exit.
-- **`app_start` waits for the pid where Windows has not named it yet.** node-pty on Windows
-  learns a child's pid once the child has started, after `spawn()` has returned (`@ttylabs/pty`
-  reads it when asked for that reason), so `app_start` answered `pid 0` there -- measured by
+- **`app_start` waits for the pid where Windows has not named it yet, and the wait is the
+  pty's (SIG-1296).** node-pty on Windows learns a child's pid once the child has started,
+  after `spawn()` has returned, so `app_start` answered `pid 0` there -- measured by
   SIG-1289 -- and an agent that signals 0 signals its own process group, which is how one
-  of that ticket's probes ended its own test runner. `Session.start()` waits for a pid that is
-  not 0, polling every 10 ms, until the program has one, has ended, or 5 s have passed;
-  elsewhere the pid is the spawn's and nothing waits. Past the bound the answer says the pid
-  is not known (`pid: null`) rather than naming 0. `should answer the pid of the program it
-  started` asks it on every platform, against the pid the program prints itself.
+  of that ticket's probes ended its own test runner. SIG-1268 waited in `Session.start()`,
+  polling every 10 ms; that was a decision about a pty made in the toolchain, so it moved
+  into `@ttylabs/pty` (see "A pid that is never 0" in `packages/pty/AGENTS.md`) and
+  `Session.start()` awaits `pty.started`. `Session.pid` is `number | undefined` now, and
+  the answer says `pid: null` when the pty could not name one -- the child ended first, or
+  five seconds passed -- rather than naming 0. `should answer the pid of the program it
+  started` asks it on every platform, against the pid the program prints itself, and
+  `drive-pid.test.ts` is that `start()` takes the pty's promise, with a pty whose comes late.
 - **The fixtures end themselves.** `hold.mjs` and `held.mjs` exit after two minutes, so a
   test that fails to kill them leaves nothing running on a developer's machine -- the
   sabotage runs above left ten.

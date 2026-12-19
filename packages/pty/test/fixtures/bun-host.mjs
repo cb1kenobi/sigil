@@ -66,6 +66,8 @@ result.flood = { atExit: bytes, exit: floodExit };
 
 const waiting = spawn(node, [fixture('wait.mjs')]);
 await read(waiting).until('ready');
+// Bun has the pid when the spawn returns, so there is nothing to wait for
+result.pid = { at: waiting.pid, started: await waiting.started };
 waiting.kill();
 result.kill = await waiting.exited;
 try {
