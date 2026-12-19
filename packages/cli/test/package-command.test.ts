@@ -1774,9 +1774,7 @@ describe('sigil package', () => {
         const body: Body = JSON.parse(declared.out);
 
         expect(body.ok).toBe(true);
-        expect(body.notes[0]).toBe(
-          `Using bun from ${CONFIG_FILE}. Pass --runtime to override, or remove "package.runtime" to be asked.`
-        );
+        expect(body.notes[0]).toBe(`Using bun from ${CONFIG_FILE}. Pass --runtime to override.`);
         expect(declared.err).toBe('');
 
         const flagged: Body = JSON.parse((await crossRun(app, '--json', '--runtime', 'bun')).out);
@@ -1946,6 +1944,53 @@ describe('sigil package', () => {
         }
       },
       180_000
+    );
+  });
+
+  describe('the note that sigil.json chose the runtime', () => {
+    /** The note's words, from the stderr the text form drew or from the report's `notes`. */
+    async function declared(...argv: string[]) {
+      const app = linkedFixture(join(fixtures, 'buildable'), 'sigil-pkg-note-app-');
+
+      writeFileSync(join(app, 'sigil.json'), JSON.stringify({ package: { runtime: 'bun' } }));
+      serveRuntimes();
+      seams.cacheRoot = tempDir('sigil-pkg-note-cache-');
+
+      try {
+        return await withBun(stubBun(), () =>
+          sigil('package', app, '--out', out, ...argv, '--target', label(CROSS[0] as Target))
+        );
+      } finally {
+        seams.cacheRoot = undefined;
+      }
+    }
+
+    it.skipIf(process.platform === 'win32')(
+      'should still say that removing the key is how to be asked, in the text form',
+      async () => {
+        const { err } = await declared();
+
+        // the text form wraps a long note to the terminal's width, so compare the words
+        expect(err.replaceAll(/\s+/g, ' ')).toContain(
+          `Using bun from ${CONFIG_FILE}. Pass --runtime to override, or remove "package.runtime" to be asked.`
+        );
+      },
+      60_000
+    );
+
+    it.skipIf(process.platform === 'win32')(
+      'should promise no question under a format, which is never asked',
+      async () => {
+        for (const flag of [['--json'], ['--format', 'json']]) {
+          const { err, out: stdout } = await declared(...flag);
+          const notes: string[] = JSON.parse(stdout).notes;
+
+          expect(notes[0]).toBe(`Using bun from ${CONFIG_FILE}. Pass --runtime to override.`);
+          expect(notes.join('\n')).not.toContain('to be asked');
+          expect(err).toBe('');
+        }
+      },
+      60_000
     );
   });
 });

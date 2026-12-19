@@ -11693,10 +11693,31 @@ A person at a terminal who wants the question leaves the format off, and the mes
   `sigil add` (`confirm`, `--yes` writes) prompt and have no `--json`; `sigil completion` asks
   before editing a startup file and has none either. They are out of scope, and a format added to one
   of them later takes this rule with it. `check` and `build` never prompted.
-- **Not changed:** the note `Using bun from sigil.json. ... remove "package.runtime" to be asked`
-  still says "to be asked" in a report's `notes`. It is the text form's sentence and true of it; a
-  format only changes what happens once the runtime is gone, which the error says.
+- **Not changed here, and changed by SIG-1300:** the note `Using bun from sigil.json. ... remove
+  "package.runtime" to be asked` was left as the text form's sentence, and it reached a report's
+  `notes` still promising a question. See the entry below.
 
 Covered by `package-prompt-tty.test.ts`, which spawns on a faked terminal and without one and types
 Enter either way, so a prompt that fired would be answered and the run would build. Sabotaged by
 skipping the `data` check: both cases fail, the terminal one on the picker.
+
+#### The note that `sigil.json` chose the runtime promises no question under a format (SIG-1300)
+
+`sigil package` says `Using bun from sigil.json.` when the file, and not a flag, decided the runtime,
+and ended it with `Pass --runtime to override, or remove "package.runtime" to be asked.` Since SIG-1286
+that note is also in a `--json` report's `notes`, and since SIG-1294 a run with a format is never
+asked -- so a caller was told to remove the key to be asked, and the run it was in would then refuse.
+
+- **Under a format the sentence stops at `Pass --runtime to override.`** The second half is dropped
+  rather than reworded to "needs `--runtime`, or asks only without `--json`": the note says who
+  decided and how to decide otherwise, and what removing the key does is already the refusal's own
+  message, which names `--runtime` and the terminal. The text form's sentence is unchanged.
+- **One definition.** `runtimeNote()` in `commands/package.ts` builds both, from the `data` flag
+  `run()` already computes and `chooseRuntime()` and `required()` already take. Two spellings of one
+  note is how the two forms would come apart on the next edit.
+
+Covered by the `the note that sigil.json chose the runtime` block at the end of
+`package-command.test.ts`, which pins the text form's full sentence and both format spellings
+(`--json`, `--format json`) with the clause absent, through the stubbed runtime server. Sabotaged by
+ignoring `data` (the format test fails, and so does the older `--json` note test) and by dropping the
+clause from the text form (the text test fails).
