@@ -11543,6 +11543,66 @@ listing spells `'9.9.9'` and never names them. A read seam written `afterRead?.(
 with it. A file that names none of the helpers is not required to import the fixture, and a
 digest field (`sha256:`) is not a name.
 
+#### The suite never reaches the developer's runtime cache (SIG-1298)
+
+`package-prompt-tty.test.ts` spawns `sigil package` with `{ ...process.env }` and answers the runtime
+prompt with Enter, so it builds a real Bun binary. The child reads the cache from `@ttylabs/sigil/paths`:
+`XDG_CACHE_HOME`, or on a machine that does not set it the platform's own directory -- `~/Library/Caches`
+on macOS. So a local `pnpm test` used the developer's real runtime cache: during the 2026-12-18 batch it
+moved the mtime of `.sigil-used` in a cached Bun, which is the last-use marker the dormant-entry sweep
+reads, and a Bun the machine did not have would have been fetched into it. CI never saw it, because a
+runner has no cache worth protecting. The rule that no test, probe or reviewer writes there was already
+written down; this was the suite breaking it.
+
+- **Every test file gets a cache of its own, set in `test/setup.ts` before the file loads.**
+  `process.env.XDG_CACHE_HOME` is a fresh path under `os.tmpdir()`, unconditionally -- a developer who has
+  the variable set has it pointing at the real cache -- and `setup.ts` removes it in its own `afterAll`.
+  It is a path and not a `tempDir()`: that makes the directory at once, and vitest runs no hook of a file
+  whose tests are all skipped, so each of the files skipped where Bun is missing left an empty
+  `sigil-xdg-cache-*` behind, which `pnpm test:leaks` reported and CI failed on. Whatever writes there
+  makes it, and a file that runs nothing never does.
+  It is the setup file and not each spawn because the spawns are the thing that was forgotten: nearly
+  every test here passes `...process.env` to its child, and fixing call sites one by one would leave the
+  next one to be written without it. A test that wants a cache of its own still stubs the variable
+  (`package-command.test.ts`, `package-addon.test.ts`), and `vi.unstubAllEnvs()` hands back this one,
+  not the developer's.
+- **A guard fails the test after one that takes it away.** `beforeEach` in `setup.ts` asks `unsafeCache()`
+  (`test/cache-guard.ts`) about `process.env` and throws, naming the remedy, when `XDG_CACHE_HOME` is
+  unset, relative, or not inside `os.tmpdir()`. This is the guard the ticket asked for, moved to where it
+  reaches most: there is no shared spawn helper to put it in -- the tests spawn through `spawn`,
+  `spawnSync`, `execFile` and a handful of local `run()`s -- and the one thing they all share is the
+  environment they spread. It is checked before each test, so the last test of a file is not covered, and a lexical check:
+  a `realpath` of the temporary directory is reported as outside it. What it does **not** do is look
+  at a child's environment. Those were read: most spread `process.env`; `package-addon` and
+  `update-check` spread it and set the variable themselves; `addon-hook` and `build-hook` build theirs
+  from nothing and set it; the rest run no `package` or point `HOME` into a box
+  (`completion-install-tty`). A new spawn that builds its environment from nothing and runs
+  `sigil package` has to set the variable itself, and `unsafeCache()` is the check to write beside it.
+  `cache-isolation.test.ts` pins both halves: a child given `process.env` unchanged resolves its cache
+  inside the temporary directory, and `unsafeCache()` refuses unset, empty, relative and outside.
+- **The prompt test fetches nothing, and that took one seeded file.** An empty temporary cache made the
+  picker's first row the newest release the registries listed -- Bun 1.5.0 that day -- so the test downloaded
+  138 MB from the network into the cache it was now given, on every run, and what it built depended on
+  what had been published. `seedListings()` writes a fresh, empty `bun-versions.json` and
+  `node-versions.json` into that cache, which is the file `remember()` writes and `latest()` reuses for a
+  day: the same seam the product has, so the picker offers what is installed and the test builds with the
+  Bun it already has. The two other options the ticket names were refused. Pinning with `--runtime bun`
+  would stop the test exercising the prompt, which is its subject. Seeding the temporary cache from the
+  installed binary (a copy or a symlink under `bun/<version>`) needs the record `sigil-verified.json` to
+  pass `distrust()`, which is the check that a cached runtime is the bytes a registry published -- a
+  forged one in a test is a second implementation of what that check is for, and a copy of the real one
+  reads the developer's cache. The test asserts that `<cache>/sigil/runtimes/bun` was never created.
+- **Measured.** The whole `packages/cli` suite was run with `HOME` pointing into a scratch directory and
+  no `XDG_CACHE_HOME`, which is where the platform default lands, before and after: before, it wrote
+  `runtimes/bun/1.5.0` and both listings, from this one file; after, nothing at all under `Library/Caches/sigil`.
+  A full `pnpm test` with the developer's own `HOME` was **not** run, because a run that could
+  write to the real cache is what this change exists to prevent: the scratch `HOME` stands for it,
+  since the platform default is `$HOME/Library/Caches`, and the real cache was only read, with a
+  `find ~/Library/Caches/sigil -newer` against a marker made before the work.
+- **Not changed.** Nothing under `packages/cli/src/`: the variable a child reads is the one the paths
+  module already honors. The shared listing is the product's cache and the picker's behavior with it is
+  unchanged. Other packages' suites run no `sigil package`.
+
 ### `sigil check` returns its report as data (SIG-1267)
 
 `check` is the command an agent runs most often after an edit, and it declared `readOnly` and
@@ -11635,9 +11695,9 @@ serializer's and the text report is **not also drawn**; and a fatal result is re
   error is. Everything the text form throws that is about the request -- not an app, an `--out` that
   would empty the source, `--runtime` missing where nobody can be asked, a target Bun cannot build,
   a runtime that cannot be fetched -- is still thrown, so under a format it is the serialized error
-  on stderr with stdout empty, which `check` does for `--bin`. A package at a terminal with no
-  runtime named is still asked: a prompt is the one thing a format does not silence, because the
-  alternative is a refusal for someone who can answer.
+  on stderr with stdout empty, which `check` does for `--bin`. A package with no runtime named is
+  refused under a format at a terminal as anywhere else, which the next entry records (it was asked
+  here at first, and SIG-1294 reversed that).
 - **What the text form draws on stderr is a note, and a note is kept.** `createNotes()` in
   `_inspect.ts` is where a build or a package `say()`s one: it draws it, which `writeNote()` does
   not do under a format because a format implies quiet, and keeps its words for `notes`. Drawing and
@@ -11665,6 +11725,41 @@ is one document and stderr is empty, the exit code is the text form's, and the c
 only note is the download line. Sabotaged: drawing the read's diagnostics under a format, dropping
 `process.exitCode`, dropping what a refused bundle returns, dropping `notes` and passing `checkReport()`
 no `more` each fail a test in `build-command.test.ts` or `package-command.test.ts`.
+
+#### A format means nobody is asked (SIG-1294)
+
+`sigil package --json` with no runtime from a flag or `sigil.json` asked which runtime to embed
+when stdin was a terminal, over the one document the format promises. The rule is now one sentence:
+**a command that takes a format never prompts**, at a terminal or without one. `--json` with no
+runtime refuses exactly as a run with no terminal does -- `--runtime is required where there is
+nobody to ask`, thrown, so under a format it is the serialized error on stderr, stdout empty, exit 1.
+A person at a terminal who wants the question leaves the format off, and the message says so
+(`run this at a terminal without --json or --format and it will ask`).
+
+- **A format is a request for data, and a prompt is not data.** A script or an agent that selects one
+  is the caller least able to answer, and a picker drawn on a terminal it holds through a pty is
+  output nobody asked for. The alternative -- ask, since somebody might be there -- is the "refusal
+  for someone who can answer" that SIG-1286 argued for, and it made `--json` mean two things
+  depending on a fact about the stream. One behavior everywhere is what makes the flag safe to put
+  in a script written at a terminal.
+- **Where it is asked.** `chooseRuntime()` in `commands/package.ts` takes the `data` flag `run()`
+  already computes (`format !== undefined`, the one question `build.ts` records that `run()` asks)
+  and throws `required(true)` before `askRuntime()` is reached, so the registries are not asked
+  for their release lists either. `askRuntime()` and its `canReadKeys()` check are unchanged,
+  because the text form still asks at a terminal.
+- **The other commands that prompt take no format, so the rule has nothing to do there.** Of the
+  toolchain's commands, `check`, `build` and `package` are the only ones with `format: true`. `sigil new`
+  (`select`, `text` and `confirm` for each unanswered option, `--yes` takes the defaults) and
+  `sigil add` (`confirm`, `--yes` writes) prompt and have no `--json`; `sigil completion` asks
+  before editing a startup file and has none either. They are out of scope, and a format added to one
+  of them later takes this rule with it. `check` and `build` never prompted.
+- **Not changed:** the note `Using bun from sigil.json. ... remove "package.runtime" to be asked`
+  still says "to be asked" in a report's `notes`. It is the text form's sentence and true of it; a
+  format only changes what happens once the runtime is gone, which the error says.
+
+Covered by `package-prompt-tty.test.ts`, which spawns on a faked terminal and without one and types
+Enter either way, so a prompt that fired would be answered and the run would build. Sabotaged by
+skipping the `data` check: both cases fail, the terminal one on the picker.
 
 ### `sigil mcp`: an agent runs a full-screen app and reads its screen (SIG-1268)
 
