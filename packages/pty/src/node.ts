@@ -152,6 +152,47 @@ function holdSlave(child: NodePtyChild): (() => void) | undefined {
   };
 }
 
+/**
+ * How long a pid is waited for where node-pty names it after the spawn, which is Windows.
+ * It arrives with ConPTY's connection, 22 to 64 ms after the spawn on CI; the bound is node-pty's
+ * own for a connection that never completes, which it reports as an exit of its own.
+ */
+const PID_WAIT_MS = 5000;
+
+/** How often the pid is asked for, while it is waited for. */
+const PID_POLL_MS = 5;
+
+/**
+ * Resolves with the child's pid once node-pty has it, or `undefined` if the child ends
+ * first or the bound passes.
+ *
+ * node-pty on Windows learns it when ConPTY's output pipe connects, which is after
+ * `spawn()` has returned, and says so through nothing public: its `pid` is a plain
+ * property that is `0` until then. So it is asked for until it is named.
+ */
+export function pidOf(
+  child: Pick<NodePtyChild, 'pid'>,
+  exited: Promise<unknown>
+): Promise<number | undefined> {
+  if (child.pid !== 0) {
+    return Promise.resolve(child.pid);
+  }
+  return new Promise((resolve) => {
+    const settle = (): void => {
+      clearInterval(poll);
+      clearTimeout(bound);
+      resolve(child.pid || undefined);
+    };
+    const poll = setInterval(() => {
+      if (child.pid !== 0) {
+        settle();
+      }
+    }, PID_POLL_MS);
+    const bound = setTimeout(settle, PID_WAIT_MS);
+    void exited.then(settle);
+  });
+}
+
 /** A signal's name from its number, as `ChildProcess` reports one. */
 function signalName(signal: number): NodeJS.Signals | null {
   for (const [name, value] of Object.entries(constants.signals)) {
@@ -249,6 +290,7 @@ export function spawnNode(launch: Launch, deliver: (data: Uint8Array) => void): 
     get pid() {
       return child.pid;
     },
+    started: windows ? pidOf(child, exited) : Promise.resolve(child.pid),
     resize(cols, rows) {
       try {
         child.resize(cols, rows);

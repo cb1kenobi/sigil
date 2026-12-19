@@ -62,6 +62,7 @@ describe("the toolchain's own config file", () => {
     expect(config.build?.external).to.deep.equal([
       '@ttylabs/mcp',
       '@ttylabs/pty',
+      '@ttylabs/screenshot',
       '@ttylabs/sigil',
       'oxc-parser',
       'rolldown',
@@ -97,6 +98,7 @@ describe("the toolchain's own config file", () => {
     expect(read.build?.external).to.deep.equal([
       '@ttylabs/mcp',
       '@ttylabs/pty',
+      '@ttylabs/screenshot',
       '@ttylabs/sigil',
       'oxc-parser',
       'rolldown',
