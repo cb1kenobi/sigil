@@ -17,7 +17,7 @@ mkdir -p "$MNT"
 } > "$D/vol.txt" 2>&1
 cat "$D/vol.txt"
 if ! mount | grep -q "$MNT"; then echo "volume not mounted"; mark vol-failed; exit 0; fi
-trap 'touch "$D/stop-vol"; sleep 3; hdiutil detach "$MNT" -force > /dev/null 2>&1; rm -f "$IMG"' EXIT
+trap 'touch "$D/stop-vol"; sleep 3; pkill -f "churn.mjs $MNT" ; hdiutil detach "$MNT" -force > /dev/null 2>&1; rm -f "$IMG"' EXIT
 
 node "$S/probe.mjs" "$D/probe-vol.jsonl" "$D/stop-vol" "vol=$MNT" > "$D/probe-vol.out" 2>&1 &
 sleep 5
@@ -34,10 +34,12 @@ fill_to() { # leave about $1 KB free
   echo "after fill_to $1: $(df -k "$MNT" | awk 'NR==2{print "avail="$4" capacity="$5}')" | tee -a "$D/vol.txt"
 }
 PH="${DIAG_VOL_PH:-60}"
+node "$S/churn.mjs" "$MNT/churn" 150 600 >> "$D/churn-vol.out" 2>&1 &
 mark vol-empty;   sleep "$PH"
-fill_to 26000; mark vol-free-10pct; sleep "$PH"
-fill_to 2000;  mark vol-free-2mb;   sleep "$PH"
-fill_to 300;   mark vol-free-300kb; sleep "$PH"
-fill_to 40;    mark vol-free-40kb;  sleep "$PH"
+fill_to 20000; mark vol-free-20mb;  sleep "$PH"
+fill_to 12000; mark vol-free-12mb;  sleep "$PH"
+fill_to 8000;  mark vol-free-8mb;   sleep "$PH"
+fill_to 6500;  mark vol-free-6500kb; sleep "$PH"
+fill_to 5900;  mark vol-free-5900kb; sleep "$PH"
 rm -f "$MNT"/fill.*; mark vol-freed; sleep "$PH"
 echo "after rm: $(df -k "$MNT" | awk 'NR==2{print "avail="$4" capacity="$5}')" | tee -a "$D/vol.txt"
