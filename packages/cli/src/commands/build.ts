@@ -38,14 +38,28 @@
  * See `shake.ts`.
  *
  * Both are pure optimizations: an app builds and runs correctly without either.
+ *
+ * ## It returns data, and a format presents it
+ *
+ * `format: true` gives it `--json` and `--format`, and the report is what `run()`
+ * returns: `check`'s report, and what the build added -- where it wrote, and what.
+ * Without a format selected the same things are drawn as they always were. With
+ * one, stdout belongs to the serializer, so neither the tables nor the diagnostics
+ * nor the notes are also drawn: the body is the report, once, and stderr is empty
+ * when the build worked. A fatal result sets `process.exitCode` and is returned
+ * rather than thrown, which `check.ts` records the reason for (SIG-1267, SIG-1286).
  */
 
 import {
   bakedUpdateCheck,
   bundleApp,
   type BundleOptions,
+  type BundleResult,
   checkExtension,
   type BuiltChunk,
+  type ChunkLoads,
+  type Diagnostic,
+  DiagnosticError,
   displayPath,
   type InlinedPackage,
   type ResolvedTree,
@@ -63,27 +77,33 @@ import {
   buildReads,
   bundleFailure,
   bundleWrites,
+  checkReport,
+  type CheckReport,
   clean,
   commandsFound,
+  createNotes,
   DEFAULT_BUILD_OUT,
   failure,
   inspect,
+  type Inspection,
   NATIVE_ADDONS_GUIDE,
   reportDiagnostics,
   reportMore,
   resolveOut,
   utilityRules,
+  addCounts,
   addonDiagnostics,
-  noteAddons,
-  warnEmptyShake,
-  warnInlinedExternal,
-  warnUnparsed,
+  addonNotes,
+  emptyShakeNotes,
+  inlinedExternalNotes,
+  tally,
+  unparsedNotes,
 } from './_inspect.ts';
 import { command, type AnyCommand } from '@ttylabs/sigil';
 import { table } from '@ttylabs/sigil/components/table';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { writeOut } from '@ttylabs/sigil/output';
-import { relative, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 
 /** See `check.ts` for why this is annotated, and why `AnyCommand`. */
 const build: AnyCommand = command({
@@ -97,6 +117,8 @@ const build: AnyCommand = command({
       text: 'sigil build --external @node-rs/xxhash',
     },
   ],
+  // `--json` and `--format`, over what `run()` returns (SIG-1286)
+  format: true,
   options: {
     '--bin [file]': {
       desc: 'An executable of your own, bundled instead of a generated one',
@@ -129,7 +151,14 @@ const build: AnyCommand = command({
     },
   },
 
-  async run({ argv }) {
+  async run({ argv, format }) {
+    // the one place that asks: with a format selected stdout is the serializer's, so what is
+    // drawn here is carried by the report instead, and what the report holds is collected
+    // either way (SIG-1286)
+    const data = format !== undefined;
+    const notes = createNotes();
+    const later: Diagnostic[] = [];
+
     const found = inspect({
       commands: argv.commands as string | undefined,
       cwd: String(argv.dir ?? '.'),
@@ -137,8 +166,11 @@ const build: AnyCommand = command({
       ownBin: argv.bin !== undefined,
     });
 
-    const reported = reportDiagnostics(found);
+    const reported = data ? tally(found.diagnostics) : reportDiagnostics(found);
     if (reported.fatal) {
+      if (data) {
+        return buildReport(found, later, notes.said);
+      }
       throw failure(found, reported);
     }
 
@@ -170,7 +202,13 @@ const build: AnyCommand = command({
     // the `sigil` key is about where this build writes, which is only known
     // now. A warning, written and counted with the rest: the build is right
     // about what it writes and the manifest is the author's to change
-    let counts = reportMore(found, checkExtension(found.app, out), reported);
+    let counts = reported;
+    const learn = (more: readonly Diagnostic[]): void => {
+      later.push(...more);
+      counts = data ? addCounts(counts, more) : reportMore(found, more, counts);
+    };
+
+    learn(checkExtension(found.app, out));
 
     const name = binName(found, (argv.name as string | undefined) ?? config.name);
 
@@ -217,8 +255,16 @@ const build: AnyCommand = command({
     } satisfies BundleOptions;
 
     const result = await bundleApp(options).catch((e: unknown) => {
+      // a template the bundle refused is a finding about a file, which a report carries
+      if (data && e instanceof DiagnosticError) {
+        return e;
+      }
       throw bundleFailure(found, counts, e);
     });
+
+    if (result instanceof DiagnosticError) {
+      return buildReport(found, [...later, ...result.diagnostics], notes.said);
+    }
 
     // the form of the extension that leaves the runtime to its host, written beside the
     // first (SIG-1013): a second pass over the same app, because what is external is
@@ -233,9 +279,16 @@ const build: AnyCommand = command({
           shared: true,
           updateCheck: undefined,
         }).catch((e: unknown) => {
+          if (data && e instanceof DiagnosticError) {
+            return e;
+          }
           throw bundleFailure(found, counts, e);
         })
       : undefined;
+
+    if (shared instanceof DiagnosticError) {
+      return buildReport(found, [...later, ...shared.diagnostics], notes.said);
+    }
 
     // the two tables are what the summary says at greater length -- what was
     // produced and what it costs -- so a quiet build loses them with it. Asked
@@ -245,18 +298,18 @@ const build: AnyCommand = command({
       printSizes(shared ? mergeChunks(result.chunks, shared.chunks) : result.chunks);
       printInlined(result.inlined);
     }
-    warnEmptyShake(result.styles);
-    warnUnparsed(result.styles, found.app.root);
-    warnInlinedExternal(result.inlined);
-    noteAddons(result);
-    counts = reportMore(
-      found,
+    notes.say(
+      ...emptyShakeNotes(result.styles),
+      ...unparsedNotes(result.styles, found.app.root),
+      ...inlinedExternalNotes(result.inlined),
+      ...addonNotes(result)
+    );
+    learn(
       addonDiagnostics(result, {
         installed: found.app.manifest.installed,
         manifest: found.app.manifest.path,
         root: found.app.root,
-      }),
-      counts
+      })
     );
 
     writeSummary(
@@ -292,10 +345,102 @@ const build: AnyCommand = command({
       ],
       process.stderr
     );
+
+    if (data) {
+      return buildReport(found, later, notes.said, { out, result, shared });
+    }
   },
 });
 
 export default build;
+
+/** What `sigil build` returns, and so what a selected format presents (SIG-1286). */
+export interface BuildReport extends CheckReport {
+  /** The executable, relative to the app, or `null` when nothing was built. */
+  readonly bin: string | null;
+  /** The module a host mounts, when the app is an extension. */
+  readonly extension: string | null;
+  /** Everything written but the sourcemaps, largest first, as the table lists it. */
+  readonly files: readonly { file: string; loads: ChunkLoads; size: number }[];
+  /** What the bundle inlined, largest first, in bytes before minification. */
+  readonly inlined: readonly { bytes: number; name: string }[];
+  /** What the build says besides its diagnostics, in the words a terminal is shown. */
+  readonly notes: readonly string[];
+  /** Where it wrote, relative to the app, or `null` when nothing was built. */
+  readonly out: string | null;
+  /** The form of the extension that leaves the runtime to its host, when one was written. */
+  readonly shared: string | null;
+  /** What shaking the utility sheet came to, or `null` when it did not shake. */
+  readonly styles: { kept: number; total: number; variants: number } | null;
+}
+
+/**
+ * What the build produced, as the data `sigil build` returns, on top of what `check` reports.
+ *
+ * `checkReport()` is the diagnostics and the type check, with what was found after the read
+ * appended; this adds where the build wrote and what. Every path is relative to the app and
+ * written with forward slashes, which is how a diagnostic names a file, so one reads the whole
+ * report the same way. `ok` is whether the build finished, which is what the exit code says: a
+ * warning found along the way does not change it, and nothing built is `ok: false` with every
+ * other field empty rather than absent.
+ *
+ * @param found - What reading the app turned up.
+ * @param later - What was found after the read.
+ * @param notes - What the build said besides.
+ * @param built - What the build wrote, or nothing when it did not get that far.
+ * @returns The report, with the exit code set when it is not `ok`.
+ */
+function buildReport(
+  found: Inspection,
+  later: readonly Diagnostic[],
+  notes: readonly string[],
+  built?: {
+    readonly out: string;
+    readonly result: BundleResult;
+    readonly shared: BundleResult | undefined;
+  }
+): BuildReport {
+  const shown = (file: string): string => displayPath(relative(found.app.root, file) || file);
+  const report = { ...checkReport(found, later), ok: built !== undefined, notes };
+
+  if (!built) {
+    // set beside the report and not thrown, because a thrown error leaves through the
+    // serializer's error form and takes the body with it
+    process.exitCode = 1;
+
+    return {
+      ...report,
+      bin: null,
+      extension: null,
+      files: [],
+      inlined: [],
+      out: null,
+      shared: null,
+      styles: null,
+    };
+  }
+
+  const { out, result, shared } = built;
+
+  return {
+    ...report,
+    bin: shown(result.bin),
+    extension: result.extension === undefined ? null : shown(result.extension),
+    files: (shared ? mergeChunks(result.chunks, shared.chunks) : result.chunks)
+      .filter((chunk) => !chunk.name.endsWith('.map'))
+      .map((chunk) => ({
+        file: shown(join(out, chunk.name)),
+        loads: chunk.loads,
+        size: chunk.size,
+      })),
+    inlined: result.inlined.map((pkg) => ({ bytes: pkg.bytes, name: pkg.name })),
+    out: shown(out),
+    shared: shared ? shown(shared.bin) : null,
+    styles: result.styles
+      ? { kept: result.styles.kept, total: result.styles.total, variants: result.styles.variants }
+      : null,
+  };
+}
 
 /**
  * What two passes wrote, largest first, with a file both wrote listed once.

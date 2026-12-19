@@ -63,12 +63,6 @@ const SWEEP_WINDOW_MS = 60_000;
 const GRACE_MS = 1500;
 
 /**
- * How long `start()` waits for Windows to name the program's pid, which comes
- * once the program has started rather than with `spawn()`.
- */
-const PID_WAIT_MS = 5000;
-
-/**
  * A size, read as the whole number it has to be.
  *
  * @param value - What was asked for.
@@ -157,27 +151,16 @@ export class Session {
       env: opts.env ? { ...opts.env } : undefined,
     });
     const session = new Session(id, opts.command, emulator, child);
-    await session.#named();
+    // node-pty on Windows names the pid once the program has started, after the spawn
+    // has returned, and `app_start` answered `pid 0` there: not a pid to an agent that
+    // signals it, but its own process group. The wait is the pty's, which ends it at the
+    // program's exit as well and at a bound, after which the pid is not known
+    await child.pty.started;
     return session;
   }
 
-  /**
-   * Waits for the program's pid where it is not known yet. node-pty on Windows
-   * learns it once the child has started, after `spawn()` has returned, so
-   * `app_start` answered `pid 0` there -- and 0 is not a pid to an agent that
-   * signals it, but its own process group. Nothing waits anywhere else, where
-   * the pid is the spawn's. Ends at the exit as well, and at a bound, after
-   * which the answer says the pid is not known rather than naming 0.
-   */
-  async #named(): Promise<void> {
-    const until = Date.now() + PID_WAIT_MS;
-    while (this.pid === 0 && this.exit === undefined && Date.now() < until) {
-      await new Promise((settle) => setTimeout(settle, 10));
-    }
-  }
-
-  /** The program's process id. */
-  get pid(): number {
+  /** The program's process id, or `undefined` where the pty could not name one. */
+  get pid(): number | undefined {
     return this.#child.pty.pid;
   }
 
@@ -358,9 +341,10 @@ export class Session {
   }
 
   #signalGroup(): void {
-    if (process.platform !== 'win32') {
+    const pid = this.pid;
+    if (pid !== undefined && process.platform !== 'win32') {
       try {
-        process.kill(-this.pid, 'SIGKILL');
+        process.kill(-pid, 'SIGKILL');
       } catch {
         // nothing in the group, or never a group of its own
       }

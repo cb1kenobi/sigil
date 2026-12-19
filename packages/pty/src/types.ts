@@ -33,11 +33,20 @@ export interface PtyOptions {
 /** A child running under a pseudo-terminal of its own. */
 export interface Pty {
   /**
-   * The child's process id, which is also its process group and its session. Under Node
-   * on Windows it is `0` until the child has started, a moment after `spawn()` returns,
-   * and certainly by the time it has written anything.
+   * The child's process id, which is also its process group and its session, or
+   * `undefined` while it is not known: never `0`, which `process.kill()` reads as the
+   * caller's own process group. It is known as soon as `spawn()` returns everywhere but
+   * under Node on Windows, where node-pty learns it once the child has started, a moment
+   * later. Await `started` rather than reading this in that moment.
    */
-  readonly pid: number;
+  readonly pid: number | undefined;
+  /**
+   * Resolves with the child's `pid` once it is known, which is at once wherever it is
+   * known at `spawn()`. Resolves with `undefined` if the child ended before it was
+   * named, or if it still had not been after five seconds, so that a
+   * caller that awaits it is never left waiting on a child that cannot say.
+   */
+  readonly started: Promise<number | undefined>;
   /** The terminal's width in cells, as last set. */
   readonly cols: number;
   /** The terminal's height in cells, as last set. */
