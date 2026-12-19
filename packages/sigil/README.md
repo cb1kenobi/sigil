@@ -2797,8 +2797,9 @@ nothing at all while nothing is being watched, under `poll: true` (a poll stats
 the file on a timer and loses nothing to a restart) or over a custom `source`
 without a `recheck()` of its own. **The limit, plainly:** it narrows the window
 for watchers you tell it about and does nothing for ones you do not. Calls
-that keep arriving closer than 100ms apart keep postponing the read until they
-stop. An app that
+that keep arriving closer than 100ms apart keep postponing the read, but never
+past half a second from the first of them: it is read then, and the next call
+starts a new wait. An app that
 cannot accept a lost edit while it churns watchers it cannot name passes
 `poll: true`.
 

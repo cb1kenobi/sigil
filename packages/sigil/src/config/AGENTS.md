@@ -2037,11 +2037,11 @@ sources; the state -- the handler set, the debounce, the reload -- is on
   is one stat per second per layer forever to guard -- which is `poll`, and `poll`
   is the answer for anybody who cannot accept it. (SIG-1312 closed it for a clean
   layer, with a one-shot re-read after every arming rather than a guard; a layer
-  holding an unsaved edit still waits for the next event. It is trailing with
-  no maximum wait, so an app that calls it more often than every `REARM_SETTLE`
-  postpones the read until it stops -- the source's own restarts are bounded by
-  how many watches it opens and an app's calls are not. And the stream is per
-  event loop, so it is no answer for a watcher in a worker thread.)
+  holding an unsaved edit still waits for the next event. It is trailing,
+  with a maximum wait of `REARM_MAX_WAIT` so that an app calling it more often
+  than every `REARM_SETTLE` cannot postpone the read for ever -- see "A re-read
+  has a maximum wait" below. And the stream is per event loop, so it is no answer
+  for a watcher in a worker thread.)
 
 - **Polling turned out to be a different shape rather than the same one with a
   flag, and four measurements say so.** `fs.watchFile` polls **a path**, so each
@@ -2370,6 +2370,58 @@ the app can name, and it is deliberately the smallest thing that is one.
   `catch`, an unguarded optional call, no `dirs.size` check, an untrailing timer,
   a call without `true`, the downgrade guard removed, and the property not
   attached.
+
+#### A re-read has a maximum wait (SIG-1327)
+
+`rearmed()` was a trailing debounce with nothing to end it: every call cleared the
+timer and set a fresh `REARM_SETTLE`. The source's own restarts are bounded by how
+many watches it opens, but `config.recheck()` is an app's, and an app that calls it
+every few tens of milliseconds -- a file-tree pane opening and closing watchers as
+the user scrolls -- never let the timer fire, so a change libuv's stream restart
+dropped stayed lost for as long as the churn lasted. SIG-1320 documented the limit
+and did not cap it, because a cap also changes SIG-1312's own restarts; this is
+the cap.
+
+- **`REARM_MAX_WAIT = REARM_SETTLE * 5`, 500 ms, counted from the first call of a
+  burst.** The ticket's range was five to ten settles. The low end is chosen
+  because the cap exists for the worst case and not the ordinary one: a `watch()`
+  arming a handful of layers, or a pane opening a few watchers, finishes in well
+  under 100 ms of each other and is still one read, and a burst that lasts longer
+  than half a second is one the app is churning, where a read every half second
+  costs a `readFileSync` and a compare per layer and a loss waits at most the cap
+  plus the debounce. Ten settles, a full second, is the same mechanism with a
+  longer worst case for nothing it buys. It is a number and not an option: the
+  settle is measured (SIG-1318) and the cap is a multiple of it, so one knob would
+  be two measured things pretending to be independent. Overrule it by changing the
+  multiple.
+- **Still one one-shot timer.** The burst's start is a `performance.now()` taken
+  when a call finds no timer pending, and a later call sets the timer to
+  `min(REARM_SETTLE, what is left of the cap)`. Nothing runs while the watch is
+  steady, there is still exactly one timer to clear, and the last listener going
+  clears it as before -- the next burst then starts from nothing, not from a
+  spent cap. `performance.now()` and not `Date.now()` because the cap is a
+  duration: a wall clock that steps back an hour would push it back an hour.
+- **A call past the cap leaves the timer alone.** The pending timer is never set
+  past the cap, so one that is due is already due, and moving it would be the
+  postponement again. The first call after it fires starts a new burst with a
+  new cap and a settle, so a long churn reads every `REARM_MAX_WAIT` and not
+  once per call.
+- **What it costs, and what it does not fix.** A read at the cap can land while
+  the stream is still restarting from a call a few milliseconds earlier -- that
+  is the trade, and the next call after it starts a burst whose read comes a
+  settle later, so the churn is still followed by a read that lands after the
+  last restart. The cap narrows the worst case from "never" to
+  `REARM_MAX_WAIT`; it does not make a read in the middle of a restart see what
+  that restart dropped.
+- **The tests.** `should read within the cap while recheck() keeps arriving, once
+  per burst` (a call every 50 ms for two seconds, the first read no later than the
+  cap and a handful of reads, not forty), `should not push the pending read back
+  once the cap is reached`, `should start a new burst, and a new cap, with the
+  call after the read` and `should clear the cap with the last listener, so the
+  next burst starts fresh`, in `watch-fs.test.ts` beside the coalescing tests,
+  which are unchanged. Sabotaged: no cap (the first two fail), no `min` against
+  the cap (the second), the burst start never reset (the third), and a pure
+  leading wait (six, the coalescing tests among them).
 
 #### How it is tested without a flaky suite
 

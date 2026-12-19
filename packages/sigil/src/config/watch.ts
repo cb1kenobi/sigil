@@ -108,6 +108,23 @@ const MIN_INTERVAL = 10;
 export const REARM_SETTLE = 100;
 
 /**
+ * The longest a burst of changes to what is watched may postpone the re-read,
+ * in milliseconds, counted from the first of them.
+ *
+ * `REARM_SETTLE` is trailing, and a trailing wait with nothing to end it is
+ * pushed back by every call that lands inside it: an app calling
+ * `Config.recheck()` every few tens of milliseconds as a file tree opens and
+ * closes watchers would never be read for, and an event the platform dropped
+ * would stay lost for as long as it kept up. Five times the settle: long enough
+ * that ordinary bursts -- a `watch()` arming several layers, a pane opening a
+ * handful of watchers -- are still one read, short enough that a loss waits
+ * half a second at worst before the read that finds it, which is below what a
+ * person notices in a config that changed. See "A re-read has a maximum wait"
+ * in `AGENTS.md`.
+ */
+export const REARM_MAX_WAIT: number = REARM_SETTLE * 5;
+
+/**
  * How many times the climb may fail before it gives up.
  *
  * It fails only where the directory it just found has vanished between the
@@ -714,6 +731,9 @@ function fsSource(interval: number): WatchSource {
   /** The one pending re-read, which every change to what is watched resets. */
   let rearm: ReturnType<typeof setTimeout> | undefined;
 
+  /** When the first change of the current burst was asked, by `performance.now()`. */
+  let burst = 0;
+
   /** Forgets the pending re-read. */
   const unrearm = (): void => {
     if (rearm !== undefined) {
@@ -733,14 +753,29 @@ function fsSource(interval: number): WatchSource {
    * The listeners are told `true`: nothing was seen, so a layer with an unsaved
    * edit keeps it.
    * Trailing, so the layers of one `watch()` arming one after another cost one
-   * re-read after the last of them rather than one each. A one-shot and not a
+   * re-read after the last of them rather than one each -- but only up to
+   * `REARM_MAX_WAIT` after the first: a call past that does not move the timer
+   * and the next one after it fires starts a new burst. A one-shot and not a
    * poll: it is set by a change and clears itself, so nothing here runs while
    * the watch is steady. What it cannot see is a watch **somebody else's** code
    * adds or closes in this process, which is outside this source and is the
    * limit `AGENTS.md` records.
    */
   const rearmed = (): void => {
-    unrearm();
+    const now = performance.now();
+    let wait = REARM_SETTLE;
+    if (rearm === undefined) {
+      burst = now;
+    } else {
+      // the pending timer is never set past the cap, so once the cap is reached
+      // it is already due and the call has nothing to add to it
+      const left = burst + REARM_MAX_WAIT - now;
+      if (left <= 0) {
+        return;
+      }
+      wait = Math.min(wait, left);
+      unrearm();
+    }
     rearm = setTimeout(() => {
       rearm = undefined;
       for (const entry of dirs.values()) {
@@ -748,7 +783,7 @@ function fsSource(interval: number): WatchSource {
           listener(true);
         }
       }
-    }, REARM_SETTLE);
+    }, wait);
     rearm.unref?.();
   };
 
