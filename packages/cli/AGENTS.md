@@ -11914,7 +11914,10 @@ signal handling around `serveTools()`.
   into `@ttylabs/pty` (see "`pid` is never `0`, and `started` is the wait for it" in `packages/pty/AGENTS.md`) and
   `Session.start()` awaits `pty.started`. `Session.pid` is `number | undefined` now, and
   the answer says `pid: null` when the pty could not name one -- the child ended first, or
-  five seconds passed -- rather than naming 0. `should answer the pid of the program it
+  five seconds passed -- rather than naming 0, and `app_list` says the same of each session
+  (`pid not known` in its text). SIG-1288 wrote `app_list` before this landed and its branch built on its
+  own, which left `main` with a `SessionInfo.pid` of `number` over a `Session.pid` that may
+  be `undefined`: a type error nothing but the merged tree could see. `should answer the pid of the program it
   started` asks it on every platform, against the pid the program prints itself, and
   `drive-pid.test.ts` is that `start()` takes the pty's promise, with a pty whose comes late.
 - **A tool that sends something checks every argument before it sends.** `app_keys`,
