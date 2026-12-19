@@ -145,7 +145,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: [22, 24, 26]
+        node: [22]
         os: [macos-latest]
         include:
           - os: macos-latest
@@ -205,11 +205,13 @@ jobs:
       # ran (SIG-1139). `runner.temp` belongs to the runner and is emptied for
       # every job.
       - name: Install pnpm
+        if: false
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           dest: ${{ runner.temp }}/setup-pnpm
 
       - name: Install dependencies
+        if: false
         run: pnpm install
 
       # `completion-words.test.ts` runs `quoteWord()`'s output through every bash
@@ -241,6 +243,7 @@ jobs:
       # Windows reads `USERPROFILE` instead and is unaffected, which is fine: it only
       # ever runs on GitHub's fresh VMs.
       - name: Install Bun
+        if: false
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         env:
           HOME: ${{ runner.temp }}
@@ -279,6 +282,9 @@ jobs:
         run: bash .github/diag/run.sh
         env:
           DIAG_NODE: ${{ matrix.node }}
+          DIAG_CMD: bash .github/diag/volume.sh
+          DIAG_QUIET: 30
+          DIAG_TAIL: 30
           SIGIL_TEST_DURATIONS: ${{ runner.temp }}/test-durations.json
           SIGIL_TEST_STALL_MS: 600000
           VITEST_MAX_WORKERS: ${{ runner.environment == 'self-hosted' && '8' || '' }}

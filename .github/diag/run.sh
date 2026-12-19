@@ -8,6 +8,8 @@ D="${DIAG_DIR:-$RUNNER_TEMP/diag}"
 S="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p "$D"
 rm -f "$D/stop"
+export DIAG_DIR="$D"
+export DIAG_DF="$TMPDIR:$GITHUB_WORKSPACE:$RUNNER_TEMP:$D/mnt:/"
 mark() { echo "{\"k\":\"mark\",\"t\":$(node -p 'Date.now()'),\"m\":\"$1\"}" >> "$D/marks.jsonl"; }
 
 {

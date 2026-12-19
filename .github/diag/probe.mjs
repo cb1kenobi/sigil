@@ -58,8 +58,18 @@ async function probe(label, base) {
     pending = p;
     const t0 = Date.now();
     const tmp = `${target}.${gen}.tmp`;
-    writeFileSync(tmp, String(gen));
-    renameSync(tmp, target);
+    try {
+      writeFileSync(tmp, String(gen));
+      renameSync(tmp, target);
+    } catch (err) {
+      log({ k: 'error', label, t: t0, code: err.code ?? String(err) });
+      pending = null;
+      try {
+        rmSync(tmp, { force: true });
+      } catch {}
+      await sleep(1000);
+      continue;
+    }
     await new Promise((r) => {
       p.wake = r;
       setTimeout(r, 10000);
@@ -79,7 +89,9 @@ async function probe(label, base) {
     if (gen % 3 !== 0) await sleep(250);
   }
   w.close();
-  rmSync(dir, { recursive: true, force: true });
+  try {
+    rmSync(dir, { recursive: true, force: true });
+  } catch {}
 }
 
 await Promise.all(

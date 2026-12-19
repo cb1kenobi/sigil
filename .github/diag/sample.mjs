@@ -71,6 +71,7 @@ async function slow() {
       }
     }
   }
+  const df = await run('df', ['-k', ...(process.env.DIAG_DF ?? '').split(':').filter(Boolean)]);
   const swap = await run('sysctl', ['-n', 'vm.swapusage']);
   const vm = await run('vm_stat', []);
   const io = await run('iostat', ['-d', '-w', '1', '-c', '2']);
@@ -79,6 +80,11 @@ async function slow() {
     t,
     lsofError: l.err,
     groups,
+    df: df.stdout
+      .trim()
+      .split('\n')
+      .slice(1)
+      .map((x) => x.trim().split(/\s+/).slice(0, 6).join(' ')),
     swap: swap.stdout.trim(),
     vm: vm.stdout
       .split('\n')
@@ -92,7 +98,7 @@ let n = 0;
 while (!existsSync(stopFile)) {
   const started = Date.now();
   await fast();
-  if (n++ % 10 === 0) await slow();
+  if (n++ % 5 === 0) await slow();
   const wait = 3000 - (Date.now() - started);
   if (wait > 0) await new Promise((r) => setTimeout(r, wait));
 }

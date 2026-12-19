@@ -17,7 +17,8 @@ const read = (f) =>
           }
         })
     : null;
-const probe = read('probe.jsonl');
+const probe0 = read('probe.jsonl');
+const probe = probe0 ? [...probe0, ...(read('probe-vol.jsonl') ?? [])] : null;
 const sample = read('sample.jsonl');
 const events = read('events.jsonl');
 const marks = read('marks.jsonl') ?? [];
@@ -44,9 +45,12 @@ for (const w of windows) {
       .filter((r) => r.tgt !== null)
       .map((r) => r.tgt)
       .sort((a, b) => a - b);
+    const errors = probe
+      .filter((p) => p.k === 'error' && p.label === label && inw(w, p.t))
+      .map((p) => p.code);
     const strays = probe.filter((p) => p.k === 'stray' && p.label === label && inw(w, p.t)).length;
     console.log(
-      `PROBE ${w.name} ${label}: n=${rows.length} lostTarget=${lost} lostAny=${lostAny} strays=${strays} ` +
+      `PROBE ${w.name} ${label}: n=${rows.length} lostTarget=${lost} lostAny=${lostAny} strays=${strays} errors=${errors.length}${errors.length ? '(' + [...new Set(errors)] + ')' : ''} ` +
         `p50=${pct(lat, 50)} p90=${pct(lat, 90)} p99=${pct(lat, 99)} max=${lat.at(-1)}`
     );
   }
@@ -57,6 +61,14 @@ for (const w of windows) {
   if (lag.length)
     console.log(`LAG ${w.name}: p50=${pct(lag, 50)} p99=${pct(lag, 99)} max=${lag.at(-1)} ms`);
   if (sample) {
+    const sl = sample.filter((x) => x.k === 'slow' && inw(w, x.t));
+    if (sl.length)
+      console.log(
+        `DF ${w.name}: ${sl
+          .map((x) => (x.df ?? []).map((d) => d.split(' ')[3]).join('/'))
+          .slice(0, 3)
+          .join(' ; ')} KB avail (first samples)`
+      );
     const f = sample.filter((s) => s.k === 'fast' && inw(w, s.t));
     if (f.length) {
       const max = (g) => Math.max(...f.map(g));
