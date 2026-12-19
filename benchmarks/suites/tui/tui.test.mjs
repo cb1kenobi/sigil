@@ -1,4 +1,5 @@
 import { validateResult, writeResult } from '../../lib/results.mjs';
+import { summarize } from '../../lib/stats.mjs';
 import { runOnce } from './first-frame.mjs';
 import { run } from './index.mjs';
 import { StaticTree } from './ink-static.mjs';
@@ -135,14 +136,15 @@ describe('the screens', () => {
 describe("a contender's process", () => {
   it('should write all of a result that is larger than a pipe holds before it exits', async () => {
     // a pipe takes tens of kilobytes at a time and a process that exits at once leaves the rest
-    // of the line behind, which a full run met and a quick one, with a tenth of the samples, did not
+    // of the line behind, which a full run met and a quick one, with a tenth of the samples, did
+    // not. The line is what has to be big, not the sample count, which is the machine's speed:
+    // three seconds wrote 230 KB here, so a machine three times slower still writes past 64 KiB
     const result = await runChild('static', { name: 'sigil', framework: 'sigil' }, [
       '--static-ms',
-      '1500',
+      '3000',
     ]);
 
-    expect(result.ms.length).toBeGreaterThan(5000);
-    expect(JSON.stringify(result).length).toBeGreaterThan(100_000);
+    expect(JSON.stringify(result).length).toBeGreaterThan(65_536);
   });
 });
 
@@ -278,7 +280,9 @@ describe("the stress frame's timer", () => {
       workload: slow(),
     });
 
-    expect(Math.max(...ms)).toBeLessThan(4);
+    // the median, so that one frame a GC pause or a busy scheduler held past 4 ms is not read as
+    // the 5 ms effect inside the timer: that would put every frame past it
+    expect(summarize(ms).median).toBeLessThan(4);
   });
 });
 
