@@ -2224,8 +2224,64 @@ what settled it is the measurement.
   70 from 24 spinning processes and 48 runs of the demo, failed 0 times, and a bare
   `fs.watch` under six processes creating and deleting small files saw 180 of 180
   writes within 55 ms. So it is not CPU load and it is not this module: what is left
-  is the platform's event delivery on a machine with several jobs on it, which is a
-  conclusion by elimination: nothing on the runner measured its file traffic.
+  is the platform's event delivery on a machine with several jobs on it. That was a
+  conclusion by elimination when it was written, and the next bullet is what was
+  measured on the runner afterwards (SIG-1306).
+- **Measured on the machine afterwards (SIG-1306): the cause is not settled, and what
+  is settled is narrower than "the machine's own file traffic".** Only a CI job can
+  look, since the runner is not reachable, so a throwaway diagnostic (three pushes to
+  PR #1270, removed before it was ready) ran a bare `fs.watch` beside an atomic-replace
+  loop in three directories -- `TMPDIR`, the checkout and `RUNNER_TEMP` -- every
+  0.3 s for the whole of `pnpm coverage`, with a sampler beside it (load, `fseventsd`'s CPU,
+  the other runners' processes by working directory, free space, and a recursive
+  `fs.watch` counting file events), all written under `RUNNER_TEMP`. What it found:
+  - **The failures were a period, and it ended.** Of the 285 macOS jobs in the 100
+    most recent `test.yml` runs on 2026-12-19, **none of the 87 that started and passed before
+    02:46:39Z failed** and **66 of the 85 that started after it did** (the first is job
+    155608821437): 61 of the 66 name `04-watch.js`, 6 of those also `watch-real`, and
+    the other five are one `ENOSPC` job and four others (an `ENOSPC` first shows in a log at
+    07:19:43Z, job 155642599183). They fell on all three runners, and on jobs between 09:00Z
+    and 10:45Z that ran on two of them and took 5.2 minutes, so it was not three jobs at once. They stopped when the machine was fixed: the runner had run out of disk, and
+    it was rebooted at about 15:40Z (`uptime` reported 15 minutes at 15:55Z). Nothing in
+    a log says the disk was nearly full at 02:46Z, when the first watch failure happened and
+    four hours before the first `ENOSPC`; the SIG-1302 job (155638731395) holds no
+    disk signal at all.
+  - **On the machine as it is now, nothing reproduces it.** Run 50507711325 (jobs
+    155844936264, 155844936280 and 155844936281: node 22, 24 and 26 on `yojimbo-2`,
+    `yojimbo` and `yojimbo-3`, three jobs at once, load average up to 122, 10 CPUs,
+    `TMPDIR` taking 1,160 file events a second under the suite) and the two after it
+    (jobs 155850985578 and 155873093248) made **about 35,000 probes and lost none**:
+    p99 61 ms, and the slowest 774 ms. The slow ones are the probe's own process not
+    being run -- its event loop lagged up to about 700 ms in those windows -- and not the platform
+    being late. Churning 107,000 create-and-remove pairs in 40 s from a fourth process
+    (about 7,200 events a second under the runners' directory, load 72) lost none either.
+    So load, three jobs, file traffic at several times what the suite makes, and the `fseventsd` CPU
+    (up to 317% in a window) do not reproduce it. No watch test has failed since the fix
+    either: 37 macOS jobs of 16 PRs rerun after it finished green, and the two that failed
+    failed other tests.
+  - **Disk pressure is neither shown nor ruled out.** A 256 MB APFS image under
+    `RUNNER_TEMP` was filled step by step with a probe on it. At 91% used (26 MB
+    free) 249 probes lost none. Below about 6 MB free APFS refuses the writes themselves
+    with `ENOSPC`, so a probe has no event to wait for, and no steady state with
+    writes working and the volume fuller than 91% was observed -- on a small image and not on
+    the Data volume `fseventsd` keeps its log on. Free space on that volume fell from 105.6 to 103.4 GB over the
+    two hours the reruns used it, which is a rate to watch and no more.
+  - **Which of the reboot and the disk mattered is not known**, and nothing since can
+    separate them: both changed together before the first measurement. `fseventsd`'s own
+    log cannot be read by the runner's user (`log show` fails with "Operation not
+    permitted" and `log stream` with "Must be admin"), and `fs_usage` needs root, which was
+    not asked for. A longer-lived `fseventsd` is the other candidate, and so is the
+    shared FSEvents stream libuv restarts when a watcher is added or closed in a process
+    (SIG-1307): the probes held their watchers fixed, so they cannot tell, while a vitest
+    worker arms and closes many. A freshly armed watcher does report the directory's
+    own name and an earlier write about 30 ms after arming (`change <dir>` and `rename
+    probe.json`, jobs 155844936264 and 155844936280), which is the cold-start report a second watcher
+    can mistake for the platform delivering.
+  - **If it comes back,** read `df` and `uptime` on the runner before anything else, and
+    count the skips (SIG-1305) -- a skip is this in a test's own words. The count a
+    healthy machine gives is zero, as it was for every one of the 35,000 probes, so a
+    threshold on it is answerable now, and a nonzero count says to look at the machine
+    before the code. It is still reported and does not fail a job.
 - **Nothing in the watcher is the answer, and a longer wait is not either.** A
   platform that delivers nothing for 15 s cannot be waited out by a test whose
   budget is a few seconds, and re-applying the write (what `changed()` already does
