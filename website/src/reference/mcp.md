@@ -18,5 +18,5 @@ sigil mcp [options]
 
 | Option | Type | Description |
 | --- | --- | --- |
-| `--allow [command]` | `string` | Start only this command, as written or as PATH resolves it (may be repeated) |
+| `--allow [command]` | `string` | Start only this command, as written or as PATH resolves it. It limits which program starts, not what the program does (may be repeated) |
 | `--cwd [dir]` | `string` | Run programs in this directory or inside it, and nowhere else |

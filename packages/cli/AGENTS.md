@@ -11851,3 +11851,51 @@ is the whole of it; `Sessions.start()` applies it, so no path to a spawn skips i
   path could compare equal; it needs write access beside the allowed program, which is
   already past what the flag promises. The message "There are already 16 sessions running"
   counts ended ones, as `MAX_SESSIONS` always has.
+
+#### What `--allow` does about `env` and interpreters: say so, once, and refuse nothing (SIG-1292)
+
+SIG-1288 left two holes open on purpose and the ticket asked whether to close them: the
+environment is the client's (`NODE_OPTIONS=--require x.js`, `LD_PRELOAD`,
+`DYLD_INSERT_LIBRARIES` run code the client names before an allowed program's first line, and
+the `PATH` a `#!/usr/bin/env node` script is started with chooses its `node`), and an
+allowed interpreter runs whatever it is handed (`node -e`, `sh -c`, `npx <package>`). Decided:
+**neither is restricted, and the flag says so where the person who typed it will read it.**
+
+- **No refused list of variables.** The list that would be short enough to keep is the one
+  with a hole in it: `NODE_OPTIONS`, `LD_PRELOAD` and `DYLD_INSERT_LIBRARIES` leave
+  `LD_LIBRARY_PATH`, `DYLD_LIBRARY_PATH`, `BASH_ENV`, `ENV`, `PYTHONSTARTUP`, `PYTHONPATH`,
+  `RUBYOPT`, `PERL5OPT`, `JAVA_TOOL_OPTIONS`, `GIT_SSH_COMMAND`, `NODE_PATH`, every loader a
+  program the host has not heard of reads, and an app's own `*_CONFIG` that names a plugin.
+  Each missing entry is a silent hole, and a host that read "`--allow` refuses these" would
+  stop looking: a list turns "not a sandbox" into "a sandbox with gaps", which is the claim
+  this flag has never made and the worse one to hold. An allow-list of variables (`--env`)
+  is a second flag, a second thing to learn and to keep current, for a guarantee it still
+  could not give while `PATH` and the program's own arguments are the client's. The
+  decision SIG-1288 took stands.
+- **A warning for an interpreter, on stderr, as the server starts.** `interpreterWarning()`
+  in `src/drive/limits.ts` names each `--allow` entry whose program is `node`, `nodejs`,
+  `bun`, `deno`, `env`, the shells, the package runners (`npm`, `npx`, `pnpm`, `pnpx`, `yarn`,
+  `bunx`, `corepack`, `tsx`, `ts-node`), `ruby`, `perl`, `php`, `py` and `python` in its spellings,
+  by the name the file is called and by the name a link resolves to (`--allow` asks for a
+  link by its own path, so `runner -> node` is read as `node`; a wrapper script is not read; the folder and a `.exe`, `.cmd`, `.bat` or
+  `.com` are dropped, case ignored, on every platform: one rule rather than one per
+  platform), and `mcp.ts` writes it once. **That list is a courtesy and not a rule**: a name
+  missing from it is not a claim that the program is closed -- a test runner runs the files it
+  is pointed at -- and nothing reads its absence as meaning anything, which is what makes
+  it safe to keep short and wrong at the edges where a refused list is not. It goes to
+  stderr and never into a tool answer or the server's instructions: the agent is not who typed
+  `--allow node`, and an MCP host usually keeps a server's stderr in a log rather than in front of
+  the model, which is the right audience. `pythonic` and `node-gyp` are not interpreters and are
+  not named.
+- **Said more prominently where the flag is read.** `--allow`'s own description now ends
+  "It limits which program starts, not what the program does", and so do the `sigil mcp`
+  section of the README, the skill and `agent-friendly.md`, each of which already said
+  "not a sandbox". The website reference was regenerated for the description (`command-surface.json`
+  holds no descriptions and did not change). The server's instructions and `app_start`'s description are not changed: they are
+  for the agent, which gains nothing from being told what its own arguments can do.
+- **Tested** in `test/drive-limits.test.ts`: the names that warn however spelled (a case and
+  an extension, a folder, a duplicate), the names that start like one and are not, and over a
+  real server that the warning is a line on stderr and that a program that is not one gets
+  none. `drive-client.ts` collects the server's stderr as `client.stderr` for that, where it
+  had inherited it, so a server that crashes under a test no longer prints its stack to the log. Sabotaged two ways: `PYTHON` as `/^python/` fails the not-one-of-them test
+  and the extension strip taken out fails the spelling test.
