@@ -392,16 +392,10 @@ describe('a server that ends', () => {
   /**
    * What is still running of a program and the child it held, once what ended them
    * has had its turn. What is left is killed, so a run that fails here leaves nothing on the
-   * machine (one that fails earlier leaves the fixtures to their own two minutes),
-   * and the answer is printed whichever way the assertion goes: it is a measurement.
+   * machine (one that fails earlier leaves the fixtures to their own two minutes).
    */
-  async function left(
-    label: string,
-    program: number,
-    held: number
-  ): Promise<{ held: boolean; program: boolean }> {
+  async function left(program: number, held: number): Promise<{ held: boolean; program: boolean }> {
     const result = { held: !(await gone(held)), program: !(await gone(program)) };
-    console.log(`MEASURED ${process.platform} ${label}: ${JSON.stringify(result)}`);
     for (const [pid, there] of [
       [program, result.program],
       [held, result.held],
@@ -453,7 +447,7 @@ describe('a server that ends', () => {
       const { client, held, program } = await holding('mixed');
       client.close();
       await client.exited;
-      expect(await left('mixed, stdin closed', program, held)).toStrictEqual({
+      expect(await left(program, held)).toStrictEqual({
         held: false,
         program: false,
       });
@@ -467,7 +461,7 @@ describe('a server that ends', () => {
       const { client, held, id, program } = await holding('mixed');
       const stopped = await client.call('app_stop', { session: id });
       expect(stopped.isError, stopped.content[0]?.text).toBeUndefined();
-      expect(await left('mixed, stopped', program, held)).toStrictEqual({
+      expect(await left(program, held)).toStrictEqual({
         held: false,
         program: false,
       });
@@ -483,7 +477,7 @@ describe('a server that ends', () => {
       const { client, held, program } = await holding('ignore');
       client.close();
       await client.exited;
-      expect(await left('ignore, stdin closed', program, held)).toStrictEqual({
+      expect(await left(program, held)).toStrictEqual({
         held: false,
         program: false,
       });
@@ -514,11 +508,6 @@ describe('a server that ends', () => {
     const screen = await client.text('app_wait', { session: id, text: 'held ', timeout_ms: BOOT });
     const [, child] = /held (\d+)/.exec(screen) ?? [];
     expect(child, screen).toBeDefined();
-    // the shell's own pid is not asked for, only printed: `app_start` answered 0 for it on
-    // Windows until `Session.start()` waited for node-pty to learn it
-    console.log(
-      `MEASURED ${process.platform} a shell's pid at app_start: ${answer.structuredContent?.pid}`
-    );
     expect(Number(child)).toBeGreaterThan(0);
     return { client, held: Number(child), id };
   }
@@ -536,7 +525,6 @@ describe('a server that ends', () => {
         client.close();
       }
       const survived = !(await gone(held));
-      console.log(`MEASURED ${process.platform} a shell, ${how}: held alive ${survived}`);
       if (survived) {
         process.kill(held, 'SIGKILL');
       }
@@ -561,7 +549,6 @@ describe('a server that ends', () => {
         expect(await gone(program), 'the program').toBe(true);
         await new Promise((settle) => setTimeout(settle, 1500));
         survived = alive(held);
-        console.log(`MEASURED ${process.platform} detached child, stopped: alive ${survived}`);
       } finally {
         // nothing else reaches it, which is what is being asserted
         try {
@@ -583,7 +570,7 @@ describe('a server that ends', () => {
       const { client, held, id, program } = await holding('ignore');
       const stopped = await client.call('app_stop', { session: id });
       expect(stopped.isError, stopped.content[0]?.text).toBeUndefined();
-      expect(await left('ignore, stopped', program, held)).toStrictEqual({
+      expect(await left(program, held)).toStrictEqual({
         held: false,
         program: false,
       });
@@ -599,7 +586,7 @@ describe('a server that ends', () => {
       const { client, held, id, program } = await holding('plain');
       const stopped = await client.call('app_stop', { session: id });
       expect(stopped.isError, stopped.content[0]?.text).toBeUndefined();
-      expect(await left('plain, stopped', program, held)).toStrictEqual({
+      expect(await left(program, held)).toStrictEqual({
         held: false,
         program: false,
       });
@@ -621,7 +608,6 @@ describe('a server that ends', () => {
       expect(await gone(program), 'the program').toBe(true);
       // whether that child outlives its program is the platform's (macOS leaves it,
       // Linux's hangup reaches it), so it is ended here and not asserted on
-      console.log(`MEASURED ${process.platform} killed outright: held alive ${alive(held)}`);
       try {
         process.kill(held, 'SIGKILL');
       } catch {

@@ -11779,8 +11779,9 @@ signals to send a server, and the cases that would have checked it were skipped.
 measured now, on GitHub's `windows-latest`, by `left()` and the shell cases in
 `test/drive.test.ts`: a program starts a child of its own and the test asks
 `process.kill(pid, 0)` of it once the session or server has ended (`ESRCH` is gone, on Windows
-too), kills what is still there, and prints `MEASURED win32 ...`. Runs 50391849105 (commit
-`a8b95669d`) and 50394558240 (`4cc7e94cd`) measured the first six rows with node 22, 24 and 26,
+too), and kills what is still there. The first measurement printed each answer as a
+`MEASURED` line; those are gone, and the figures stay here (how to read them again is at the end
+of this entry). Runs 50391849105 (commit `a8b95669d`) and 50394558240 (`4cc7e94cd`) measured the first six rows with node 22, 24 and 26,
 and run 50400579618 (`bc832854e`; node 24 job 155502048201, node 26 job 155502048221) the two
 shell rows and the detached child:
 
@@ -11818,9 +11819,8 @@ child (above).
 What is **not** reached is a child that left both, and that is the limit on every platform: a
 child started with `detached: true` is a session of its own on POSIX and, on Windows, has no
 console and is outside libuv's job. It **survives `app_stop` on both** -- macOS locally, and
-`MEASURED win32 detached child, stopped: alive true` on the run above (and on run 50394558240,
-node 22 job 155484222631 and node 26 job 155484222905). Which of the two it is outside on Windows
-is not separated either. It is not worked around: a program that deliberately leaves what started
+`alive true` on the run above (and on run 50394558240, node 22 job 155484222631 and node 26
+job 155484222905). Which of the two it is outside on Windows is not separated either. It is not worked around: a program that deliberately leaves what started
 it is outside what "ended with the session" can mean, and a job object of ours would be native
 code. `should leave a child that a program detached` asserts the limit on every platform, so the
 day something reaches it, that test says this entry is out of date.
@@ -11834,19 +11834,32 @@ are not.
 
 **`app_start` answered `pid: 0` on Windows, which this measurement found.** `Session.pid` was
 read from node-pty when the answer was built, and node-pty on Windows learns it only once the
-child has started (`MEASURED win32 a shell's pid at app_start: 0`). Nothing in the server uses it
+child has started (the shell case's pid at `app_start` was `0`). Nothing in the server uses it
 on Windows -- `#signalGroup()` is the one reader and it is POSIX's -- but a test that signalled it
 would have signalled `0`: the first version of the shell case did, and ended its own test runner
 with no message. So the shell cases ask for the child's pid, which the child prints, and never
 for the program's. #1240 fixed the answer: `Session.start()` now waits for the pid (see
-"`app_start` waits for the pid where Windows has not named it yet" above), and the `MEASURED`
-line goes on printing what it was given.
+"`app_start` waits for the pid where Windows has not named it yet" above), and `should answer the pid of the program it started` is what fails if it is `0`
+again.
 
-The `MEASURED` lines stay in the tests, since a run that passes should still say what it saw, and
-the assertion beside each is what fails if a platform one day leaves something behind. Sabotaged
+**The `MEASURED` lines are deleted (SIG-1297), and the assertions beside them are what stays.**
+Five unconditional `console.log`s were how the table above was read off CI, and once its figures
+were here they were noise in every local and CI run that said nothing a failure would not. What
+fails if a platform one day leaves something behind is `left()`'s `toStrictEqual`, the shell
+case's `survived` and the detached case's own assertion; a green run prints nothing. To measure
+again -- a new Windows image, a new node -- put a `console.log` of what `left()`, `gone()` or
+`alive()` answered back where it was, push, and read the Windows job's log with `gh api
+--allow-escape-sequences repos/cb1kenobi/sigil/actions/jobs/<id>/logs`; it does not need to be
+kept. Sabotaged
 on macOS by taking the group kill out of `#signalGroup()`: the four cases with a child that
 ignores the hangup fail (and the three signals and the second-signal case with them), where
 `plain, stopped` passes, since its child ends on the hangup by itself. Not covered: a Windows
-program that is neither node nor `cmd.exe` (Python, Go) holding a child, which is the shell
-case's reasoning over again; and `cmd.exe` quoting for a path with a space, which the shell
+program that is neither node nor `cmd.exe` (Python, Go) holding a child. It was **not
+measured, on purpose**: the two parents that were are the two the answer turns on, because
+the `cmd.exe` row is a parent that is not libuv, whose child is in no kill-on-close job, and
+it is gone all the same -- so a Python or a Go parent is that row's reasoning over again, with
+the console (which they share with what they start) doing the same work. A fixture for one
+would need that runtime on the runner and would measure the same mechanism. If a native parent
+is ever seen leaving a child on Windows, that is a new row and this paragraph is wrong. Also
+not covered: `cmd.exe` quoting for a path with a space, which the shell
 case avoids by passing none.
