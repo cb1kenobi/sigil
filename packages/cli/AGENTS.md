@@ -11867,11 +11867,14 @@ file system's, and `realpathSync.native()` is how to ask it.
   Windows (the file index; one file under three spellings of its case was one `dev`/`ino`,
   and a different file differed), and the first design used them. They were refused for files
   because **a hard link has the same `ino` as its target** (measured: `nlink` 2 and one
-  `ino`), and the rule this flag already had is that a link is another name -- busybox acts
-  on the name it is run by, so an entry for its `ls` must not start its `sh`. Identity would
-  have called them one program; the on-disk path calls them two, which is also what the
-  string compare did before. A hard link to an allowed program is refused, on every
-  platform, and `should refuse a hard link to a program that is on the list` is the guard.
+  `ino`), and the rule this flag already had is that a link is another name, so a
+  name that is not on the list is refused. (Since the review, what is started is always the
+  entry, so the refusal no longer decides _which program_ runs -- busybox's `ls` entry cannot
+  be made to start its `sh` either way -- but it is still the answer to "was this name on
+  the list", which a host reads from the refusal.) Identity would have called the two names
+  one program; the on-disk path calls them two, which is also what the string compare did
+  before. A hard link to an allowed program is refused, on every platform, and
+  `should refuse a hard link to a program that is on the list` is the guard.
 - **A symlink is named by where it is, and never by its identity.** `onDisk()` sees
   through a link, which would make a link its target and undo the rule above, so `nameOf()`
   takes `lstat()` first: a symbolic link (a Windows junction reads as one) is named by the
@@ -11881,7 +11884,10 @@ file system's, and `realpathSync.native()` is how to ask it.
   `CreateHardLink` links the reparse point), so `evil/sh` was the allowed `bin/tool`, and
   because the target is relative it ran whatever sat beside `evil/sh`. The cost of naming a
   link by its spelling is that a link written in another case than the entry is refused,
-  which is the safe direction and rare -- a Windows file link needs a privilege. `ino` is not
+  which is the safe direction and rare -- a Windows file link needs a privilege. The entry
+  keeps the spelling `whichSync()` gave it at startup, `PATHEXT`'s upper case included, so
+  `--allow tool` for a link stored as `tool.exe` matches the bare name and refuses the
+  absolute path typed in the stored case; name the link in the case it is stored in. `ino` is not
   used at all now, so the guard against a file system that reports 0 went with it.
   `should refuse a hard link to a symlink that is on the list` is the guard (POSIX only:
   Windows has no `ln -P`).

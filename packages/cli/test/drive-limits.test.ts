@@ -478,6 +478,28 @@ describe('limit(): names as the file system compares them', () => {
     }
   );
 
+  it.skipIf(process.platform === 'win32')(
+    'should accept a symlink entry however the directory above it is spelled, and not in another case of its own name',
+    async () => {
+      const dir = join(sandbox, 'allow-link-spelled');
+      const target = program(join(dir, 'real'), 'tool');
+      mkdirSync(join(dir, 'bin'));
+      const soft = join(dir, 'bin', 'tool');
+      symlinkSync(target, soft);
+      const [entry] = resolveAllow([soft]);
+      const spelled = join(tmpdir(), relative(realpathSync.native(tmpdir()), soft));
+      expect((await limit({ allow: [entry!] }, { command: spelled })).command).toBe(soft);
+      // the link's own name is as written, which is not a case rule the disk was asked
+      const variant = recased(soft);
+      const call = limit({ allow: [entry!] }, { command: variant });
+      if (existsSync(variant)) {
+        await expect(call).rejects.toThrow('not one of the commands');
+      } else {
+        await expect(call).rejects.toThrow('Cannot find');
+      }
+    }
+  );
+
   it('should start the entry, and not a spelling through a directory link the client made', async () => {
     const dir = join(sandbox, 'allow-dir-link');
     const path = program(join(dir, 'a'), 'tool');

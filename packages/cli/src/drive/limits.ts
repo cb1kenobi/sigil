@@ -101,7 +101,7 @@ function inside(root: string, path: string): boolean {
  * What names a file for `--allow`: the file as the disk spells it.
  *
  * A link is another name and is refused, and so is a hard link, which is the same
- * file under a name of its own (busybox acts on the name it is run by). So the
+ * file under a name of its own, which the list does not name. So the
  * file's identity (`dev` and `ino`) is not what is compared: it calls every hard
  * link the same, a hard link **to a symlink** included -- which shares the
  * symlink's `ino`, and can sit beside a different target. A symbolic link is named
@@ -179,7 +179,7 @@ function allowed(entries: readonly string[], command: string, cwd: string): stri
  * @param limits - What the server was started with.
  * @param opts - What the client asked for.
  * @returns What to start: the same, with the working directory settled and, under
- *   `--allow`, the command as the path it resolved to.
+ *   `--allow`, the command as the entry that matched it.
  * @throws Where it is outside what is allowed, naming what is.
  */
 export async function limit(limits: Limits, opts: StartOptions): Promise<StartOptions> {
