@@ -18,7 +18,8 @@ export interface SessionInfo {
   /** How it ended, or `undefined` while it runs. */
   readonly exit: Exit | undefined;
   readonly id: string;
-  readonly pid: number;
+  /** `undefined` until the platform names it, as `Session.pid` is. */
+  readonly pid: number | undefined;
   readonly rows: number;
 }
 
