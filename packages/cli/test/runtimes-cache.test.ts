@@ -7,10 +7,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
  * The version listings are cached for a day, and this is the file that proves it.
  *
  * It mocks `cache()` rather than pointing `XDG_CACHE_HOME` somewhere, because
- * on macOS that variable is **ignored**: `paths.ts` has a platform table and
- * `~/Library/Caches` wins there, so a test that redirected the environment was
- * reading and writing the developer's real cache -- which is how the first
- * version of these tests passed for the wrong reason and then failed.
+ * `cache()` is read once and kept, so a test that changed the environment after
+ * the module had been used was reading and writing whatever it had first
+ * answered -- which is how the first version of these tests passed for the wrong
+ * reason and then failed. (The variable is honored on every platform, macOS
+ * included, and `test/setup.ts` sets it for each file; SIG-1298.)
  *
  * Mocking is the house answer to this, for the reason `bundle-close.test.ts`
  * and `shake-walk.test.ts` record: the alternative is a seam on production code

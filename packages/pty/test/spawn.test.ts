@@ -1,6 +1,6 @@
 import { spawn } from '../src/index.js';
 import { discardsUnreadOutput, endsReadAtHangup, nodeExit, spawnNode } from '../src/node.js';
-import { events, fixture, read } from './helpers.js';
+import { events, fixture, knownPid, read } from './helpers.js';
 import { strip } from '@ttylabs/sigil/ansi';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -204,7 +204,7 @@ describe('spawn() under Node', () => {
       const start = Date.now();
       while (
         process.platform === 'linux'
-          ? !ended(pty.pid) && Date.now() < start + 10_000
+          ? !ended(knownPid(pty)) && Date.now() < start + 10_000
           : Date.now() < start + 1000
       ) {
         Atomics.wait(pause, 0, 0, 5);
@@ -324,7 +324,7 @@ describe('spawn() under Node', () => {
         // written only once the child is gone, since while it is alive its terminal echoes
         // what is written to it, as any terminal does
         while (!done) {
-          if (!alive(pty.pid)) {
+          if (!alive(knownPid(pty))) {
             pty.write('zz\r');
           }
           await new Promise((resolve) => setImmediate(resolve));
@@ -357,10 +357,10 @@ describe('spawn() under Node', () => {
         const out = read(pty);
         const pause = new Int32Array(new SharedArrayBuffer(4));
         const start = Date.now();
-        while (alive(pty.pid) && Date.now() < start + 10_000) {
+        while (alive(knownPid(pty)) && Date.now() < start + 10_000) {
           Atomics.wait(pause, 0, 0, 5);
         }
-        expect(alive(pty.pid)).toBe(false);
+        expect(alive(knownPid(pty))).toBe(false);
         pty.write('zz\r');
         Atomics.wait(pause, 0, 0, 100);
         await pty.exited;
