@@ -775,7 +775,8 @@ describe('@ttylabs/cli', () => {
         expect(stack.devDependencies, name).toBeUndefined();
         expect(Object.keys(stack.dependencies ?? {}).length, name).toBeGreaterThan(0);
         for (const [dependency, spec] of Object.entries(stack.dependencies ?? {})) {
-          expect(spec, `${name}: ${dependency}`).toMatch(/^\d+\.\d+\.\d+$/);
+          // exact, a prerelease included: `@lydell/node-pty` publishes only betas
+          expect(spec, `${name}: ${dependency}`).toMatch(/^\d+\.\d+\.\d+(?:-[\w.]+)?$/);
         }
         expect(lock.packages?.['']?.dependencies, `${name}'s lockfile`).toEqual(stack.dependencies);
       }
