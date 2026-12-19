@@ -71,6 +71,7 @@ benchmarks/
     index.mjs      exports `name` and `run({ quick })`, which resolves with results
     scenario.mjs   what both sides do (by convention)
     *.test.mjs     the scenario's correctness test
+  suites/startup/  the cold-start suite: tree.mjs, generate.mjs, variants.mjs, scenarios.mjs
   results/         one JSON per run; ignored by git
 ```
 
@@ -365,6 +366,43 @@ result's `notes` and points at a row of
 generated from the installed packages that shows what each answers. A sample is a
 batch of calls for a short input and every figure is divided back to one call; the
 result says so. The decisions are in [`AGENTS.md`](AGENTS.md).
+
+## The startup suite
+
+`pnpm bench startup`: how long a CLI with **60 commands in three levels** takes to print
+its first output, in a spawned process, and how much memory it peaks at. Each of
+the five scenarios is one result file, with `node -e ''` as the first row of
+every table because every other number sits on it.
+
+| App                              | What it is                                                                        |
+| -------------------------------- | --------------------------------------------------------------------------------- |
+| sigil (source, routed)           | a `commands/` directory run from source; a group's `index.js` describes it        |
+| sigil (source, commands.json)    | the same, with a `commands.json` per level                                        |
+| sigil (sigil build)              | `sigil build` output: the tree baked in, the runtime bundled, one chunk a command |
+| commander (eager / lazy import)  | every command module imported up front / an `import()` in the action              |
+| yargs (eager / lazy import)      | command modules imported up front / an `import()` in the handler                  |
+| citty (eager / lazy subCommands) | objects / functions that import their module                                      |
+| oclif (no manifest / manifest)   | `commands/` found by pattern / the same after `oclif manifest`                    |
+
+The scenarios are `--version`, `--help` at the root, `--help` for a leaf three levels
+down, running that leaf (one printed line) and an unknown command (which must fail
+and name it). Each runs every app through the same check before it is timed, and
+the result says in each competitor's notes how many of the 60 command modules that
+run read.
+
+The apps are written when the suite runs, from one description of the tree
+(`suites/startup/tree.mjs`), into `suites/startup/apps/` (ignored by git) and removed
+afterwards. cac is not measured: it matches only the first word of the command line,
+so a tree three levels deep cannot be declared in it.
+
+**What the structure says, before any number does.** Which command modules a run
+reads is deterministic, and it is the thing the apps differ in. An eager app (Commander,
+yargs and citty written the usual way, and oclif without a manifest) reads all 60
+on every run, including `--version`. The lazy ones read none for `--version`, the
+root `--help` and an unknown command and one for a run; sigil reads the same from
+source and built. What that costs is the gap between an eager row and the floor,
+and the numbers come from SIG-1283 on an idle machine, not from the one that
+wrote this paragraph.
 
 ## Files
 
