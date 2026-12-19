@@ -1,8 +1,8 @@
 import { tempDir } from './temp.js';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, join, resolve } from 'node:path';
+import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 
@@ -44,6 +44,8 @@ const RUNS_TIMEOUT = 120_000;
 interface Artifact {
   format: number;
   notes?: boolean;
+  runner?: unknown;
+  runnerEnvironment?: unknown;
   node: string;
   platform: string;
   vitest: string;
@@ -79,6 +81,9 @@ function clean(): Record<string, string> {
           'SIGIL_TEST_DURATIONS',
           'SIGIL_TEST_STALL_MS',
           'SIGIL_TEST_STALL_DIR',
+          // the runner this suite is on is not the one the fixtures' run is told it is on
+          'RUNNER_NAME',
+          'RUNNER_ENVIRONMENT',
           'FORCE_COLOR',
           'NO_COLOR',
           'CI',
@@ -87,8 +92,11 @@ function clean(): Record<string, string> {
   );
 }
 
-/** Runs the fixtures' vitest, naming `SIGIL_TEST_DURATIONS` unless `named` is false. */
-function run(named: boolean): Promise<Ran> {
+/**
+ * Runs the fixtures' vitest, naming `SIGIL_TEST_DURATIONS` unless `named` is false, and with
+ * `extra` added to its environment.
+ */
+function run(named: boolean, extra: Record<string, string> = {}): Promise<Ran> {
   const dir = tempDir('sigil-test-durations-');
   const file = join(dir, 'out', 'durations.json');
   return new Promise((settle, fail) => {
@@ -101,6 +109,7 @@ function run(named: boolean): Promise<Ran> {
           NO_COLOR: '1',
           SIGIL_TEST_DURATIONS_CACHE: join(dir, 'cache'),
           ...(named ? { SIGIL_TEST_DURATIONS: file } : {}),
+          ...extra,
         },
         stdio: ['ignore', 'pipe', 'pipe'],
       }
@@ -124,11 +133,32 @@ describe('the reporter that keeps every test duration', () => {
   let named: Ran;
   let unnamed: Ran;
   let artifact: Artifact;
+  let onRunner: Ran;
+  let blank: Ran;
 
   beforeAll(async () => {
-    [named, unnamed] = await Promise.all([run(true), run(false)]);
+    [named, unnamed, onRunner, blank] = await Promise.all([
+      run(true),
+      run(false),
+      run(true, { RUNNER_NAME: 'yojimbo-2', RUNNER_ENVIRONMENT: 'self-hosted' }),
+      // a variable that is set and empty is not a name
+      run(true, { RUNNER_NAME: '', RUNNER_ENVIRONMENT: '' }),
+    ]);
     artifact = JSON.parse(readFileSync(named.file, 'utf-8')) as Artifact;
   }, RUNS_TIMEOUT);
+
+  it('should name the runner the job is on, and say nothing where it is on none', () => {
+    const read = (ran: Ran): Artifact => JSON.parse(readFileSync(ran.file, 'utf-8')) as Artifact;
+    // `RUNNER_NAME` and `RUNNER_ENVIRONMENT` are the job's own, so `scripts/test-durations.mjs`
+    // can group by runner without asking GitHub (SIG-1310)
+    expect(read(onRunner)).toMatchObject({ runner: 'yojimbo-2', runnerEnvironment: 'self-hosted' });
+    // a run on a person's machine has neither key, and so has a run whose variables are empty
+    for (const ran of [named, blank]) {
+      const document = read(ran);
+      expect(Object.keys(document), ran.file).not.toContain('runner');
+      expect(Object.keys(document), ran.file).not.toContain('runnerEnvironment');
+    }
+  });
 
   it('should write each case with its state, its duration and its retries', () => {
     expect(artifact.format).toBe(1);
@@ -416,8 +446,9 @@ describe('the script that reads them', () => {
 /**
  * The count of what the platform excused, over a range of runs (SIG-1308). It reads the same
  * files and asks `scripts/platform-skips.mjs` for the count, so the phrase is that script's
- * and not a second spelling here. A runner's name is not in a durations file, so each run
- * has a `.jobs.json` beside its artifacts, as `gh api` fills it in; no test here runs `gh`.
+ * and not a second spelling here. A file names its runner since SIG-1310; one from before has
+ * a `.jobs.json` beside its artifacts, as `gh api` fills it in. The tests over a directory
+ * run `--offline`, so no `gh`; the one that says what is asked of `gh` has a stand-in for it.
  */
 describe('the script that counts what the platform excused', () => {
   let dir: string;
@@ -527,6 +558,38 @@ describe('the script that counts what the platform excused', () => {
     put('2998', 'test-durations-node22-macOS-a1', job('darwin', '22.19.0', [['p']]));
     // a run that uploaded nothing
     mkdirSync(join(dir, '2997'), { recursive: true });
+    // since SIG-1310 a file names its runner, and a run of them has no `.jobs.json`. The same
+    // runner as 3003's, so these join its row; a hosted job is `github-hosted` whatever name
+    // its VM had, and a runner of the file's own is a row of its own
+    put(
+      '3004',
+      'test-durations-node22-macOS-a1',
+      job('darwin', '22.19.0', [SKIP, STEP], {
+        runner: 'yojimbo-2',
+        runnerEnvironment: 'self-hosted',
+      })
+    );
+    put(
+      '3004',
+      'test-durations-node22-Linux-a1',
+      job('linux', '22.19.0', [SKIP], {
+        runner: 'GitHub Actions 1000058407',
+        runnerEnvironment: 'github-hosted',
+      })
+    );
+    put(
+      '3004',
+      'test-durations-node26-macOS-a1',
+      job('darwin', '26.1.0', [['p']], { runner: 'yojimbo-4', runnerEnvironment: 'self-hosted' })
+    );
+    // the file is what the job said of itself and the jobs file is a guess at the same thing, so
+    // when a run has both the file wins: this one is on yojimbo-2 and the jobs file says otherwise
+    jobs('3005', [[mac22, 1, 'yojimbo-3', false]]);
+    put(
+      '3005',
+      'test-durations-node22-macOS-a1',
+      job('darwin', '22.19.0', [SKIP], { runner: 'yojimbo-2', runnerEnvironment: 'self-hosted' })
+    );
   });
 
   it('should count a skipped test and a demo step by OS, node and runner, newest run first', () => {
@@ -535,6 +598,17 @@ describe('the script that counts what the platform excused', () => {
         os: 'Linux',
         node: '22',
         runner: 'github-hosted',
+        jobs: 2,
+        noData: 0,
+        excusedJobs: 1,
+        checks: 1,
+        // 3004 names its runner, 3002 is found in its jobs file
+        counts: [1, 0],
+      },
+      {
+        os: 'macOS',
+        node: '26',
+        runner: 'yojimbo-4',
         jobs: 1,
         noData: 0,
         excusedJobs: 0,
@@ -565,12 +639,14 @@ describe('the script that counts what the platform excused', () => {
         os: 'macOS',
         node: '22',
         runner: 'yojimbo-2',
-        jobs: 5,
+        jobs: 7,
         noData: 2,
-        excusedJobs: 2,
-        checks: 3,
-        // 3003 (a skip and a step), 3002, 3001 (no notes: no data), 3000 (a note: 0), 2999 (interrupted)
-        counts: [2, 1, null, 0, null],
+        excusedJobs: 4,
+        checks: 6,
+        // 3005 (a skip, which its file names and its jobs file does not), 3004 (a skip and a
+        // step), 3003 (the same, found in its jobs file), 3002, 3001 (no notes: no data),
+        // 3000 (a note: 0), 2999 (interrupted)
+        counts: [1, 2, 2, 1, null, 0, null],
       },
       {
         os: 'macOS',
@@ -590,11 +666,12 @@ describe('the script that counts what the platform excused', () => {
       read('--json', '--os', 'Linux').rows.map((row) => [row.os, row.node, row.runner])
     ).toEqual([['Linux', '22', 'github-hosted']]);
     expect(read('--json', '--node', '24').rows.map((row) => row.runner)).toEqual(['yojimbo']);
+    expect(read('--json', '--node', '26').rows.map((row) => row.runner)).toEqual(['yojimbo-4']);
   });
 
   it('should print a table that says no data and not zero, and what it read', () => {
     const [summary, head, ...body] = read().text.trim().split('\n');
-    expect(summary).toMatch(/^7 runs, 1 with no artifacts, 9 jobs, 2 with no data /);
+    expect(summary).toMatch(/^9 runs, 1 with no artifacts, 13 jobs, 2 with no data /);
     expect(head!.split(/\s+/)).toEqual([
       'OS',
       'node',
@@ -607,9 +684,9 @@ describe('the script that counts what the platform excused', () => {
       'per',
       'job',
     ]);
-    expect(body).toHaveLength(5);
+    expect(body).toHaveLength(6);
     expect(body.find((line) => line.includes('yojimbo-2'))).toMatch(
-      /^macOS\s+22\s+yojimbo-2\s+5\s+2\s+2\/3\s+3\s+2 1 - 0 -$/
+      /^macOS\s+22\s+yojimbo-2\s+7\s+2\s+4\/5\s+6\s+1 2 2 1 - 0 -$/
     );
   });
 
@@ -637,4 +714,69 @@ describe('the script that counts what the platform excused', () => {
     expect(result.status).toBe(0);
     expect(JSON.parse(result.stdout)).toBeInstanceOf(Array);
   });
+
+  // a POSIX shell script is the stand-in for `gh`, which `spawnSync()` finds by name on a PATH;
+  // what it checks is a decision in `main()`, which does not differ by platform
+  it.skipIf(process.platform === 'win32')(
+    'should ask gh for the jobs of a run only where a file does not name its runner',
+    () => {
+      const kept = tempDir('sigil-test-durations-gh-');
+      const bin = join(kept, 'bin');
+      const log = join(kept, 'gh.log');
+      mkdirSync(bin);
+      writeFileSync(
+        join(bin, 'gh'),
+        [
+          '#!/bin/sh',
+          'echo "$*" >> "$GH_LOG"',
+          'case "$1" in',
+          '  api) echo \'{"name":"Test on node 22 and macos-latest","attempt":1,"runner":"yojimbo-9","hosted":false}\' ;;',
+          'esac',
+          '',
+        ].join('\n')
+      );
+      chmodSync(join(bin, 'gh'), 0o755);
+      // run ids that are named on the command line and already downloaded (`.done`), so
+      // that the only thing `gh` can be asked for is a run's jobs
+      const data = join(kept, 'data');
+      for (const [run, extra] of [
+        ['4001', { runner: 'yojimbo-5', runnerEnvironment: 'self-hosted' }],
+        ['4000', {}],
+      ] as const) {
+        const where = join(data, run, 'test-durations-node22-macOS-a1');
+        mkdirSync(where, { recursive: true });
+        writeFileSync(
+          join(where, 'test-durations.json'),
+          JSON.stringify(job('darwin', '22.19.0', [SKIP], extra))
+        );
+        writeFileSync(join(data, run, '.done'), '');
+      }
+      const asked = (): string[] => {
+        const result = spawnSync(
+          process.execPath,
+          [reader, '--dir', data, '--platform-silent', '--json', '4001', '4000'],
+          {
+            encoding: 'utf-8',
+            env: {
+              ...process.env,
+              PATH: `${bin}${delimiter}${process.env.PATH ?? ''}`,
+              GH_LOG: log,
+            },
+          }
+        );
+        expect(result.stderr).toBe('');
+        expect(result.status).toBe(0);
+        expect(
+          (JSON.parse(result.stdout) as { runner: string }[]).map((row) => row.runner)
+        ).toEqual(['yojimbo-5', 'yojimbo-9']);
+        return readFileSync(log, 'utf-8').split('\n').filter(Boolean);
+      };
+      // 4000 is from before the fields and is asked about; 4001 names its runner and is not
+      const first = asked();
+      expect(first).toHaveLength(1);
+      expect(first[0]).toMatch(/^api .*\/actions\/runs\/4000\/jobs/);
+      // and the answer is kept, so a second look asks nothing
+      expect(asked()).toEqual(first);
+    }
+  );
 });

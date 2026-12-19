@@ -28,12 +28,14 @@
  * job excused because the platform delivered no file event, which is what
  * `scripts/platform-skips.mjs` writes to one job's summary, over a range of runs and
  * grouped by OS, node and runner. A job whose file predates SIG-1305's notes is "no
- * data" and is never a 0; see `hasCount()` there. The runner's name is not in the file,
- * so `gh api` is asked for each run's jobs once and they are kept beside the artifacts
- * (`<run>/.jobs.json`), matched to an artifact by node, OS and attempt; a job whose
- * runner cannot be found is `?`, and a GitHub-hosted one is `github-hosted` rather than
- * the name of a VM that exists for that job alone. See "A check that was excused is
- * counted" in packages/sigil/src/config/AGENTS.md.
+ * data" and is never a 0; see `hasCount()` there. The runner is in the file, as `runner`
+ * and `runnerEnvironment` (SIG-1310), and a GitHub-hosted job is `github-hosted` rather than
+ * the name of a VM that exists for that job alone. A file from before those fields has
+ * neither, and for a run with such a file `gh api` is asked for the run's jobs once and they
+ * are kept beside the artifacts (`<run>/.jobs.json`), matched to an artifact by node, OS and
+ * attempt; a job whose runner cannot be found is `?`. A run whose files all name their
+ * runner asks `gh` nothing. See "A check that was excused is counted" in
+ * packages/sigil/src/config/AGENTS.md.
  *
  * What a number is, because the log it replaces never said: a case's sample is
  * one job's duration of it, so `n` is the number of jobs that ran it (a re-run
@@ -205,11 +207,27 @@ function gh(args) {
 }
 
 /**
+ * The runner a durations file names itself, and `undefined` for a file written before
+ * SIG-1310, which has neither field. A GitHub-hosted job is `github-hosted` whatever its
+ * `runner` says, because that is a VM named for the one job and would make a row of every
+ * run; anything else is the `runner` name. A value that is not a non-empty string is not a
+ * name, so a file that says something else is read as one that says nothing.
+ *
+ * @returns {string | undefined}
+ */
+function runnerOf(data) {
+  if (data.runnerEnvironment === 'github-hosted') {
+    return 'github-hosted';
+  }
+  return typeof data.runner === 'string' && data.runner !== '' ? data.runner : undefined;
+}
+
+/**
  * The jobs of a run as `fetchJobs()` kept them, keyed by node, OS and attempt, which is
  * all an artifact's name says of its job: `test-durations-node22-macOS-a1`. A job's own
  * name is `Test on node 22 and macos-latest`, whose OS is the matrix's and not the
  * runner's, so it goes through `MATRIX_OS`. A run with no file, or one that is not
- * readable, has no jobs, and its artifacts say `?` for their runner.
+ * readable, has no jobs, and an artifact of it that names no runner says `?`.
  *
  * @returns {Map<string, string>} node, OS and attempt to the runner's name.
  */
@@ -252,7 +270,7 @@ function collectSilent(artifacts, runners, filter) {
       continue;
     }
     const attempt = /-a(\d+)$/.exec(name)?.[1];
-    const runner = runners.get(run)?.get(`${node}\t${os}\t${attempt}`) ?? '?';
+    const runner = runnerOf(data) ?? runners.get(run)?.get(`${node}\t${os}\t${attempt}`) ?? '?';
     const key = `${os}\t${node}\t${runner}`;
     const group = groups.get(key) ?? { os, node, runner, counts: [] };
     const found = hasCount(data) ? count(data) : undefined;
@@ -335,8 +353,8 @@ function latestRuns(limit, branch, since) {
 
 /**
  * Keeps what a run's jobs say about where they ran, in `dir/<run>/.jobs.json`, once:
- * the name, the attempt, the runner and whether it is self-hosted. The artifact does not
- * hold any of it. A failure is a line on stderr and no file, so the next look asks again.
+ * the name, the attempt, the runner and whether it is self-hosted. A file written before
+ * SIG-1310 does not hold any of it, and only a run with one is asked about. A failure is a line on stderr and no file, so the next look asks again.
  */
 function fetchJobs(dir, run) {
   const file = join(dir, run, '.jobs.json');
@@ -464,9 +482,6 @@ function main() {
       without++;
       continue;
     }
-    if (silent && !values.offline) {
-      fetchJobs(values.dir, run);
-    }
     const where = join(values.dir, run);
     const files = existsSync(where) ? jsonFiles(where) : [];
     if (!files.length) {
@@ -482,6 +497,14 @@ function main() {
       } catch (error) {
         console.error(`${file}: ${error.message}`);
       }
+    }
+    // only a file from before SIG-1310 needs the run's jobs to say where it ran
+    if (
+      silent &&
+      !values.offline &&
+      artifacts.some((artifact) => artifact.run === run && runnerOf(artifact.data) === undefined)
+    ) {
+      fetchJobs(values.dir, run);
     }
   }
 

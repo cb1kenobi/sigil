@@ -1878,6 +1878,21 @@ was excused is counted" in `packages/sigil/src/config/AGENTS.md`.
   cannot: a test with nothing to say has no fifth element in either. `hasCount()` in
   `scripts/platform-skips.mjs` reads it, and `test-durations.mjs --platform-silent` is
   its caller; see "The count over runs" in `packages/sigil/src/config/AGENTS.md`.
+- **A file names its runner (SIG-1310).** `runner` is `RUNNER_NAME` and `runnerEnvironment` is
+  `RUNNER_ENVIRONMENT` (`github-hosted` or `self-hosted`), top-level beside `notes`, each
+  written only when the variable is a non-empty string -- a run on a person's machine has
+  neither key, and an empty variable is not a name. The format is not bumped, under the rule
+  the entry above already states: the reader takes `modules` and the first three elements of a
+  case by position and ignores a key it does not know, so a file with two more keys is the
+  file it was to every reader that predates them, and a reader that wants them asks for them
+  and treats their absence as "an older file". Both are kept because a hosted job's
+  `RUNNER_NAME` is a VM named for that one job (`GitHub Actions 1000058407`), which would make
+  a row of every run; the environment is what says to read it as `github-hosted`. The workflow
+  did not change: the variables are the runner's and a step's environment inherits them, which
+  `platform-skips.mjs` already relied on for its own line, and `pnpm coverage` runs vitest
+  directly and not through turbo, whose strict environment mode would have filtered them. The
+  reporter runs in vitest's main process, which is where the environment is read. The reader's
+  side is under "The count over runs" in `packages/sigil/src/config/AGENTS.md`.
 - **Tested** by two more cases in `test-durations.test.ts`'s fixtures (a skip with a
   reason and a pass with two notes), which assert the fifth element is there for those two
   and absent for a plain skip, and by `platform-skips.test.ts` for the reader.
