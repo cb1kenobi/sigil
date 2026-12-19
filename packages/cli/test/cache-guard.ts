@@ -3,6 +3,24 @@ import { tmpdir } from 'node:os';
 import { basename, isAbsolute } from 'node:path';
 import { promisify } from 'node:util';
 
+const KEY = 'XDG_CACHE_HOME';
+
+/** The value a child would read `XDG_CACHE_HOME` as, by the platform's rule for names. */
+function cacheOf(
+  env: Readonly<Record<string, string | undefined>>,
+  platform: NodeJS.Platform
+): string | undefined {
+  if (platform !== 'win32') {
+    return env[KEY];
+  }
+
+  const first = Object.keys(env)
+    .filter((name) => name.toUpperCase() === KEY)
+    .sort()[0];
+
+  return first === undefined ? undefined : env[first];
+}
+
 /**
  * Whether a process environment sends sigil's cache somewhere a test may write.
  *
@@ -20,16 +38,26 @@ import { promisify } from 'node:util';
  * not choose, and it differs by platform, so the one answer that is safe everywhere is the
  * variable naming a directory under the temporary one.
  *
+ * The variable is found by its exact name everywhere but Windows, where an environment's names
+ * are case-insensitive and a child given `{ xdg_cache_home }` sees it (SIG-1303). Elsewhere
+ * `xdg_cache_home` is a different variable the paths module never reads, so accepting it would
+ * pass a child that resolves the real cache -- the case-insensitive read is **only** for Windows.
+ * When one environment spells it several ways, node's own rule decides which the child gets: it
+ * sorts the names and uses the first that matches ignoring case, so this does too.
+ *
  * @param env - An environment a child would be given, or this process's own.
  * @param base - The directory a cache has to be inside. Defaults to the one now, so a suite that
  *   points `TMPDIR` elsewhere for a while passes the one it read before.
+ * @param platform - The platform the child runs on. Read at each call rather than bound at load,
+ *   and a parameter so a test names `'win32'` without changing `process.platform`.
  * @returns Why the environment is not safe, or `undefined` when it is.
  */
 export function unsafeCache(
   env: Readonly<Record<string, string | undefined>>,
-  base: string = tmpdir()
+  base: string = tmpdir(),
+  platform: NodeJS.Platform = process.platform
 ): string | undefined {
-  const cache = env.XDG_CACHE_HOME;
+  const cache = cacheOf(env, platform);
 
   if (!cache) {
     return `XDG_CACHE_HOME is not set, so sigil's cache is the platform's own, which is the developer's real one.`;
@@ -94,8 +122,9 @@ function optionsOf(rest: readonly unknown[]): { env?: NodeJS.ProcessEnv; shell?:
  * and one that stubs `XDG_CACHE_HOME` somewhere real, spawns and puts it back -- and the throw
  * happens before the child exists, so nothing has been written.
  *
- * A call with `shell` set is not looked at: its program is a line of shell and not a file, so
- * there is nothing to say which program it runs.
+ * What is not looked at, and why, is recorded under SIG-1303 in `packages/cli/AGENTS.md`: a call
+ * with `shell` set, `exec` and `execSync`, a launcher, and a `sigil` bin by its path each name no
+ * program that can be told from the rest by what the call says.
  *
  * @param real - The module as node has it.
  * @param base - The directory a cache has to be inside.
