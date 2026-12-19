@@ -1893,6 +1893,37 @@ was excused is counted" in `packages/sigil/src/config/AGENTS.md`.
   directly and not through turbo, whose strict environment mode would have filtered them. The
   reporter runs in vitest's main process, which is where the environment is read. The reader's
   side is under "The count over runs" in `packages/sigil/src/config/AGENTS.md`.
+- **`--notes` prints the notes themselves (SIG-1326).** The count in `--platform-silent` is
+  one phrase's worth of them, and a note with its own phrase (the blind-canary one, SIG-1311)
+  had to be read out of a downloaded artifact with a hand-written `jq`. `node
+  scripts/test-durations.mjs --notes --runs 40 --os macOS` lists every note of the selected
+  runs, one row each: run, OS, node, runner, the test (`file > name`) and the note with its
+  whitespace folded to one line, newest run first. Decisions, each over what
+  `--platform-silent` already does so that the two read alike:
+  - **Every note, not only the platform-silent ones.** A note is what the reporter keeps it as,
+    a non-empty string; the reader filters nothing by phrase, which is the point of it, and
+    `--test` or `--file` is how a reader narrows to one test. A job that left none has no
+    row, and a file from before the notes simply has nothing to list.
+  - **The runner is found the way `--platform-silent` finds it**: the file's own `runner`,
+    then the run's `.jobs.json` (asked of `gh` once and kept, for a file that names none),
+    then `?`. Both modes call one function for it, `runnerFor()`, and `gh api` is asked for
+    the jobs under `--notes` exactly when it would be under `--platform-silent`.
+  - **`--os` and `--node` as the other modes; `--file` and `--test` as the durations
+    table**, matched case-insensitively against `project file` and the test's name.
+    `--top` and `--sort` mean nothing here and are ignored, `--width` shortens the test column
+    and `--json` prints the rows with the file, state and attempt as well.
+  - **The summary line counts the filtered set.** `--os` and `--node` decide which jobs are
+    in, and the line says that many jobs and as many notes as there are rows -- it is the
+    count of the table under it. `--platform-silent`'s own line had said `artifacts.length`
+    for its jobs, which is every file read whatever the filter said; it is the sum of the
+    rows now, and a test pins both. `--file` and `--test` narrow the notes and not the jobs.
+  - **Newest run first is a sort and not the order the runs were named in**: an id grows
+    with time, so `--notes` sorts on it and then on OS, node (newest first) and attempt, and
+    keeps a job's own notes in the order its file has them. A run named by hand in any
+    order comes out the same.
+  - **It is a table of its own and is refused with `--platform-silent`.** Two tables in one
+    run would be two summary lines over different sets, which is the confusion this ticket
+    was filed over.
 - **Tested** by two more cases in `test-durations.test.ts`'s fixtures (a skip with a
   reason and a pass with two notes), which assert the fifth element is there for those two
   and absent for a plain skip, and by `platform-skips.test.ts` for the reader.

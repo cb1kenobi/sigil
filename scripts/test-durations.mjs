@@ -13,6 +13,7 @@
  *   node scripts/test-durations.mjs --offline --dir DIR     what is already in DIR, no `gh`
  *   node scripts/test-durations.mjs --platform-silent --runs 40   what the platform excused, per job
  *   node scripts/test-durations.mjs --platform-silent --since 2026-12-19
+ *   node scripts/test-durations.mjs --notes --runs 40 --os macOS   every note a job left, newest first
  *
  * Every `Test on ...` job uploads the file `scripts/test-durations-reporter.mjs`
  * wrote, as the artifact `test-durations-node<N>-<OS>-a<attempt>`, kept 14
@@ -48,12 +49,21 @@
  * percentile is the nearest rank, `ceil(0.99 n)`, so below 100 samples it is the
  * slowest one and the two columns say the same.
  *
+ * `--notes` lists what `--platform-silent` counts and everything else a job left in its file
+ * (a skip's reason and what a test put in `task.meta.notes`; see "The durations file keeps
+ * what a test said about itself" in packages/sigil/src/testing/AGENTS.md): one row per note, with its
+ * run, job (OS, node, runner, as above, and the attempt in `--json`) and test, newest run first.
+ * It honours `--os`, `--node`, `--file` and `--test`, and its summary line counts the
+ * jobs those leave, the same set as the rows. It is not `--platform-silent` and is refused
+ * with it, and `--top` and `--sort` mean nothing to it.
+ *
  * Options
  *
  *   --runs N        how many of the latest runs to read (default 10), newest first
  *   --branch NAME   only runs of this branch
  *   --since DATE    only runs created on or after DATE (YYYY-MM-DD), newest `--runs` of them; asks `gh`
  *   --platform-silent  the count of excused checks per OS, node and runner, and not the durations
+ *   --notes         every note the jobs left, one row each, and not the durations
  *   --os LIST       Windows, Linux, macOS; comma separated (default all)
  *   --node LIST     major versions, comma separated (default all)
  *   --file TEXT     only files whose project and path contain TEXT
@@ -62,7 +72,7 @@
  *   --sort KEY      max (default), p99, median or n
  *   --top N         rows to print (default 30; 0 for all)
  *   --width N       characters of the case column (default 100; 0 for all)
- *   --json          print the rows as JSON, not a table (`--platform-silent`: its own rows)
+ *   --json          print the rows as JSON, not a table (`--platform-silent`, `--notes`: their own rows)
  *   --dir DIR       where artifacts are kept (default: sigil-test-durations in the tmpdir)
  *   --offline       read DIR as it is and run no `gh`; with no run ids, every run in it
  */
@@ -252,6 +262,14 @@ function runnersOf(dir, run) {
   return runners;
 }
 
+/** The runner a job ran on: the file's own word, then the run's jobs file, then `?`. */
+function runnerFor(data, name, run, runners) {
+  const os = OS_NAMES[data.platform] ?? data.platform;
+  const node = String(data.node).split('.')[0];
+  const attempt = /-a(\d+)$/.exec(name)?.[1];
+  return runnerOf(data) ?? runners.get(run)?.get(`${node}\t${os}\t${attempt}`) ?? '?';
+}
+
 /**
  * One row per OS, node and runner: the jobs seen, how many had no data, how many of those
  * with data excused a check, the checks excused in all, and each job's count newest run
@@ -269,8 +287,7 @@ function collectSilent(artifacts, runners, filter) {
     if (filter.node && !filter.node.includes(node)) {
       continue;
     }
-    const attempt = /-a(\d+)$/.exec(name)?.[1];
-    const runner = runnerOf(data) ?? runners.get(run)?.get(`${node}\t${os}\t${attempt}`) ?? '?';
+    const runner = runnerFor(data, name, run, runners);
     const key = `${os}\t${node}\t${runner}`;
     const group = groups.get(key) ?? { os, node, runner, counts: [] };
     const found = hasCount(data) ? count(data) : undefined;
@@ -320,6 +337,77 @@ function silentTable(rows) {
             ? cell.padEnd(sizes[column])
             : cell.padStart(sizes[column])
       )
+      .join('  ');
+  return [line(head), ...body.map(line)].join('\n');
+}
+
+/**
+ * Every note in the jobs of `artifacts` that the filter lets through, one row each, and how
+ * many jobs that is. A job is kept by `--os` and `--node` and a note by `--file` and
+ * `--test` as well, and `jobs` is the jobs the first two kept, so that the summary line
+ * and the rows are over one set. A note is what the reporter keeps it as, a non-empty
+ * string, and a job with none is a job and contributes no row. Newest run first (an id
+ * grows with time), then by OS, node newest first and attempt, and a job's own notes in the
+ * order the file has them.
+ */
+function collectNotes(artifacts, runners, filter) {
+  const rows = [];
+  let jobs = 0;
+  for (const { run, name, data } of artifacts) {
+    const os = OS_NAMES[data.platform] ?? data.platform;
+    const node = String(data.node).split('.')[0];
+    if (filter.os && !filter.os.includes(os.toLowerCase())) {
+      continue;
+    }
+    if (filter.node && !filter.node.includes(node)) {
+      continue;
+    }
+    jobs++;
+    const runner = runnerFor(data, name, run, runners);
+    const attempt = Number(/-a(\d+)$/.exec(name)?.[1] ?? 0);
+    for (const module of data.modules) {
+      if (filter.file && !`${module.project} ${module.file}`.toLowerCase().includes(filter.file)) {
+        continue;
+      }
+      for (const [test, state, , , notes] of module.tests ?? []) {
+        if (filter.test && !test.toLowerCase().includes(filter.test)) {
+          continue;
+        }
+        for (const note of Array.isArray(notes) ? notes : []) {
+          if (typeof note === 'string' && note !== '') {
+            rows.push({ run, attempt, os, node, runner, file: module.file, test, state, note });
+          }
+        }
+      }
+    }
+  }
+  rows.sort(
+    (a, b) =>
+      Number(b.run) - Number(a.run) ||
+      a.os.localeCompare(b.os) ||
+      b.node - a.node ||
+      b.attempt - a.attempt
+  );
+  return { rows, jobs };
+}
+
+/** The text of `collectNotes()`'s rows: the note is last and unpadded, with its whitespace folded. */
+function notesTable(rows, width) {
+  const head = ['run', 'OS', 'node', 'runner', 'test', 'note'];
+  const body = rows.map((row) => [
+    row.run,
+    row.os,
+    row.node,
+    row.runner,
+    shorten(`${row.file} > ${row.test}`, width),
+    row.note.replace(/\s+/g, ' '),
+  ]);
+  const sizes = head.map((text, column) =>
+    body.reduce((widest, line) => Math.max(widest, line[column].length), text.length)
+  );
+  const line = (cells) =>
+    cells
+      .map((cell, column) => (column === cells.length - 1 ? cell : cell.padEnd(sizes[column])))
       .join('  ');
   return [line(head), ...body.map(line)].join('\n');
 }
@@ -425,6 +513,7 @@ function main() {
       files: { type: 'boolean', default: false },
       json: { type: 'boolean', default: false },
       node: { type: 'string' },
+      notes: { type: 'boolean', default: false },
       offline: { type: 'boolean', default: false },
       os: { type: 'string' },
       'platform-silent': { type: 'boolean', default: false },
@@ -463,6 +552,10 @@ function main() {
     }
   }
   const silent = values['platform-silent'];
+  const notes = values.notes;
+  if (silent && notes) {
+    throw new Error('--notes and --platform-silent are two different tables, so ask for one');
+  }
 
   let runs = positionals;
   if (!runs.length) {
@@ -501,7 +594,7 @@ function main() {
     }
     // only a file from before SIG-1310 needs the run's jobs to say where it ran
     if (
-      silent &&
+      (silent || notes) &&
       !values.offline &&
       artifacts.some((artifact) => artifact.run === run && runnerOf(artifact.data) === undefined)
     ) {
@@ -519,12 +612,32 @@ function main() {
       return;
     }
     const noData = rows.reduce((sum, row) => sum + row.noData, 0);
+    const jobs = rows.reduce((sum, row) => sum + row.jobs, 0);
     console.log(
-      `${runs.length} runs, ${without} with no artifacts, ${artifacts.length} jobs, ${noData} with no data ` +
+      `${runs.length} runs, ${without} with no artifacts, ${jobs} jobs, ${noData} with no data ` +
         `(checks the platform excused, a job's count where it has one and \`-\` where it does not, newest run first)`
     );
     if (rows.length) {
       console.log(silentTable(rows));
+    }
+    return;
+  }
+
+  if (notes) {
+    for (const run of new Set(artifacts.map((artifact) => artifact.run))) {
+      runners.set(run, runnersOf(values.dir, run));
+    }
+    const found = collectNotes(artifacts, runners, filter);
+    if (values.json) {
+      console.log(JSON.stringify(found.rows, null, 2));
+      return;
+    }
+    console.log(
+      `${runs.length} runs, ${without} with no artifacts, ${found.jobs} jobs, ${found.rows.length} notes ` +
+        '(what the jobs said of their tests, newest run first)'
+    );
+    if (found.rows.length) {
+      console.log(notesTable(found.rows, Number(values.width)));
     }
     return;
   }
