@@ -142,11 +142,17 @@ export function report({ volumes, unreadable }, runner) {
 
 /** `df -Pk <path>`, with a limit, so that a hung network volume cannot hold the job. */
 function runDf(path) {
-  return execFileSync('df', ['-Pk', path], {
-    encoding: 'utf8',
-    timeout: 30_000,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
+  try {
+    return execFileSync('df', ['-Pk', path], {
+      encoding: 'utf8',
+      timeout: 30_000,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+  } catch (error) {
+    // the message of a failed child is its command line, and what df said is what is useful
+    const said = typeof error?.stderr === 'string' ? error.stderr.trim() : '';
+    throw new Error(said || (error instanceof Error ? error.message : String(error)));
+  }
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
