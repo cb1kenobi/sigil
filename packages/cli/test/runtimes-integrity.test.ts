@@ -40,7 +40,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
  * No network: `fetch` is stubbed with what each origin would answer, and the
  * archives are real `tar` archives from `runtimes-fixture.ts`, so a download that passes goes
  * through the real extraction. `cache()` is mocked for the reason
- * `runtimes-cache.test.ts` records -- `XDG_CACHE_HOME` is ignored on macOS --
+ * `runtimes-cache.test.ts` records -- `cache()` is read once and kept --
  * and the file is its own because `vi.mock` is module-wide.
  *
  * The version is one no machine has, so `local()` never answers from `PATH` or
