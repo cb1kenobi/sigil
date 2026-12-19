@@ -6,13 +6,22 @@
  * app's own commands over too; what is here is only which tools to hand it.
  */
 
+import { describeLimits, type Limits } from './limits.ts';
 import { Sessions } from './sessions.ts';
 import { driveTools } from './tools.ts';
 import { serveTools } from '@ttylabs/mcp/protocol';
 import { constants } from 'node:os';
 
-/** What the agent is told when it connects, which is the whole of how to use the tools. */
-export const INSTRUCTIONS = `Drives a full-screen terminal program the way a person at a keyboard would. app_start runs a program under a pseudo-terminal and returns a session id. app_wait returns its screen as text once it has drawn. app_keys presses keys (down enter ctrl+c) and app_type types text; both return the screen when the output has gone quiet. app_screen reads the screen again, app_resize changes its size, and app_stop ends the program and returns how it ended. A program runs until it is stopped or this server exits, and then it is killed. app_start runs any program the server's user can run.`;
+/**
+ * What the agent is told when it connects, which is the whole of how to use the tools.
+ *
+ * @param limits - What the server refuses to start, which the agent is told because
+ *   it is the one thing it cannot find out before a call fails.
+ * @returns The text.
+ */
+export function instructions(limits: Limits): string {
+  return `Drives a full-screen terminal program the way a person at a keyboard would. app_start runs a program under a pseudo-terminal and returns a session id. app_wait returns its screen as text once it has drawn. app_keys presses keys (down enter ctrl+c) and app_type types text; both return the screen when the output has gone quiet. app_screen reads the screen again, app_resize changes its size, and app_stop ends the program and returns how it ended. app_list lists the sessions, running and ended, for when a session id is lost. A program runs until it is stopped or this server exits, and then it is killed. ${describeLimits(limits)}`;
+}
 
 /**
  * The signals that end the server, and the exit status each is conventionally
@@ -30,9 +39,10 @@ const ENDING = ['SIGHUP', 'SIGINT', 'SIGTERM'] as const;
  * left standing between that and a program nobody is looking at.
  *
  * @param version - What `initialize` reports.
+ * @param limits - What `app_start` may run. Anything, by default.
  */
-export async function serveDriver(version: string): Promise<void> {
-  const sessions = new Sessions();
+export async function serveDriver(version: string, limits: Limits = {}): Promise<void> {
+  const sessions = new Sessions(limits);
 
   const onExit = (): void => sessions.killNow();
   process.on('exit', onExit);
@@ -58,7 +68,7 @@ export async function serveDriver(version: string): Promise<void> {
 
   try {
     await serveTools({
-      instructions: INSTRUCTIONS,
+      instructions: instructions(limits),
       name: 'sigil',
       tools: driveTools(sessions),
       version,

@@ -11908,9 +11908,10 @@ signal handling around `serveTools()`.
   closing under the program, which the kernel hangs up. `Session.kill()` is a `SIGKILL` to the
   process group (`-pid`: the child leads its session and so its group) and then to the child.
   That is the half that reaches what the program started -- `npm start` is a node under a
-  shell -- and it is POSIX's: Windows has no groups, and ConPTY ending ends what is on its
-  console. A program that ended on the hangup may have left a child that ignores it, so the
-  group is signalled after an exit as well (`#sweep()`), and only for a minute after the exit:
+  shell -- and it is POSIX's: Windows has no groups, and what reaches the children there is
+  the console, and libuv's job for a node program's own (see "What a Windows session leaves"
+  below, which is measured). A program that ended on the hangup may have left a child that
+  ignores it, so the group is signalled after an exit as well (`#sweep()`), and only for a minute after the exit:
   a group id is its leader's pid and cannot be given to another while the group has members,
   but an empty group's can, so a session that ended an hour ago and was never stopped is not
   asked. Inside that minute a reused pid is theoretically possible and is not guarded
@@ -11939,15 +11940,18 @@ signal handling around `serveTools()`.
   of one `spawn`. The `#sweep()` in `Session.kill()` is not covered either -- it is reached
   only by `killNow()` on a program that has ended and left a child, which is a crash after
   `stop()` would have swept it -- and is kept as the same rule at the other exit.
-- **`app_start` waits for the pid where Windows has not named it yet.** node-pty on Windows
-  learns a child's pid once the child has started, after `spawn()` has returned (`@ttylabs/pty`
-  reads it when asked for that reason), so `app_start` answered `pid 0` there -- measured by
+- **`app_start` waits for the pid where Windows has not named it yet, and the wait is the
+  pty's (SIG-1296).** node-pty on Windows learns a child's pid once the child has started,
+  after `spawn()` has returned, so `app_start` answered `pid 0` there -- measured by
   SIG-1289 -- and an agent that signals 0 signals its own process group, which is how one
-  of that ticket's probes ended its own test runner. `Session.start()` waits for a pid that is
-  not 0, polling every 10 ms, until the program has one, has ended, or 5 s have passed;
-  elsewhere the pid is the spawn's and nothing waits. Past the bound the answer says the pid
-  is not known (`pid: null`) rather than naming 0. `should answer the pid of the program it
-  started` asks it on every platform, against the pid the program prints itself.
+  of that ticket's probes ended its own test runner. SIG-1268 waited in `Session.start()`,
+  polling every 10 ms; that was a decision about a pty made in the toolchain, so it moved
+  into `@ttylabs/pty` (see "`pid` is never `0`, and `started` is the wait for it" in `packages/pty/AGENTS.md`) and
+  `Session.start()` awaits `pty.started`. `Session.pid` is `number | undefined` now, and
+  the answer says `pid: null` when the pty could not name one -- the child ended first, or
+  five seconds passed -- rather than naming 0. `should answer the pid of the program it
+  started` asks it on every platform, against the pid the program prints itself, and
+  `drive-pid.test.ts` is that `start()` takes the pty's promise, with a pty whose comes late.
 - **A tool that sends something checks every argument before it sends.** `app_keys`,
   `app_type` and `app_resize` used to write to the pty first and only then read `settle_ms`,
   `format` and `scrollback`, so `{ keys: 'enter', settle_ms: 5000 }` pressed Enter and then
@@ -11960,11 +11964,226 @@ signal handling around `serveTools()`.
 - **The fixtures end themselves.** `hold.mjs` and `held.mjs` exit after two minutes, so a
   test that fails to kill them leaves nothing running on a developer's machine -- the
   sabotage runs above left ten.
-- **Not done.** A PNG screenshot: `@ttylabs/screenshot` takes a `CellGrid`, which an adapter
-  over the emulator's `Line`s would be, but it is a dependency of about two megabytes of fonts
-  for every install of the toolchain, and it is not the text's problem; the image content type
-  is already in `ToolContent`. Progress and elicitation (SIG-722) -- nothing a session does is
-  a question. Windows was not measured here: the tests that name pids and signals are skipped
-  there except the stdin close, and the `hello` test runs there on trust in ConPTY's redraw.
+- **Not done.** Progress and elicitation (SIG-722) -- nothing a session does is
+  a question. Windows was measured afterwards (SIG-1289, below).
   A `sigil mcp --cwd` or an allow-list of commands: the ticket's proposal was whatever the
-  client names, documented as having exactly that power.
+  client names, documented as having exactly that power. SIG-1288 added both, as flags that
+  are off by default; see "What `app_start` may run" below.
+
+#### What `app_start` may run, and `app_list` (SIG-1288)
+
+`app_start` still runs whatever the client names, because that is what the host asked for
+when it added the server: a developer's own agent in their own checkout, with the power of
+a shell tool. The ticket asked whether the default should become the app's own bin plus
+`node`, and it did not -- a default that cannot run `sh`, `npm` or a test runner makes the
+tool useless for the first thing an agent tries, and an agent that is refused would be sent
+to the shell tool, which has no limits at all. The limits are the host's to opt into, in the
+server's own arguments, where an MCP host's config already holds them. `src/drive/limits.ts`
+is the whole of it; `Sessions.start()` applies it, so no path to a spawn skips it.
+
+- **`--cwd <dir>` holds the working directory, and a symlink or `..` does not escape it.**
+  The directory is `realpath()`ed once as the server starts (and the server refuses to start
+  on one that is not a directory, an empty `--cwd=` included). Every start resolves `cwd` against it -- so a relative `cwd` is
+  relative to the root and the default is the root, not wherever the host started the server --
+  takes `realpath()` of that, and refuses what `relative()` says is not inside. What is
+  started is the real path that was checked, not the spelling, so a link changed between the
+  check and the spawn is not followed; the window left is the directory itself being swapped,
+  which a program that already runs as the user can do anyway. `..foo` is a name and `..` is
+  not, and a path on another drive is not inside, which is `relative()` answering with an
+  absolute path.
+- **`--allow <command>` is repeatable and matches paths, not names, and an entry is read
+  once.** The client's command and each entry are resolved the way a shell would, with
+  `whichSync()` against the **server's** `PATH` (a path-like command against the session's
+  directory), and the two resolved paths are compared exactly, case-insensitively on Windows.
+  The entries are resolved **as the server starts** and the absolute paths are what is kept
+  and what a refusal lists: looked up again at every start, an entry means whatever file wins
+  the lookup then, and a `PATH` with an empty or relative entry -- or Windows, which searches
+  the working directory first -- let a file written into the server's directory become
+  `--allow node` (found by the review, and tested with a planted `node`). An entry that
+  resolves to nothing stops the server, as a `--cwd` that is not there does, since it would
+  otherwise refuse every start and say nothing; the cost is that a program built after the
+  server started needs the server restarted. So `--allow node` allows `node` and
+  `/usr/local/bin/node` where `PATH` says they are one file, and what is started is the
+  path that was compared rather than the name, so the `PATH` a client puts in `env` does
+  not choose which program that is. A relative entry resolves against the server's directory
+  and a relative command against the session's, so with `--cwd` the two can name one file
+  with different spellings; the refusal lists the resolved paths, and the absolute one
+  always matches. A **link is another name** and is refused, the one place the two flags differ in
+  how they read a link: following it would let an entry for busybox's `ls` start its `sh`,
+  and the cost of refusing is that a link has to be allowed by its own path. A command that
+  is not there says so (`Cannot find`) and one that is not on the list names the list. Under
+  `--allow` the session's command is the resolved absolute path, so `app_list` shows that.
+- **Neither is a sandbox, and the docs say so in those words.** `--allow node` lets the
+  program run `node -e ...`, its `args` and `env` are the client's (`NODE_OPTIONS` included,
+  and the `PATH` an allowed `#!/usr/bin/env node` script looks `node` up in), and a program
+  started in the directory can `cd` out of it. They say where an app may run and
+  which one, which is what a project-scoped agent wants. Making them contain anything would
+  mean a mechanism per platform, and an allow-list of `node` is the case that cannot be
+  contained at all.
+- **No `sigil.json` key.** The server's arguments are one place to say it and an MCP host's
+  config already holds them; a key would be a second place, in a file the app owns and the
+  host does not read.
+- **The refusal names what is allowed**, and so do the server's instructions and `app_start`'s
+  description, which are built from the limits: the agent cannot find out before a call fails
+  otherwise. With no limits they say what they said, and the instructions now also name
+  `app_list`.
+- **`app_list` takes nothing and lists every session until `app_stop` removes it**, running
+  or ended, in the order they started: the id, the command and its arguments, the working
+  directory, the size, the pid and how it ended, one line each, with a word that holds a space, a line break or nothing quoted
+  so an argument or a directory name cannot write a line of its own (DEL, the C1 controls and U+2028/U+2029 are escaped as well, which JSON leaves alone). Ended ones stay because that is how
+  `sessions.ts` has always kept them and `app_wait` on one still answers; there is no
+  expiry, so an agent that does not stop what ended keeps a slot of the sixteen, and this is
+  how it finds them. The environment is not listed, since it can hold secrets. The working
+  directory and arguments are kept by `Sessions` rather than `Session`, which keeps neither.
+- **Tested end to end** in `test/drive-limits.test.ts` over a real server, with a root, a
+  sibling outside it and a junction (a directory link Windows makes without a privilege)
+  leading out. Sabotaged seven ways, each failing the test named for it: `inside()` always
+  true (the directory and the combined test), `realpath()` taken out (the link, and the
+  sessions that report one), the command started as written rather than as resolved (the
+  `PATH` test), links followed in `--allow` (the link test), an entry looked up again at every
+  start (the planted-`node` test and the missing-command one), `shown()` taken out (the listing
+  test) and the directory check taken out (the `--cwd` start test). The link test is skipped on
+  Windows, where making a file link needs a privilege a runner may not have.
+- **Known and left.** `canonical()` is `toLowerCase()`, which is not NTFS's fold (the Kelvin
+  sign lowercases to `k` and NTFS keeps them distinct), so a look-alike spelling of an allowed
+  path could compare equal; it needs write access beside the allowed program, which is
+  already past what the flag promises. The message "There are already 16 sessions running"
+  counts ended ones, as `MAX_SESSIONS` always has.
+
+#### `app_screen` takes `format: "png"`, drawn by `@ttylabs/screenshot` (SIG-1287)
+
+An agent that has to judge layout, colour or alignment is better served by an image
+than by runs of cells. `app_screen` answers one with `format: "png"`: an image content
+part (`image/png`, base64) and the one status line of the text form, with no rows, and the
+same `structuredContent`. The code is `src/drive/screenshot.ts`.
+
+- **A format and not a tool.** The tool list stays at seven, the description grows by one
+  sentence, and an agent already knows where the screen comes from. `app_keys`, `app_type`,
+  `app_wait` and `app_resize` keep `text` and `styled` and refuse `png` (their schema does not
+  list it, and one passed anyway is refused before the call sends anything, as every argument of theirs is): an image after every key is a cost nobody asked for, and the way to see the result
+  of one is `app_screen` after it.
+- **The adapter is a view, and it lives here.** `EmulatorGrid` is a `CellGrid` over an emulator
+  because a `Line`'s `fg`, `bg` and `attrs` already are the canvas's colour numbering and
+  `ATTR` bits, so `cellStyle()` builds a `Style` from them and a link from the emulator's table;
+  `styleAt()` is `0` because the screenshot asks `cellStyle()` first. It is not in
+  `@ttylabs/screenshot`: nothing else there takes an emulator, so it has one user and one
+  home, and the package would take on a `@ttylabs/sigil/vt` import for it. When a second user
+  wants it, that is where it moves.
+- **A dependency, loaded on the first PNG.** `@ttylabs/screenshot` is in `dependencies` (pinned
+  `workspace:*` like the others) and in `sigil.json`'s `external`, for the reason `@ttylabs/pty`
+  is a dependency: `npx sigil mcp` has to work, and an optional peer is a second install step an
+  agent cannot see the reason for. It costs about two megabytes of fonts in every install of the
+  toolchain, which the ticket weighed and which is the price of the one tool that needs them.
+  External rather than inlined because it reads its fonts from a directory beside its `dist/`,
+  which an inlined copy would lose. It is `import()`ed inside `screenPng()`, so `initialize`,
+  `tools/list` and every text call never read it.
+- **The terminal's own size, the package's defaults.** No size, font or colour knobs: the image is
+  `cols` by `rows` cells at the default font size, in the dark default colours with `env: {}` so the
+  server's environment decides nothing and the same screen is the same picture everywhere. The
+  cursor is not drawn, which is the screenshot package's rule. The screen is refused above 20,000
+  cells (`MAX_SCREENSHOT_CELLS`, 200 by 100 and about 1,700 pixels a side; the cap is the
+  tool's and not the package's, which allows far more): a 1000 by 1000 session would be a
+  picture of 8,000 by 18,000 pixels, more than a client shows. A PNG at the cap took about 85 ms
+  to draw. `scrollback` other than 0 with `png` is an error, since the image is the screen alone.
+- **Tested** in `test/drive-screenshot.test.ts`: the emulator is fed bytes and the PNG is decoded
+  with `@ttylabs/sigil/png`, for its size (a whole number of pixels per cell, and twice as wide
+  for twice the columns), its blank-versus-drawn pixels, a palette background and a 24-bit one,
+  the size cap, the adapter's wide cells and link, and one end to end over the protocol.
+  Sabotaged by drawing every cell in the default style (the colour test fails), every cell as a
+  space (the drawn, wide-cell and end to end tests fail), the cap out (the cap test fails), the
+  attributes left out of `cellStyle()` (the inverse and adapter tests fail) and the scrollback check
+  out (the end to end test fails). Inverse is the one that matters: many apps show a focus with it.
+
+#### What a Windows session leaves running, measured (SIG-1289)
+
+The promise that a program and whatever it started end with the session or the server was
+measured on POSIX and only assumed on Windows, where there are no process groups to kill and no
+signals to send a server, and the cases that would have checked it were skipped. They are
+measured now, on GitHub's `windows-latest`, by `left()` and the shell cases in
+`test/drive.test.ts`: a program starts a child of its own and the test asks
+`process.kill(pid, 0)` of it once the session or server has ended (`ESRCH` is gone, on Windows
+too), and kills what is still there. The first measurement printed each answer as a
+`MEASURED` line; those are gone, and the figures stay here (how to read them again is at the end
+of this entry). Runs 50391849105 (commit `a8b95669d`) and 50394558240 (`4cc7e94cd`) measured the first six rows with node 22, 24 and 26,
+and run 50400579618 (`bc832854e`; node 24 job 155502048201, node 26 job 155502048221) the two
+shell rows and the detached child:
+
+| how it ended                                                  | the program | what it started |
+| ------------------------------------------------------------- | ----------- | --------------- |
+| `app_stop`, a program that takes the hangup                   | gone        | gone            |
+| `app_stop`, a program that ignores it                         | gone        | gone            |
+| `app_stop`, a program that ends and a child that does not     | gone        | gone            |
+| stdin closed, a program that ends and a child that does not   | gone        | gone            |
+| stdin closed, a program that ignores the hangup               | gone        | gone            |
+| the server terminated outright (`TerminateProcess`)           | gone        | gone            |
+| `app_stop`, `cmd.exe` holding a child that ignores the hangup | not asked   | gone            |
+| stdin closed, the same                                        | not asked   | gone            |
+| `app_stop`, a child started with `detached: true`             | gone        | **alive**       |
+
+So **nothing was left, bar a child that detached, and no mechanism was added**: no `taskkill /T
+/F`, no job object of our own, no native code. Every process was gone within the ten seconds
+`gone()` allows. What ends them is what `@ttylabs/pty` already does, recorded in
+`packages/pty/AGENTS.md`: a child under ConPTY shares the pseudoconsole's console with
+everything it starts that stays on it, and `kill()` there -- the only half of `Session.kill()`
+that reaches Windows, since `#signalGroup()` is a no-op -- closes that console, which ends the
+processes on it. There are **two** things that end a child on Windows, and the first six rows
+cannot tell them apart: the console, and **libuv's own job object**, which puts every child that
+`child_process.spawn()` starts without `detached` in a kill-on-close job, so that a node
+program's children die with it. The fixture is a node program, so those rows hold the child
+either way. The two shell rows are what isolates the console: `cmd.exe` is not libuv, its child
+is in no job, and it is gone all the same. Which of `kill()` and the console closing does the
+work is still not separated -- the terminated-outright row has no `kill()` in it and leaves
+nothing, which is the only thing said -- and a program that ignores the hangup is ended on
+Windows by whichever comes first of the 1.5 s grace's `kill()`, node-pty's console-list kill
+and Windows' own timeout for a console close (Node raises `SIGHUP` there). It is better than
+POSIX in one respect: a **killed** server leaves nothing, where on macOS it leaves the program's
+child (above).
+
+What is **not** reached is a child that left both, and that is the limit on every platform: a
+child started with `detached: true` is a session of its own on POSIX and, on Windows, has no
+console and is outside libuv's job. It **survives `app_stop` on both** -- macOS locally, and
+`alive true` on the run above (and on run 50394558240, node 22 job 155484222631 and node 26
+job 155484222905). Which of the two it is outside on Windows is not separated either. It is not worked around: a program that deliberately leaves what started
+it is outside what "ended with the session" can mean, and a job object of ours would be native
+code. `should leave a child that a program detached` asserts the limit on every platform, so the
+day something reaches it, that test says this entry is out of date.
+
+The tests that stay POSIX-only say why. `by a signal` is skipped on Windows because
+`child.kill('SIGTERM')` there is `TerminateProcess`: no handler of the server's runs, so nothing
+about its signal handling could be asserted, and the killed-outright row is what stands in for it.
+A stopped program's own exit is asserted on both: `SIGHUP` where there are signals and
+`0xC000013A` (`STATUS_CONTROL_C_EXIT`, what a closing console ends a program with) where there
+are not.
+
+**`app_start` answered `pid: 0` on Windows, which this measurement found.** `Session.pid` was
+read from node-pty when the answer was built, and node-pty on Windows learns it only once the
+child has started (the shell case's pid at `app_start` was `0`). Nothing in the server uses it
+on Windows -- `#signalGroup()` is the one reader and it is POSIX's -- but a test that signalled it
+would have signalled `0`: the first version of the shell case did, and ended its own test runner
+with no message. So the shell cases ask for the child's pid, which the child prints, and never
+for the program's. #1240 fixed the answer: `Session.start()` now waits for the pid (see
+"`app_start` waits for the pid where Windows has not named it yet" above), and `should answer the pid of the program it started` is what fails if it is `0`
+again.
+
+**The `MEASURED` lines are deleted (SIG-1297), and the assertions beside them are what stays.**
+Five unconditional `console.log`s were how the table above was read off CI, and once its figures
+were here they were noise in every local and CI run that said nothing a failure would not. What
+fails if a platform one day leaves something behind is `left()`'s `toStrictEqual`, the shell
+case's `survived`, the killed-outright case's `survived` on Windows and the detached case's own
+assertion; a green run prints nothing. To measure
+again -- a new Windows image, a new node -- put a `console.log` of what `left()`, `gone()` or
+`alive()` answered back where it was, push, and read the Windows job's log with `gh api
+--allow-escape-sequences repos/cb1kenobi/sigil/actions/jobs/<id>/logs`; it does not need to be
+kept. Sabotaged
+on macOS by taking the group kill out of `#signalGroup()`: the four cases with a child that
+ignores the hangup fail (and the three signals and the second-signal case with them), where
+`plain, stopped` passes, since its child ends on the hangup by itself. Not covered: a Windows
+program that is neither node nor `cmd.exe` (Python, Go) holding a child. It was **not
+measured, on purpose**: the two parents that were are the two the answer turns on, because
+the `cmd.exe` row is a parent that is not libuv, whose child is in no kill-on-close job, and
+it is gone all the same -- so a Python or a Go parent is that row's reasoning over again, with
+the console (which they share with what they start) doing the same work. A fixture for one
+would need that runtime on the runner and would measure the same mechanism. If a native parent
+is ever seen leaving a child on Windows, that is a new row and this paragraph is wrong. Also
+not covered: `cmd.exe` quoting for a path with a space, which the shell
+case avoids by passing none.
