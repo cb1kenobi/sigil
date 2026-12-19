@@ -857,6 +857,7 @@ export class Config {
       this.#onError(e);
     }
   }
+
   /**
    * Starts watching every layer that has a path to watch.
    *

@@ -2773,13 +2773,13 @@ none holds the process open.)
 
 #### A watcher of your own: `config.recheck()`
 
-On macOS every `fs.watch` in a process is served by one stream, which Node
-restarts whenever **any** watcher is added or closed, and an event that was in
+On macOS every `fs.watch` in an event loop (a worker thread has its own) is served by
+one stream, which Node restarts whenever **any** watcher is added or closed, and an event that was in
 flight under every other watcher at that moment is dropped — measured at about
 -5 to +10 ms around the change, and never delivered late. The watcher re-reads
 after the watches **it** opens and closes, so that is a delay rather than a
-loss. One your app opens — a file-tree pane, a log tail, a dev reload — it
-cannot see, so tell it:
+loss. One your app opens — a file-tree pane, a log tail, a dev reload, or another
+`Config` — it cannot see, so tell it:
 
 ```js
 const tail = fs.watch(logFile, onLog);
@@ -2790,13 +2790,15 @@ config.recheck(); // ... and after the close()
 ```
 
 `recheck()` schedules what the watcher's own restarts schedule, through the same
-timer: one re-read of each watched layer about 100ms from the last call, so calls
-close together are one read. It is the quiet kind of re-read — a layer holding an
+timer: one re-read of each watched layer, asked about 100ms after the last call and
+read one debounce later, so calls close together are one read. It is the quiet kind of re-read — a layer holding an
 unsaved `set()` keeps it, and a read that fails says nothing — and it does
 nothing at all while nothing is being watched, under `poll: true` (a poll stats
 the file on a timer and loses nothing to a restart) or over a custom `source`
 without a `recheck()` of its own. **The limit, plainly:** it narrows the window
-for watchers you tell it about and does nothing for ones you do not. An app that
+for watchers you tell it about and does nothing for ones you do not. Calls
+that keep arriving closer than 100ms apart keep postponing the read until they
+stop. An app that
 cannot accept a lost edit while it churns watchers it cannot name passes
 `poll: true`.
 

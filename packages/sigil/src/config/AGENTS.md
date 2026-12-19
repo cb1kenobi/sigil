@@ -2037,7 +2037,11 @@ sources; the state -- the handler set, the debounce, the reload -- is on
   is one stat per second per layer forever to guard -- which is `poll`, and `poll`
   is the answer for anybody who cannot accept it. (SIG-1312 closed it for a clean
   layer, with a one-shot re-read after every arming rather than a guard; a layer
-  holding an unsaved edit still waits for the next event.)
+  holding an unsaved edit still waits for the next event. It is trailing with
+  no maximum wait, so an app that calls it more often than every `REARM_SETTLE`
+  postpones the read until it stops -- the source's own restarts are bounded by
+  how many watches it opens and an app's calls are not. And the stream is per
+  event loop, so it is no answer for a watcher in a worker thread.)
 
 - **Polling turned out to be a different shape rather than the same one with a
   flag, and four measurements say so.** `fs.watchFile` polls **a path**, so each
@@ -2319,9 +2323,8 @@ the app can name, and it is deliberately the smallest thing that is one.
   the same call.** One trailing re-read, so calls close together and one close to
   the source's own are one read; listeners told `onEvent(true)`, so a layer with
   an unsaved edit keeps it; `Config` yields to an event's timer already waiting
-  and says nothing of a read that fails. Not re-tested as new behaviour: the
-  `Config`-side guards have their own tests above, and `recheck()`'s are about
-  whether and when it asks.
+  and says nothing of a read that fails. Those guards have their own tests above;
+  the ones here pin that a `recheck()` reaches them rather than going round them.
 - **Where it does nothing, on purpose.** Before the first `watch()` and after the
   last disposer (there is no source; the first `watch()` re-reads on its own);
   under `poll: true` (the poll source has no `recheck`, because a `stat` on a
@@ -2347,7 +2350,9 @@ the app can name, and it is deliberately the smallest thing that is one.
   never watch one. The only call in the tree is `config/watch.ts`'s own, which
   already re-reads after what it opens and closes. So nothing in the framework
   calls `recheck()`, and the one that would is an app that opens a watcher
-  beside a watching `Config`. Recorded so the next search starts from the answer;
+  beside a watching `Config`. Another `Config` is such a watcher too: each builds
+  its own source, so `b.watch()` restarts the stream under `a`, and `a.recheck()`
+  after it is the published answer. Recorded so the next search starts from the answer;
   a new `fs.watch` user in the same loop as a watching `Config` should call it.
 - **The limit, as the ticket asked it stated.** It narrows the window for
   watchers the app tells it about and does nothing for ones it does not. It is

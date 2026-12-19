@@ -888,9 +888,16 @@ describe('the re-read after the source changed what it watches', () => {
     expect([one.told(), two.told()]).to.deep.equal([1, 1]);
 
     two.stop();
+    vi.advanceTimersByTime(60);
     source.recheck?.();
     expect(vi.getTimerCount()).toBe(1);
-    vi.advanceTimersByTime(REARM_SETTLE);
+    // trailing from the call, so the timer the close set is the one moved: nothing
+    // at the close's own deadline, one read at the call's
+    vi.advanceTimersByTime(REARM_SETTLE - 60);
+    expect(one.told()).toBe(1);
+    vi.advanceTimersByTime(60);
+    expect(one.told()).toBe(2);
+    vi.advanceTimersByTime(REARM_SETTLE * 10);
     expect(one.told()).toBe(2);
   });
 

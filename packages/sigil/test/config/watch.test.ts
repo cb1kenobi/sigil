@@ -919,7 +919,7 @@ describe('watch()', () => {
       });
 
       it('should leave an unsaved set alone, as every re-read nothing prompted does', () => {
-        const { config, store } = rechecking({ a: 1 });
+        const { asked, config, store } = rechecking({ a: 1 });
         config.watch('a', () => {});
 
         config.set('a', 50);
@@ -927,12 +927,13 @@ describe('watch()', () => {
         config.recheck();
         vi.advanceTimersByTime(50);
 
+        expect(asked()).toBe(1);
         expect(config.get('a')).toBe(50);
         expect(config.layers[0]?.dirty).toBe(true);
       });
 
       it('should not replace the timer of an event already waiting', () => {
-        const { config, source, store } = rechecking({ a: 1 });
+        const { asked, config, source, store } = rechecking({ a: 1 });
         config.watch('a', () => {});
 
         config.set('a', 50);
@@ -942,6 +943,7 @@ describe('watch()', () => {
         source.fire();
         config.recheck();
         vi.advanceTimersByTime(50);
+        expect(asked()).toBe(1);
         expect(config.get('a')).toBe(2);
       });
 
