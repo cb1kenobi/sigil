@@ -89,12 +89,6 @@ const canaries = new Map<string, Canary>();
 /** Whether the test in hand is waiting on events, which `poll` is not. */
 let byEvents = true;
 
-function emptyDir(): string {
-  const empty = join(root, 'empty');
-  mkdirSync(empty, { recursive: true });
-  return empty;
-}
-
 /** The canary on a directory, made on the first write that needs one. */
 function canaryOn(dir: string): Canary {
   let canary = canaries.get(dir);
@@ -102,8 +96,7 @@ function canaryOn(dir: string): Canary {
     const made: Canary = {
       events: 0,
       mark: 0,
-      // SABOTAGE (SIG-1305, throwaway): a watcher on an empty directory sees nothing
-      watcher: watch(emptyDir(), { persistent: false }, () => {
+      watcher: watch(dir, { persistent: false }, () => {
         made.events++;
       }),
     };

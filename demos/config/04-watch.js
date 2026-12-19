@@ -10,7 +10,7 @@ import { createConfig, json, object } from '@ttylabs/sigil/config';
  * piped as it is on a screen. It writes its own files and awaits real events,
  * which is why it takes a few seconds rather than being instant.
  */
-import { mkdirSync, mkdtempSync, renameSync, rmSync, watch, writeFileSync } from 'node:fs';
+import { mkdtempSync, renameSync, rmSync, watch, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -64,9 +64,7 @@ let changes = [];
 // watcher. See "A config watcher on a machine that is not delivering events" in
 // packages/sigil/src/config/AGENTS.md
 let delivered = 0;
-// SABOTAGE (SIG-1305, throwaway): a watcher on an empty directory sees nothing
-mkdirSync(join(root, 'empty'));
-const platform = watch(join(root, 'empty'), { persistent: false }, () => {
+const platform = watch(root, { persistent: false }, () => {
   delivered++;
 });
 

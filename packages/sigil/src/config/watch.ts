@@ -754,9 +754,8 @@ function fsSource(interval: number): WatchSource {
         // between them and a sabotage that swaps them changes no answer. It is
         // written this way because a listener told about a path should be told
         // about one that is already being watched, and the order costs nothing
-        // SABOTAGE (SIG-1305, throwaway): the platform's events are never passed on
-        void retarget;
-        void notify;
+        retarget(dir, entry);
+        notify(entry);
       });
 
       // an `error` event with no listener is an uncaught exception, which is
