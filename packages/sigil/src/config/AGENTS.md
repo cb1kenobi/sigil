@@ -2161,7 +2161,7 @@ sources; the state -- the handler set, the debounce, the reload -- is on
   the first review round's fixes and 5,064 B before the second's, which is why
   the instruction is to measure it again rather than to carry the number.
 
-#### A watcher added or closed in the same process drops an event in flight (SIG-1312)
+#### A watcher added or closed in the same event loop drops an event in flight (SIG-1312)
 
 SIG-1306 measured about 35,000 probes on the macOS runner with no loss, and every
 one of them kept its watchers fixed. SIG-1307's reviewer saw one of several cold
@@ -2219,15 +2219,34 @@ that suspicion, and **it is real, on macOS, and it is a loss and not a delay.**
   one of its causes.
 
 - **The fix is a re-read, from the source and not from `Config`.** `fsSource()`
-  sets one unref'd, trailing timer (`REARM_SETTLE`, 100 ms) whenever it changed
-  what it watches -- a directory armed, re-targeted or released while others
-  remain -- and when it fires every directory's listeners are told, so `Config`
-  re-reads each layer through its own debounce and publishes what moved. After
-  the same loop: **0 of 300**, the slowest event heard at 163 ms. The file is read
-  _after_ the new stream is up, so what the old one dropped is in it; the
-  compare makes the read free where nothing was dropped. It is the re-read the
-  design already had a place for and **not a poll**: set by a change, cleared by
-  firing and by the last listener going, and a steady watch holds no timer.
+  sets one unref'd, trailing timer (`REARM_SETTLE`, 100 ms) at every `fs.watch`
+  it opens and every one it closes -- asked there, and not at "the watch moved",
+  because a close followed by a failed open, and two restarts that end where they
+  began, are restarts too (review round 1 found both) -- and when it fires every
+  directory's listeners are told, so `Config` re-reads each layer through its own
+  debounce and publishes what moved. After the same loop: **0 of 300**, the
+  slowest event heard at 163 ms. The file is read _after_ the new stream is up,
+  so what the old one dropped is in it; the compare makes the read free where
+  nothing was dropped. It is the re-read the design already had a place for and
+  **not a poll**: set by a change, cleared by firing and by the last listener
+  going, and a steady watch holds no timer.
+
+  **The re-read says nothing was seen, and a layer with an unsaved edit does not
+  take it** (review round 1). `WatchSource`'s `onEvent` takes an optional
+  `recheck`, and the source passes `true`. A reload is a reload -- an event
+  overwrites an unsaved `set()` and says so -- but a re-read with no event is
+  not one: without the flag `config.set('a', 2)` followed by `config.watch(h)`
+  put `a` back to the file's value 150 ms later with no write by anybody,
+  reproduced by the reviewer on `set`, on `watch()` and on a re-target. `touched`
+  is asked at the read and not at the request, so an edit made while the
+  debounce waited is kept too; a read that fails is neither retried nor
+  reported, since nothing is known to have moved; and a re-read never replaces
+  an event's own timer already waiting. What it costs: a dropped event for a
+  layer that holds an unsaved edit waits for the next event, which is the same
+  loss on the layer whose edit would have been overwritten anyway. A file edited
+  between `createConfig()` and `watch()` is now published 150 ms after
+  `watch()` rather than at the next event, which is the better answer and is
+  recorded because it is new.
 
   Not in `Config`, for two reasons: only a real `fs.watch` loses an event, so a
   re-read after every arm would add one to every injected source and every poll
@@ -2243,17 +2262,21 @@ that suspicion, and **it is real, on macOS, and it is a loss and not a delay.**
   outside anything sigil can see: there is no module-level registry of watchers,
   deliberately, and a poll to catch it is what `poll: true` is. An app that
   cannot accept a few-in-a-thousand lost edit while it churns its own watchers
-  passes `poll: true`, or re-reads (`apply()`) after it changes a watch.
+  passes `poll: true`. And `REARM_SETTLE` is a measured guess about the CF
+  thread's restart time: 0 of 300 at load 7 to 37, and a restart slower than it
+  and the debounce together reopens the loss with nothing to say so.
 
 - **Linux and Windows:** not measured yet; this paragraph is replaced with the
   figures, with the run and job ids, by the commit after the diagnostic run.
 
 - **The tests.** `the re-read after the source changed what it watches` in
   `watch-fs.test.ts` is deterministic (a wrapped `node:fs`, fake timers) and
-  sabotaged five ways: no re-read on a re-target, none on a close, none cleared
-  with the last listener, a timer the process has to wait for, and one that is
-  not trailing -- each fails exactly the test named for it. The 100-trial loop
-  above is **not** in the suite: it is a claim about the platform, and a platform
+  sabotaged: no re-read on a close, none on the error path, none cleared with
+  the last listener, a timer the process has to wait for, one that is not
+  trailing, a settle of zero and a call without `true`. The `Config` side is
+  `a re-read the source asked for with nothing seen` in `watch.test.ts`,
+  sabotaged at the dirty guard, the downgrade guard and the silent failure. The
+  300-trial loops above are **not** in the suite: it is a claim about the platform, and a platform
   claim in a suite that runs on nine node-and-os combinations is the flakiest
   thing there is.
 

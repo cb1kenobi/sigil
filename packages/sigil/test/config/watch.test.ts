@@ -27,20 +27,20 @@ afterEach(() => {
  * retry, the diff and the dispatch are all a function of "something said the
  * file may have moved", and this is that something with a method on it.
  */
-function fakeSource(): WatchSource & { fire: () => void; live: () => number } {
-  const listeners = new Set<() => void>();
-  const source = ((_path: string, onEvent: () => void) => {
+function fakeSource(): WatchSource & { fire: (recheck?: boolean) => void; live: () => number } {
+  const listeners = new Set<(recheck?: boolean) => void>();
+  const source = ((_path: string, onEvent: (recheck?: boolean) => void) => {
     listeners.add(onEvent);
     return () => {
       listeners.delete(onEvent);
     };
-  }) as WatchSource & { fire: () => void; live: () => number };
+  }) as WatchSource & { fire: (recheck?: boolean) => void; live: () => number };
 
-  source.fire = (): void => {
+  source.fire = (recheck?: boolean): void => {
     // a copy, because a handler can stop the watch it was told by
     // eslint-disable-next-line unicorn/no-useless-spread
     for (const listener of [...listeners]) {
-      listener();
+      listener(recheck);
     }
   };
   source.live = (): number => listeners.size;
@@ -746,6 +746,83 @@ describe('watch()', () => {
     vi.advanceTimersByTime(50);
     // the reload never ran, so the layer still holds what it read at startup
     expect(config.get('a')).toBe(1);
+  });
+
+  describe('a re-read the source asked for with nothing seen', () => {
+    // a source that may have dropped an event (libuv's shared FSEvents stream,
+    // after another watcher was added or closed -- see "A watcher added or
+    // closed in the same event loop drops an event in flight" in `AGENTS.md`)
+    // calls its listeners with `true`. It is a re-read like any other where the
+    // layer is clean and a different thing where it is not: no event arrived,
+    // so nothing is known to have moved, and an unsaved edit is not something a
+    // read that found nothing should discard
+
+    it('should publish what the file holds now, where the layer is clean', () => {
+      const { config, source, store } = watched({ a: 1 });
+      const seen: ConfigChange[] = [];
+      config.watch('a', (change) => seen.push(change));
+
+      store.set({ a: 2 });
+      source.fire(true);
+      vi.advanceTimersByTime(50);
+
+      expect(seen).to.deep.equal([{ path: 'a', previous: 1, value: 2 }]);
+    });
+
+    it('should leave an unsaved set alone, which an event would overwrite', () => {
+      const { config, source, store } = watched({ a: 1 });
+      const seen: ConfigChange[] = [];
+      config.watch('a', (change) => seen.push(change));
+
+      config.set('a', 50);
+      source.fire(true);
+      vi.advanceTimersByTime(50);
+
+      expect(store.reads()).toBe(1);
+      expect(config.get('a')).toBe(50);
+      expect(config.layers[0]?.dirty).toBe(true);
+      expect(seen).to.deep.equal([]);
+    });
+
+    it('should leave an edit made while the debounce waited alone', () => {
+      // asked at the read and not at the request: the edit is as unsaved
+      const { config, source } = watched({ a: 1 });
+      config.watch('a', () => {});
+
+      source.fire(true);
+      vi.advanceTimersByTime(20);
+      config.set('a', 50);
+      vi.advanceTimersByTime(30);
+
+      expect(config.get('a')).toBe(50);
+    });
+
+    it('should not downgrade an event that is already waiting', () => {
+      const { config, source, store } = watched({ a: 1 });
+      config.watch('a', () => {});
+
+      config.set('a', 50);
+      store.set({ a: 2 });
+      source.fire();
+      source.fire(true);
+      vi.advanceTimersByTime(50);
+
+      // the real event's reload ran, and overwrote, as it always has
+      expect(config.get('a')).toBe(2);
+    });
+
+    it('should neither retry nor report a read that fails', () => {
+      const { config, errors, source, store } = watched({ a: 1 });
+      config.watch('a', () => {});
+      const before = store.reads();
+
+      store.fail();
+      source.fire(true);
+      vi.advanceTimersByTime(500);
+
+      expect(store.reads()).toBe(before + 1);
+      expect(errors).to.deep.equal([]);
+    });
   });
 
   it('should overwrite an unsaved set, and say so', () => {

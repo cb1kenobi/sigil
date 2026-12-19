@@ -856,8 +856,13 @@ export class Config {
 
       try {
         this.#stops.push(
-          source(at, () => {
-            this.#schedule(layer, false);
+          source(at, (recheck) => {
+            // a re-read nothing prompted yields to one already waiting, which
+            // is a real event's and must not be downgraded to this kind
+            if (recheck === true && this.#timers.has(layer.name)) {
+              return;
+            }
+            this.#schedule(layer, false, recheck === true);
           })
         );
       } catch (e: unknown) {
@@ -906,7 +911,7 @@ export class Config {
    * @param layer - The layer to reload.
    * @param retried - Whether this is the one retry a failed read gets.
    */
-  #schedule(layer: Layer, retried: boolean): void {
+  #schedule(layer: Layer, retried: boolean, recheck = false): void {
     const pending = this.#timers.get(layer.name);
     if (pending) {
       clearTimeout(pending);
@@ -914,7 +919,7 @@ export class Config {
 
     const timer = setTimeout(() => {
       this.#timers.delete(layer.name);
-      this.#reload(layer, retried);
+      this.#reload(layer, retried, recheck);
     }, this.#debounce);
     timer.unref?.();
     this.#timers.set(layer.name, timer);
@@ -949,8 +954,12 @@ export class Config {
    *
    * @param layer - The layer.
    * @param retried - Whether a failed read has already had its one retry.
+   * @param recheck - Whether the source asked for this read with nothing seen
+   * to have changed. That kind of read leaves a layer with unsaved changes alone
+   * and says nothing of a read that fails -- both for the reason the source's
+   * own doc gives, that nothing is known to have moved.
    */
-  #reload(layer: Layer, retried: boolean): void {
+  #reload(layer: Layer, retried: boolean, recheck = false): void {
     // the re-entrancy latch, per layer, released in a `finally` -- which is
     // `scrollTo()`'s own rule: a reload reached from inside this layer's own
     // reload marks without dispatching again, because a layer left deaf for the
@@ -968,7 +977,12 @@ export class Config {
     // what keeps somebody *else's* write that landed in the same window from
     // being the one event this drops
     if (this.#saving.has(layer.name)) {
-      this.#schedule(layer, retried);
+      this.#schedule(layer, retried, recheck);
+      return;
+    }
+    // `touched` is read **now**, at the moment of the read, rather than when the
+    // source asked: an edit made while the debounce waited is just as unsaved
+    if (recheck && layer.touched.size > 0) {
       return;
     }
     this.#reloading.add(layer.name);
@@ -980,6 +994,9 @@ export class Config {
         doc = layer.declared.store.readSync();
         next = valueOf(layer.declared, doc, this.#settings);
       } catch (e: unknown) {
+        if (recheck) {
+          return;
+        }
         if (!retried) {
           this.#schedule(layer, true);
           return;

@@ -91,18 +91,18 @@ const MIN_INTERVAL = 10;
  * How long after the source changed what it watches before every listener is
  * told to re-read, in milliseconds.
  *
- * On macOS libuv serves every `fs.watch` in a process from one FSEvents stream
+ * On macOS libuv serves every `fs.watch` in an event loop from one FSEvents stream
  * and destroys and recreates it whenever any watcher is added or closed, and an
  * event not yet delivered when the stream goes is dropped, not replayed -- see
- * "A watcher added or closed in the same process drops an event in flight" in
+ * "A watcher added or closed in the same event loop drops an event in flight" in
  * `AGENTS.md`. The re-read is what makes that a delay instead of a loss, so it
  * has to land **after** the new stream is up: the file it reads then holds
  * whatever the old one dropped. A hundred is several times what a restart takes
- * on an idle machine and it sits **under** `debounce`, which adds its own wait
- * on top -- so the read happens a debounce after this, not at it.
+ * on an idle machine (0 of 300 lost under load) and `debounce` adds its own wait
+ * on top, so the read happens a debounce after this, not at it.
  *
- * Not `debounce`: that is the caller's number, down to zero, and a read at zero
- * is a read before the stream is back.
+ * Not `debounce` itself: that is the caller's number, down to zero, and a read at
+ * zero is a read before the stream is back.
  */
 export const REARM_SETTLE = 100;
 
@@ -698,7 +698,7 @@ function fsSource(interval: number): WatchSource {
     /** The directory actually being watched, which may be an ancestor. */
     at?: string;
     /** Whoever asked about a file in this directory. */
-    listeners: Set<() => void>;
+    listeners: Set<(recheck?: boolean) => void>;
     /** Set while `at` is not the directory wanted, because an event can be lost. */
     probe?: ReturnType<typeof setInterval>;
     /** The watcher, where there is one. */
@@ -721,9 +721,13 @@ function fsSource(interval: number): WatchSource {
   /**
    * Tells **every** directory's listeners to re-read once, a moment from now.
    *
-   * Called wherever this source changed what it is watching: a watch added or
-   * closed restarts libuv's one stream on macOS, and every directory this
-   * source watches was deaf while it did -- not only the one that moved.
+   * Called wherever this source opened or closed a watcher: that restarts
+   * libuv's one stream on macOS, and every directory this source watches was
+   * deaf while it did -- not only the one that moved. It is asked at the
+   * `fs.watch` and not at "the watch moved", because a close followed by a
+   * failed open, or two restarts that end where they began, are restarts too.
+   * The listeners are told `true`: nothing was seen, so a layer with an unsaved
+   * edit keeps it.
    * Trailing, so the layers of one `watch()` arming one after another cost one
    * re-read after the last of them rather than one each. A one-shot and not a
    * poll: it is set by a change and clears itself, so nothing here runs while
@@ -736,7 +740,9 @@ function fsSource(interval: number): WatchSource {
     rearm = setTimeout(() => {
       rearm = undefined;
       for (const entry of dirs.values()) {
-        notify(entry);
+        for (const listener of entry.listeners) {
+          listener(true);
+        }
       }
     }, REARM_SETTLE);
     rearm.unref?.();
@@ -748,6 +754,7 @@ function fsSource(interval: number): WatchSource {
     dir.at = undefined;
     dir.watcher = undefined;
     if (watcher) {
+      rearmed();
       // an `error` listener is attached below, so a close that races a removal
       // reports there rather than throwing -- but `close()` itself can throw on
       // a watcher the platform has already torn down, and a teardown that
@@ -834,6 +841,7 @@ function fsSource(interval: number): WatchSource {
 
       entry.at = at;
       entry.watcher = watcher;
+      rearmed();
       return true;
     } catch {
       // the directory `deepest()` just found has gone, so the caller climbs
@@ -909,11 +917,7 @@ function fsSource(interval: number): WatchSource {
     }
 
     settle(dir, entry);
-    const moved = entry.at !== was;
-    if (moved) {
-      rearmed();
-    }
-    return moved;
+    return entry.at !== was;
   };
 
   return (path, onEvent) => {
@@ -980,11 +984,9 @@ function fsSource(interval: number): WatchSource {
           held.probe = undefined;
         }
         dirs.delete(dir);
-        // the close restarted the stream under every directory still watched,
-        // and under none where this was the last
-        if (dirs.size > 0) {
-          rearmed();
-        } else {
+        // `close()` asked for a re-read, which is for the directories still
+        // watched and for nobody where this was the last
+        if (dirs.size === 0) {
           unrearm();
         }
       }

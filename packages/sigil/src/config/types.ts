@@ -413,9 +413,13 @@ export type ConfigPathHandler = (change: ConfigChange) => void;
  *
  * @param path - The file to watch.
  * @param onEvent - Called when it may have changed. Any call means re-read.
+ * Called with `true` it says **nothing was seen to happen**: the source is asking
+ * for a re-read in case it dropped an event, which a layer holding an unsaved
+ * `set()` or `delete()` does not take, because there is no change to be
+ * overwritten by and a read that finds none would only discard the edit.
  * @returns A disposer, which must be safe to call more than once.
  */
-export type WatchSource = (path: string, onEvent: () => void) => () => void;
+export type WatchSource = (path: string, onEvent: (recheck?: boolean) => void) => () => void;
 
 /** How to watch. */
 export interface WatchOptions {

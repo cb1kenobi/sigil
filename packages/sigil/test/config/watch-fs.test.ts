@@ -576,7 +576,7 @@ describe('the climb probe', () => {
     expect(probes()).toBe(0);
   });
 
-  it('should run no timer at all where the directory already exists', () => {
+  it('should run no probe at all where the directory already exists', () => {
     // which is the ordinary case, and is why this costs nothing
     const dir = join(root, 'cfg');
     mkdirSync(dir);
@@ -680,10 +680,10 @@ describe('the climb probe', () => {
 });
 
 describe('the re-read after the source changed what it watches', () => {
-  // libuv serves every `fs.watch` in a process on macOS from one FSEvents
+  // libuv serves every `fs.watch` in an event loop on macOS from one FSEvents
   // stream and destroys and recreates it whenever one is added or closed, so an
   // event in flight at that moment is dropped for **every** watcher -- measured
-  // for a bare `fs.watch`, see "A watcher added or closed in the same process
+  // for a bare `fs.watch`, see "A watcher added or closed in the same event loop
   // drops an event in flight" in `AGENTS.md`. That is a fact about the
   // platform and is not asserted here; what is asserted is what the source
   // does about it, which is to tell its listeners to re-read once the dust has
@@ -700,22 +700,35 @@ describe('the re-read after the source changed what it watches', () => {
   function counted(
     name: string,
     source = createSource({})
-  ): { dir: string; told: () => number; stop: () => void } {
+  ): { dir: string; last: () => boolean | undefined; told: () => number; stop: () => void } {
     const dir = join(root, name);
     mkdirSync(dir, { recursive: true });
     let told = 0;
-    const stop = source(join(dir, 'config.json'), () => told++);
-    return { dir, stop, told: () => told };
+    let last: boolean | undefined;
+    const stop = source(join(dir, 'config.json'), (recheck) => {
+      told++;
+      last = recheck;
+    });
+    return { dir, last: () => last, stop, told: () => told };
   }
 
   it('should tell the listener to re-read once the watch was armed, with no event', () => {
     const one = counted('one');
     expect(one.told()).toBe(0);
 
+    // after a delay and not at once, which is the whole of the point: a read at
+    // zero is a read before the new stream is up
+    expect(REARM_SETTLE).toBeGreaterThan(0);
+    vi.advanceTimersByTime(0);
+    expect(one.told()).toBe(0);
+
     vi.advanceTimersByTime(REARM_SETTLE - 1);
     expect(one.told()).toBe(0);
     vi.advanceTimersByTime(1);
     expect(one.told()).toBe(1);
+    // and says nothing was seen, which is what lets `Config` leave an unsaved
+    // edit alone
+    expect(one.last()).toBe(true);
 
     // once: it is a one-shot, and nothing is left running while the watch is steady
     vi.advanceTimersByTime(REARM_SETTLE * 10);
@@ -785,6 +798,44 @@ describe('the re-read after the source changed what it watches', () => {
     source(join(one.dir, 'other.json'), () => {});
     expect(calls).to.deep.equal([`watch ${one.dir}`]);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('should re-read the other directories after an error closed a watcher it could not reopen', () => {
+    // the restart happened whether or not the reopen worked, so "the watch
+    // moved" is the wrong question to ask: it did not, and the stream did
+    const source = createSource({ interval: 60_000 });
+    const one = counted('one', source);
+    const two = counted('two', source);
+    vi.advanceTimersByTime(REARM_SETTLE);
+
+    failWatch = 1000;
+    const watcher = watching(two.dir);
+    watcher?.errors[0]?.(new Error('EPERM'));
+    expect(watcher?.closed).toBe(true);
+    vi.advanceTimersByTime(REARM_SETTLE);
+    expect(one.told()).toBe(2);
+  });
+
+  it('should re-read the other directories after two restarts that ended where they began', () => {
+    // the climb closes the watch on `two`, fails to open `sub` -- which vanished
+    // with the failure -- and reopens `two`: `at` is what it was, and the stream
+    // went twice
+    const source = createSource({ interval: 60_000 });
+    const one = counted('one', source);
+    const two = join(root, 'two');
+    const sub = join(two, 'sub');
+    mkdirSync(two);
+    source(join(sub, 'config.json'), () => {});
+    vi.advanceTimersByTime(REARM_SETTLE);
+    expect(one.told()).toBe(1);
+
+    mkdirSync(sub);
+    failWatch = 1;
+    vanishOnFail = true;
+    watching(two)?.fire();
+    expect(calls.slice(-2)).to.deep.equal([`watch ${sub}`, `watch ${two}`]);
+    vi.advanceTimersByTime(REARM_SETTLE);
+    expect(one.told()).toBe(2);
   });
 
   it('should forget a pending re-read when the last listener goes', () => {
