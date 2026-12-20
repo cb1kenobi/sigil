@@ -2238,7 +2238,12 @@ that suspicion, and **it is real, on macOS, and it is a loss and not a delay.**
 
   **The re-read says nothing was seen, and a layer with an unsaved edit does not
   take it** (review round 1). `WatchSource`'s `onEvent` takes an optional
-  `recheck`, and the source passes `true`. A reload is a reload -- an event
+  `recheck`, and the source passes `true`. It is typed `unknown` and only exactly
+  `true` counts, so a custom source written against the old `() => void` that
+  hands `onEvent` straight to `fs.watch` or an emitter's `change` listener still
+  compiles and still means "re-read": a `boolean` parameter refused those under
+  `strictFunctionTypes` with TS2345, a type break the runtime did not need (found
+  in review, and pinned by `watch-source-types.test.ts`). A reload is a reload -- an event
   overwrites an unsaved `set()` and says so -- but a re-read with no event is
   not one: without the flag `config.set('a', 2)` followed by `config.watch(h)`
   put `a` back to the file's value 150 ms later with no write by anybody,
@@ -2277,7 +2282,9 @@ that suspicion, and **it is real, on macOS, and it is a loss and not a delay.**
   (SIG-1318).** One throwaway CI run (run 50530475817 on PR #1281, the probe a
   test file in the ordinary suite and reverted in the next commit, no workflow
   edit; `darwin` only, and a probe that logged and could not fail) on the
-  self-hosted runner `yojimbo`, 10 CPUs. The one-minute load average the probe
+  self-hosted runners `yojimbo` and `yojimbo-2`, two of the three runners on the
+  one Mac mini, and each job's probe reported `cpus=10`, so both jobs' load is
+  divided by ten. The one-minute load average the probe
   saw was **41.6 and 50.3 at the start of the two jobs and 54.9 and 76.1 at the
   end**, which is 4.2 to 7.6 per CPU -- the suite's other jobs and other pull
   requests' were running beside it, which is the load a config test meets there. Two of the three macOS jobs ran:
@@ -2373,11 +2380,12 @@ that suspicion, and **it is real, on macOS, and it is a loss and not a delay.**
   own idiom rather than a new seam. That is `watch.test.ts` (73 tests as of
   SIG-1319, under a tenth of a second in a one-file run: 71 to 86 ms, re-measured
   for SIG-1318).
-  Its `fakeSource()` follows what `WatchSource` documents -- `onEvent()` and
-  `onEvent(true)`, never another argument -- and `fireRaw()` is the one way a
-  test breaks that on purpose; `watch-source-types.test.ts` is the compiler's
-  half, an `@ts-expect-error` on a source that hands `onEvent` straight to
-  `fs.watch`.
+  Its `fakeSource()` calls `onEvent()` for an event and `onEvent(true)` for a
+  re-read, and `fireRaw()` passes anything else, as a source handing `onEvent`
+  straight to `fs.watch` does; `watch-source-types.test.ts` is the compiler's
+  half, which compiles that pass-through. SIG-1319 first pinned the opposite, an
+  `@ts-expect-error` on it, and #1277's review reversed that: the parameter is
+  `unknown`, so a source written against the old `() => void` still compiles.
 - **The fs source's climb, refcount and re-target run against a wrapped
   `node:fs`**, which is `atomic-temp.test.ts`'s and `shake-walk.test.ts`'s own
   technique and for their reason: which directory the source ended up watching is

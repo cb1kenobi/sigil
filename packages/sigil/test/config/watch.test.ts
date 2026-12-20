@@ -23,12 +23,11 @@ afterEach(() => {
  * What a fake source can be told to do.
  *
  * `fire()` is an event and `fire(true)` is the re-read a real source asks for
- * when it saw nothing -- the two calls `WatchSource` documents, and the only
- * two a source written to that rule makes. `fireRaw()` is the call it forbids:
- * whatever arguments a source that hands `onEvent` straight to `fs.watch` would
- * pass, which is `('change', name)`. It is typed to take anything because that
- * is the point of it, and it is the only way in for a test that is about what
- * happens when the rule is broken.
+ * when it saw nothing -- the two calls `WatchSource` gives a meaning to. `fireRaw()`
+ * is whatever else a source may call it with, and what a source that hands
+ * `onEvent` straight to `fs.watch` passes, `('change', name)`: the type allows it,
+ * and it is an ordinary event. It is typed to take anything because that is the
+ * point of it, and it is the way in for a test about an argument that is not `true`.
  */
 interface FakeSource extends WatchSource {
   fire: (recheck?: true) => void;
@@ -42,9 +41,7 @@ interface FakeSource extends WatchSource {
  *
  * The thing `WatchOptions.source` exists for: the debounce, the compare, the
  * retry, the diff and the dispatch are all a function of "something said the
- * file may have moved", and this is that something with a method on it. It
- * follows the rule `WatchSource` documents: `onEvent()` for an event and
- * `onEvent(true)` for a re-read, never an argument of any other kind.
+ * file may have moved", and this is that something with a method on it.
  */
 function fakeSource(): FakeSource {
   const listeners = new Set<(recheck?: boolean) => void>();
