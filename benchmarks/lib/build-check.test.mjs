@@ -61,10 +61,12 @@ describe('staleBuilds', () => {
     ]);
   });
 
-  it('should say what to do about it', () => {
+  it('should say what to do about it, and what to do when that does not work', () => {
     expect(() =>
       assertBuildsCurrent({ root: repository({ dist: 500 }), packages: ['sigil'] })
-    ).toThrow(/Refusing to benchmark a stale build[\s\S]*Run `pnpm build` at the repository root/);
+    ).toThrow(
+      /Refusing to benchmark a stale build[\s\S]*Run `pnpm build` at the repository root[\s\S]*delete the dist directory/
+    );
   });
 
   it('should find no file in a directory that is not there', () => {

@@ -1,5 +1,12 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,6 +31,7 @@ function tmp() {
 function node(script, ...args) {
   const { stdout, stderr, status } = spawnSync(process.execPath, [here(script), ...args], {
     encoding: 'utf8',
+    env: { ...process.env, SIGIL_BENCH_RESULTS: join(tmpdir(), 'bench-no-results-here') },
   });
   return { stdout, stderr, status };
 }
@@ -42,6 +50,31 @@ describe('report.mjs', () => {
 
     expect(node('report.mjs', '--out', out, fixture).status).toBe(0);
     expect(readFileSync(out, 'utf8')).toContain('Fixture CPU 9000');
+  });
+
+  it('should read the newest run in SIGIL_BENCH_RESULTS, and skip what is not a run', () => {
+    const dir = tmp();
+    copyFileSync(fixture, join(dir, '2026-01-02-abcd1234.json'));
+    writeFileSync(join(dir, 'smoke_three-flags_20261218T095101.000Z.json'), '{"schema":1}');
+
+    const { stdout, status } = spawnSync(process.execPath, [here('report.mjs')], {
+      encoding: 'utf8',
+      env: { ...process.env, SIGIL_BENCH_RESULTS: dir },
+    });
+
+    expect(status).toBe(0);
+    expect(stdout).toContain('## 2026-01-02-abcd1234');
+  });
+
+  it('should say so when there is no run to report on', () => {
+    const { stderr, status } = node('report.mjs');
+
+    expect(status).not.toBe(0);
+    expect(stderr).toContain('No run to report on');
+  });
+
+  it('should refuse an --out that is another option', () => {
+    expect(node('report.mjs', '--out', '--x').stderr).toContain('--out needs a file');
   });
 
   it('should refuse a file that is not a run, naming it', () => {
@@ -73,7 +106,7 @@ describe('summary.mjs', () => {
 
     expect(status).toBe(0);
     expect(text).toMatch(
-      /^top\n<!-- bench:summary:start -->\nRecorded 2026-01-02 on Fixture CPU 9000/
+      /^top\n<!-- bench:summary:start -->\n\nRecorded 2026-01-02 on Fixture CPU 9000/
     );
     expect(text).toMatch(/<!-- bench:summary:end -->\nbottom\n$/);
     expect(text).toContain('| smoke / three-flags');

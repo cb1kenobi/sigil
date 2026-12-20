@@ -72,9 +72,10 @@ export function staleBuilds({ root = REPOSITORY, packages = LINKED_PACKAGES } = 
   /** @type {string[]} */
   const problems = [];
   for (const name of packages) {
-    const dir = join('packages', name);
-    const src = newestFile(join(root, dir, 'src'));
-    const dist = newestFile(join(root, dir, 'dist'));
+    // shown with forward slashes on every platform, as `displayPath()` does
+    const dir = `packages/${name}`;
+    const src = newestFile(join(root, 'packages', name, 'src'));
+    const dist = newestFile(join(root, 'packages', name, 'dist'));
     if (dist.time === 0) {
       problems.push(`${dir}/dist is missing or empty`);
     } else if (dist.time < src.time) {
@@ -96,7 +97,7 @@ export function assertBuildsCurrent(options) {
   const problems = staleBuilds(options);
   if (problems.length > 0) {
     throw new Error(
-      `Refusing to benchmark a stale build:\n  ${problems.join('\n  ')}\nRun \`pnpm build\` at the repository root and then run the benchmarks again. A turbo cache hit rebuilds nothing and is instant.`
+      `Refusing to benchmark a stale build:\n  ${problems.join('\n  ')}\nRun \`pnpm build\` at the repository root and then run the benchmarks again. If that changes nothing and this comes back, delete the dist directory named above and run \`pnpm build\` again: turbo restores the build from its cache with fresh times, and does not rewrite a file whose content it finds unchanged.`
     );
   }
 }

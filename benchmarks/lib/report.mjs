@@ -17,48 +17,77 @@ const OWN = '@ttylabs/';
  */
 
 /**
+ * Three significant digits, written without an exponent.
+ *
+ * @param {number} value - Not negative.
+ * @returns {string}
+ */
+function digits(value) {
+  return value >= 100
+    ? String(Math.round(value))
+    : value >= 10
+      ? value.toFixed(1)
+      : value.toFixed(2);
+}
+
+/**
+ * A value in the largest unit it reaches, and in the next one up when rounding would have
+ * written `1000`, which is how `999.7 ms` becomes `1.00 s` and not `1000 ms`.
+ *
+ * @param {number} value - In the first unit's size.
+ * @param {[string, number][]} units - Smallest first, each with its size in the first unit.
+ * @returns {string}
+ */
+function scaled(value, units) {
+  let index = 0;
+  while (index + 1 < units.length && value >= units[index + 1][1]) {
+    index += 1;
+  }
+  if (index + 1 < units.length && Number(digits(value / units[index][1])) >= 1000) {
+    index += 1;
+  }
+  return `${digits(value / units[index][1])} ${units[index][0]}`;
+}
+
+/**
  * A duration given in milliseconds, in the unit that keeps three significant digits.
  *
  * @param {number} ms
  * @returns {string} `1.23 ms`, `45.6 µs`, `789 ns`, `1.50 s`.
  */
 export function formatMs(ms) {
-  if (ms >= 1000) {
-    return `${(ms / 1000).toPrecision(3)} s`;
-  }
-  if (ms >= 1) {
-    return `${ms.toPrecision(3)} ms`;
-  }
-  if (ms >= 0.001) {
-    return `${(ms * 1000).toPrecision(3)} µs`;
-  }
-  return `${Math.round(ms * 1e6)} ns`;
+  return scaled(ms, [
+    ['ns', 1e-6],
+    ['µs', 1e-3],
+    ['ms', 1],
+    ['s', 1000],
+  ]);
 }
 
 /**
  * @param {number} bytes
- * @returns {string} `512 B`, `1.50 KiB`, `12.3 MiB`.
+ * @returns {string} `512 B`, `1.50 KiB`, `12.3 MiB`, `1.50 GiB`.
  */
 export function formatBytes(bytes) {
-  if (bytes >= 1024 * 1024) {
-    return `${(bytes / 1024 / 1024).toPrecision(3)} MiB`;
-  }
-  if (bytes >= 1024) {
-    return `${(bytes / 1024).toPrecision(3)} KiB`;
-  }
-  return `${Math.round(bytes)} B`;
+  return scaled(bytes, [
+    ['B', 1],
+    ['KiB', 1024],
+    ['MiB', 1024 ** 2],
+    ['GiB', 1024 ** 3],
+  ]);
 }
 
 /**
- * How many times a value is the reference: `2.31x` is slower or larger than sigil, `0.50x` is
- * half of it.
+ * How many times a value is the reference: `2.31x` is slower than sigil, `0.50x` is half of it.
  *
  * @param {number} value
  * @param {number | undefined} reference
  * @returns {string} The ratio, or `-` when there is nothing to divide by.
  */
 export function formatRatio(value, reference) {
-  return reference === undefined || reference <= 0 ? '-' : `${(value / reference).toFixed(2)}x`;
+  return reference === undefined || !(reference > 0) || !Number.isFinite(value)
+    ? '-'
+    : `${(value / reference).toFixed(2)}x`;
 }
 
 /**
@@ -169,7 +198,7 @@ function scenario(result) {
   const lines = [
     `### ${result.suite} / ${result.scenario}`,
     '',
-    `${result.description} (${result.kind})`,
+    `${cell(result.description)} (${result.kind})`,
     '',
     ...table(
       header,
@@ -178,8 +207,8 @@ function scenario(result) {
     ),
     '',
     reference
-      ? `Ratios are to ${reference.name}: above \`1.00x\` is slower or larger than it.`
-      : `Ratios are to ${base.name}, the first row: no row is sigil's.`,
+      ? `Ratios are of the times, to ${cell(reference.name)}: above \`1.00x\` is slower than it.`
+      : `Ratios are of the times, to ${cell(base.name)}, the first row: no row is sigil's.`,
   ];
   const notes = [
     ...rows.filter((c) => c.notes).map((c) => `**${cell(c.name)}**: ${cell(c.notes ?? '')}`),
@@ -256,13 +285,17 @@ export function renderSummary(run) {
   const commit = revision.commit === null ? 'no commit' : revision.commit.slice(0, 12);
   const rows = run.results.map((result) => {
     const { rows: ordered, reference } = arrange(result);
-    const others = ordered.filter((c) => c !== reference);
+    // sigil's own other rows are not competitors: the startup suite has three of them
+    const others = ordered.filter((c) => !c.package.startsWith(OWN));
     others.sort((a, b) => a.timing.median - b.timing.median);
     /** @param {Competitor | undefined} c */
-    const show = (c) =>
-      c
-        ? `${cell(c.name)} ${formatMs(c.timing.median)} (${formatRatio(c.timing.median, reference?.timing.median)})`
-        : '-';
+    const show = (c) => {
+      if (!c) {
+        return '-';
+      }
+      const ratio = formatRatio(c.timing.median, reference?.timing.median);
+      return `${cell(c.name)} ${formatMs(c.timing.median)}${ratio === '-' ? '' : ` (${ratio})`}`;
+    };
     return [
       `${result.suite} / ${result.scenario}`,
       reference ? `${cell(reference.name)} ${formatMs(reference.timing.median)}` : '-',
@@ -275,7 +308,7 @@ export function renderSummary(run) {
     '',
     ...table(['Scenario', 'sigil, median', 'Fastest competitor', 'Slowest competitor'], rows),
     '',
-    'Medians, with the ratio to sigil in brackets: above `1.00x` is slower or larger than sigil. `pnpm bench:report` writes every table with the p95 and what each side does that another does not.',
+    'Median times, with the ratio to sigil in brackets: above `1.00x` is slower than sigil. `pnpm bench:report` writes every table with the p95 and what each side does that another does not.',
   ].join('\n');
 }
 
@@ -299,5 +332,9 @@ export function replaceBlock(text, block, name = 'bench:summary') {
   if (text.indexOf(start, from + 1) !== -1 || text.indexOf(end, to + 1) !== -1) {
     throw new Error(`${start} and ${end} must each appear once.`);
   }
-  return `${text.slice(0, from + start.length)}\n${block}\n${text.slice(to)}`;
+  // a blank line after the opening marker, which is what the formatter writes after an HTML
+  // comment, so that a README it has formatted is one this has nothing to change in
+  const eol = text.includes('\r\n') ? '\r\n' : '\n';
+  const body = block.replace(/\r?\n/g, eol);
+  return `${text.slice(0, from + start.length)}${eol}${eol}${body}${eol}${text.slice(to)}`;
 }

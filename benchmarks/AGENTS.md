@@ -882,42 +882,56 @@ order a reader meets it.
   order is cheap suites first and `tui` last, so a run that is stopped early has lost the least.
   A new suite directory fails `orderSuites()` until somebody places it, and a test holds
   `SUITE_ORDER` to the directories there are.
-- **The file name is the date and a host hash, and a part of a run does not take the whole
-  run's name.** `hostHash()` is the first eight hex digits of a SHA-256 over the host name and the
-  hardware (OS, architecture, CPU, cores, memory): the host name is in it so that two identical
-  machines do not collide, and a hash is not the name. No host name or user name is written to
-  the file or the report, and `writeRun()` refuses a run whose text contains this machine's host
-  name or home directory, because a note that quotes an absolute path is how a user name gets into a
-  repository. A `--quick` run is `-quick` and a run of some suites names them
-  (`-smoke+tui`), so that a ten-second check does not stand in the way of the twenty-minute run
+- **The file name is the date and a hardware hash, and a part of a run does not take the whole
+  run's name.** `hostHash()` is the first eight hex digits of a SHA-256 over the OS, the
+  architecture, the CPU, the cores and the memory, which are the fields the file prints anyway. The
+  host name was in it at first and is out: a hash of a short, guessable string is a way to confirm a
+  guess, host names carry their owner's, and the baseline is committed. The cost is that two identical
+  machines share a hash, which is right for numbers that are about the hardware and wrong only for
+  a second run on one day, which is refused by name. No host name or user name is written to
+  the file or the report. `findHomeDirectory()` asks each result as it arrives, and `writeRun()`
+  asks the run, whether the home directory is in any string, with slashes and case folded, because
+  a Windows path is `C:\\Users\\x` in JSON text and `C:/Users/x` in half the tools that print one.
+  The host name is deliberately not asked: nothing writes it, and a name as short as `linux`
+  or `node` matched the machine block of an ordinary run and refused it after twenty minutes of
+  work. A `--quick` run is `-quick` and a run of some suites names them
+  (`-smoke+tui`), so that a ten-second check does not stand in the way of the long run
   that follows it. A name that is taken is refused **before the first suite**, not after the
-  last, and `--force` replaces it.
-- **The stale-build guard compares modification times, and that is the whole of it.** For each
+  last, and `--force` replaces it. `pnpm bench:report` with no file reads the run whose
+  `startedAt` is last (`newestRun()`), and skips a file that is not a run: `results/` is ignored and
+  persists, so it may hold the per-scenario files an older `pnpm bench` wrote, which sort after every digit.
+- **The stale-build guard compares modification times, and it has limits that are written down.** For each
   package `package.json` links (`cli`, `pty`, `sigil`; a test holds the list to the manifest)
   the newest file under `src/` must not be newer than the newest file under `dist/`, and `dist/` must
-  exist. It runs after the suite names are checked and before anything is timed, and its message
-  is one instruction: run `pnpm build` at the repository root. Chosen over a content hash
-  because it needs no stamp written by a build that the build does not write, and over asking
-  turbo (`turbo run build --dry=json`) because that is a second tool with its own cache
+  exist. It runs after the suite names are checked and before anything is timed. Chosen over a content
+  hash because it needs no stamp that the build does not write, and over asking turbo
+  (`turbo run build --dry=json`) because that is a second tool with its own cache
   semantics inside a directory that is a pnpm root of its own. What it catches is the case that
   matters: a branch switch rewrites the `src/` files that differ, and `dist/` is ignored by git
-  and stays as the other branch built it; an edit after the last build is the same. The trap
-  recorded for `dist.test.ts` is the other way round and does not defeat it. A turbo cache hit
-  skips the `rimraf`, so `dist/` can hold orphaned chunks of a branch built earlier, and that is
-  why the check is the newest file and not the oldest. Measured, and not assumed, since a cache hit
-  that restored files with their old modification times would make a correct build look stale: with
-  `packages/pty/dist` deleted and `turbo run build` answering `FULL TURBO`, the restored files
-  were stamped with the time of the restore. What it does not catch is a `src/` file
-  `touch`ed with no change (a false refusal, cured by `pnpm build`, which is a cache hit
-  and instant) and a build that is newer than its source but was made from a different
-  tree, which the `revision` in the run records (`dirty`, and the commit) and nothing here
-  checks. `dist/` of a package nothing links is not looked at.
+  and stays as the other branch built it; an edit after the last build is the same. What turbo does
+  with a cache hit was measured both ways, because the first measurement was only half of it. With
+  `dist/` **deleted**, `turbo run build` answering `FULL TURBO` restores the files stamped with the
+  time of the restore. With `dist/` **present** and a `src/` file only `touch`ed, it answers
+  `FULL TURBO` and leaves the `dist/` files with their old times, so the refusal comes back. That is also
+  what a branch A, then B, then A without a build does: the content is A's again, `dist/` is A's,
+  and the `src/` times are newer. So the message says to run `pnpm build` and, when that changes
+  nothing, to delete the named `dist/` and build again, which was run through and works. Its
+  limits: it looks at `src/` and not at `package.json`, `tsdown.config.ts`, a generator or a
+  `sigil.json`, which also decide what a build is; a branch switch that only deletes `src/` files moves no time
+  and passes; a file in `dist/` that is newer than the build (a `.DS_Store`) makes a stale
+  build look current; and a stray newer file under `src/` is a false refusal. The `revision`
+  recorded in the run (the commit and `dirty`) is what says which tree it was, and nothing here
+  checks it against `dist/`. `dist/` of a package nothing links is not looked at. The
+  spawned `run.mjs` tests in `scripts/` go through the guard too, so `pnpm test` in `benchmarks/` fails with
+  its message after a `src/` edit until the build is current, which is the guard working.
 - **The report puts sigil first and states what the ratios are to.** A row is sigil's when its
   package is under `@ttylabs/`, and the first such row in a scenario is the reference, so
   `startup`, which has three sigil rows, is compared to the first of them and the table says so
   under it. A scenario with none (the footprint of competitors, say) is compared to its first row
-  and says that no row is sigil's. A ratio above `1.00x` is slower or larger and below is
-  faster or smaller, in the same words for every column. A column appears only when a row has
+  and says that no row is sigil's. The ratios are of the median and the p95 times only; a ratio above `1.00x` is slower and below is
+  faster, and no size has one. Sigil's own other rows are not "competitors" in the summary, which
+  names the fastest and slowest row that is not sigil's, and a scenario with no sigil row
+  gives no ratio at all rather than `(-)`. A column appears only when a row has
   the field (`rss`, `bytes`, `allocated`, each `footprint` key), so a scenario with none of
   them has no empty columns.
 - **The README's table is written, never typed, between two markers.** `pnpm bench:summary`

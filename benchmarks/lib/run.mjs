@@ -9,7 +9,7 @@
 import { hostHash } from './machine.mjs';
 import { validateResult } from './results.mjs';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { homedir, hostname } from 'node:os';
+import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 
 /** The version of the shape of a run. A change to a field's meaning moves it. */
@@ -183,10 +183,9 @@ export function assertRun(run) {
  * @param {boolean} fields.quick
  * @param {string[]} fields.suites
  * @param {Result[]} fields.results
- * @param {string} [fields.host] - Overrides the host name that `hostHash()` reads, for a test.
  * @returns {Run}
  */
-export function createRun({ startedAt, quick, suites, results, host }) {
+export function createRun({ startedAt, quick, suites, results }) {
   const machine = results[0]?.machine;
   if (machine === undefined) {
     throw new Error('A run needs at least one result.');
@@ -194,7 +193,7 @@ export function createRun({ startedAt, quick, suites, results, host }) {
   /** @type {Run} */
   const run = {
     schema: RUN_SCHEMA_VERSION,
-    host: hostHash(machine, host),
+    host: hostHash(machine),
     startedAt,
     finishedAt: new Date().toISOString(),
     quick,
@@ -218,31 +217,73 @@ export function runPath(dir, run, all) {
 }
 
 /**
- * Writes a run. The host name and the home directory are looked for in what is written and
- * refuse it when they are there: a run is meant to be committed and quoted, and a suite whose
- * notes carry an absolute path would otherwise put the user's name in a repository.
+ * Every string a value holds, keys included.
+ *
+ * @param {unknown} value
+ * @returns {string[]}
+ */
+function strings(value) {
+  /** @type {string[]} */
+  const found = [];
+  JSON.stringify(value, (key, inner) => {
+    found.push(key);
+    if (typeof inner === 'string') {
+      found.push(inner);
+    }
+    return inner;
+  });
+  return found;
+}
+
+/**
+ * A path as it can be compared across spellings: forward slashes, lower case. A Windows path is
+ * written `C:\\Users\\x` in JSON text and `C:/Users/x` by half the tools that print one, so the
+ * text is not what is compared.
+ *
+ * @param {string} path
+ * @returns {string}
+ */
+function spelled(path) {
+  return path.replace(/\\/g, '/').toLowerCase();
+}
+
+/**
+ * What in a run names the person who ran it: the home directory, in any spelling of a path. A
+ * note that quotes an absolute path is how a user name gets into a repository. It is asked of
+ * each result as it arrives, so that a refusal comes before minutes of work are lost and not
+ * after them. The host name is not asked: nothing writes it, a name as short as `node` or
+ * `linux` would match what is in every run, and a refusal there costs the whole run.
+ *
+ * @param {unknown} value - A result or a run.
+ * @param {string} [home] - The home directory; this machine's unless a test gives one.
+ * @returns {string | undefined} The first string that holds it, or nothing.
+ */
+export function findHomeDirectory(value, home = homedir()) {
+  // a home of `/` or `C:` would match everything; only a path worth hiding is hidden
+  const needle = spelled(home);
+  return needle.length < 4
+    ? undefined
+    : strings(value).find((text) => spelled(text).includes(needle));
+}
+
+/**
+ * Writes a run, refusing one that holds the home directory (see `findHomeDirectory()`).
  *
  * @param {Run} run - A valid run.
  * @param {string} file - Where to write it.
  * @param {object} [names] - What must not appear; this machine's, unless a test gives them.
- * @param {string} [names.host]
  * @param {string} [names.home]
  * @returns {string} The path it wrote.
  */
-export function writeRun(run, file, { host = hostname(), home = homedir() } = {}) {
+export function writeRun(run, file, { home = homedir() } = {}) {
   assertRun(run);
-  const text = `${JSON.stringify(run, null, 2)}\n`;
-  for (const [what, name] of [
-    ['host name', host],
-    ['home directory', home],
-  ]) {
-    // a home of `/` or a host of `a` would match everything; only a name worth hiding is hidden
-    if (name.length >= 4 && text.includes(name)) {
-      throw new Error(`Refusing to write ${basename(file)}: it contains this machine's ${what}.`);
-    }
+  if (findHomeDirectory(run, home) !== undefined) {
+    throw new Error(
+      `Refusing to write ${basename(file)}: it contains this machine's home directory.`
+    );
   }
   mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, text);
+  writeFileSync(file, `${JSON.stringify(run, null, 2)}\n`);
   return file;
 }
 
@@ -279,4 +320,31 @@ export function listRuns(dir) {
         .sort()
         .map((name) => join(dir, name))
     : [];
+}
+
+/**
+ * The run in a directory that started last, which is not the last by name: a directory may
+ * hold other JSON (an older layout wrote one file per scenario) and a partial run of the same
+ * day sorts by its suffix. A file that is not a run is skipped, not reported.
+ *
+ * @param {string} dir
+ * @returns {string | undefined} A path, or nothing when no file in it is a run.
+ */
+export function newestRun(dir) {
+  /** @type {{ file: string, startedAt: string } | undefined} */
+  let newest;
+  for (const file of listRuns(dir)) {
+    try {
+      const run = JSON.parse(readFileSync(file, 'utf8'));
+      if (
+        validateRun(run).length === 0 &&
+        (newest === undefined || run.startedAt > newest.startedAt)
+      ) {
+        newest = { file, startedAt: run.startedAt };
+      }
+    } catch {
+      // not JSON, so not a run
+    }
+  }
+  return newest?.file;
 }

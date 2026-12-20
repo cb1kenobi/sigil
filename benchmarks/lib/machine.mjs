@@ -8,16 +8,7 @@
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import {
-  arch,
-  availableParallelism,
-  cpus,
-  hostname,
-  loadavg,
-  platform,
-  release,
-  totalmem,
-} from 'node:os';
+import { arch, availableParallelism, cpus, loadavg, platform, release, totalmem } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
 /**
@@ -115,19 +106,20 @@ export function finishMachine(machine) {
 }
 
 /**
- * Eight hex digits that say which machine a run came from without saying what it is
- * called. The host name goes in so that two identical machines do not share a name,
- * and a hash is one-way enough that it is not in the file name, the file or the report;
- * the hardware goes in so that the same machine after a RAM upgrade is a new one.
+ * Eight hex digits that say which hardware a run came from, and nothing else. It is a hash of
+ * what the machine block already says (OS, architecture, CPU, cores, memory), so it reveals
+ * nothing the file does not and cannot be tested against a guessed host name. The host name is
+ * left out on purpose: names carry their owner's, and a hash of a short guessable string is
+ * not a secret. Two identical machines therefore share a hash, which is right for a number
+ * that is about the hardware, and a second run on one day is refused by name.
  *
  * @param {Machine} machine - The block a result carries.
- * @param {string} [host] - The host name; `os.hostname()` unless a test gives one.
  * @returns {string} Eight lower case hex digits.
  */
-export function hostHash(machine, host = hostname()) {
+export function hostHash(machine) {
   const { os, arch, cpu, cores, memoryBytes } = machine;
   return createHash('sha256')
-    .update([host, os, arch, cpu, cores, memoryBytes].join('\0'))
+    .update([os, arch, cpu, cores, memoryBytes].join('\0'))
     .digest('hex')
     .slice(0, 8);
 }

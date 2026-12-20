@@ -34,8 +34,10 @@ directory links (`@ttylabs/sigil`, `@ttylabs/cli` and `@ttylabs/pty`): a `dist/`
 older than the `src/` beside it, is refused with a message that says to run `pnpm build` at the
 repository root. It also refuses to overwrite a run that is already there (`--force` replaces
 it), and a run of some suites, or a `--quick` one, gets a name of its own so that it never takes
-the whole run's. The file name carries a hash of the host name and the hardware, and no host name or
-user name is written to the file or to a report.
+the whole run's. The file name carries a hash of the hardware (CPU, cores, memory, OS), which the file states in full, and no host
+name or user name is written to the file or to a report. When it refuses a stale build and `pnpm build` changes
+nothing, delete the `dist/` it names and build again: turbo restores a build from its cache but does not rewrite
+a file whose content it finds unchanged, so a `src/` file that was only touched keeps the refusal.
 
 Node 22.19 or later. Close what you can before a run and read the load average the
 table prints: a loaded machine moves the time and not the bytes. A `--quick` run is

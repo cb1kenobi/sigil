@@ -34,6 +34,17 @@ describe('formatMs', () => {
     expect(formatMs(0.0317)).toBe('31.7 µs');
     expect(formatMs(0.0009)).toBe('900 ns');
   });
+
+  it('should never write an exponent, and should move up a unit when rounding reaches 1000', () => {
+    expect(formatMs(999.5)).toBe('1.00 s');
+    expect(formatMs(0.9996)).toBe('1.00 ms');
+    expect(formatMs(0.0009996)).toBe('1.00 µs');
+    expect(formatMs(999999)).toBe('1000 s');
+    expect(formatMs(0)).toBe('0.00 ns');
+    for (const ms of [0.000999, 0.999, 99.95, 999.4, 999.5, 1e6]) {
+      expect(formatMs(ms)).not.toMatch(/e/);
+    }
+  });
 });
 
 describe('formatBytes and formatRatio', () => {
@@ -45,10 +56,18 @@ describe('formatBytes and formatRatio', () => {
     ]);
   });
 
+  it('should never write an exponent, and has a unit above MiB', () => {
+    expect(formatBytes(1000 * 1024)).toBe('0.98 MiB');
+    expect(formatBytes(1023.6)).toBe('1.00 KiB');
+    expect(formatBytes(1500 * 1024 * 1024)).toBe('1.46 GiB');
+    expect(formatBytes(1023.9 * 1024 * 1024)).toBe('1.00 GiB');
+  });
+
   it('should say what a ratio is to, and not divide by nothing', () => {
     expect(formatRatio(30, 10)).toBe('3.00x');
     expect(formatRatio(30, 0)).toBe('-');
     expect(formatRatio(30, undefined)).toBe('-');
+    expect(formatRatio(Number.NaN, 1)).toBe('-');
   });
 });
 
@@ -84,8 +103,8 @@ describe('renderReport', () => {
   });
 
   it("should say which row the ratios are to, and when none is sigil's", () => {
-    expect(report).toContain('Ratios are to sigil (build)');
-    expect(report).toContain("Ratios are to commander, the first row: no row is sigil's.");
+    expect(report).toContain('Ratios are of the times, to sigil (build)');
+    expect(report).toContain("to commander, the first row: no row is sigil's.");
   });
 
   it('should show a column only for a scenario that has the field', () => {
@@ -100,10 +119,6 @@ describe('renderReport', () => {
   it('should keep a pipe in a note from splitting a row, and keep the notes', () => {
     expect(report).toContain('Also dispatches \\| a command.');
     expect(report).toContain('A note on the scenario.');
-  });
-
-  it('should carry nothing that names the machine it was written on', () => {
-    expect(report).not.toMatch(/Users|home|\\\\/);
   });
 
   it('should report several runs one after another', () => {
@@ -155,9 +170,9 @@ describe('renderSummary', () => {
         'startup / help',
         'sigil (build) 50.0 ms',
         'commander 40.0 ms (0.80x)',
-        'sigil (source) 100 ms (2.00x)',
+        'yargs 80.0 ms (1.60x)',
       ],
-      ['footprint / install', '-', 'commander 10.0 ms (-)', 'yargs 30.0 ms (-)'],
+      ['footprint / install', '-', 'commander 10.0 ms', 'yargs 30.0 ms'],
     ]);
   });
 });
@@ -167,7 +182,7 @@ describe('replaceBlock', () => {
 
   it('should replace what is between the markers and nothing else', () => {
     expect(replaceBlock(doc, 'new')).toBe(
-      'before\n<!-- bench:summary:start -->\nnew\n<!-- bench:summary:end -->\nafter\n'
+      'before\n<!-- bench:summary:start -->\n\nnew\n<!-- bench:summary:end -->\nafter\n'
     );
   });
 
@@ -183,9 +198,19 @@ describe('replaceBlock', () => {
     expect(() => replaceBlock(`${doc}${doc}`, 'x')).toThrow(/must each appear once/);
   });
 
-  it('should find its markers in the README', () => {
+  it('should leave a README that the formatter has formatted as it found it', () => {
+    // a placeholder that differs from what this writes would be a README the next
+    // `pnpm bench:summary` changes and `pnpm fmt` changes back
     const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
 
-    expect(replaceBlock(readme, NO_BASELINE)).toContain(NO_BASELINE);
+    expect(replaceBlock(readme, NO_BASELINE)).toBe(readme);
+  });
+
+  it("should keep a document's line endings", () => {
+    const crlf = doc.replace(/\n/g, '\r\n');
+
+    expect(replaceBlock(crlf, 'a\nb')).toBe(
+      'before\r\n<!-- bench:summary:start -->\r\n\r\na\r\nb\r\n<!-- bench:summary:end -->\r\nafter\r\n'
+    );
   });
 });

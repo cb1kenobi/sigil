@@ -9,7 +9,7 @@
  */
 import { renderReport } from '../lib/report.mjs';
 import { resultsDir } from '../lib/results.mjs';
-import { listRuns, readRun } from '../lib/run.mjs';
+import { newestRun, readRun } from '../lib/run.mjs';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
 
@@ -22,7 +22,7 @@ while (args.length > 0) {
   const arg = args.shift();
   if (arg === '--out') {
     out = args.shift();
-    if (!out) {
+    if (!out || out.startsWith('-')) {
       throw new Error('--out needs a file');
     }
   } else if (arg?.startsWith('-')) {
@@ -33,7 +33,7 @@ while (args.length > 0) {
 }
 
 if (files.length === 0) {
-  const newest = listRuns(resultsDir()).at(-1);
+  const newest = newestRun(resultsDir());
   if (newest === undefined) {
     throw new Error(`No run to report on: ${resultsDir()} has none. Run \`pnpm bench\` first.`);
   }

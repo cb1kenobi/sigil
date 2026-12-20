@@ -2,7 +2,9 @@ import { describeMachine, hostHash } from './machine.mjs';
 import { createResult } from './results.mjs';
 import {
   createRun,
+  findHomeDirectory,
   listRuns,
+  newestRun,
   orderSuites,
   readRun,
   runFileName,
@@ -102,22 +104,22 @@ describe('runFileName', () => {
 describe('hostHash', () => {
   const machine = describeMachine();
 
-  it('should not contain the host name', () => {
-    const hash = hostHash(machine, 'secret-laptop');
-
-    expect(hash).toMatch(/^[0-9a-f]{8}$/);
-    expect(hash).not.toContain('secret');
-  });
-
-  it('should tell two hosts with the same hardware apart, and one host with the same name', () => {
-    expect(hostHash(machine, 'a')).not.toBe(hostHash(machine, 'b'));
-    expect(hostHash(machine, 'a')).toBe(hostHash(machine, 'a'));
-  });
-
-  it('should change when the memory does', () => {
-    expect(hostHash({ ...machine, memoryBytes: machine.memoryBytes * 2 }, 'a')).not.toBe(
-      hostHash(machine, 'a')
+  it('should be eight hex digits that depend on the hardware and on nothing else', () => {
+    expect(hostHash(machine)).toMatch(/^[0-9a-f]{8}$/);
+    expect(hostHash({ ...machine, load: { before: [9, 9, 9], after: [9, 9, 9] } })).toBe(
+      hostHash(machine)
     );
+  });
+
+  it('should change when the memory, the CPU or the node version of the hardware does', () => {
+    for (const change of [
+      { memoryBytes: machine.memoryBytes * 2 },
+      { cpu: `${machine.cpu} X` },
+      { cores: machine.cores + 1 },
+      { arch: `${machine.arch}x` },
+    ]) {
+      expect(hostHash({ ...machine, ...change })).not.toBe(hostHash(machine));
+    }
   });
 });
 
@@ -185,31 +187,38 @@ describe('writing a run', () => {
     expect(listRuns(join(dir, 'missing'))).toStrictEqual([]);
   });
 
-  it('should carry a host hash and no host name, wherever the machine is', () => {
-    const run = createRun({
-      startedAt: new Date().toISOString(),
-      quick: true,
-      suites: ['smoke'],
-      results: [result()],
-      host: 'secret-laptop',
-    });
-
-    expect(run.host).toBe(hostHash(run.results[0].machine, 'secret-laptop'));
-    expect(JSON.stringify(run)).not.toContain('secret-laptop');
-  });
-
-  it('should refuse to write the host name or the home directory, which a note could carry', () => {
+  it('should refuse to write the home directory, which a note could carry', () => {
     const run = fixture();
-    run.results[0].notes = ['measured in /home/alice/project on secret-laptop'];
-    const file = join(tmp(), 'run.json');
+    run.results[0].notes = ['measured in /home/alice/project'];
 
-    expect(() => writeRun(run, file, { host: 'secret-laptop', home: '/nowhere' })).toThrow(
-      /contains this machine's host name/
-    );
-    expect(() => writeRun(run, file, { host: 'other', home: '/home/alice' })).toThrow(
+    expect(() => writeRun(run, join(tmp(), 'run.json'), { home: '/home/alice' })).toThrow(
       /contains this machine's home directory/
     );
-    expect(() => writeRun(run, file, { host: 'other', home: '/nowhere' })).not.toThrow();
+    expect(() => writeRun(run, join(tmp(), 'run.json'), { home: '/home/bob' })).not.toThrow();
+  });
+
+  it('should find a Windows home directory however a path was spelled', () => {
+    const home = 'C:\\Users\\Alice';
+
+    for (const note of [
+      'C:\\Users\\Alice\\AppData\\Local\\Temp\\x',
+      'C:/Users/Alice/AppData/Local/Temp/x',
+      'c:\\users\\alice\\x',
+    ]) {
+      expect(findHomeDirectory({ notes: [note] }, home)).toBe(note);
+    }
+    expect(findHomeDirectory({ notes: ['C:\\Users\\Bob\\x'] }, home)).toBeUndefined();
+  });
+
+  it('should not mistake a home of / for every path', () => {
+    expect(findHomeDirectory({ notes: ['/anything'] }, '/')).toBeUndefined();
+  });
+
+  it('should not refuse a run for what the machine is called', () => {
+    // the host name is never written, and `linux` is in the machine block of a run on one
+    expect(() =>
+      writeRun(fixture(), join(tmp(), 'run.json'), { home: '/home/alice' })
+    ).not.toThrow();
   });
 
   it('should name the file when it is not JSON, or not a run', () => {
@@ -221,5 +230,21 @@ describe('writing a run', () => {
 
     expect(() => readRun(text)).toThrow(/text\.json is not JSON/);
     expect(() => readRun(other)).toThrow(/other\.json is not a benchmark run[\s\S]*host must be/);
+  });
+});
+
+describe('newestRun', () => {
+  it('should be the run that started last, and skip a file that is not a run', () => {
+    const dir = tmp();
+    const older = fixture();
+    const newer = { ...fixture(), startedAt: '2026-02-03T04:05:06.000Z' };
+    writeFileSync(join(dir, 'z-newer-name-older-run.json'), JSON.stringify(older));
+    writeFileSync(join(dir, 'a-newer-run.json'), JSON.stringify(newer));
+    // what an older layout wrote, which sorts after every digit
+    writeFileSync(join(dir, 'smoke_three-flags_20261218T095101.000Z.json'), '{"schema":1}');
+    writeFileSync(join(dir, 'notes.json'), 'not json');
+
+    expect(newestRun(dir)).toBe(join(dir, 'a-newer-run.json'));
+    expect(newestRun(join(dir, 'missing'))).toBeUndefined();
   });
 });
