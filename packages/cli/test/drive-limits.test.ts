@@ -1,5 +1,5 @@
 import { writeExecutable } from '../../sigil/test/executable.ts';
-import { limit, resolveAllow, resolveRoot } from '../src/drive/limits.ts';
+import { interpreterWarning, limit, resolveAllow, resolveRoot } from '../src/drive/limits.ts';
 import { type Answer, endClients, McpClient } from './drive-client.ts';
 import { spawnSync } from 'node:child_process';
 import {
@@ -377,6 +377,99 @@ describe('sigil mcp --allow', () => {
     expect(answer.isError, answer.content[0]?.text).toBeUndefined();
     client.close();
     await client.exited;
+  });
+});
+
+describe('sigil mcp --allow and an interpreter (SIG-1292)', () => {
+  it('should warn for what runs its arguments, however the file is spelled', () => {
+    for (const name of [
+      'node',
+      'Node.EXE',
+      'bun',
+      'sh',
+      'cmd.exe',
+      'pwsh',
+      'npx',
+      'python3.12',
+      'env',
+      'pnpm',
+      'tsx',
+      'py',
+      'dash',
+      'ash',
+      'csh',
+      'tcsh',
+      'mksh',
+    ]) {
+      expect(interpreterWarning([join(sandbox, name)]), name).toContain('not a sandbox');
+    }
+    const warning = interpreterWarning([join(sandbox, 'node'), join(sandbox, 'sh'), 'node']);
+    // one line, each named once, and the name as it is called rather than its folder
+    expect(warning).toContain('--allow node, sh ');
+    expect(warning).not.toContain(sandbox);
+    expect(warning).not.toContain('\n');
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'should read a link by what it points at, since --allow asks for a link by its own path',
+    () => {
+      const link = join(sandbox, 'runner');
+      symlinkSync(process.execPath, link);
+      expect(interpreterWarning([link])).toContain('--allow node ');
+      // a link to nothing is only its own name, and is not a reason to throw
+      // ...except one to busybox, which acts as the name it was started under, so
+      // `ls -> busybox` is `ls`; busybox by its own name, and `sh`, still warn
+      const bin = join(sandbox, 'busybox-bin');
+      mkdirSync(bin);
+      const busybox = join(bin, 'busybox');
+      writeFileSync(busybox, '');
+      symlinkSync(busybox, join(bin, 'ls'));
+      symlinkSync(busybox, join(bin, 'sh'));
+      // Alpine's /bin/ash is one, and warns by its own name as /bin/sh does
+      symlinkSync(busybox, join(bin, 'ash'));
+      expect(interpreterWarning([join(bin, 'ls')])).toBeUndefined();
+      expect(interpreterWarning([busybox])).toContain('--allow busybox ');
+      expect(interpreterWarning([join(bin, 'sh')])).toContain('--allow sh ');
+      expect(interpreterWarning([join(bin, 'ash')])).toContain('--allow ash ');
+      const dangling = join(sandbox, 'dangling');
+      symlinkSync(join(sandbox, 'no-such-target'), dangling);
+      expect(interpreterWarning([dangling])).toBeUndefined();
+    }
+  );
+
+  it('should say nothing for a program that is not one of them', () => {
+    // `pythonic` and `node-gyp` start with a name on the list and are not it
+    for (const name of ['myapp', 'pythonic', 'node-gyp', 'shell', 'snode']) {
+      expect(interpreterWarning([join(sandbox, name)]), name).toBeUndefined();
+    }
+    expect(interpreterWarning([])).toBeUndefined();
+  });
+
+  it(
+    'should warn on stderr as the server starts, and keep it out of the instructions',
+    {
+      timeout: SLOW,
+    },
+    async () => {
+      const client = await server(['--allow', process.execPath]);
+      const init = await client.initialize();
+      // the agent is not who typed the flag, and its instructions are a tool answer
+      expect(String(init.instructions)).not.toContain('sandbox');
+      client.close();
+      await client.exited;
+      // read once the pipes have closed, so it is all of it
+      expect(client.stderr).toContain('not a sandbox');
+      expect(client.stderr.trimEnd().split('\n')).toHaveLength(1);
+    }
+  );
+
+  it('should not warn for a program that is not one', { timeout: SLOW }, async () => {
+    const app = join(sandbox, process.platform === 'win32' ? 'myapp.exe' : 'myapp');
+    writeExecutable(app, '#!/bin/sh\nexit 0\n');
+    const client = await server(['--allow', app]);
+    client.close();
+    await client.exited;
+    expect(client.stderr).toBe('');
   });
 });
 
