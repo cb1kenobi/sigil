@@ -40,14 +40,14 @@ the entry it belongs to.
   Measured on node 26 over 64 distinct 920-character strings, so that nothing is
   hoisted: `/[\u001B\u0080-\u009F]/` took about 300 ns, `includes()` for each of the
   seven introducers 156 ns, and `/[\u001B\u0090-\u009F]/` and `/[\u0080-\u008F]/` 45
-  to 50 ns each. The engine scans some classes ahead and tests others a character
-  at a time, and what separates them was found by trying rather than by a rule
+  to 50 ns each. Reading the figures, some classes are scanned ahead and others tested a
+  character at a time, and what separates them was found by trying rather than by a rule
   that could be stated: `ESC` with U+0090 to U+009F is quick, U+0080 to U+008F
   alone is quick, and either of them with one more range, or `ESC` with U+0080 to
   U+008F, is not. Which is why `hasIntroducer()` is two narrow classes and not one
   wide one -- 81 ns together against 300 -- and why the figures are the claim and
   the reason is only a reading of them: another engine may order them differently,
-  and the test below would still pass. Nothing here allocates, and a pattern with
+  and the test below would still pass. Nothing is built per call, and a pattern with
   no `g` keeps no `lastIndex`, so one shared `starters` and `lowC1` cannot answer for
   the call before.
 - **`strip()` replaces with one shared pattern, and `matcher()` is still fresh
@@ -93,3 +93,21 @@ the entry it belongs to.
 
   `stripWellFormed()` is not touched beyond its guard: it still builds its two
   patterns per call, and is not on any benchmark row.
+
+- **The figures hold for a one-byte string, and a two-byte one is slower.** V8
+  holds a string of U+0000 to U+00FF in one byte a character and anything else in
+  two, and every input the benchmark times is the first kind. A 920-character
+  paragraph with one `U+2500` at the end took 494 ns through `strip()` after this
+  change and 1,587 ns before, with `strip-ansi` at 114 ns (one process, load
+  about 45): 3.2 times faster than it was and not yet near the competitors, whose
+  `includes()` scans two-byte text as fast as one-byte. Sigil's own output often
+  is two-byte -- box drawing, glyphs, CJK -- so this is the next figure to move.
+  Left as it is: the same guard as seven `includes()` calls was 3 times slower on
+  the one-byte case, and nothing says which kind a string is before reading it.
+- **A value that is not a string is no longer refused by `strip()`.** The old guard
+  called `str.includes()`, so `strip(undefined)` and `strip(123)` threw a
+  `TypeError` at the call; `starters.test()` coerces, so they now return the value
+  as it was given. The signature says `string` and every caller in the tree passes
+  one. It is recorded because "for every input" was the brief and a JavaScript
+  caller could see it; a `typeof` check would restore the throw and cost the
+  guard a branch.

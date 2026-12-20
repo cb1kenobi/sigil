@@ -433,7 +433,7 @@ describe('the fast path of strip()', () => {
     }
   });
 
-  // the guard names nine characters and the grammar has to open with one of them;
+  // the guard names seventeen characters (ESC and U+0090 to U+009F) and the grammar has to open with one of them;
   // a character the grammar can open a sequence with and the guard misses is a
   // sequence left in the output
   it('should answer what the general path answers, for every code unit alone and in text', () => {

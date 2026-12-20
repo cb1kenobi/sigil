@@ -27,9 +27,9 @@ function grammar(complete: boolean, escOnly = false): string {
     // tried in order, and a log of colored lines read 9% faster with the shape
     // that matches most of it ahead of the string sequences (SIG-1334). The four
     // shapes open with different second characters -- `[`, `]`, `P`, `^`, `_`, `X`
-    // and C1 introducers that are each their own -- so no two can match the same
-    // text, and the order says nothing about which is taken; the generic form is
-    // last for the reason `sequences` gives.
+    // and C1 introducers that are each their own -- so none of the three
+    // can match where another does, and the order says nothing about which is taken;
+    // the generic form can match the start of a CSI, which is why it stays last.
     // CSI -- ESC [ parameters intermediates final. SGR is the one that matters
     // here, but cursor movement and erase share the shape.
     `(?:\\u001B\\[${escOnly ? '' : '|\\u009B'})[0-?]*[ -/]*${complete ? '[@-~]' : '(?:[@-~]|$)'}`,
@@ -143,9 +143,9 @@ const finder = new RegExp(sequences);
  * on a plain 920-character paragraph, `ESC` with all of U+0080 to U+009F took 300,
  * and an `includes()` for each introducer 156 (SIG-1334). Why the one is scanned
  * ahead and the other a character at a time is not something to rely on; the
- * figures are, and `src/ansi/AGENTS.md` has them. Built from a string with
- * the `ESC` interpolated, because `no-control-regex` reads a literal, and a string
- * it can evaluate, and not a template, which is how `grammar()` is written.
+ * figures are, and `src/ansi/AGENTS.md` has them. Built from a template with a
+ * substitution, because `no-control-regex` flags a literal, a plain string and a
+ * template with none, and cannot evaluate one that has.
  */
 const starters = new RegExp(`[${'\\u001B'}\\u0090-\\u009F]`);
 
@@ -287,8 +287,9 @@ export function stripWellFormed(
 }
 
 /**
- * Whether a string holds anything `strip()` acts on: an `ESC`, or a single-byte
- * C1 character (U+0080 to U+009F).
+ * Whether a string holds anything `strip()` might act on: an `ESC`, or a single-byte
+ * C1 character (U+0080 to U+009F). That is a superset of what `strip()` removes
+ * for -- U+0080 to U+008F open nothing -- and what `stripWellFormed()` marks.
  *
  * This is not `hasAnsi()`. That asks whether a whole sequence is there, and the
  * answer can change when the string is cut: `\u009b12` is a sequence and
