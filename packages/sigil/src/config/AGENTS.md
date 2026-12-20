@@ -2238,7 +2238,12 @@ that suspicion, and **it is real, on macOS, and it is a loss and not a delay.**
 
   **The re-read says nothing was seen, and a layer with an unsaved edit does not
   take it** (review round 1). `WatchSource`'s `onEvent` takes an optional
-  `recheck`, and the source passes `true`. A reload is a reload -- an event
+  `recheck`, and the source passes `true`. It is typed `unknown` and only exactly
+  `true` counts, so a custom source written against the old `() => void` that
+  hands `onEvent` straight to `fs.watch` or an emitter's `change` listener still
+  compiles and still means "re-read": a `boolean` parameter refused those under
+  `strictFunctionTypes` with TS2345, a type break the runtime did not need (found
+  in review, and pinned by `watch-source-types.test.ts`). A reload is a reload -- an event
   overwrites an unsaved `set()` and says so -- but a re-read with no event is
   not one: without the flag `config.set('a', 2)` followed by `config.watch(h)`
   put `a` back to the file's value 150 ms later with no write by anybody,
