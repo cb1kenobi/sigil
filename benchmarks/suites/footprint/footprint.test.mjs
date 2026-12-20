@@ -93,7 +93,7 @@ describe('the committed stacks', () => {
     // the toolchain and the workspace packages it depends on are installed from their
     // tarballs over this lockfile, so a version one of them moved to would otherwise leave a
     // second copy in the tree, and a dependency added to one would be installed unlocked
-    const tarballs = ['cli', 'mcp', 'pty'].map((name) =>
+    const tarballs = ['cli', 'mcp', 'pty', 'screenshot'].map((name) =>
       readJson(join(repository, 'packages', name, 'package.json'))
     );
     const asked = Object.fromEntries(
