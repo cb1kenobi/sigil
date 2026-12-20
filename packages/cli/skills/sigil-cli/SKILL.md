@@ -43,6 +43,10 @@ file is the short version plus the things an agent tends to get wrong.
   <app>`. Warnings never stop a build.
 - `-q`/`--quiet` suppresses progress (the size tables and the summary line),
   not diagnostics or errors.
+- `check`, `build` and `package` take `--json` (or `--format json`) and write their
+  result as one JSON document on stdout, with stderr empty when the run worked, instead
+  of prose you would have to scrape. The three share one shape, described under
+  [`sigil check`](#sigil-check); `build` and `package` add what they wrote.
 - In a scaffolded app the scripts are `build`, `check` and `package`, so
   `pnpm run build` (or the app's package manager) is `sigil build`.
 
@@ -58,6 +62,7 @@ sigil new my-cli --yes --no-install --no-git   # every default; the name is requ
 sigil new my-cli --lang ts --layout multi --linter oxlint --pm pnpm --no-tui
 sigil add spinner --yes                        # --force as well to overwrite an existing file
 sigil package --runtime bun                    # or "package": { "runtime": "bun" } in sigil.json
+sigil build --json                             # the result as data; `check --json` and `package --json` too
 sigil completion zsh                           # a named shell prints the script
 ```
 
@@ -68,7 +73,8 @@ sigil completion zsh                           # a named shell prints the script
   empty.
 - `sigil package` with no runtime from a flag or `sigil.json`, and nobody to
   ask, stops and explains the two choices. There is no default runtime on
-  purpose.
+  purpose. A format (`--json`, `--format`) counts as nobody to ask: it refuses at a
+  terminal too, so a script or an agent never meets a prompt. Leave the format off to be asked.
 - `sigil completion` with no shell named is an installer that edits a shell
   startup file after asking. Without a terminal it prints the instructions and
   exits 1. Name the shell (`bash` or `zsh`) to get the script on stdout.
@@ -234,6 +240,43 @@ Bundles the app into `dist/<name>.mjs` plus a chunk per command under
 `sigil.extension` key, which `sigil new` writes), then prints the chunk sizes and which packages were inlined.
 `<name>` is the app's `bin` name from `package.json`, or `--name`.
 
+**Read the result as data with `sigil build --json`** (or `--format json`). It is
+`check`'s document (`diagnostics`, `ok`, `types`; see [`sigil check`](#sigil-check))
+with what the build wrote added, and nothing else on either stream: the tables and the
+summary are not drawn, and stderr stays empty when the build worked.
+
+```json
+{
+  "bin": "dist/app.mjs",
+  "diagnostics": [],
+  "extension": null,
+  "files": [
+    { "file": "dist/chunks/theme-B1TbFC4l.mjs", "loads": "dynamic", "size": 144340 },
+    { "file": "dist/app.mjs", "loads": "entry", "size": 6145 }
+  ],
+  "inlined": [{ "bytes": 533675, "name": "@ttylabs/sigil" }],
+  "notes": [],
+  "ok": true,
+  "out": "dist",
+  "shared": null,
+  "styles": null,
+  "types": { "checked": true, "skipped": null }
+}
+```
+
+Every path is relative to the app and written with forward slashes, and a size is in bytes.
+`files` is the chunk table (sourcemaps left out, as there), `inlined` the packages the bundle
+took in, `extension` and `shared` the extension modules when the app has those keys, and
+`styles` what shaking the utility sheet kept, `null` when it did not shake. `notes` holds what
+the text form prints besides a diagnostic (a package left as an import, a sheet that kept
+nothing) as plain sentences; `diagnostics` also holds what the bundle found, such as a
+`build.addons` entry that carries nothing. `ok` is `true` when the build wrote its output, and
+it is the exit code's fact: a type error or a template the bundle refused is `ok: false` with
+`bin`, `out` and `shared` `null` and `files` empty, and exit 1. A warning does not change
+either. A refusal that is about the request rather than a file (a directory that is not an app,
+an `--out` that would empty the source) is an error, not a document: stdout is empty and stderr
+holds `{ "error": { "message": ... } }` with exit 1.
+
 ### Read, never run
 
 The build parses the app's modules and never imports them, so module-level code
@@ -356,6 +399,35 @@ Runs the build's checks and bundle, then compiles a single binary with a
 runtime embedded into `release/`. It does **not** refresh `dist/`; the bundle
 it embeds is staged under `node_modules/.sigil/`. Run `sigil build` as well if
 `dist/` is what ships.
+
+**Read the result as data with `sigil package --json`** (or `--format json`), which is
+`check`'s document with what was packaged added, on the same terms as
+[`sigil build --json`](#sigil-build): nothing else on either stream, the exit code unchanged,
+stderr empty when it worked.
+
+```json
+{
+  "binaries": [
+    { "file": "release/app", "signed": "ad-hoc", "size": 89216256, "target": "darwin-arm64" }
+  ],
+  "diagnostics": [],
+  "notes": [],
+  "ok": true,
+  "out": "release",
+  "runtime": "bun",
+  "styles": null,
+  "types": { "checked": true, "skipped": null }
+}
+```
+
+`binaries` is the table in order of `--target`, each with its path relative to the app, its
+size in bytes, and `signed` as the Signed column says (`ad-hoc`, the `--sign` identity, or
+`null` where signing is not a thing). `notes` carries what the text form says on stderr:
+that `sigil.json` chose the runtime, and that a runtime is being downloaded. A type error or a
+template the bundle refused is `ok: false`, with `binaries` empty and `runtime` and `out`
+`null`, and exit 1; every refusal below, and `--runtime` missing where nobody can be asked,
+is an error on stderr with stdout empty. A format means nobody is asked, even at a terminal:
+`--json` with no runtime from a flag or `sigil.json` refuses the same way, so name the runtime.
 
 - The runtime is required: `--runtime bun` or `--runtime node`, optionally
   pinned (`bun@<version>`), or `package.runtime` in `sigil.json`. A runtime that
@@ -484,10 +556,14 @@ claude mcp add sigil -- npx sigil mcp
 The tools are `app_start` (a `command`, `args`, `cwd`, `env`, `cols`, `rows`; answers
 a session id), `app_keys` (`keys` in the spelling a key binding is written in: `down enter ctrl+c`),
 `app_type` (`text`), `app_screen`, `app_wait` (`text`, `idle_ms` or `exit`, and a
-`timeout_ms`), `app_resize` and `app_stop`. `app_keys`, `app_type` and `app_resize` answer
+`timeout_ms`), `app_resize`, `app_stop` and `app_list` (the sessions, running and ended, for when an id is lost -- it
+takes nothing). `app_keys`, `app_type` and `app_resize` answer
 with the screen once the output has gone quiet; `format: "styled"` on any of the
 screen-returning ones adds the runs of cells that are bold, coloured or highlighted,
-which is where a focus shows.
+which is where a focus shows. `app_screen` alone takes `format: "png"`: an image of
+the screen at the terminal's own size, with the one status line and no rows, for judging
+layout, colour and alignment (a screen over 20,000 cells is refused, and it takes no
+`scrollback`).
 
 - **Build the app first, then drive what it built.** A JSX app only runs as
   `sigil build` wrote it, so `app_start` runs `node dist/<name>.mjs`; a `ui`-tag app
@@ -501,8 +577,22 @@ which is where a focus shows.
 - **A session lives until `app_stop`.** There are at most 16 at once. Every one is
   killed when the client closes stdin, on `SIGTERM`, `SIGINT` and `SIGHUP`, and when
   the server exits. A pty has one output stream, so stderr is in the screen.
-- **It runs any program the user can run**, in any directory they can reach. The
-  client's own approval of each tool call is the control.
+- **By default it runs any program the user can run**, in any directory they can reach.
+  The client's own approval of each tool call is the control. Two flags on the server
+  narrow that, and they are the host's to set, in the server's arguments
+  (`claude mcp add sigil -- npx sigil mcp --cwd . --allow node`), not the agent's:
+  `--cwd <dir>` holds every session's working directory to that directory or inside it
+  (a symlink or `..` that leaves it is refused, and `cwd` is relative to it), and
+  `--allow <command>`, repeatable, starts only the commands it names, as written or as
+  `PATH` resolves them. A refusal says what is allowed, and so do the server's
+  instructions. `--allow` entries are read as the server starts, and one that resolves to
+  nothing stops it. Neither is a sandbox: `--allow` limits which program starts, not what it
+  does. `--allow node` lets the program run `node -e` with the user's power, `args` and `env`
+  are the client's (`NODE_OPTIONS` and `LD_PRELOAD` load code before the program's own), and
+  what a program does once started is not limited. The server prints a line on stderr, once,
+  when an entry is an interpreter (`node`, `sh`, `npx`, `python`); that list is a courtesy, and
+  a program it does not name may be as open. They
+  say where an app may run and which app, which is what a project's own agent wants.
 
 The tools in full are in the section "Let an agent see a full-screen app" of
 `node_modules/@ttylabs/sigil/docs/agent-friendly.md`.

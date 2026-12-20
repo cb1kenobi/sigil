@@ -7,6 +7,14 @@ export function fixture(name: string): string {
   return fileURLToPath(new URL(`fixtures/${name}`, import.meta.url));
 }
 
+/** A pty's pid, where it is known at the spawn -- anywhere but Node on Windows -- and an error where it is not. */
+export function knownPid(pty: Pty): number {
+  if (pty.pid === undefined) {
+    throw new Error('The pty has no pid yet');
+  }
+  return pty.pid;
+}
+
 /** What a pty has written so far, read through one streaming decoder, and a way to wait for more. */
 export interface Reader {
   /** Everything written so far, as text. */

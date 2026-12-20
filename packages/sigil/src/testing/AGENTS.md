@@ -2604,3 +2604,129 @@ changes. The full before-and-after, the A/B runs and the sabotage passes are in
   testing entry import the same shared chunk, so they see one default scope. The decisions
   -- where the reset lives, what it does mid-flush and to a stalled scope, what it reports --
   are in `src/signals/AGENTS.md`.
+
+### A self-hosted runner's disk, and reading fseventsd when the watcher fails (SIG-1313)
+
+**The Mac mini that runs the `Test on ... macos-latest` jobs ran out of disk on
+2026-12-19, and nothing said so until a job failed with `ENOSPC` in the middle of a
+test.** The first `ENOSPC` in a job log was at 07:19:43Z; the disk was freed and the
+machine rebooted at about 15:40Z. SIG-1306 then read the Data volume going from 105.6
+GB to 103.4 GB free over about two hours of reruns, roughly 1 GB an hour during a burst
+of 16 pull requests' macOS jobs. What follows is the part of SIG-1313 that lives in this
+repository; the rest is on the machine, and **nobody here can reach it**, so what is
+written below about what grows is a list of places to look, not a measurement.
+
+- **The step.** `Report free disk space`, the last step of the `test` job, runs
+  `scripts/runner-disk.mjs` on `$GITHUB_WORKSPACE` and `$RUNNER_TEMP` with
+  `if: always() && runner.environment == 'self-hosted'`. It prints the free space of the
+  volume each is on, appends a table to `$GITHUB_STEP_SUMMARY`, and prints a
+  `::warning::` for a volume with **under 20 GiB** free (`MIN_FREE_GIB`). 20 GiB is about
+  80 hours of the 1 GB an hour above, which is a warning a person has time to act on and
+  not one that fires on every job of a healthy machine. Two paths on one volume are one
+  line and one warning, which is what the two are on the Mac mini.
+  - **It reports and does not clean.** The machine has three runners under one home and
+    they share it, so a step that pruned `_work` or `/var/folders` from inside a job
+    would be one job deleting what another is using. A prune is a thing the machine does
+    on a schedule, below.
+  - **It cannot fail the job.** `continue-on-error: true` on the step, and a script that
+    exits 0 whatever happens: a `df` that is missing, refuses the path, hangs past 30 s or
+    prints something this cannot read, and a summary file that cannot be written, each
+    become a line saying so. A volume it could not read is reported as unreadable and is
+    never counted as having room. `packages/cli/test/runner-disk.test.ts` holds each of
+    those, and holds the step: last in the job, self-hosted only, `always()`, and the one
+    place the script is run.
+  - **What it cannot do is be read.** A `::warning::` is an annotation on the run page and
+    a summary is on the job's page, and nobody opens either for a job that is green. It is
+    there for the person who is looking at a run, not a monitor; an alert that reaches
+    somebody is the machine's own (the last list below).
+  - `df` on APFS reports the container's free space, which can differ from what is
+    reclaimable: local snapshots and purgeable space are counted as used. A volume that
+    looks full to `df` and is not is a question for `tmutil listlocalsnapshots /` and not for
+    this script.
+- **Where to look for what grows, on the machine.** None of these has been measured.
+  The first thing to do is run `du -sh` over each, per runner, and put the figures here.
+  - `<runner>/_work/<repo>/<repo>`: the workspace. `actions/checkout` runs `git clean
+    -ffdx`, which removes `node_modules`, `dist` and `.turbo` between jobs, so it should
+    not grow; the `.git` directory does.
+  - `<runner>/_work/_temp` (`$RUNNER_TEMP`): the durations file, pnpm's `setup-pnpm` and
+    the `HOME` given to `setup-bun` are all in it. The runner empties it for each job.
+  - `<runner>/_work/_tool` and `_actions`: the node versions `setup-node` downloads, one
+    per matrix entry, and every action's checkout. They are cached on purpose and grow
+    with each bump of an action or of `bun-version`.
+  - `<runner>/_diag`: the runner's and each job's own logs.
+  - The pnpm store, `~/Library/pnpm/store`, which the three runners share and which keeps
+    every version of every dependency any job has installed. This is the likeliest to
+    grow without bound, and the one to measure first.
+  - `~/Library/Caches/sigil` and `~/.bun/install/cache`, `~/.npm/_cacache`: the runtime
+    cache of `sigil package`, bun's, and npm's. Written by the tests that build or install.
+  - `$TMPDIR` under `/var/folders/*/*/T`: what the suite makes and removes
+    ("The suite removes every directory it makes"), and what a run that was killed before
+    its cleanup leaves behind. SIG-1254's orphaned `node` is the kind of job that does it.
+- **The cleanup to schedule, from a `launchd` job as the runner user and not from a job.**
+  A job's limit is 45 minutes (`timeout-minutes`), so a folder **a job made** in which
+  nothing has changed for a day is not in use by any job. Both halves of that matter, and
+  the first version of this entry had neither:
+  - **Only what a job makes.** `$TMPDIR` is the temp folder of every process the runner
+    user runs -- the runner listener, `launchd` agents, `com.apple.*` items -- and the job
+    limit says nothing about those, so the cleanup takes a runner's `_work/_temp`, which only
+    jobs write, and in `$TMPDIR` only the names the suite makes: `sigil*`, which 656 of the
+    665 temporary-folder prefixes in the tree started with when this was written.
+  - **By the newest file inside, not the folder's own time.** A folder's mtime moves when
+    an entry is added or removed directly in it, not when a file deeper down is written,
+    so a top-level folder something is still writing into can look a day old.
+  - Daily, run first with `echo` in front of `rm` and read:
+    `find "$TMPDIR" -mindepth 1 -maxdepth 1 -user "$USER" -name 'sigil*' | while IFS= read -r d;
+    do [ -z "$(find "$d" -mmin -1440 -print -quit)" ] && rm -rf "$d"; done`, and the same over
+    each `_work/_temp` without `-name`. `-mmin -1440` is "changed in the last 24 hours",
+    said in minutes because `-mtime` rounds to whole days (`-mtime +1` is 48 hours, not one
+    day). Checked against BSD `find` on a scratch folder: a `sigil-` folder whose own time
+    was nine days old but held a file written that minute was kept, and a folder with another
+    name was not considered.
+  - Weekly: `_diag` logs older than a week, and `pnpm store prune` while no job is
+    running, since a prune that removes a package an install is reading fails that install.
+    The runner supports a job-completed hook (`ACTIONS_RUNNER_HOOK_JOB_COMPLETED` in the
+    runner's `.env`) for cleanup that has to happen between jobs; none is needed here, and
+    it is the place to start if one is.
+  - An alert that reaches somebody: the same job can run `scripts/runner-disk.mjs /` and
+    mail or notify when its output holds `::warning`.
+- **If the watcher failures return, how to read what `fseventsd` saw.** The macOS
+  `fs.watch` failures of SIG-1302 ran from about 02:46Z until the disk was fixed, and
+  their cause is not established: SIG-1306 could neither show nor rule out disk pressure
+  because the runner user cannot read `fseventsd`'s log (`log show` says `Operation not
+  permitted`, `log stream` says `Must be admin`) or run `fs_usage`, which needs root. The
+  first step is counting them, with SIG-1305's summary line and SIG-1308's
+  `--platform-silent`; only a count above zero is a reason to do any of this. The
+  constraint on every option is the same, and it is what a self-hosted runner is: **it
+  runs this repository's pull request code as the runner user** (never a fork's, which
+  `test.yml` sends to the hosted image), so whatever the runner user can read or run, every
+  pull request's code can read or run, at any point in a job and not only in the step
+  meant to. Nothing below is safe because of where the workflow calls it.
+  - **Unified-log access for the runner user.** The runner user would be made an admin,
+    or given the log-reading entitlement some other way. Refused: admin is far wider than
+    reading one daemon's log, and the whole system log is then readable by pull request
+    code, which holds paths and messages of everything else on the machine.
+  - **A narrow `sudoers` rule for `fs_usage -w -f filesys`.** Gives live, per-call
+    detail, which is the only option that does. It also hands pull request code root for
+    that command: a rule over `fs_usage` itself lets any job run it at any time and read
+    **every process's** file activity, and one with a wildcard in its arguments is a root
+    shell. If it is ever taken, the rule names a root-owned wrapper script, in a directory
+    the runner user cannot write, that runs `fs_usage` with the one fixed argument list
+    under `timeout`, and nothing else; and only with the sudoers line reviewed by someone
+    who has read this paragraph. Held back for the case where a live trace is the only
+    thing that would answer.
+  - **An admin `log collect` (or `log show`) on a schedule.** A `launchd` daemon, as
+    root, runs one fixed command every ten minutes and writes a text file of only the
+    `fseventsd` lines (`log show --last 20m --predicate 'process == "fseventsd"'`, which
+    filters while it reads and so needs no archive) into a directory the runner user can
+    read and cannot write. Pull request code is given no privilege at all: it can read
+    one file of one daemon's messages, which is the same thing the job wanted. The cost is
+    that it is after the fact and at ten-minute grain, so a job reads the lines from the
+    time window it ran in; and that `log show --predicate` as root was not tried here.
+    **This is the recommended one.** The job's step, `if: failure() && runner.environment
+    == 'self-hosted'`, would copy that file's window into the summary; it is not in the
+    workflow, because nothing has failed since the disk was fixed.
+- **What has to be done on the machine, and by whom: Chris.** In order: measure the places
+  above with `du -sh` and add the figures to this entry; schedule the daily and weekly
+  `launchd` jobs above; set an alert on the runner-disk output; and, if
+  `--platform-silent` counts a platform-silent skip after this, install the `log show`
+  daemon and add its step. None of it is needed for the workflow step to work.

@@ -342,12 +342,14 @@ describe('@ttylabs/cli', () => {
       // inlining it made the bundle four times the size. `@ttylabs/pty` is the
       // first kind (node-pty is native, and its manifest says it cannot be
       // inlined under Node) and `@ttylabs/mcp` the second: `sigil mcp` serves
-      // the protocol layer an app's own `mcpCommand()` shares (SIG-1268)
+      // the protocol layer an app's own `mcpCommand()` shares (SIG-1268). `@ttylabs/screenshot`
+      // reads its fonts from beside its own `dist/`, which an inlined copy would lose (SIG-1287)
       const config = readSigilConfig(root);
 
       for (const dep of [
         '@ttylabs/mcp',
         '@ttylabs/pty',
+        '@ttylabs/screenshot',
         '@ttylabs/sigil',
         'oxc-parser',
         'rolldown',
@@ -378,6 +380,7 @@ describe('@ttylabs/cli', () => {
       expect(Object.keys(pkg.dependencies).sort()).toEqual([
         '@ttylabs/mcp',
         '@ttylabs/pty',
+        '@ttylabs/screenshot',
         '@ttylabs/sigil',
         'oxc-parser',
         'rolldown',
@@ -706,6 +709,7 @@ describe('@ttylabs/cli', () => {
       // name today: a competitor added to the root first would pass that one
       const competitors = [
         '@clack/prompts',
+        '@inquirer/prompts',
         '@oclif/core',
         '@opentui/core',
         'ansis',
@@ -718,20 +722,29 @@ describe('@ttylabs/cli', () => {
         'clipanion',
         'colorette',
         'commander',
+        'debug',
+        'dotenv',
         'enquirer',
         'fast-string-width',
         'get-east-asian-width',
         'ink',
+        'ink-select-input',
+        'ink-text-input',
         'inquirer',
         'kleur',
+        'minimist',
+        'mri',
+        'oclif',
         'ora',
         'picocolors',
+        'prompts',
         'react',
         'slice-ansi',
         'string-width',
         'strip-ansi',
         'wrap-ansi',
         'yargs',
+        'yargs-parser',
       ];
       const rootNames = [
         ...Object.keys(rootManifest.dependencies ?? {}),
@@ -740,6 +753,37 @@ describe('@ttylabs/cli', () => {
 
       expect(rootNames.length).toBeGreaterThan(0);
       expect(rootNames.filter((name) => competitors.includes(name))).toEqual([]);
+    });
+
+    it('should pin what every footprint stack installs, and keep its lockfile in step', () => {
+      // the footprint suite installs each stack from the manifest and lockfile beside it, so
+      // a range here is a stack whose weight moves with the registry. They are not in the
+      // manifest list above because that is a fixed one and these are found by looking
+      const stacks = resolve(repo, 'benchmarks', 'suites', 'footprint', 'stacks');
+      const names = readdirSync(stacks, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory())
+        .map((entry) => entry.name);
+
+      // a directory that moved would pass this by checking nothing
+      expect(names.length).toBeGreaterThan(0);
+      for (const name of names) {
+        const read = (file: string) =>
+          JSON.parse(readFileSync(resolve(stacks, name, file), 'utf-8')) as {
+            dependencies?: Record<string, string>;
+            devDependencies?: Record<string, string>;
+            packages?: Record<string, { dependencies?: Record<string, string> }>;
+          };
+        const stack = read('package.json');
+        const lock = read('package-lock.json');
+
+        expect(stack.devDependencies, name).toBeUndefined();
+        expect(Object.keys(stack.dependencies ?? {}).length, name).toBeGreaterThan(0);
+        for (const [dependency, spec] of Object.entries(stack.dependencies ?? {})) {
+          // exact, a prerelease included: `@lydell/node-pty` publishes only betas
+          expect(spec, `${name}: ${dependency}`).toMatch(/^\d+\.\d+\.\d+(?:-[\w.]+)?$/);
+        }
+        expect(lock.packages?.['']?.dependencies, `${name}'s lockfile`).toEqual(stack.dependencies);
+      }
     });
 
     it('should reach the built runtime by a link, as an app would', () => {

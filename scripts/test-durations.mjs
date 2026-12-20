@@ -632,8 +632,9 @@ function main() {
       console.log(JSON.stringify(rows, null, 2));
       return;
     }
-    const noData = rows.reduce((sum, row) => sum + row.noData, 0);
+    // both figures count the rows `--os` and `--node` kept, so the line agrees with the table
     const jobs = rows.reduce((sum, row) => sum + row.jobs, 0);
+    const noData = rows.reduce((sum, row) => sum + row.noData, 0);
     console.log(
       `${runs.length} runs, ${without} with no artifacts, ${jobs} jobs, ${noData} with no data ` +
         `(checks the platform excused, a job's count where it has one and \`-\` where it does not, newest run first)`

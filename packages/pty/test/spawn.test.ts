@@ -1,9 +1,9 @@
 import { spawn } from '../src/index.js';
-import { discardsUnreadOutput, endsReadAtHangup, nodeExit } from '../src/node.js';
-import { events, fixture, read } from './helpers.js';
+import { discardsUnreadOutput, endsReadAtHangup, nodeExit, spawnNode } from '../src/node.js';
+import { events, fixture, knownPid, read } from './helpers.js';
 import { strip } from '@ttylabs/sigil/ansi';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -204,7 +204,7 @@ describe('spawn() under Node', () => {
       const start = Date.now();
       while (
         process.platform === 'linux'
-          ? !ended(pty.pid) && Date.now() < start + 10_000
+          ? !ended(knownPid(pty)) && Date.now() < start + 10_000
           : Date.now() < start + 1000
       ) {
         Atomics.wait(pause, 0, 0, 5);
@@ -244,6 +244,137 @@ describe('spawn() under Node', () => {
     }
   );
 
+  it.skipIf(windows)(
+    'should hand over what a child wrote and ended before the host held its terminal (SIG-1309)',
+    async () => {
+      // a host the scheduler took away between starting the child and holding its terminal
+      // for as long as a quick child takes to write and end. Opening the terminal's other
+      // end after that threw the output away on macOS, and node-pty then reported the exit
+      // 200 ms later as though the child had written nothing: `sigil mcp` told an agent a
+      // program that printed one line had printed none. The wait is where the host is
+      // blocked, so nothing is read, held or reported until it is over
+      const env: Record<string, string> = {};
+      for (const [key, value] of Object.entries(process.env)) {
+        if (value !== undefined) {
+          env[key] = value;
+        }
+      }
+      const chunks: Uint8Array[] = [];
+      const backend = spawnNode(
+        {
+          args: [fixture('flood.mjs'), '10'],
+          cols: 80,
+          command: process.execPath,
+          cwd: undefined,
+          env,
+          rows: 24,
+          verbatim: false,
+        },
+        (data) => {
+          chunks.push(data);
+        },
+        (pid) => {
+          // where the child cannot be asked, a quarter of a second is far longer than a node
+          // takes to start and end, and on a machine too busy for that the test passes having
+          // asked nothing, which is the one way it can be quiet and wrong. Not longer: macOS
+          // throws unread output away about 600 ms after the child ends, before any hold
+          // could exist, and a block that reached it would fail for that instead
+          const pause = new Int32Array(new SharedArrayBuffer(4));
+          const start = Date.now();
+          while (
+            process.platform === 'linux'
+              ? !ended(pid) && Date.now() < start + 10_000
+              : Date.now() < start + 250
+          ) {
+            Atomics.wait(pause, 0, 0, 5);
+          }
+        }
+      );
+      // nothing is handed over before the event loop reports something, as ever
+      expect(chunks).toHaveLength(0);
+      let atExit = '';
+      const exit = await backend.exited.then((e) => {
+        atExit = Buffer.concat(chunks).toString();
+        return e;
+      });
+
+      expect(exit).toStrictEqual({ code: 3, signal: null });
+      expect(atExit).toBe('xxxxxxxxxxEND');
+    }
+  );
+
+  it.skipIf(windows)(
+    'should hand over what a child wrote before the host held its terminal, though it then waits (SIG-1309)',
+    async () => {
+      // the drain above takes what the child had written, and it was delivered only in
+      // front of the next thing node-pty reported. A child that writes one line and then
+      // waits to be spoken to has nothing more to report, so the line was held for good:
+      // `drive.test.ts` waited 30 s on a macOS runner for the `pids` its program had
+      // printed. The host is blocked until the child says it has written, which is the
+      // late host every time rather than on a busy machine
+      const dir = mkdtempSync(join(tmpdir(), 'sigil-pty-'));
+      const marker = join(dir, 'written');
+      try {
+        const env: Record<string, string> = {};
+        for (const [key, value] of Object.entries(process.env)) {
+          if (value !== undefined) {
+            env[key] = value;
+          }
+        }
+        const script = [
+          "process.stdout.write('ready\\n', () => {",
+          `  require('node:fs').writeFileSync(${JSON.stringify(marker)}, '');`,
+          '});',
+          'setInterval(() => {}, 1000);',
+        ].join('\n');
+        const chunks: Uint8Array[] = [];
+        let wake: (() => void) | undefined;
+        const backend = spawnNode(
+          {
+            args: ['-e', script],
+            cols: 80,
+            command: process.execPath,
+            cwd: undefined,
+            env,
+            rows: 24,
+            verbatim: false,
+          },
+          (data) => {
+            chunks.push(data);
+            wake?.();
+          },
+          () => {
+            const pause = new Int32Array(new SharedArrayBuffer(4));
+            const start = Date.now();
+            while (!existsSync(marker) && Date.now() < start + 10_000) {
+              Atomics.wait(pause, 0, 0, 5);
+            }
+          }
+        );
+        try {
+          expect(existsSync(marker), 'the child wrote its line while the host was away').toBe(true);
+          const text = (): string => Buffer.concat(chunks).toString();
+          await new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, 5000);
+            wake = () => {
+              if (text().includes('ready')) {
+                clearTimeout(timer);
+                resolve();
+              }
+            };
+            wake();
+          });
+          expect(text()).toContain('ready');
+        } finally {
+          backend.kill('SIGKILL');
+          await backend.exited;
+        }
+      } finally {
+        rmSync(dir, { force: true, recursive: true });
+      }
+    }
+  );
+
   it.skipIf(process.platform !== 'linux')(
     'should not give back as output what is written to a child that has just ended (SIG-1203)',
     async () => {
@@ -265,7 +396,7 @@ describe('spawn() under Node', () => {
         // written only once the child is gone, since while it is alive its terminal echoes
         // what is written to it, as any terminal does
         while (!done) {
-          if (!alive(pty.pid)) {
+          if (!alive(knownPid(pty))) {
             pty.write('zz\r');
           }
           await new Promise((resolve) => setImmediate(resolve));
@@ -298,10 +429,10 @@ describe('spawn() under Node', () => {
         const out = read(pty);
         const pause = new Int32Array(new SharedArrayBuffer(4));
         const start = Date.now();
-        while (alive(pty.pid) && Date.now() < start + 10_000) {
+        while (alive(knownPid(pty)) && Date.now() < start + 10_000) {
           Atomics.wait(pause, 0, 0, 5);
         }
-        expect(alive(pty.pid)).toBe(false);
+        expect(alive(knownPid(pty))).toBe(false);
         pty.write('zz\r');
         Atomics.wait(pause, 0, 0, 100);
         await pty.exited;

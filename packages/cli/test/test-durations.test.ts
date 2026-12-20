@@ -706,6 +706,17 @@ describe('the script that counts what the platform excused', () => {
     );
   });
 
+  it('should count in its summary line only the jobs a filter kept, as the table does', () => {
+    const jobs = read('--json', '--os', 'Linux').rows.reduce(
+      (sum, row) => sum + (row.jobs as number),
+      0
+    );
+    expect(jobs).toBeLessThan(13);
+    expect(read('--os', 'Linux').text.split('\n')[0]).toMatch(
+      new RegExp(`^9 runs, 1 with no artifacts, ${jobs} jobs, `)
+    );
+  });
+
   it('should refuse a date it cannot read, and a range that is not one it can ask for', () => {
     for (const [args, message] of [
       [['--since', 'last week'], 'YYYY-MM-DD'],

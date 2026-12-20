@@ -65,6 +65,7 @@ describe('sigil mcp', () => {
       'app_wait',
       'app_resize',
       'app_stop',
+      'app_list',
     ]);
     for (const tool of tools) {
       expect(tool.inputSchema, tool.name).toMatchObject({ type: 'object' });
@@ -199,12 +200,14 @@ describe('sigil mcp', () => {
         const { client, id } = await started(process.execPath, [fixture('echo.mjs')]);
         await client.text('app_wait', { session: id, text: 'ready', timeout_ms: BOOT });
         const stopped = await client.call('app_stop', { session: id });
-        // node's default for a hangup is to end, by that signal; Windows has no signals
-        if (process.platform !== 'win32') {
-          expect(stopped.structuredContent).toMatchObject({
-            exit: { code: null, signal: 'SIGHUP' },
-          });
-        }
+        // node's default for a hangup is to end, by that signal; Windows has no signals,
+        // and closing the console ends the program with STATUS_CONTROL_C_EXIT
+        expect(stopped.structuredContent).toMatchObject({
+          exit:
+            process.platform === 'win32'
+              ? { code: 0xc000013a, signal: null }
+              : { code: null, signal: 'SIGHUP' },
+        });
         // and the session is gone
         const again = await client.call('app_screen', { session: id });
         expect(again.isError).toBe(true);
@@ -331,6 +334,9 @@ describe('sigil mcp', () => {
           client.call('app_keys', { keys: 'e', session: id, settle_ms: 999_999 }),
           client.call('app_type', { scrollback: -1, session: id, text: 't' }),
           client.call('app_type', { format: 'html', session: id, text: 'u' }),
+          // an image is app_screen's alone, and asking for one here sends nothing either
+          client.call('app_keys', { format: 'png', keys: 'n', session: id }),
+          client.call('app_type', { format: 'png', session: id, text: 'g' }),
           // read as false, this would type the text key by key, its line break an Enter
           client.call('app_type', { paste: 'true', session: id, text: 'p\n' }),
           client.call('app_wait', { exit: 'true', session: id }),
@@ -358,8 +364,12 @@ describe('sigil mcp', () => {
  * What is asked is whether the process ids are alive, and so it is asked of the
  * kernel: a program and the child it holds, both named on the screen by the
  * fixture. Gone is `ESRCH` from `kill(pid, 0)`. Windows has no process groups to
- * kill and no signals to send the server, so only the way every client ends a
- * server there -- closing its stdin -- is held on that platform.
+ * kill and no signals to send the server: `child.kill('SIGTERM')` is `TerminateProcess`
+ * there, so no handler of the server's runs and the signal cases below cannot be
+ * written for it. What stands in for them is the two ways a server ends there that
+ * can be asserted -- closing its stdin, which is how every client ends one, and being
+ * terminated outright -- and what each leaves running is measured, on every
+ * platform, by `left()`.
  */
 describe('a server that ends', () => {
   /** Whether a process is there. */
@@ -383,8 +393,30 @@ describe('a server that ends', () => {
     return false;
   }
 
+  /**
+   * What is still running of a program and the child it held, once what ended them
+   * has had its turn. What is left is killed, so a run that fails here leaves nothing on the
+   * machine (one that fails earlier leaves the fixtures to their own two minutes).
+   */
+  async function left(program: number, held: number): Promise<{ held: boolean; program: boolean }> {
+    const result = { held: !(await gone(held)), program: !(await gone(program)) };
+    for (const [pid, there] of [
+      [program, result.program],
+      [held, result.held],
+    ] as const) {
+      if (there) {
+        try {
+          process.kill(pid, 'SIGKILL');
+        } catch {
+          // gone since
+        }
+      }
+    }
+    return result;
+  }
+
   /** A server holding a program, and the two process ids that program printed. */
-  async function holding(mode: 'ignore' | 'mixed' | 'plain'): Promise<{
+  async function holding(mode: 'detached' | 'ignore' | 'mixed' | 'plain'): Promise<{
     client: McpClient;
     held: number;
     id: string;
@@ -419,22 +451,24 @@ describe('a server that ends', () => {
       const { client, held, program } = await holding('mixed');
       client.close();
       await client.exited;
-      expect(await gone(program), 'the program').toBe(true);
-      if (process.platform !== 'win32') {
-        expect(await gone(held), 'what the program started').toBe(true);
-      }
+      expect(await left(program, held)).toStrictEqual({
+        held: false,
+        program: false,
+      });
     }
   );
 
-  it.skipIf(process.platform === 'win32')(
+  it(
     'should kill what a stopped program started, as it does when it ends the server',
     { timeout: SLOW },
     async () => {
       const { client, held, id, program } = await holding('mixed');
       const stopped = await client.call('app_stop', { session: id });
       expect(stopped.isError, stopped.content[0]?.text).toBeUndefined();
-      expect(await gone(program), 'the program').toBe(true);
-      expect(await gone(held), 'what the program started').toBe(true);
+      expect(await left(program, held)).toStrictEqual({
+        held: false,
+        program: false,
+      });
       client.close();
       await client.exited;
     }
@@ -447,10 +481,148 @@ describe('a server that ends', () => {
       const { client, held, program } = await holding('ignore');
       client.close();
       await client.exited;
+      expect(await left(program, held)).toStrictEqual({
+        held: false,
+        program: false,
+      });
+    }
+  );
+
+  /**
+   * A program that is not node, holding a child that ignores the hangup. The child of a
+   * node program on Windows is also in a job of libuv's, which ends it when its parent
+   * does, so only a parent that is not libuv's says whether the console is what reaches
+   * it: `cmd.exe` there, and `sh` elsewhere.
+   */
+  async function shellHolding(): Promise<{ client: McpClient; held: number; id: string }> {
+    const windows = process.platform === 'win32';
+    const held = fixture('held.mjs');
+    // a path with a space in it would need quoting that cmd.exe reads differently from the
+    // C runtime, and a checkout is not named like one on any runner
+    const client = new McpClient();
+    await client.initialize();
+    const answer = await client.call('app_start', {
+      args: windows
+        ? ['/d', '/c', process.execPath, held, 'ignore', 'pid']
+        : ['-c', `"${process.execPath}" "${held}" ignore pid; true`],
+      command: windows ? 'cmd.exe' : 'sh',
+    });
+    expect(answer.isError, answer.content[0]?.text).toBeUndefined();
+    const id = sessionOf(answer);
+    const screen = await client.text('app_wait', { session: id, text: 'held ', timeout_ms: BOOT });
+    const [, child] = /held (\d+)/.exec(screen) ?? [];
+    expect(child, screen).toBeDefined();
+    expect(Number(child)).toBeGreaterThan(0);
+    return { client, held: Number(child), id };
+  }
+
+  it.each(['stopped', 'stdin closed'] as const)(
+    'should kill what a program that is not node started, when %s',
+    { timeout: SLOW },
+    async (how) => {
+      const { client, held, id } = await shellHolding();
+      expect(alive(held)).toBe(true);
+      if (how === 'stopped') {
+        const stopped = await client.call('app_stop', { session: id });
+        expect(stopped.isError, stopped.content[0]?.text).toBeUndefined();
+      } else {
+        client.close();
+      }
+      const survived = !(await gone(held));
+      if (survived) {
+        process.kill(held, 'SIGKILL');
+      }
+      expect(survived, 'what the program started').toBe(false);
+      client.close();
+      await client.exited;
+    }
+  );
+
+  it(
+    'should leave a child that a program detached from its own group, as no platform reaches it',
+    { timeout: SLOW },
+    async () => {
+      // the limit of the promise, written down where it is measured: a child that
+      // detached is in no group, on no console and, on Windows, in none of libuv's jobs,
+      // and is nobody's but its own
+      const { client, held, id, program } = await holding('detached');
+      let survived = false;
+      try {
+        const stopped = await client.call('app_stop', { session: id });
+        expect(stopped.isError, stopped.content[0]?.text).toBeUndefined();
+        expect(await gone(program), 'the program').toBe(true);
+        await new Promise((settle) => setTimeout(settle, 1500));
+        survived = alive(held);
+      } finally {
+        // nothing else reaches it, which is what is being asserted
+        try {
+          process.kill(held, 'SIGKILL');
+        } catch {
+          // gone
+        }
+      }
+      expect(survived).toBe(true);
+      client.close();
+      await client.exited;
+    }
+  );
+
+  it(
+    'should kill a program that ignores the hangup when it is stopped, and what it started',
+    { timeout: SLOW },
+    async () => {
+      const { client, held, id, program } = await holding('ignore');
+      const stopped = await client.call('app_stop', { session: id });
+      expect(stopped.isError, stopped.content[0]?.text).toBeUndefined();
+      expect(await left(program, held)).toStrictEqual({
+        held: false,
+        program: false,
+      });
+      client.close();
+      await client.exited;
+    }
+  );
+
+  it(
+    'should end a program that is stopped on a plain hangup, and what it started',
+    { timeout: SLOW },
+    async () => {
+      const { client, held, id, program } = await holding('plain');
+      const stopped = await client.call('app_stop', { session: id });
+      expect(stopped.isError, stopped.content[0]?.text).toBeUndefined();
+      expect(await left(program, held)).toStrictEqual({
+        held: false,
+        program: false,
+      });
+      client.close();
+      await client.exited;
+    }
+  );
+
+  it(
+    'should end a program that takes the hangup when it is killed outright',
+    { timeout: SLOW },
+    async () => {
+      // nothing in the server runs at SIGKILL, so what ends the program is the
+      // terminal closing under it: the kernel hangs the session up. What the
+      // program started is not promised -- the contract in packages/cli/AGENTS.md
+      const { client, held, program } = await holding('plain');
+      client.child.kill('SIGKILL');
+      await client.exited;
       expect(await gone(program), 'the program').toBe(true);
-      // a process group is POSIX's, and Windows ends what is on a console with it
-      if (process.platform !== 'win32') {
-        expect(await gone(held), 'what the program started').toBe(true);
+      // whether that child outlives its program is the platform's on POSIX (macOS
+      // leaves it, Linux's hangup reaches it), so it is not asserted there. Windows
+      // leaves nothing (packages/cli/AGENTS.md), and that is asserted, before the
+      // cleanup kill could hide a child that survived
+      const survived = process.platform === 'win32' && !(await gone(held));
+      try {
+        process.kill(held, 'SIGKILL');
+      } catch {
+        // already gone
+      }
+      expect(await gone(held)).toBe(true);
+      if (process.platform === 'win32') {
+        expect(survived, 'what the program started').toBe(false);
       }
     }
   );
@@ -496,6 +668,7 @@ describe('a server that ends', () => {
     );
   }
 
+  // a signal reaches the server's handlers on POSIX only: see the comment above
   describe.skipIf(process.platform === 'win32')('by a signal', () => {
     it.each(['SIGTERM', 'SIGINT', 'SIGHUP'] as const)(
       'should kill what it started on %s',
@@ -508,28 +681,6 @@ describe('a server that ends', () => {
         expect(exit.code).toBeGreaterThan(128);
         expect(await gone(program), 'the program').toBe(true);
         expect(await gone(held), 'what the program started').toBe(true);
-      }
-    );
-
-    it(
-      'should end a program that takes the hangup when it is killed outright',
-      { timeout: SLOW },
-      async () => {
-        // nothing in the server runs at SIGKILL, so what ends the program is the
-        // terminal closing under it: the kernel hangs the session up. What the
-        // program started is not promised -- the contract in packages/cli/AGENTS.md
-        const { client, held, program } = await holding('plain');
-        client.child.kill('SIGKILL');
-        await client.exited;
-        expect(await gone(program), 'the program').toBe(true);
-        // whether that child outlives its program is the platform's (macOS leaves it,
-        // Linux's hangup reaches it), so it is ended here and not asserted on
-        try {
-          process.kill(held, 'SIGKILL');
-        } catch {
-          // already gone
-        }
-        expect(await gone(held)).toBe(true);
       }
     );
 
