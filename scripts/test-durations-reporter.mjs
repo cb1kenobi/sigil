@@ -8,10 +8,13 @@
  * run: the root `vitest.config.ts` adds it to `reporters` then and not
  * otherwise, so a run without the variable is exactly the run it was.
  *
- * The file is one JSON document: `{ format, notes, node, platform, vitest,
- * reason, cost, modules }`, `notes` being `true`. `cost` is the milliseconds the
- * reporter spent reading the results. Each module is `{ project, file, ms, tests }`
- * and each test is `[name, state, ms, retries]`: `state` is `p`, `f` or `s` (skipped, which
+ * The file is one JSON document: `{ format, notes, runner, runnerEnvironment, node,
+ * platform, vitest, reason, cost, modules }`, `notes` being `true`. `runner` and
+ * `runnerEnvironment` are `RUNNER_NAME` and `RUNNER_ENVIRONMENT` (`github-hosted` or
+ * `self-hosted`), which GitHub Actions sets on every job, and are in the file only where
+ * the variable is set and not empty: a run on a person's machine has neither key.
+ * `cost` is the milliseconds the reporter spent reading the results. Each module is
+ * `{ project, file, ms, tests }` and each test is `[name, state, ms, retries]`: `state` is `p`, `f` or `s` (skipped, which
  * includes a todo), `ms` is the test's own duration to 0.01 ms, and `retries`
  * is how many retries it took. A test that said something about itself has a
  * fifth element, `notes`, a list of strings: the reason a skipped test gave to
@@ -30,6 +33,18 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 const STATES = { passed: 'p', failed: 'f', skipped: 's', pending: 's' };
+
+/**
+ * A job's variable as an object to spread into the document: `{ [key]: value }` when the
+ * variable is a non-empty string, and `{}` when it is not set or is empty.
+ *
+ * @param {string} key
+ * @param {string | undefined} value
+ * @returns {Record<string, string>}
+ */
+function ifSet(key, value) {
+  return typeof value === 'string' && value !== '' ? { [key]: value } : {};
+}
 
 /**
  * What a test said about itself: the reason it gave to `ctx.skip()`, and the strings
@@ -102,6 +117,11 @@ export default class TestDurationsReporter {
         // excused read from it is a count: a file without the marker is from before
         // SIG-1305 and has none of that to read (`hasCount()` in `platform-skips.mjs`)
         notes: true,
+        // where the job ran, so that a count over runs can group by runner without asking
+        // GitHub for each run's jobs (SIG-1310). `RUNNER_NAME` of a hosted job is a VM named
+        // for that one job, which is why `runnerEnvironment` is kept beside it
+        ...ifSet('runner', process.env.RUNNER_NAME),
+        ...ifSet('runnerEnvironment', process.env.RUNNER_ENVIRONMENT),
         node: process.versions.node,
         platform: process.platform,
         vitest: this.vitest,

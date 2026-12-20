@@ -135,20 +135,22 @@ export function relocated(text: string, to: string, tmp: string): string {
 }
 
 /**
- * The steps of a demo that its own output says were excused by the platform: each
- * line that holds `silent`, with the line before it that is not blank, which is the
- * step's title. A test that passed with these is one that tested less than it says,
- * and the durations file keeps them as notes so CI can count them.
+ * The steps of a demo that its own output says something about: each line that holds
+ * `phrase`, with the nearest line above it that is not blank and not indented, which is
+ * the step's title (what a step prints while it waits is indented, and a handler's line
+ * can come between the title and the verdict). A test that passed with these is one that
+ * tested less than it says, and the durations file keeps them as notes so CI can count
+ * them.
  */
-export function excused(stdout: string, silent: string): string[] {
+export function excused(stdout: string, phrase: string): string[] {
   const lines = stdout.split(/\r?\n/);
   const found: string[] = [];
   for (const [at, line] of lines.entries()) {
-    if (line.includes(silent)) {
+    if (line.includes(phrase)) {
       const title = lines
         .slice(0, at)
         .reverse()
-        .find((before) => before.trim() !== '');
+        .find((before) => before.trim() !== '' && !/^\s/.test(before));
       found.push(`${title?.trim() ?? '(no step)'} -- ${line.trim()}`);
     }
   }
