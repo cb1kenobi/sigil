@@ -2625,6 +2625,72 @@ the subpath that owns it. This is the direction SIG-1226 took for the eight them
   hundred, and the quadratic opening as two sizes compared, which it failed at
   52 against a bound of 24.
 
+- **A prompt's first frame and its keys were the render path's cost, and three things in it
+  were not the prompt's to pay (SIG-1339).** SIG-1275's baseline had a `select()`'s
+  first frame at 522 us against clack's 92 and a `multiselect()` answer of 36 keys at
+  13.4 ms against 5.2. Profiled on an unminified build before changing anything, the
+  first frame was 43% layout -- 29% of it `#wrap()`, 13% the width of a `❯` -- 16% style
+  and 14% allocation; and a key was 130 us until the window scrolled, and about 950 us
+  from the first key that did: 49% style, because `touchChildren()` restyled every row
+  of the window and the wrapped text of every row went with the old `Style`. Three
+  changes, none of them in this file's logic, and one in it:
+
+  - **A text that is a label or a glyph is measured without `wrap()`**, in
+    `src/element/AGENTS.md`.
+  - **A restyle that found nothing different keeps the element's style, and a child
+    going in or out restyles only what is new under that parent**, in
+    `src/style/AGENTS.md`.
+  - **A row builds what it draws.** A row of a `select()` was five elements and two of
+    them, the tick box and the hint, were `display: none` on every row; each was built,
+    restyled and measured to draw nothing. `choiceRow()` builds a cursor and a label for
+    a list that cannot tick, adds the tick box for one that can and the hint for a
+    choice that has one or is disabled with a reason, and `ChoiceRow.mark` is
+    `undefined` where there is none. `ChoiceRow.hint` is gone: nothing read it. A
+    separator's row is unchanged. `choice-row.test.ts` pins the elements one more
+    choice builds -- two, three, and one more for a hint -- and fails if either hidden
+    element is built again.
+
+  **What was held fixed is every byte.** The unit tests above pin each mechanism; what
+  pins the whole is the comparison this entry was written against: every chunk a prompt
+  wrote, with the answer it resolved to, from the base build and from this one, for
+  `select()` and `multiselect()` over 60 plain choices and a list of 38 with headings,
+  hints, descriptions, a disabled choice and a reason, a wide, an emoji and a combining
+  row, at six terminal sizes from 10x5 to 120x40, colour levels 0 and 3, with and
+  without `loop`, `initial`, `min` and `max`, over eight key scripts (Down past the
+  window, the far end, Home and End, ticks with `a` and `i`, an answer, an Escape and a
+  Ctrl-C), plus `text()` and `confirm()`: 1,560 runs, no difference. It lives in the
+  PR that made it and not in the tree, since the base build it needs is not.
+
+  Measured as of that change, interleaved in one process against the base build, the
+  same inputs as the benchmark's `components` scenarios (200 choices, the same keys),
+  median of sixty blocks of fifteen, machine load about 10 on 18 cores. The ratio is
+  after over before; absolute figures move with the load and the ratio does not:
+
+  | scenario                      | before   | after   | ratio |
+  | ----------------------------- | -------- | ------- | ----- |
+  | select, first frame           | 602 us   | 285 us  | 0.47  |
+  | multiselect, first frame      | 815 us   | 394 us  | 0.48  |
+  | text, first frame             | 62 us    | 56 us   | 0.91  |
+  | confirm, first frame          | 62 us    | 53 us   | 0.85  |
+  | select, answer                | 4.12 ms  | 2.30 ms | 0.56  |
+  | multiselect, answer (36 keys) | 14.56 ms | 5.63 ms | 0.39  |
+  | text, answer                  | 322 us   | 313 us  | 0.97  |
+  | confirm, answer               | 91 us    | 82 us   | 0.90  |
+
+  A Down that does not scroll was about 130 us and is about 120; one that does went
+  from about 900 to about 270.
+
+  **What is left, named.** The ticket's aims were 150 us for a list's first frame, 30
+  for a text's and a confirm's, and 4.5 ms for the multiselect answer; none is met.
+  What remains is the render path's own and is flat: a select's first frame is about
+  eighty elements at about 3.5 us each -- style resolution (28%), layout (23%, of
+  which the measure of every item is most), a canvas and a diff (6%) and allocation
+  (14%, a `Style` being fifty-odd properties per element) -- and a key re-measures the
+  whole of a small tree and writes a whole live region, so a text key is about 50 us
+  where clack writes a character. The next saving is in the layout engine measuring
+  an unchanged row again on every key, and in sharing a `Style` between elements that
+  resolve alike; both are SIG-392's and SIG-1338's ground and not a prompt's.
+
 - **A choice list reserves the cursor's column on every row, and a blank cannot
   do it.** The inactive rows drew a `' '` where the active one drew `❯`, which
   looks like the same one column and is not: `white-space: normal` collapses a run

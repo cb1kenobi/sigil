@@ -1957,6 +1957,49 @@ dependency. Regenerate with `node scripts/generate-utilities.mjs` from inside
   are the sabotage that says so: a flag that stays false, or one that is never
   recomputed, fails both.
 
+- **A restyle that found nothing different hands back the style the element had
+  (SIG-1339).** `update()` built a new `Style` for every element it re-resolved and
+  wrote it back whether or not a property had moved, and the element tree reads
+  "this style is the same object" as "nothing that measured text has changed" -- so a
+  class change on a row restyled its subtree and threw away every measurement under
+  it, and a child going into a list threw away every row's. `#kept()` compares the
+  resolve with what the element held and keeps the old object when they are equal.
+  It asks `difference()` first, which is cheap and is the question the dirty bits
+  need, and then `same()`, which compares every property to the end, because
+  `difference()` reads two easings, or two transition lists, as equal whatever
+  they hold -- an object with no `type` and no `value` compares equal to any other
+  -- which is right for deciding what to repaint and wrong for deciding that a style
+  may be thrown away. `difference()` itself is not changed, and neither is
+  `Update.paint`/`layout`, which are by value. `test/style/invalidate.test.ts` has
+  the identity kept for a class change and a prop write, a new object when a colour
+  moved, and a new object when only an easing did (its premise asserted:
+  `difference()` says `[]` for that pair); the last fails if `same()` is made
+  to say true.
+- **A child added to or taken out of a list restyles the child that went in, unless a
+  sheet reads position (SIG-1339).** `touchChildren()` marked the parent's whole subtree
+  because `:first-child`, `:last-child`, `:nth-child()` and the sibling combinators read where
+  an element sits, so a window of twenty-two rows that moved one row down restyled
+  all of them -- 49% of the busy time of a scrolling `multiselect()` key, and every
+  `Style` allocated again. `Cascade.readsPosition()` says whether any rule in any
+  sheet reads position (`readsSiblings()` or a structural pseudo-class, `:not()` read
+  through; a rule in a media query that does not apply counts, for the reason
+  `readsSiblings()` gives, and it is thrown away with the bucket index). Where none
+  does, an insertion changes what no sibling matches, and `touchChildren()` marks
+  only the children this restyler did not resolve under this parent. That is
+  `#under`: the parent each element was last resolved under, written by `#resolve()`
+  and dropped by `forget()`. It is what separates a new child, and one moved from
+  another parent while it stayed in the tree, from a sibling that was not touched --
+  an element's entry in `#styles` is for the ancestors it had, and a descendant
+  combinator reads those. A `StyleTarget` with no `parent` is never under anything,
+  so it is always marked, which is the old answer. The framework's own sheet and
+  every built-in theme read no position, so a prompt gets the narrow one; an app whose
+  sheet has one pays what it paid. `test/style/invalidate.test.ts` pins both
+  directions: the count of elements resolved for an insertion and for a removal
+  (two, and none), the moved child restyled without a `forget()`, and five sheets that
+  do read position restyling eight elements where the narrow one restyles two.
+  Sabotaged three ways -- always the whole subtree, `#under` replaced by `#styles.has()`,
+  `same()` always true -- each fails the test written for it and no other.
+
 - **A `focus-within` change restyles the element it is on, unless a selector reads
   it through a combinator (SIG-372).** A focus move flips `focus-within` on every
   ancestor of both ends -- the ones they share included, since the router blurs
