@@ -34,9 +34,18 @@
  */
 
 import { createConfig, json, object, type ConfigChange } from '../../src/config/index.js';
-import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  watch,
+  writeFileSync,
+  type FSWatcher,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 let root: string;
@@ -46,28 +55,159 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  for (const { watcher } of canaries.values()) {
+    watcher.close();
+  }
+  canaries.clear();
   rmSync(root, { force: true, recursive: true });
 });
+
+/**
+ * How long a wait gives the watcher, and the platform, before it says so.
+ *
+ * Four seconds is also what `demos/config/04-watch.js` waits, which is the one
+ * figure said in two places: a demo cannot import from a package's `test/`.
+ */
+const WAIT = 4000;
+
+/**
+ * A second `fs.watch` on a directory that counts what the platform delivered.
+ *
+ * `events` is the whole count and `mark` is the count when the last write to a
+ * file in that directory began, so `events > mark` is "the platform said
+ * something since". It is the control for the one question a missing publish
+ * cannot answer alone -- see `Stalled`.
+ */
+interface Canary {
+  events: number;
+  mark: number;
+  watcher: FSWatcher;
+}
+
+const canaries = new Map<string, Canary>();
+
+/** Whether the test in hand is waiting on events, which `poll` is not. */
+let byEvents = true;
+
+/** The canary on a directory, made on the first write that needs one. */
+function canaryOn(dir: string): Canary {
+  let canary = canaries.get(dir);
+  if (!canary) {
+    const made: Canary = {
+      events: 0,
+      mark: 0,
+      watcher: watch(dir, { persistent: false }, () => {
+        made.events++;
+      }),
+    };
+    canary = made;
+    canaries.set(dir, made);
+  }
+  return canary;
+}
+
+/**
+ * The platform delivered nothing, so a missing publish says nothing about us.
+ *
+ * Measured on the macOS runners, which are one self-hosted machine with several
+ * jobs on it: a bare `fs.watch` beside the config watcher saw the same write
+ * hundreds of milliseconds late, often seconds late, and about one write in ten
+ * not at all for longer than any wait here -- with the config watcher publishing
+ * about 50 ms (the debounce) after each event the platform did deliver, and
+ * never without one. That is a fact about the event source rather than about
+ * this module, and it is "A config watcher on a machine that is not delivering
+ * events" in `packages/sigil/src/config/AGENTS.md`.
+ *
+ * So a wait that runs out is told apart by asking the second watcher: if it saw
+ * an event after the write and the config watcher still published nothing, the
+ * watcher is dead and the test fails; if it saw nothing either, the config
+ * watcher cannot have, because it is the same `fs.watch` on the same directory,
+ * and the test is skipped for saying nothing, with a reason that holds the words
+ * `scripts/platform-skips.mjs` counts it by. A skip is only ever the second
+ * case, so a dead watcher on a healthy platform still fails -- which is the
+ * claim these tests exist for.
+ */
+class Stalled extends Error {}
+
+/**
+ * Why a wait ran out, as an error of the right kind.
+ *
+ * Where the platform did report something, the watcher gets one more debounce
+ * to publish it first: an event that lands in the last few milliseconds of a
+ * wait has not had its 50 ms yet, and calling that a dead watcher would be the
+ * one false failure this check has left.
+ */
+async function ranOut(what: string, ok: () => boolean): Promise<Error | undefined> {
+  // the last sleep of a wait can run past its deadline with the publish landing
+  // inside it, so the condition is asked once more before anything is reported
+  if (ok()) {
+    return undefined;
+  }
+  const all = [...canaries.values()];
+  if (!byEvents || all.length === 0) {
+    return new Error(`Timed out waiting for ${what}`);
+  }
+  if (all.every((it) => it.events === it.mark)) {
+    return new Stalled(
+      `Nothing to publish: the platform delivered no event within ${WAIT} ms of the write (waiting for ${what})`
+    );
+  }
+  await new Promise((r) => setTimeout(r, 250));
+  return ok() ? undefined : new Error(`Timed out waiting for ${what}`);
+}
+
+/**
+ * A test that is skipped, rather than failed, when the platform stalled.
+ *
+ * The timeout is longer than the default, which is 10 s: the test that waits
+ * most makes a four-second `changed()`, then two more waits, so a stall waited
+ * out each time is twelve seconds and would fail the test for the stall after
+ * all.
+ */
+function scenario(name: string, body: () => Promise<void>, events = true): void {
+  it(name, { timeout: 4 * WAIT + 5000 }, async (ctx) => {
+    byEvents = events;
+    try {
+      await body();
+    } catch (e: unknown) {
+      if (e instanceof Stalled) {
+        ctx.skip(e.message);
+      }
+      throw e;
+    }
+  });
+}
 
 /**
  * Waits for something to become true, and gives up loudly.
  *
  * As short as the event takes rather than a fixed delay, which is what keeps
  * the margin wide: a real event arrives in tens of milliseconds and this allows
- * four seconds, inside a ten-second `testTimeout`.
+ * `WAIT`.
  */
 async function until(what: string, ok: () => boolean): Promise<void> {
-  for (let waited = 0; waited < 4000; waited += 10) {
+  // read from the clock: on a loaded machine a 10 ms tick runs long, so counting
+  // ticks waits far past `WAIT` and a stall reaches the test timeout instead of
+  // `ranOut()`
+  const end = Date.now() + WAIT;
+  while (Date.now() < end) {
     if (ok()) {
       return;
     }
     await new Promise((r) => setTimeout(r, 10));
   }
-  throw new Error(`Timed out waiting for ${what}`);
+  const failure = await ranOut(what, ok);
+  if (failure) {
+    throw failure;
+  }
 }
 
 /** Replaces a file the way `writeAtomic()` does: a temp file and a rename. */
-function atomically(path: string, text: string): void {
+function atomically(path: string, text: string, mark = true): void {
+  const canary = canaryOn(dirname(path));
+  if (mark) {
+    canary.mark = canary.events;
+  }
   const temp = `${path}.${Math.random().toString(36).slice(2)}.tmp`;
   writeFileSync(temp, text);
   renameSync(temp, path);
@@ -89,20 +229,33 @@ function atomically(path: string, text: string): void {
  * rather than about this code is written down under `fsSource()`'s own header.
  */
 async function changed(path: string, text: string, ok: () => boolean): Promise<void> {
-  for (let tries = 0; tries < 20; tries++) {
-    atomically(path, text);
-    for (let waited = 0; waited < 200; waited += 10) {
+  // marked once, before the first write, so that an event from **any** of the
+  // writes counts: a mark that moved with each re-apply would say "nothing since
+  // the last one", about the last 200 ms and not the four seconds the message
+  // claims
+  const canary = canaryOn(dirname(path));
+  canary.mark = canary.events;
+  // one deadline for every re-apply, read from the clock for the reason `until()`
+  // gives, with the change written again every 200 ms of it
+  const end = Date.now() + WAIT;
+  while (Date.now() < end) {
+    atomically(path, text, false);
+    const next = Math.min(end, Date.now() + 200);
+    while (Date.now() < next) {
       if (ok()) {
         return;
       }
       await new Promise((r) => setTimeout(r, 10));
     }
   }
-  throw new Error(`Timed out applying ${text} to ${path}`);
+  const failure = await ranOut(`${text} to be applied to ${path}`, ok);
+  if (failure) {
+    throw failure;
+  }
 }
 
 describe('a real watch over a real atomic write', () => {
-  it('should watch the real file, not the directory the link sits in', async () => {
+  scenario('should watch the real file, not the directory the link sits in', async () => {
     // a symlinked config is what every dotfile manager makes of one, and
     // `writeAtomic()` resolves through the link on purpose -- so an editor
     // saving the real file replaces an entry in the **target's** directory and
@@ -136,7 +289,7 @@ describe('a real watch over a real atomic write', () => {
     }
   });
 
-  it('should still be alive after a second atomic replace', async () => {
+  scenario('should still be alive after a second atomic replace', async () => {
     // **the headline.** A rename swaps the inode, so a watch registered on the
     // path is watching a file nothing will ever write to again -- which is why
     // an editor that saves atomically is the known case that breaks `fs.watch`,
@@ -167,7 +320,7 @@ describe('a real watch over a real atomic write', () => {
     }
   });
 
-  it('should publish nothing for our own save, and keep watching after it', async () => {
+  scenario('should publish nothing for our own save, and keep watching after it', async () => {
     // point 6, over the real write path: the value a reload reads back is the
     // one `save()` just wrote, so the diff is empty. The negative is **sequenced
     // rather than slept** -- the external write below happens after the save, so
@@ -195,7 +348,7 @@ describe('a real watch over a real atomic write', () => {
     }
   });
 
-  it('should see a file that did not exist when the watch started', async () => {
+  scenario('should see a file that did not exist when the watch started', async () => {
     // the climb and the re-target, over a real tree: neither the file nor its
     // directory is there, which is the ordinary case on a fresh install
     const dir = join(root, 'a', 'b');
@@ -224,34 +377,38 @@ describe('a real watch over a real atomic write', () => {
     }
   });
 
-  it('should see a change under poll, where no event arrives at all', async () => {
-    // the answer for a network filesystem or a container bind mount, where
-    // inotify does not propagate and `fs.watch` silently never fires. Nothing
-    // here can stage such a filesystem, so what this proves is that the poll
-    // path works at all -- which is the half that would otherwise ship untried
-    const path = join(root, 'config.json');
-    writeFileSync(path, '{"a":1}');
-    const config = await createConfig({
-      layers: [{ name: 'user', store: json(path) }],
-      watch: { interval: 20, poll: true },
-    });
+  scenario(
+    'should see a change under poll, where no event arrives at all',
+    async () => {
+      // the answer for a network filesystem or a container bind mount, where
+      // inotify does not propagate and `fs.watch` silently never fires. Nothing
+      // here can stage such a filesystem, so what this proves is that the poll
+      // path works at all -- which is the half that would otherwise ship untried
+      const path = join(root, 'config.json');
+      writeFileSync(path, '{"a":1}');
+      const config = await createConfig({
+        layers: [{ name: 'user', store: json(path) }],
+        watch: { interval: 20, poll: true },
+      });
 
-    const seen: ConfigChange[] = [];
-    const stop = config.watch('a', (change) => seen.push(change));
+      const seen: ConfigChange[] = [];
+      const stop = config.watch('a', (change) => seen.push(change));
 
-    try {
-      await changed(path, '{"a":2}', () => seen.length === 1);
-      // and again, because polling is immune to the inode problem for a
-      // different reason: each poll is a fresh stat of the path
-      atomically(path, '{"a":3}');
-      await until('the second replace', () => seen.length === 2);
-      expect(seen.map((it) => it.value)).to.deep.equal([2, 3]);
-    } finally {
-      stop();
-    }
-  });
+      try {
+        await changed(path, '{"a":2}', () => seen.length === 1);
+        // and again, because polling is immune to the inode problem for a
+        // different reason: each poll is a fresh stat of the path
+        atomically(path, '{"a":3}');
+        await until('the second replace', () => seen.length === 2);
+        expect(seen.map((it) => it.value)).to.deep.equal([2, 3]);
+      } finally {
+        stop();
+      }
+    },
+    false
+  );
 
-  it('should publish nothing for a real change a higher layer shadows', async () => {
+  scenario('should publish nothing for a real change a higher layer shadows', async () => {
     // the one thing a per-file watcher can never tell you, over a real file
     const path = join(root, 'config.json');
     writeFileSync(path, '{"a":1,"b":1}');
@@ -276,16 +433,19 @@ describe('a real watch over a real atomic write', () => {
     }
   });
 
-  it('should stop seeing anything once the last handler goes', async () => {
+  scenario('should stop seeing anything once the last handler goes', async () => {
     const path = join(root, 'config.json');
     writeFileSync(path, '{"a":1}');
     const config = await createConfig({ layers: [{ name: 'user', store: json(path) }] });
 
     const seen: ConfigChange[] = [];
     const stop = config.watch((changes) => seen.push(...changes));
-    await changed(path, '{"a":2}', () => seen.length === 1);
+    try {
+      await changed(path, '{"a":2}', () => seen.length === 1);
+    } finally {
+      stop();
+    }
 
-    stop();
     atomically(path, '{"a":3}');
     // sequenced: a fresh watch sees the *next* write, so by the time that
     // arrives the stopped one has certainly had its chance at this one
