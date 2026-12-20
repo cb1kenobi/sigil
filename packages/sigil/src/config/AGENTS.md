@@ -2267,9 +2267,10 @@ that suspicion, and **it is real, on macOS, and it is a loss and not a delay.**
   outside anything sigil can see: there is no module-level registry of watchers,
   deliberately, and a poll to catch it is what `poll: true` is. An app that
   cannot accept a few-in-a-thousand lost edit while it churns its own watchers
-  passes `poll: true`. And `REARM_SETTLE` is a measurement of the CF
+  passes `poll: true`. And `REARM_SETTLE` is set from measurements of the CF
   thread's restart time, taken on Chris's Mac and on the macOS CI runner (the next
-  entry): a restart slower than it and the debounce together reopens the loss
+  entry), at about ten times the restart measured there -- 100 ms over about 10 ms
+  -- and is not itself one: a restart slower than it and the debounce together reopens the loss
   with nothing to say so, and nothing here can say so (the entry after that).
 
 - **`REARM_SETTLE` holds on the macOS runner, at a load of four to eight per CPU
