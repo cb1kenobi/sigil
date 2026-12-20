@@ -2192,3 +2192,83 @@ sources; the state -- the handler set, the debounce, the reload -- is on
   tests named for it would have passed with the logging deleted.
 
 > Moved: _What the sabotage pass found, and the two it declared_, _What review round 1 found, and it could run nothing at all_, _What review round 2 found, and the save it could silently undo_ — see [docs/history/a-config-watcher-that-survives-our-own-atomic-write.md](../../../../docs/history/a-config-watcher-that-survives-our-own-atomic-write.md).
+
+### A config watcher on a machine that is not delivering events (SIG-1302)
+
+**The watcher was not the thing missing the replace: `fs.watch` itself delivered the
+event late, or not at all, and the watcher publishes about 50 ms after every event
+it is given.** `demos/config/04-watch.js` and `watch-real.test.ts` failed on most macOS
+CI jobs from 2026-12-18, `main` included, on a **later** atomic replace as a rule,
+with the earlier ones published correctly. The ticket named two causes -- a race
+in the re-arm, or load -- and the first is not available to this source: there is
+no re-arm. `fsSource()` watches the **directory**, whose inode a rename-over does
+not change, so after the first event it holds one `fs.watch` it never reopens
+(`retarget()` returns at once when `deepest()` is the directory already watched).
+That is what the SIG-153 design is for, and there is no window between a watch
+dying and another being armed for a replace to fall into. Reading the code said so;
+what settled it is the measurement.
+
+- **Measured on the runner, with a control.** A throwaway diagnostic ran on a
+  failing macOS job -- `yojimbo-2`, node 22, 10 CPUs, load average 45 to 62 (three
+  jobs share the machine) -- with a bare `fs.watch(dir)` **beside** the config
+  watcher, on the same directory, and replaced a file atomically 60 times, 100 ms apart
+  for two writes in three and back to back for the third. The bare watcher saw a write a median of 225 ms later,
+  1.3 s or less for 49 of the 55 it did report, the slowest 5.5 s, and **5 of 60 not at all within 6 s**. The
+  config watcher published for exactly the writes the bare one reported, 50 ms
+  later (the debounce; the spread was -31 to +60 ms), and for **none** of the five
+  it did not -- never a publish the platform had not announced, never an announced
+  write left unpublished. A second run replayed `watch-real`'s second-replace test
+  with fresh watchers 25 times: it failed 6 times, and in each the bare watcher saw
+  nothing either, for 15 s past the failing wait; in three of them one later write
+  woke it, 1.1 to 1.7 s afterwards. The same code on this Mac, at a load average above
+  70 from 24 spinning processes and 48 runs of the demo, failed 0 times, and a bare
+  `fs.watch` under six processes creating and deleting small files saw 180 of 180
+  writes within 55 ms. So it is not CPU load and it is not this module: what is left
+  is the platform's event delivery on a machine with several jobs on it, which is a
+  conclusion by elimination: nothing on the runner measured its file traffic.
+- **Nothing in the watcher is the answer, and a longer wait is not either.** A
+  platform that delivers nothing for 15 s cannot be waited out by a test whose
+  budget is a few seconds, and re-applying the write (what `changed()` already does
+  for the cold first change) only wakes it sometimes. A stat per interval beside the
+  event source would hide it from an app, and is `poll`: the entry above names it as
+  the answer for anybody who cannot accept a dropped event, and **this is not
+  reopened** -- a library that polls forever beside a watch it already trusts has
+  made the cost of the rare case everyone's. What was wrong is what the two checks
+  concluded: that **no publish means the watcher is dead**, which holds only if the
+  platform said something.
+- **So each check asks the platform too, and fails only when it did.** The test
+  and the demo each hold a second `fs.watch` on the directory the config watches.
+  If it saw an event after the write and the config watcher published nothing, the
+  watcher is dead and the check fails exactly as before. If it saw nothing either,
+  the config watcher cannot have: it is the same `fs.watch` on the same directory,
+  so there is no input it could have acted on. The test is then **skipped** with
+  the reason, and the demo prints that the platform delivered nothing and goes on
+  -- not a pass and not a failure, because a skip is the honest answer to
+  "was the claim tested". A skip is only ever that case: with the watcher's own
+  notification removed, six of the seven tests fail and the demo throws on its first
+  step, and with the second watcher pointed at a directory that says nothing the
+  same removal skips five, passes the poll test and fails the one test that holds no
+  second watcher (the one that creates the directory), while the demo reports three
+  steps as undelivered. The poll test is not skippable, since polling reads no
+  event, and the directory test writes through no helper that holds a second
+  watcher.
+- **The waits for a change are one figure, 4 s, in both places.** The demo waited
+  2 s and the test 4 s, so a wait that was long enough for one was not for the other. Neither
+  was the cause -- a platform that goes quiet for 15 s outlasts both -- but two
+  numbers for one question is how they come to disagree again. The demo cannot
+  import from a package's `test/`, so each names the other. The demo's wait for
+  **silence** stays 2 s, a fixed wait for what must not happen, so that a run on a
+  machine that delivers nothing -- the warm-up, three 4 s change steps and two
+  2 s ones, about 20 s -- ends inside the 30 s `demos.test.ts` allows a demo;
+  a step with no file in it (`apply()`) waits for nothing and has no platform to
+  blame, so it still throws. `watch-real.test.ts` gives its tests **21 s**
+  rather than the 10 s default: the longest makes three waits, 12 s when each
+  is waited out, and that would fail the test for the same stall by another route.
+  When the platform reported something at the very end of a wait, the watcher is
+  owed one more debounce before it is called dead.
+- **What is not guarded, and is not a defect:** a real watcher on a machine whose
+  event stream stalls is late, or silent (a further write woke it in some of the
+  replays and not in others), for as long as the platform is. It is the cold-start residual above at a larger size, and `poll` is
+  its answer. A CI job that skips here has said the platform did not deliver an
+  event, and reports it; a **dead** watcher on a healthy platform is still a
+  failure, which is the property the tests are for.
