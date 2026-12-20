@@ -8,14 +8,14 @@
 
 import type { StartOptions } from './session.ts';
 import { whichSync } from '@ttylabs/sigil/which';
-import { realpath, stat } from 'node:fs/promises';
-import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { lstatSync, realpathSync, statSync } from 'node:fs';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 
 /** What a server was started with. */
 export interface Limits {
   /** The commands that may be started, as the absolute paths `resolveAllow()` read them to. Unset is any. */
   readonly allow?: readonly string[];
-  /** The directory a session's working directory must be, or be inside, as `realpath()` spells it. */
+  /** The directory a session's working directory must be, or be inside, as the disk spells it. */
   readonly cwd?: string;
 }
 
@@ -23,15 +23,16 @@ export interface Limits {
  * Reads the directory `--cwd` names, once, as the server starts.
  *
  * @param dir - What was typed, relative to where the server was started.
- * @returns The directory, resolved through every symlink.
+ * @returns The directory, resolved through every symlink and spelled as the disk
+ *   spells it.
  * @throws Where it is not there.
  */
 export async function resolveRoot(dir: string): Promise<string> {
   try {
     // an empty one is the working directory to `resolve()`, which is not what was typed
     if (dir !== '') {
-      const real = await realpath(resolve(dir));
-      if ((await stat(real)).isDirectory()) {
+      const real = onDisk(resolve(dir));
+      if (statSync(real).isDirectory()) {
         return real;
       }
     }
@@ -66,23 +67,76 @@ export function resolveAllow(entries: readonly string[]): string[] {
 }
 
 /**
- * Whether a path is a directory or inside one. Both are real paths, so there is
- * no symlink or `..` left for the answer to be wrong about.
+ * A path as the disk spells it: every link resolved, every 8.3 name made long and
+ * every name in the case it is stored in, which is the one thing that makes two
+ * spellings of one file the same string. `realpath.native()` is the call that does
+ * it -- `realpath()` is node's own walk and hands back each name as it was typed.
+ * No case rule is written here, which is the point: NTFS and APFS each have theirs,
+ * and neither is `toLowerCase()`.
+ *
+ * @param path - A path that exists.
+ * @returns The real path.
+ * @throws Where it is not there.
+ */
+function onDisk(path: string): string {
+  return realpathSync.native(path);
+}
+
+/**
+ * Whether a path is a directory or inside one. Both are `onDisk()` paths, so
+ * there is no link or `..` left and the spelling of one name is one string, and
+ * a prefix that stops at a separator is the whole of the question: `..foo` and
+ * `rootbeer` are not inside `root`, and a case rule is not asked.
  *
  * @param root - The directory.
  * @param path - The path.
  * @returns Whether it is inside.
  */
 function inside(root: string, path: string): boolean {
-  const rel = relative(root, path);
-  // `..foo` is a name; `..` and `../x` are the parent. Another Windows drive has
-  // no relative path at all and `relative()` answers with the absolute one
-  return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+  // the root of a drive already ends with one
+  return path === root || path.startsWith(root.endsWith(sep) ? root : `${root}${sep}`);
 }
 
-/** A path as it is compared: Windows reads two spellings of one name as one. */
-function canonical(path: string): string {
-  return process.platform === 'win32' ? path.toLowerCase() : path;
+/**
+ * What names a file for `--allow`: the file as the disk spells it.
+ *
+ * A link is another name and is refused, and so is a hard link, which is the same
+ * file under a name of its own, which the list does not name. So the
+ * file's identity (`dev` and `ino`) is not what is compared: it calls every hard
+ * link the same, a hard link **to a symlink** included -- which shares the
+ * symlink's `ino`, and can sit beside a different target. A symbolic link is named
+ * by where it is, because `onDisk()` would see through it: the directory it is in
+ * as the disk spells it, and its own name as it was written. That is a case rule
+ * not asked, and the price is that a link spelled in another case than the entry
+ * is refused.
+ *
+ * @param path - A path.
+ * @returns A key, or `undefined` where the path cannot be read.
+ */
+function nameOf(path: string): string | undefined {
+  try {
+    if (lstatSync(path).isSymbolicLink()) {
+      return `link:${join(onDisk(dirname(path)), basename(path))}`;
+    }
+    return `file:${onDisk(path)}`;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Whether two paths are one program for `--allow`.
+ *
+ * @param entry - An entry, as `resolveAllow()` read it.
+ * @param found - What the command resolved to.
+ * @returns Whether they are.
+ */
+function same(entry: string, found: string): boolean {
+  if (entry === found) {
+    return true;
+  }
+  const name = nameOf(entry);
+  return name !== undefined && name === nameOf(found);
 }
 
 /**
@@ -91,15 +145,18 @@ function canonical(path: string): string {
  * The command is resolved the way a shell would -- `whichSync()` against the
  * server's own `PATH`, a path against `cwd` -- and compared with the entries,
  * which were resolved the same way when the server started, so `node` and
- * `/usr/local/bin/node` are one entry where `PATH` says they are. The path
- * compared is the path returned, and it is what is started, so the `PATH` a
- * client puts in `env` does not change which program that is (it is still the
- * environment the program runs in).
+ * `/usr/local/bin/node` are one entry where `PATH` says they are, and two
+ * spellings of one name are one entry as the file system reads them. What is
+ * returned, and started, is the **entry** that matched and not the client's
+ * spelling of it: a spelling can go through a directory link the client made, and
+ * a link changed between the check and the spawn would start another file. The
+ * `PATH` a client puts in `env` does not change which program that is either (it
+ * is still the environment the program runs in).
  *
  * @param entries - What `resolveAllow()` read.
  * @param command - What the client asked to run.
  * @param cwd - Where it will run, which a relative path resolves against.
- * @returns The absolute path to start.
+ * @returns The entry to start.
  * @throws Where the command is not there, or is not on the list.
  */
 function allowed(entries: readonly string[], command: string, cwd: string): string {
@@ -107,13 +164,13 @@ function allowed(entries: readonly string[], command: string, cwd: string): stri
   if (found === undefined) {
     throw new Error(`Cannot find ${JSON.stringify(command)}, in ${cwd} or on the server's PATH`);
   }
-  const want = canonical(found);
-  if (!entries.some((entry) => canonical(entry) === want)) {
+  const entry = entries.find((one) => same(one, found));
+  if (entry === undefined) {
     throw new Error(
       `${JSON.stringify(command)} (${found}) is not one of the commands this server runs: ${entries.join(', ')}`
     );
   }
-  return found;
+  return entry;
 }
 
 /**
@@ -122,7 +179,7 @@ function allowed(entries: readonly string[], command: string, cwd: string): stri
  * @param limits - What the server was started with.
  * @param opts - What the client asked for.
  * @returns What to start: the same, with the working directory settled and, under
- *   `--allow`, the command as the path it resolved to.
+ *   `--allow`, the command as the entry that matched it.
  * @throws Where it is outside what is allowed, naming what is.
  */
 export async function limit(limits: Limits, opts: StartOptions): Promise<StartOptions> {
@@ -131,7 +188,7 @@ export async function limit(limits: Limits, opts: StartOptions): Promise<StartOp
   if (limits.cwd !== undefined) {
     let real: string;
     try {
-      real = await realpath(cwd);
+      real = onDisk(cwd);
     } catch {
       throw new Error(`The working directory ${JSON.stringify(cwd)} does not exist`);
     }
@@ -170,4 +227,94 @@ export function describeLimits(limits: Limits): string {
   }
   const text = parts.join('; ');
   return `${text[0]!.toUpperCase()}${text.slice(1)}. Anything else is refused.`;
+}
+
+/**
+ * Programs whose whole job is to run what they are handed: `node -e`, `sh -c`,
+ * `npx <package>`. A courtesy list for a warning and not a rule -- a program that
+ * is not on it can be as open (a test runner runs the files it is pointed at),
+ * so nothing may read a name's absence as meaning anything (SIG-1292).
+ */
+const INTERPRETERS: ReadonlySet<string> = new Set([
+  'ash',
+  'bash',
+  'bun',
+  'bunx',
+  'busybox',
+  'cmd',
+  'corepack',
+  'csh',
+  'dash',
+  'deno',
+  'env',
+  'fish',
+  'ksh',
+  'mksh',
+  'node',
+  'nodejs',
+  'npm',
+  'npx',
+  'perl',
+  'php',
+  'pnpm',
+  'pnpx',
+  'powershell',
+  'pwsh',
+  'py',
+  'ruby',
+  'sh',
+  'tcsh',
+  'ts-node',
+  'tsx',
+  'yarn',
+  'zsh',
+]);
+
+/** `python`, `python3`, `python3.12`, `python3.13t`, `pythonw` and `pypy3`. */
+const PYTHON = /^(?:python|pythonw|pypy)\d*(?:\.\d+)*t?$/;
+
+/** What a program is called, without the folder and without the extension Windows adds. */
+function programName(path: string): string {
+  return basename(path)
+    .toLowerCase()
+    .replace(/\.(?:bat|cmd|com|exe)$/, '');
+}
+
+/**
+ * What to tell the person starting the server when `--allow` names an
+ * interpreter, which is where the flag is most plainly not what it seems to:
+ * `--allow node` starts `node -e '<anything>'`.
+ *
+ * The program's arguments and environment are the client's whichever program it
+ * is (`NODE_OPTIONS` and `LD_PRELOAD` run code before a program's own first line)
+ * and the flag deliberately does not restrict either -- see "What `app_start`
+ * may run" in `packages/cli/AGENTS.md` -- so this is the only thing it says
+ * about them, once, where the person who typed the entry is looking.
+ *
+ * An entry is named by its own file name and by what a link resolves to, since
+ * `--allow` asks for a link by its own path and `runner -> node` is `node`. A
+ * wrapper script is not read: a name that is not here claims nothing. A link to
+ * `busybox` is the one target not named: BusyBox acts as the name it was started
+ * under, which the client cannot change, and on Alpine nearly every command is
+ * such a link, so `--allow ls` is `ls` and not a shell -- which is why `ash`,
+ * Alpine's own shell and a link to it there, has to be on the list by name. `--allow busybox` itself
+ * still warns, and `/bin/sh` still warns by its own name.
+ *
+ * @param allow - What `resolveAllow()` read.
+ * @returns A line for stderr, or `undefined` where nothing on the list is one.
+ */
+export function interpreterWarning(allow: readonly string[]): string | undefined {
+  const names = allow.flatMap((entry) => {
+    try {
+      const target = programName(realpathSync(entry));
+      return target === 'busybox' ? [programName(entry)] : [programName(entry), target];
+    } catch {
+      return [programName(entry)];
+    }
+  });
+  const found = [...new Set(names.filter((name) => INTERPRETERS.has(name) || PYTHON.test(name)))];
+  if (found.length === 0) {
+    return undefined;
+  }
+  return `sigil mcp: --allow ${found.join(', ')} lets a client run whatever it passes as arguments or sets in env (node -e, sh -c, NODE_OPTIONS). --allow says which program starts and not what it does: it is not a sandbox.`;
 }

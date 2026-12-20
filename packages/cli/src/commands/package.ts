@@ -243,10 +243,7 @@ const pkg: AnyCommand = command({
     // silently -- asked twice as "why doesn't it prompt me?", which is the
     // question a line of output answers once and a doc page never does.
     if (argv.runtime === undefined && config.runtime !== undefined) {
-      notes.say([
-        `Using ${config.runtime} from ${CONFIG_FILE}.`,
-        'Pass --runtime to override, or remove "package.runtime" to be asked.',
-      ]);
+      notes.say(runtimeNote(config.runtime, data));
     }
     const external = (argv.external as string[] | undefined) ?? build.external ?? [];
     const out = resolveOut(
@@ -1062,6 +1059,24 @@ async function fetchIfAbsent(
     });
 
   return { again, name: `${runtime} ${version}`, path: await again() };
+}
+
+/**
+ * The note that `sigil.json` chose the runtime: what chose it, and how to choose another.
+ *
+ * One sentence for both forms, because the text form is the only one that can end it with
+ * "to be asked" -- a run with a format is never asked, so under one that clause would promise a
+ * question the format refuses (SIG-1300).
+ *
+ * @param runtime - What `package.runtime` says.
+ * @param data - Whether a format was selected, which is never asked.
+ * @returns The note's lines.
+ */
+function runtimeNote(runtime: string, data: boolean): string[] {
+  return [
+    `Using ${runtime} from ${CONFIG_FILE}.`,
+    `Pass --runtime to override${data ? '.' : ', or remove "package.runtime" to be asked.'}`,
+  ];
 }
 
 /**

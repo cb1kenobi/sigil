@@ -1848,6 +1848,34 @@ times it failed. Its header says the rest of what a number is.
   different number. Sabotaged: the percentile's rank, a state mapped wrong, and
   the config's list each fail one test.
 
+#### The durations file keeps what a test said about itself (SIG-1305)
+
+A case has a fifth element, a list of strings, **only when it has something to say**: the
+reason a test gave to `ctx.skip(reason)` (vitest's `result.note`), and the strings in
+`task.meta.notes` for a test that wants a note kept without skipping. Most cases have no
+fifth element, so a file without one is the file it was and is no bigger. The format is
+not bumped: `scripts/test-durations.mjs` reads the first three elements by position and
+ignores what follows, and a reader that predates the element reads the new file
+unchanged. `scripts/platform-skips.mjs` is the other reader, and counts a note that holds
+the phrase "the platform delivered no event" -- what that is for is under "A check that
+was excused is counted" in `packages/sigil/src/config/AGENTS.md`.
+
+- **The second reporter was the thing refused, and a second file with it.** The file
+  already has every test's state and a skip's note is one more fact about the same
+  test; a reporter of its own would be a second pass over the results with its own
+  failure to write and its own upload. A case with a note is a handful a run.
+- **Meta rather than an annotation.** A passing test that needs a fact kept
+  (`demos.test.ts`, for a demo step the platform excused) uses `task.meta`, which
+  vitest carries to the reporter in the main process. It is typed `TaskMeta`, an open
+  interface, so a test casts it where it sets `notes`. Anything in `meta.notes` that
+  is not a non-empty string is dropped, so a test cannot put anything but text in the file.
+- **A note survives a retry.** A note set by a first attempt that failed stays on the row
+  when the retry passes, so a count over retried tests errs towards too many. No project
+  here sets `retry`, and a project that does should read the count with that in mind.
+- **Tested** by two more cases in `test-durations.test.ts`'s fixtures (a skip with a
+  reason and a pass with two notes), which assert the fifth element is there for those two
+  and absent for a plain skip, and by `platform-skips.test.ts` for the reader.
+
 ### A Windows runner stalls once, about eleven minutes after it boots, and it is the Storage Service (SIG-1219)
 
 Windows CI jobs now and then ran a stretch of tests at a fraction of their

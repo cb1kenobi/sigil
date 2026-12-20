@@ -594,9 +594,12 @@ layout, colour and alignment (a screen over 20,000 cells is refused, and it take
   `--allow <command>`, repeatable, starts only the commands it names, as written or as
   `PATH` resolves them. A refusal says what is allowed, and so do the server's
   instructions. `--allow` entries are read as the server starts, and one that resolves to
-  nothing stops it. Neither is a sandbox: `--allow node` lets the program run `node -e`
-  with the user's power, `args` and `env` are the client's, and what a program does once
-  started is not limited. They
+  nothing stops it. Neither is a sandbox: `--allow` limits which program starts, not what it
+  does. `--allow node` lets the program run `node -e` with the user's power, `args` and `env`
+  are the client's (`NODE_OPTIONS` and `LD_PRELOAD` load code before the program's own), and
+  what a program does once started is not limited. The server prints a line on stderr, once,
+  when an entry is an interpreter (`node`, `sh`, `npx`, `python`); that list is a courtesy, and
+  a program it does not name may be as open. They
   say where an app may run and which app, which is what a project's own agent wants.
 
 The tools in full are in the section "Let an agent see a full-screen app" of
