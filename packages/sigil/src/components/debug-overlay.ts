@@ -417,7 +417,7 @@ export function enableDebugOverlay(
    *
    * The third loop hazard, and the only one that does not terminate by itself.
    * The stats line holds the frame number and the frame's duration, so it differs
-   * on every frame -- and `setText()` marks layout and asks for a frame, so
+   * on every frame -- and `setText()` asks for a frame, and marks layout when what it shows is a different size, so
    * writing it unconditionally is a thirty-a-second loop for the life of the
    * process in which every number shown is a measurement of the instrument. The
    * frame the write asked for is skipped, which is what makes it stop: that frame

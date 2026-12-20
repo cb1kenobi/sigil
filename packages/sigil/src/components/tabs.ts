@@ -270,7 +270,7 @@ export function tabRowView(props: TabRowProps): Element {
   let drawn = '';
   /** Whether the row has the focus, which only the active label shows. */
   let focused = false;
-  /** What each text was last given, because a write marks layout even when it is the same. */
+  /** What each text was last given, because a write asks for a frame even when it is the same. */
   const given = new Map<Element, string>();
 
   const put = (element: Element, value: string, width = stringWidth(value)): void => {

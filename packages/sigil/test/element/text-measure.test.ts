@@ -31,6 +31,11 @@ const TEXTS = [
   'a',
   'one two three four five six seven eight nine ten',
   '  indented',
+  '    }',
+  '\te',
+  '  ab',
+  '\u3000ab cd',
+  '\u00AD    \u00E9',
   'trailing  ',
   'two  spaces',
   ' ',
@@ -110,6 +115,37 @@ function shuffled<T>(items: readonly T[], seed: number): T[] {
   }
   return out;
 }
+
+describe('a text that opens with blanks', () => {
+  it('should keep its indent at a wide width after a narrow one dropped it', () => {
+    // `wrap()` drops the blanks that open a line it had to break before, so one line at a
+    // narrow width is not the one line at a wide width
+    const el = resolved('  ab');
+    expect(el.wrapped(2).lines).toEqual(['ab']);
+    expect(el.wrapped(10).lines).toEqual(['  ab']);
+    expect(el.wrapped(10).measurement.width).toBe(4);
+  });
+
+  it('should lay out as a fresh text does after the width it was given grew', () => {
+    const place = (widths: number[]) => {
+      const el = resolved('    }');
+      const root = box({ 'flex-direction': 'column', width: 3 }, text('if (x) {'), el);
+      resolveStyles(root);
+      for (const width of widths) {
+        arrange(root, { height: 10, width });
+      }
+      return el.wrapped(el.box?.width ?? 0).lines;
+    };
+    expect(place([3, 40])).toEqual(place([40]));
+  });
+
+  it('should be a layout when an edit changes what a wider width draws', () => {
+    // the same at 1 and at 80 as far as the first word goes, but a tab opens the line
+    const { el, tree } = laidOut('e', [1, 80]);
+    el.setText(`\te`);
+    expect(marked(tree).layout).toBe(true);
+  });
+});
 
 describe('a text wrapped at a width', () => {
   const orders: [string, number[]][] = [
@@ -298,6 +334,10 @@ describe('taking the marks of a tree nothing marked (SIG-1338)', () => {
     tree.take();
     const idle = tree.take();
     expect(tree.take()).toBe(idle);
+    // and the object itself, whose fields are what a caller would swap
+    expect(() => {
+      idle.layout = new Set();
+    }).toThrow(TypeError);
     for (const set of Object.values(idle)) {
       expect(set.size).toBe(0);
       expect(() => set.add(tree.root)).toThrow(TypeError);

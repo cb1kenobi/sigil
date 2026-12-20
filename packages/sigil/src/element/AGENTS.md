@@ -930,6 +930,20 @@ nothing a layout would read has moved.
   `invalidateMeasure()` and a frame wrote 220 bytes of the same blank rows, and the paint
   wrote none. `frame-skip.test.ts` compares the **screen** after every frame on a terminal
   for that reason, and bytes on a pipe, where a layout re-emits nothing.
+- **The epoch is the one the text was last solved under, and a re-solve is not a layout.**
+  `#wrap()` stamps a new `MeasuredFor` whenever the style object or the text differs, so a
+  colour-only restyle and a paint between a hook's assignment and the next layout moves the
+  stamp forward, and the next same-size edit is a paint. The hook is still called by the next
+  layout that runs, so nothing is lost but the promise in the entry above that the _very next_
+  edit is a layout. It was found by review and left, because the repair -- carrying the first
+  epoch forward -- would make every later edit a layout once any hook had been assigned late,
+  which is the cost this section exists to remove.
+- **A one-line answer is reused only where the line is the content.** `wrap()` drops the
+  blanks that open a line it had to break before, so `  ab` is `ab` at a width of 2 and
+  `  ab` again at 10; `one` is recorded only when `lines[0] === content`, which a text
+  that fits has trivially. The first version recorded any one-line answer and lost an indent
+  after a pane was dragged wider; found by review and held by the leading-blanks cases in
+  `text-measure.test.ts`.
 - **`wrap()` is not called for a text that fits.** `wrapsAsItself()` and `stringWidth()` give
   `[content]` where `wrap()` would, the longest word of a content is cached on the
   `MeasuredFor`, and `sameLine()` reuses a one-line answer at every width from the line's

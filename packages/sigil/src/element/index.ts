@@ -169,7 +169,7 @@ export interface Marks {
   within: Set<Element>;
   /** Elements whose children changed, which `:nth-child()` and `+` can see. */
   children: Set<Element>;
-  /** Elements whose intrinsic size changed: a text edited, a `raw` re-measured. */
+  /** Elements whose intrinsic size changed: a text edited to a different size, a `raw` re-measured. */
   layout: Set<Element>;
   /** Elements whose cells changed with no other consequence. */
   paint: Set<Element>;
@@ -217,16 +217,16 @@ function emptyMarks(): Marks {
  *
  * One object for every such answer, with sets that refuse a write.
  */
-const NO_MARKS: Marks = {
-  children: new SealedSet(),
-  classes: new SealedSet(),
-  layout: new SealedSet(),
-  paint: new SealedSet(),
-  props: new SealedSet(),
-  removed: new SealedSet(),
-  scrolled: new SealedSet(),
-  within: new SealedSet(),
-};
+const NO_MARKS = Object.freeze({
+  children: new SealedSet<Element>(),
+  classes: new SealedSet<Element>(),
+  layout: new SealedSet<Element>(),
+  paint: new SealedSet<Element>(),
+  props: new SealedSet<Element>(),
+  removed: new SealedSet<Element>(),
+  scrolled: new SealedSet<Element>(),
+  within: new SealedSet<Element>(),
+}) as Marks;
 
 function isEmpty(marks: Marks): boolean {
   return (
@@ -579,7 +579,10 @@ function solveText(current: MeasuredFor, content: string, key: number): WrappedT
     widths,
   };
 
-  if (wraps && lines.length === 1) {
+  // only a line that is the content itself: `wrap()` drops the blanks that open a line it
+  // had to break before, so `  ab` is `ab` at a width of 2 and `  ab` again at 10, and
+  // reusing the first for the second would lose the indent
+  if (wraps && lines.length === 1 && lines[0] === content) {
     current.one = { from: Math.min(widest, key), result };
   }
   return result;

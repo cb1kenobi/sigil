@@ -33,6 +33,7 @@ beforeEach(() => {
   vi.setSystemTime(0);
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
@@ -261,7 +262,6 @@ describe('a progress bar updated more often than it changes', () => {
     expect(frames - built).toBeGreaterThan(100);
     expect(frames - built).toBeLessThan(200);
     bar.done();
-    vi.restoreAllMocks();
   });
 
   it('should draw the frame again when the label changes and nothing else does', () => {
