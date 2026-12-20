@@ -1,3 +1,4 @@
+import { box, createTree, text } from '../../src/element/index.js';
 import {
   Cascade,
   declare,
@@ -1312,4 +1313,36 @@ describe('the style an element keeps when a resolve says the same thing (SIG-133
     expect(after?.transitionTimingFunction).not.toEqual(before?.transitionTimingFunction);
     expect(after).not.toBe(before);
   });
+});
+
+describe('a restyler driven by hand (SIG-1339)', () => {
+  // the drain loop the README and the focus demo show reports a child list and nothing about
+  // a removal, so a restyler has to know on its own that an element left and came back
+  it.each([false, true])(
+    'should restyle an element written to while out and put back under its parent (incremental %s)',
+    (incremental) => {
+      const row = text('x');
+      const root = box({}, row, text('other'));
+      const tree = createTree(root);
+      const restyler = new Restyler(new Cascade([parseStylesheet('.hot { color: red }')]), {
+        incremental,
+      });
+      const draw = () => {
+        const marks = tree.take();
+        for (const element of marks.classes) restyler.touchClasses(element);
+        for (const element of marks.props) restyler.touchProps(element);
+        for (const element of marks.children) restyler.touchChildren(element);
+        restyler.update(root);
+      };
+      draw();
+      expect(restyler.styleOf(row)?.color).toBe(-1);
+
+      row.remove();
+      row.setProps({ class: 'hot' });
+      root.append(row);
+      draw();
+
+      expect(restyler.styleOf(row)?.color).toBe(1);
+    }
+  );
 });

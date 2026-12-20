@@ -1995,13 +1995,25 @@ dependency. Regenerate with `node scripts/generate-utilities.mjs` from inside
   is the old answer. The framework's own sheet and every built-in theme read no position
   (`test/themes.test.ts` holds that), so a prompt gets the narrow one; an app whose
   sheet has one pays what it paid.
-  **An element taken out and put back under the same parent is the case `#under` cannot
-  see**, since its parent never changed: edited while detached it records no mark (it is
-  in no tree), so `drainMarks()` in the renderer calls `touchClasses()` on a `removed`
-  element that is still attached when the frame runs, the whole-subtree restyle it
-  always had, and `forget()`s one that is not. The same precedent as
-  `noteAttached()` in `src/layout/AGENTS.md`; `renderer.test.ts` pins both an edited
-  class and an edited prop. `test/style/invalidate.test.ts` pins both
+  **A parent alone does not say an element stayed, so `touchChildren()` also compares an
+  attach count.** An element taken out, written to while it was out -- which records no
+  mark, because it is in no tree -- and put back under the same parent has the parent it
+  was resolved under, and a class it was given would never be matched. Nor can the
+  renderer be asked: a child taken out of a parent that was itself out of every tree
+  is recorded nowhere, one that moved through another tree has a tree that is not this
+  one, and a restyler driven by hand, as the README and `demos/element/03-focus.js` show,
+  has no drain to put a check in. So the restyler keeps `#attached`, the count
+  `insertBefore()` bumps with `noteAttached()` (the record SIG-771 made for the layout, in
+  `src/util/attach-count.ts`, moved there from `src/layout/node.ts` because a style may not import a layout, and which `layout/node.ts` re-exports), as it stood when the element was
+  resolved, and marks a child whose count moved. A first version put a `touchClasses()`
+  in `drainMarks()` for a `removed` element that was still attached; a second review round
+  found three orderings it missed and the hand-driven restyler, all reproduced, which is
+  what moving it into the restyler was for. A move within one parent costs what it did: a
+  moved child is restyled either way. `test/renderer/renderer.test.ts` pins an edited class,
+  an edited prop and a child added while out, a child taken out with a parent that was
+  out, one that was out for a frame, and one edited in a second tree, and
+  `test/style/invalidate.test.ts` the hand-driven loop, each failing with the comparison
+  removed. `test/style/invalidate.test.ts` pins both
   directions: the count of elements resolved for an insertion and for a removal
   (two, and none), the moved child restyled without a `forget()`, and five sheets that
   do read position restyling eight elements where the narrow one restyles two.

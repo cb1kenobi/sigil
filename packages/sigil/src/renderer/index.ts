@@ -940,12 +940,6 @@ export function render(component: () => Element, opts: RenderOptions = {}): Rend
       if (!element.tree) {
         restyler.forget(element);
         animator.forget(element);
-      } else {
-        // moved, and an element out of the tree records nothing when it is written:
-        // a class, a prop or a child it was given while it was out is known only by
-        // its having been out. Under another parent `touchChildren()` would see it
-        // for itself, and under the same one it would not (SIG-1339)
-        restyler.touchClasses(element);
       }
     }
     // a selection is two cells of the grid, and a scroll moves the text under them while

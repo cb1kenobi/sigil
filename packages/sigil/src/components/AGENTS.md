@@ -8638,7 +8638,7 @@ questions were settled as below. The sabotage runs are in
   on a text marks the text's siblings for restyling where a sibling combinator
   can see it, so a bar that crosses from empty to filled restyles its row. It is
   the cost of `touchClasses()` and not of the rewrite: the same flip was a removal
-  and an insertion, which `touchChildren()` marks over the whole row. Narrowing it
+  and an insertion, which `touchChildren()` marked over the whole row (before SIG-1339). Narrowing it
   is a change to style invalidation for every element, which this was not the
   ticket for; SIG-817 did it, and a sheet with no sibling combinator -- every
   built-in one -- no longer restyles the row at all. Keeping a blank run's old class to skip the
@@ -16321,9 +16321,9 @@ How each question was settled, the probes and the sabotage pass are in
   frame for a table with nothing else on the screen. Two things cost, and only the
   first was the ticket's: building the elements, and **moving** them. The scroll box
   keeps a built row by its key, so a re-sort `insertBefore`s slots, and a moved child is
-  `touchChildren()` on the parent, which marks the parent's whole subtree for the
+  `touchChildren()` on the parent, which marked the parent's whole subtree for the
   restyler -- `:nth-child()` and the sibling combinators are the reason, and it is
-  right. A first version that only updated an item's cells in place, and left the slots
+  right where a sheet reads position (SIG-1339 narrowed it for the rest). A first version that only updated an item's cells in place, and left the slots
   keyed, changed 44 elements and restyled the same 630: **the frame did not get faster
   at all**, 4.05 ms to 4.05. So the answer is not "update on replace", it is "do not
   move": with an `updateRow` the list's token for the scroll box is the row's

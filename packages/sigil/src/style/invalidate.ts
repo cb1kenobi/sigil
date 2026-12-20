@@ -36,6 +36,7 @@
  */
 
 import type { ColorLevel } from '../ansi/color-support.js';
+import { attachCount } from '../util/attach-count.js';
 import { applyProps, type Cascade, type CascadeResult, type PropValues } from './cascade.js';
 import { LAYOUT_PROPERTIES, type PropertyName, PROPERTY_NAMES, type Style } from './properties.js';
 import type { StyleNode, StyleState } from './selector.js';
@@ -106,6 +107,8 @@ export class Restyler {
    * entry in `#styles`, and that entry is for the ancestors it had.
    */
   readonly #under = new Map<StyleTarget, StyleTarget | undefined>();
+  /** How many times each element had been put into a parent when it was last resolved. */
+  readonly #attached = new Map<StyleTarget, number | undefined>();
   /** Elements whose resolved style has to be recomputed. */
   #style = new Set<StyleTarget>();
   /** Elements whose props changed, which is re-applied without re-matching. */
@@ -238,7 +241,8 @@ export class Restyler {
    * every sheet the framework ships, and then a child going in or out changes
    * what no sibling matches: the children that have to be resolved are the ones
    * this restyler has not resolved under this parent -- a new one, or one moved
-   * from another -- and the rest keep their styles. Scrolling a list one row
+   * from another -- or one put into a parent again since, which is what an element
+   * written to while it was out of every tree needs. The rest keep their styles. Scrolling a list one row
    * restyled every row of it before, which was the larger half of what a key cost
    * a prompt with a window of rows.
    *
@@ -250,7 +254,7 @@ export class Restyler {
       return;
     }
     for (const child of parent.children ?? []) {
-      if (this.#under.get(child) !== parent) {
+      if (this.#under.get(child) !== parent || this.#attached.get(child) !== attachCount(child)) {
         this.#markSubtree(child);
       }
     }
@@ -466,6 +470,7 @@ export class Restyler {
       this.#results.delete(at);
       this.#styles.delete(at);
       this.#under.delete(at);
+      this.#attached.delete(at);
       this.#style.delete(at);
       this.#props.delete(at);
       this.#alone.delete(at);
@@ -511,6 +516,7 @@ export class Restyler {
     const result = this.#cascade.resolveSheets(node, parent);
     this.#results.set(node, result);
     this.#under.set(node, node.parent);
+    this.#attached.set(node, attachCount(node));
     const style = node.props ? applyProps(result, node.props, parent) : result.style;
     this.#styles.set(node, style);
     return style;
