@@ -12,7 +12,7 @@ import { createConfig, json, object } from '@ttylabs/sigil/config';
  */
 import { mkdtempSync, renameSync, rmSync, watch, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 
 const root = mkdtempSync(join(tmpdir(), 'sigil-watch-demo-'));
 const system = join(root, 'system.json');
@@ -46,9 +46,25 @@ const config = await createConfig({
   },
 });
 
-/** Replaces a file the way an editor that saves atomically does. */
+/**
+ * The temp files this step has written, by name: what the second `fs.watch` below
+ * counts an event for. Cleared when a step starts.
+ */
+const expected = new Set();
+
+/** How many temp files have been written, so that no two share a name. */
+let writes = 0;
+
+/**
+ * Replaces a file the way an editor that saves atomically does.
+ *
+ * The temp name is new every time and is written down before the write: it is the
+ * one name the platform cannot have reported before this write, which is what
+ * makes an event for it unmistakably about it.
+ */
 function atomically(path, text) {
-  const temp = `${path}.tmp`;
+  const temp = `${path}.${++writes}.tmp`;
+  expected.add(basename(temp));
   writeFileSync(temp, text);
   renameSync(temp, path);
 }
@@ -63,9 +79,19 @@ let changes = [];
 // publishes nothing because it was told nothing, which is no evidence about the
 // watcher. See "A config watcher on a machine that is not delivering events" in
 // packages/sigil/src/config/AGENTS.md
+//
+// It counts an event only if it is about the write in hand, which is a temp file the
+// step wrote, or names nothing. The platform reports things late and unasked -- a
+// watcher armed on a fresh directory is told the directory's own name, and one armed
+// after a file was written is told that file's -- and counting those called a
+// silent platform a live one. The same rule, and the measurement, as `isAboutTheWrite()`
+// in watch-real.test.ts: see "The second watcher counts what it was asked about" in
+// the same AGENTS.md
 let delivered = 0;
-const platform = watch(root, { persistent: false }, () => {
-  delivered++;
+const platform = watch(root, { persistent: false }, (_type, filename) => {
+  if (!filename || expected.has(filename.toString())) {
+    delivered++;
+  }
 });
 
 /**
@@ -113,10 +139,10 @@ const stopAll = config.watch((moved) => {
  *
  * What is thrown is a watcher that was **told** and said nothing. A step whose
  * write the platform never reported -- the second `fs.watch` above saw no event
- * within the wait -- is printed as such and carries on, since the config watcher is
- * the same `fs.watch` on the same directory and cannot have been told either.
- * With a live platform and a dead watcher the second one still sees the event and
- * the step still throws, which is the check this demo is.
+ * about it within the wait -- is printed as such and carries on, since the config
+ * watcher is the same `fs.watch` on the same directory and almost certainly was not
+ * told either. With a live platform and a dead watcher the second one still sees the
+ * event and the step still throws, which is the check this demo is.
  *
  * A step with no file in it, `apply()` of a layer that has none, expects `'now'`:
  * it publishes synchronously and no platform is involved, so nothing excuses it
@@ -129,7 +155,8 @@ const stopAll = config.watch((moved) => {
 async function step(title, change, expect) {
   console.log(`\n${title}`);
   changes = [];
-  const told = delivered;
+  expected.clear();
+  delivered = 0;
   await change();
 
   // by the clock rather than by counting ticks, which run long on a busy machine
@@ -138,7 +165,7 @@ async function step(title, change, expect) {
     await new Promise((r) => setTimeout(r, 10));
   }
 
-  if (changes.length === 0 && delivered !== told && expect === 'change') {
+  if (changes.length === 0 && delivered !== 0 && expect === 'change') {
     // the platform reported something at the very end of the wait, so the watcher
     // is owed its debounce before it is called dead
     await new Promise((r) => setTimeout(r, 250));
@@ -149,7 +176,7 @@ async function step(title, change, expect) {
       console.log('  (nothing was published)');
       return;
     }
-    if (expect === 'change' && delivered === told) {
+    if (expect === 'change' && delivered === 0) {
       console.log('  (the platform delivered no event for this, so there was nothing to publish)');
       return;
     }
@@ -169,9 +196,11 @@ console.log(
 // measured -- so the demo makes one throwaway change and waits for it rather
 // than printing "nothing was published" about something that did happen
 console.log('\nwarming the watcher...');
-for (let tries = 0; tries < 20 && changes.length === 0; tries++) {
+const warm = Date.now() + 4000;
+while (Date.now() < warm && changes.length === 0) {
   atomically(system, JSON.stringify({ editor: { theme: 'light' }, server: { port: 81 } }));
-  for (let waited = 0; waited < 200 && changes.length === 0; waited += 10) {
+  const next = Math.min(warm, Date.now() + 200);
+  while (Date.now() < next && changes.length === 0) {
     await new Promise((r) => setTimeout(r, 10));
   }
 }

@@ -2441,8 +2441,11 @@ Run it with `pnpm build && node examples/system-monitor/stress/benchmark.js`.
   pacing was written to keep down.
 
   **The install is a lockfile and the frames are alike (SIG-932, SIG-933).** The scripts and
-  the install are files now, in `docs/ink-opentui/`, which is not a workspace member and is
-  copied out and installed there with `npm ci`: its `package-lock.json` pins the whole tree
+  the install were files, in `docs/ink-opentui/`, which was not a workspace member and was
+  copied out and installed there with `npm ci`; the Ink half is `benchmarks/suites/tui/`
+  now (SIG-1280), installed in place by `benchmarks/`'s own `pnpm-lock.yaml`, and the OpenTUI
+  half was dropped, because its renderer is native. See "The TUI suite" in
+  `benchmarks/AGENTS.md`. The lockfile pinned the whole tree
   by hash, where the install line above pinned three packages and left Ink's dependencies
   to drift, as `@alcalzone/ansi-tokenize` did. It is a lockfile rather than
   `npm install --before=<date>` because a date resolves from the registry's publish times
