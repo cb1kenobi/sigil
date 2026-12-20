@@ -734,11 +734,43 @@ function fsSource(interval: number): WatchSource {
   /** When the first change of the current burst was asked, by `performance.now()`. */
   let burst = 0;
 
+  /** When the pending re-read is due, by the same clock. */
+  let due = 0;
+
+  /** When the latest change was asked, the ones the cap left alone included. */
+  let last = 0;
+
   /** Forgets the pending re-read. */
   const unrearm = (): void => {
     if (rearm !== undefined) {
       clearTimeout(rearm);
       rearm = undefined;
+    }
+  };
+
+  /** Sets the one timer, `wait` from `now`. */
+  const arm = (now: number, wait: number): void => {
+    due = now + wait;
+    rearm = setTimeout(fire, wait);
+    rearm.unref?.();
+  };
+
+  /** The re-read, and the one after it that a capped read owes the latest call. */
+  const fire = (): void => {
+    rearm = undefined;
+    for (const entry of dirs.values()) {
+      for (const listener of entry.listeners) {
+        listener(true);
+      }
+    }
+    // compared with when this was due and not with the clock, so a read the cap
+    // did not bring forward -- due exactly a settle after the latest call -- owes
+    // nothing, however early or late the timer ran; a listener can have gone in
+    // the loop above, and with none left there is nobody to read for
+    if (last + REARM_SETTLE > due && rearm === undefined && dirs.size > 0) {
+      const now = performance.now();
+      burst = now;
+      arm(now, Math.max(0, last + REARM_SETTLE - now));
     }
   };
 
@@ -755,7 +787,12 @@ function fsSource(interval: number): WatchSource {
    * Trailing, so the layers of one `watch()` arming one after another cost one
    * re-read after the last of them rather than one each -- but only up to
    * `REARM_MAX_WAIT` after the first: a call past that does not move the timer
-   * and the next one after it fires starts a new burst. A one-shot and not a
+   * and the next one after it fires starts a new burst. A read the cap brought
+   * forward can land inside the restart of a call made just before it, so where
+   * the latest call is less than a settle old when it fires, it is followed by
+   * one more read a settle after that call -- which is what the burst would have
+   * ended with uncapped, and is what makes the last restart of a churn followed
+   * by a read that comes after it. A one-shot and not a
    * poll: it is set by a change and clears itself, so nothing here runs while
    * the watch is steady. What it cannot see is a watch **somebody else's** code
    * adds or closes in this process, which is outside this source and is the
@@ -763,12 +800,14 @@ function fsSource(interval: number): WatchSource {
    */
   const rearmed = (): void => {
     const now = performance.now();
+    last = now;
     let wait = REARM_SETTLE;
     if (rearm === undefined) {
       burst = now;
     } else {
       // the pending timer is never set past the cap, so once the cap is reached
-      // it is already due and the call has nothing to add to it
+      // it is already due and the call has nothing to add to it but `last`, which
+      // is what says a read is owed after it
       const left = burst + REARM_MAX_WAIT - now;
       if (left <= 0) {
         return;
@@ -776,15 +815,7 @@ function fsSource(interval: number): WatchSource {
       wait = Math.min(wait, left);
       unrearm();
     }
-    rearm = setTimeout(() => {
-      rearm = undefined;
-      for (const entry of dirs.values()) {
-        for (const listener of entry.listeners) {
-          listener(true);
-        }
-      }
-    }, wait);
-    rearm.unref?.();
+    arm(now, wait);
   };
 
   /** Closes a directory's watcher, if it has one. */

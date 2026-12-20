@@ -2406,22 +2406,37 @@ the cap.
   postponement again. The first call after it fires starts a new burst with a
   new cap and a settle, so a long churn reads every `REARM_MAX_WAIT` and not
   once per call.
-- **What it costs, and what it does not fix.** A read at the cap can land while
-  the stream is still restarting from a call a few milliseconds earlier -- that
-  is the trade, and the next call after it starts a burst whose read comes a
-  settle later, so the churn is still followed by a read that lands after the
-  last restart. The cap narrows the worst case from "never" to
+- **A read the cap brought forward owes one more, a settle after the latest call.**
+  A read at the cap can land while the stream is still restarting from a call a
+  few milliseconds earlier, and where that call was the last of the churn nothing
+  would start another burst -- so an edit that restart dropped stayed lost until the
+  next real event, which is the loss the settle exists to close (found in review:
+  a call every 60 ms with the last at 480 was read at 500, 20 ms into its restart,
+  and never again). So the source keeps the time of the latest call, the ones the
+  cap left alone included, and when the timer fires with that call less than a
+  settle before the time it was **due**, it reads and then sets one more timer for
+  a settle after that call, as a new burst. Compared with when the timer was due
+  and not with the clock, so a read the cap did not bring forward -- due exactly a
+  settle after the latest call -- owes nothing however early or late the timer
+  ran, and an ordinary burst is still one read. Still one timer, and a churn that
+  keeps going still reads every `REARM_MAX_WAIT`.
+- **What it does not fix.** The cap narrows the worst case from "never" to
   `REARM_MAX_WAIT`; it does not make a read in the middle of a restart see what
   that restart dropped.
-- **The tests.** `should read within the cap while recheck() keeps arriving, once
-  per burst` (a call every 50 ms for two seconds, the first read no later than the
-  cap and a handful of reads, not forty), `should not push the pending read back
-  once the cap is reached`, `should start a new burst, and a new cap, with the
+- **The tests.** In `watch-fs.test.ts` beside the coalescing tests, which are
+  unchanged: `should read within the cap while recheck() keeps arriving, once per
+  burst` (a call every 50 ms for two seconds, the first read no later than the cap
+  and a handful of reads, not forty), `should not push the pending read back once
+  the cap is reached`, `should follow a read the cap brought forward with one a
+  settle after the last call`, `should start a new burst, and a new cap, with the
   call after the read` and `should clear the cap with the last listener, so the
-  next burst starts fresh`, in `watch-fs.test.ts` beside the coalescing tests,
-  which are unchanged. Sabotaged: no cap (the first two fail), no `min` against
-  the cap (the second), the burst start never reset (the third), the last listener not clearing the timer (the fourth and the older one beside it), and a pure
-  leading wait (six, the coalescing tests among them).
+  next burst starts fresh`. Sabotaged: no cap (the first two fail), no `min`
+  against the cap (the pending-read one), the burst start never reset (the new
+  burst one), the last listener not clearing the timer (the last-listener one and
+  the older one beside it), a pure leading wait (six, the coalescing tests among
+  them), and the owed read both ways: never owed fails the follow-up test alone,
+  and owed after every read (`>=` for `>`) fails it and six of the coalescing
+  and arming tests.
 
 #### How it is tested without a flaky suite
 

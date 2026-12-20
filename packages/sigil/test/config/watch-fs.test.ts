@@ -961,7 +961,37 @@ describe('the re-read after the source changed what it watches', () => {
     expect(one.told()).toBe(1);
     vi.advanceTimersByTime(1);
     expect(one.told()).toBe(2);
+  });
+
+  it('should follow a read the cap brought forward with one a settle after the last call', () => {
+    // the read at the cap lands inside the restart of a call made just before it,
+    // and with the churn over nothing else would read after that restart
+    const source = createSource({});
+    const one = counted('one', source);
+    vi.advanceTimersByTime(REARM_SETTLE);
+    expect(one.told()).toBe(1);
+
+    source.recheck?.();
+    let elapsed = 0;
+    while (elapsed + 60 <= REARM_MAX_WAIT - 20) {
+      vi.advanceTimersByTime(60);
+      elapsed += 60;
+      source.recheck?.();
+    }
+    // the last call is 20 ms short of the cap
+    expect(REARM_MAX_WAIT - elapsed).toBe(20);
+    vi.advanceTimersByTime(REARM_MAX_WAIT - elapsed);
+    expect(one.told()).toBe(2);
+    // the owed read, a settle after the last call and not a settle after the cap
+    expect(vi.getTimerCount()).toBe(1);
+    vi.advanceTimersByTime(elapsed + REARM_SETTLE - REARM_MAX_WAIT - 1);
+    expect(one.told()).toBe(2);
+    vi.advanceTimersByTime(1);
+    expect(one.told()).toBe(3);
+    // and that one, due a settle after the call, owes nothing
     expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(REARM_SETTLE * 10);
+    expect(one.told()).toBe(3);
   });
 
   it('should start a new burst, and a new cap, with the call after the read', () => {
