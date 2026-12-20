@@ -1,0 +1,275 @@
+{
+  "schema": 1,
+  "host": "f13d1636",
+  "startedAt": "2026-01-02T03:04:05.000Z",
+  "finishedAt": "2026-01-02T03:10:00.000Z",
+  "quick": false,
+  "suites": ["smoke", "startup", "footprint"],
+  "results": [
+    {
+      "schema": 1,
+      "settings": {
+        "rounds": 5
+      },
+      "revision": {
+        "commit": "0123456789abcdef0123456789abcdef01234567",
+        "dirty": false
+      },
+      "startedAt": "2026-01-02T03:04:05.000Z",
+      "finishedAt": "2026-01-02T03:04:06.000Z",
+      "suite": "smoke",
+      "scenario": "three-flags",
+      "description": "Parse three flags.",
+      "kind": "in-process",
+      "machine": {
+        "os": "linux",
+        "release": "6.1.0",
+        "arch": "x64",
+        "cpu": "Fixture CPU 9000",
+        "cores": 8,
+        "memoryBytes": 17179869184,
+        "node": "v26.15.1",
+        "load": {
+          "before": [0.5, 0.4, 0.3],
+          "after": [1.5, 0.9, 0.5]
+        }
+      },
+      "competitors": [
+        {
+          "name": "util.parseArgs",
+          "package": "node:util",
+          "version": "v26.15.1",
+          "timing": {
+            "n": 1000,
+            "min": 0.0016,
+            "median": 0.002,
+            "mean": 0.0022,
+            "p95": 0.003,
+            "max": 0.009000000000000001
+          },
+          "rounds": [0.002, 0.002]
+        },
+        {
+          "name": "sigil main()",
+          "package": "@ttylabs/sigil",
+          "version": "0.0.1",
+          "timing": {
+            "n": 1000,
+            "min": 0.08000000000000002,
+            "median": 0.1,
+            "mean": 0.11000000000000001,
+            "p95": 0.2,
+            "max": 0.6000000000000001
+          },
+          "rounds": [0.1, 0.1],
+          "notes": "Also dispatches | a command.",
+          "bytes": {
+            "n": 1000,
+            "min": 409.6,
+            "median": 512,
+            "mean": 563.2,
+            "p95": 600,
+            "max": 1800
+          },
+          "allocated": {
+            "n": 1000,
+            "min": 2516582.4000000004,
+            "median": 3145728,
+            "mean": 3460300.8000000003,
+            "p95": 4194304,
+            "max": 12582912
+          }
+        }
+      ],
+      "notes": ["A note on the scenario."]
+    },
+    {
+      "schema": 1,
+      "settings": {
+        "rounds": 5
+      },
+      "revision": {
+        "commit": "0123456789abcdef0123456789abcdef01234567",
+        "dirty": false
+      },
+      "startedAt": "2026-01-02T03:04:05.000Z",
+      "finishedAt": "2026-01-02T03:04:06.000Z",
+      "suite": "startup",
+      "scenario": "help",
+      "description": "Print --help.",
+      "kind": "spawn",
+      "machine": {
+        "os": "linux",
+        "release": "6.1.0",
+        "arch": "x64",
+        "cpu": "Fixture CPU 9000",
+        "cores": 8,
+        "memoryBytes": 17179869184,
+        "node": "v26.15.1",
+        "load": {
+          "before": [1.5, 0.9, 0.5],
+          "after": [2.5, 1.9, 0.9]
+        }
+      },
+      "competitors": [
+        {
+          "name": "commander",
+          "package": "commander",
+          "version": "15.1.0",
+          "timing": {
+            "n": 30,
+            "min": 32,
+            "median": 40,
+            "mean": 44,
+            "p95": 45,
+            "max": 135
+          },
+          "rounds": [40],
+          "rss": {
+            "n": 30,
+            "min": 40000000,
+            "median": 50000000,
+            "mean": 55000000.00000001,
+            "p95": 52000000,
+            "max": 156000000
+          }
+        },
+        {
+          "name": "sigil (build)",
+          "package": "@ttylabs/sigil",
+          "version": "0.0.1",
+          "timing": {
+            "n": 30,
+            "min": 40,
+            "median": 50,
+            "mean": 55.00000000000001,
+            "p95": 60,
+            "max": 180
+          },
+          "rounds": [50],
+          "rss": {
+            "n": 30,
+            "min": 48000000,
+            "median": 60000000,
+            "mean": 66000000.00000001,
+            "p95": 62000000,
+            "max": 186000000
+          }
+        },
+        {
+          "name": "sigil (source)",
+          "package": "@ttylabs/sigil",
+          "version": "0.0.1",
+          "timing": {
+            "n": 30,
+            "min": 80,
+            "median": 100,
+            "mean": 110.00000000000001,
+            "p95": 120,
+            "max": 360
+          },
+          "rounds": [100],
+          "rss": {
+            "n": 30,
+            "min": 56000000,
+            "median": 70000000,
+            "mean": 77000000,
+            "p95": 72000000,
+            "max": 216000000
+          }
+        },
+        {
+          "name": "yargs",
+          "package": "yargs",
+          "version": "18.2.1",
+          "timing": {
+            "n": 30,
+            "min": 64,
+            "median": 80,
+            "mean": 88,
+            "p95": 90,
+            "max": 270
+          },
+          "rounds": [80],
+          "rss": {
+            "n": 30,
+            "min": 64000000,
+            "median": 80000000,
+            "mean": 88000000,
+            "p95": 82000000,
+            "max": 246000000
+          }
+        }
+      ]
+    },
+    {
+      "schema": 1,
+      "settings": {
+        "rounds": 5
+      },
+      "revision": {
+        "commit": "0123456789abcdef0123456789abcdef01234567",
+        "dirty": false
+      },
+      "startedAt": "2026-01-02T03:04:05.000Z",
+      "finishedAt": "2026-01-02T03:04:06.000Z",
+      "suite": "footprint",
+      "scenario": "install",
+      "description": "What installing weighs.",
+      "kind": "spawn",
+      "machine": {
+        "os": "linux",
+        "release": "6.1.0",
+        "arch": "x64",
+        "cpu": "Fixture CPU 9000",
+        "cores": 8,
+        "memoryBytes": 17179869184,
+        "node": "v26.15.1",
+        "load": {
+          "before": [0.5, 0.4, 0.3],
+          "after": [1.5, 0.9, 0.5]
+        }
+      },
+      "competitors": [
+        {
+          "name": "commander",
+          "package": "commander",
+          "version": "15.1.0",
+          "timing": {
+            "n": 10,
+            "min": 8,
+            "median": 10,
+            "mean": 11,
+            "p95": 12,
+            "max": 36
+          },
+          "rounds": [10],
+          "footprint": {
+            "packedBytes": 52000,
+            "packages": 1,
+            "installScripts": 0
+          }
+        },
+        {
+          "name": "yargs",
+          "package": "yargs",
+          "version": "18.2.1",
+          "timing": {
+            "n": 10,
+            "min": 24,
+            "median": 30,
+            "mean": 33,
+            "p95": 35,
+            "max": 105
+          },
+          "rounds": [30],
+          "footprint": {
+            "packedBytes": 900000,
+            "packages": 14,
+            "installScripts": 0
+          }
+        }
+      ]
+    }
+  ]
+}

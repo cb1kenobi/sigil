@@ -6,6 +6,9 @@
   "type": "module",
   "scripts": {
     "bench": "node scripts/run.mjs",
+    "bench:baseline": "node scripts/run.mjs --out baseline",
+    "bench:report": "node scripts/report.mjs",
+    "bench:summary": "node scripts/summary.mjs",
     "test": "vitest run"
   },
   "dependencies": {

@@ -7,6 +7,7 @@
  * report can say a result was taken on a busy machine rather than hide it.
  */
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { arch, availableParallelism, cpus, loadavg, platform, release, totalmem } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
@@ -102,4 +103,23 @@ export function describeMachine() {
  */
 export function finishMachine(machine) {
   return { ...machine, load: { before: machine.load.before, after: loadAverage() } };
+}
+
+/**
+ * Eight hex digits that say which hardware a run came from, and nothing else. It is a hash of
+ * what the machine block already says (OS, architecture, CPU, cores, memory), so it reveals
+ * nothing the file does not and cannot be tested against a guessed host name. The host name is
+ * left out on purpose: names carry their owner's, and a hash of a short guessable string is
+ * not a secret. Two identical machines therefore share a hash, which is right for a number
+ * that is about the hardware, and a second run on one day is refused by name.
+ *
+ * @param {Machine} machine - The block a result carries.
+ * @returns {string} Eight lower case hex digits.
+ */
+export function hostHash(machine) {
+  const { os, arch, cpu, cores, memoryBytes } = machine;
+  return createHash('sha256')
+    .update([os, arch, cpu, cores, memoryBytes].join('\0'))
+    .digest('hex')
+    .slice(0, 8);
 }

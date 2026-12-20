@@ -21,15 +21,51 @@ pnpm install && pnpm build        # at the repository root: the benchmarks use t
 cd benchmarks
 pnpm install                      # its own install, its own lockfile
 pnpm test                         # the correctness tests
-pnpm bench                        # every suite; writes results/*.json and prints a table
+pnpm bench                        # every suite, in a fixed order; writes results/<date>-<host-hash>.json
 pnpm bench smoke --quick          # one suite, a short run to see that it works
 pnpm bench tui                    # sigil against Ink: five scenarios, a few minutes
+pnpm bench:report                 # the newest run in results/ as Markdown, on standard output
+pnpm bench:report --out report.md results/2026-12-20-1a2b3c4d.json    # a file in, a file out
 node scripts/run.mjs --out /tmp/results smoke    # results somewhere else
 ```
+
+`pnpm bench` checks that `dist/` is current before it starts, for the three packages this
+directory links (`@ttylabs/sigil`, `@ttylabs/cli` and `@ttylabs/pty`): a `dist/` that is missing, or
+older than the `src/` beside it, is refused with a message that says to run `pnpm build` at the
+repository root. It saves the suites finished so far to `<name>.partial.json` after each one, so a run that fails or is
+stopped keeps them, and replaces that file with the whole run at the end. It also refuses to overwrite a run that is already there (`--force` replaces
+it), and a run of some suites, or a `--quick` one, gets a name of its own so that it never takes
+the whole run's. The file name carries a hash of the hardware (CPU, cores, memory, OS), which the file states in full, and no host
+name or user name is written to the file or to a report. When it refuses a stale build and `pnpm build` changes
+nothing, delete the `dist/` it names and build again: turbo restores a build from its cache but does not rewrite
+a file whose content it finds unchanged, so a `src/` file that was only touched keeps the refusal.
 
 Node 22.19 or later. Close what you can before a run and read the load average the
 table prints: a loaded machine moves the time and not the bytes. A `--quick` run is
 for seeing that a suite works and is not one to quote.
+
+## The baseline
+
+The numbers below are one run on one machine, recorded with the two commands that follow, on a
+checkout of `main` with a clean tree and a built `dist/`, with nothing else running. They are what the
+code did on that machine on that day, and a number from another machine says nothing about them.
+
+```sh
+pnpm install && pnpm build        # at the repository root, then:
+cd benchmarks
+pnpm bench:baseline               # every suite, written to baseline/<date>-<host-hash>.json
+pnpm bench:summary                # rewrites the table below from the one run in baseline/
+```
+
+`pnpm bench:report baseline/<file>.json` writes every table of that run, with the p95 and what each
+side does that another does not. `pnpm bench:summary --check` fails when the table below is not what
+the run says. `baseline/` holds the one run the table is written from; replacing the baseline means
+deleting the old file and running both commands again.
+
+<!-- bench:summary:start -->
+
+No baseline has been recorded yet. `pnpm bench:baseline` records one and `pnpm bench:summary` writes this table.
+<!-- bench:summary:end -->
 
 ## Fairness rules
 
@@ -62,12 +98,16 @@ benchmarks/
     bench.mjs      measureInProcess(): time functions in this process
     spawn.mjs      measureSpawn(): time commands across a spawn, and read their peak RSS
     results.mjs    createResult(), validateResult(), writeResult(), formatResult()
+    run.mjs        SUITE_ORDER, createRun(), validateRun(), writeRun(), readRun(): one run is one file
+    report.mjs     renderReport(), renderSummary(), replaceBlock(): a run as Markdown
+    build-check.mjs  whether the linked packages' dist/ is as new as their src/
     stats.mjs      summarize(): min, median, mean, p95, max
     machine.mjs    the machine block and the load average
     versions.mjs   a competitor's installed version, read from its package.json
     rss-preload.mjs  loaded into a child on memory runs only
     *.test.mjs     the harness's own tests
-  scripts/run.mjs  runs suites, writes results
+  scripts/run.mjs  runs the suites in order, writes one run file
+  scripts/report.mjs, scripts/summary.mjs  a run as a report, and as the table in this file
   suites/<name>/
     index.mjs      exports `name` and `run({ quick })`, which resolves with results
     scenario.mjs   what both sides do (by convention)
@@ -75,6 +115,7 @@ benchmarks/
   suites/startup/  the cold-start suite: tree.mjs, generate.mjs, variants.mjs, scenarios.mjs
   suites/tui/      sigil against Ink (see "The tui suite"): scenario.mjs, sigil.mjs, ink.mjs, child.mjs
   results/         one JSON per run; ignored by git
+  baseline/        the run the table above is written from; committed
 ```
 
 ## Adding a dependency
@@ -141,8 +182,8 @@ export async function run({ quick = false } = {}) {
 }
 ```
 
-`scripts/run.mjs` finds the suite, runs it, writes each result with `writeResult()`
-and prints `formatResult()`. Put what both sides do in `scenario.mjs` and call the
+`scripts/run.mjs` finds the suite, runs it, prints `formatResult()` and gathers the
+results into the run it writes. A suite's `*.test.mjs` may still call `writeResult()`. Put what both sides do in `scenario.mjs` and call the
 same `verify` from the suite's `*.test.mjs`, so the test and the benchmark cannot
 come to mean different things. A test never spells a path separator, and fixtures
 that are spawned are plain `.js` or `.mjs`. `suites/smoke/` is a working example.
@@ -182,8 +223,11 @@ const measured = await measureSpawn({
 
 ## The result format
 
-One JSON file per scenario per run, `results/<suite>_<scenario>_<yyyymmddThhmmss.mmmZ>.json`.
-The specification is `validateResult()` in `lib/results.mjs`, and `writeResult()`
+A **result** is one scenario and a **run** is every result one `pnpm bench` produced:
+`results/<yyyy-mm-dd>-<host-hash>.json`, `{ schema, host, startedAt, finishedAt, quick, suites,
+results }`, which `validateRun()` in `lib/run.mjs` specifies by holding each entry of `results` to
+`validateResult()` and requiring that they all ran on one machine at one commit. The rest of this
+section is a result. The specification is `validateResult()` in `lib/results.mjs`, and `writeResult()`
 refuses a result it does not accept. Later suites add scenarios and competitors, not
 fields; a change to a field's meaning moves `schema`.
 
