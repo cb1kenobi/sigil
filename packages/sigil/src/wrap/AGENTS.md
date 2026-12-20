@@ -162,3 +162,106 @@ with something a legacy console can draw, and `…` is not that. `ascii: true` o
 - **The charts mark with it too under `ascii: true` (SIG-748)**, which was a
   ticket of its own rather than part of the change that gave them the option:
   "A chart's cut text under `ascii`" in `src/components`.
+
+### Plain text is read where it lies, and a cut at the end stops at the cut (SIG-1336)
+
+`wrap()` and `truncate()` made a `Token` object for every cluster of the input --
+a segmentation, a width and an allocation each -- and then walked the list. On a
+paragraph of ASCII that was the whole of the cost: `wrap()` of a 920-character
+paragraph at 60 columns was 30.7 µs against `wrap-ansi`'s 10.3, and cutting the
+same paragraph to 80 columns was 18.7 µs while cutting a 60-character line to 40
+was 1.56 -- the cost of the cut followed the input and not the cut. A profile of
+the paragraph put it in `tokenize()` and its width call (about 35%, the
+`Emoji_Presentation` test on every character among it), and the rest in the
+token arrays `wrapLine()` pushed through. A profile of the log
+put 40% in the segmenter, on the runs holding a name that is not ASCII, which
+segmented the whole of a 55-character run for the sake of four characters; after
+the stretches below it is 21%, on the characters that really are not ASCII, with
+the scan itself at 11%, the collector at 11% and the matcher at 3%.
+
+- **`PLAIN` is the whole of the invariant: a space, a tab or printable ASCII.**
+  Two of those side by side are never joined, because a grapheme break rule joins
+  a character to its neighbour only when the neighbour is a mark, a joiner, a
+  selector, a spacing mark or a prepended character, and none of those is ASCII.
+  So each is a cluster of its own, one column wide -- a tab is a cluster of its
+  own always, and the wrapper writes it as the one space it counted. A control
+  character is **not** in the class, because `CR LF` is one cluster, and a DEL or
+  a C1 character has no width it can be assumed. The class is a second statement
+  of `width/`'s private `asciiOnly`, with the tab added; `src/width/` is not
+  edited by this ticket, so it is written here and left as a follow-up to share.
+- **A run is read in plain portions and segmented stretches, and the boundary
+  between them is the claim.** Only what is near a character that is not plain
+  is segmented: that character and the plain one on each side of it, which is
+  the most a cluster can take from a neighbour -- a mark attaches backwards, a
+  prepended character forwards -- and a plain character between two such
+  stretches is in both, since it is a neighbour of each. Every edge of a stretch
+  is then between two plain characters, or at a sequence or an end, and those
+  are boundaries wherever they are looked at from, so segmenting the stretch
+  alone is segmenting it as the whole run was. A regional-indicator pair or a
+  joined emoji cannot reach out of one: it is made of characters that are not
+  plain, and the stretch holds all of them. `should wrap a mix of ...` is the
+  proof, and sabotaging either edge or the merge of two stretches fails it.
+- **`wrapLine()` reads the line by offset.** A word is the stretch of the line
+  between two breaks and the gap in front of it is the spaces and sequences that
+  stretch begins after, so what is kept per word is two offsets, a width, the
+  width of its first cluster and the sequences inside it, and a gap is the text
+  it is written as and the sequences in it. The control flow of `placeWord()` is
+  the token walk's, branch for branch, and `emit()` opens the state before it
+  applies a sequence, as writing token by token did. What a token list is still
+  made for is a word that has to be **broken**, and then only when it cannot be
+  had more cheaply: a plain word is cut by arithmetic, a word read from one
+  segmented stretch is cut from the clusters and widths that stretch already
+  holds, and a word with a sequence in it, or one that straddles two stretches,
+  is tokenized again with `tokenizeRange()`. That reads the line from the word
+  with the one matcher the scan uses, because a sequence is read to wherever it
+  ends and a word's edge is not one -- an unterminated `ESC [` followed by a tab
+  ends at the word on its own and runs on in the line.
+- **`truncate()` of printable ASCII is two slices**, and the width of it is its
+  length, so a text that fits is answered without measuring. The `floor()` is
+  the cluster that would straddle the edge being dropped, as in `cut()`.
+- **A cut at the end stops where the head does, and a cut that keeps a tail
+  does not (`cutEnd()`, `cut()`).** With no tail the result is the head, the
+  marker and then only two things from what follows: every sequence, and the
+  clusters of no width after the last one that has any -- a tail of nothing
+  still holds those, which is `cut()`'s own arithmetic and not a rule anybody
+  chose, and a test pins it. So the head is found by walking the text a run at a
+  time, by code unit where the stretch it has to look at is printable ASCII and
+  by cluster where it is not, and the rest is read for its sequences alone. The
+  character it stops at is ASCII and so at least one column: it is hidden
+  whatever follows it. A cut that keeps a tail has to find where the tail starts
+  from the far end, and segmenting backwards from an arbitrary point is not the
+  same as segmenting forwards -- a regional-indicator pair has no parity to
+  start from -- so it still tokenizes the whole text unless the text is plain,
+  which is the case that matters and is two slices. `ellipsis-start` and
+  `ellipsis-middle` of a non-ASCII text are therefore as they were, and listed as
+  a follow-up rather than made inexact.
+- **`reference.ts` is the old walk, whole, and `equivalence.test.ts` asks the
+  current one for exactly what it gives.** There is no timing in the suite; what
+  a fast path gets is an equivalence over a seeded corpus of the things the
+  entries above name -- an OSC 8 open in a gap, an SGR with a color carried
+  across a break, a space with a combining mark after it, a cluster wider than
+  the room, indentation that leaves none, a lone `CR`, a `NaN` and a fractional
+  width -- mixed at random, over every width, indent, hanging indent, `hard` and
+  `continued`, comparing the rows **and** the offsets `wrapRows()` reports, and
+  every mode of `truncate()` with and without `ascii`. Sabotaged both ways: the
+  head off by one in the plain walk, the zero-width tail dropped, a window that
+  loses its plain neighbour on either side or does not merge, a control character
+  let into `PLAIN`, a broken word one column too long, a cached cluster's width
+  ignored, and the offset of a moved word off by one each fail it. One line cannot
+  be sabotaged and is kept anyway: `emitBroken()` puts the matcher's `lastIndex`
+  back after `tokenizeRange()` moved it. Today the walk always ends where the scan
+  was, so nothing differs; it stays because the next caller of `placeWord()` from
+  a place that has not just read a sequence would turn it into an endless loop.
+- **Measured as of this change**, in one process against the build this branched
+  from, interleaved, as after/before medians under a load of 20 to 40 on 18
+  cores -- so the ratios, which load moves together, are what to read: `wrap()`
+  of the paragraph 0.19, the nested-SGR text 0.50, the hyperlink line 0.31,
+  the CJK text 0.92, the emoji text 0.99 (0.91 on an earlier run: the segmenter
+  is most of it, and it is not this ticket's), and the 950 KB log 0.29;
+  `truncate()` of the paragraph to 80 columns 0.014 in every mode, the nested
+  text 0.27, the hyperlink line 0.20, CJK 0.81, emoji 0.86 and the log's lines
+  0.69. The suite's own table from the same machine, sigil against the fastest
+  competitor: `wrap-paragraph` 6.4 µs against `wrap-ansi` 11.4, `wrap-log` 19.6 ms
+  against 34.8, `wrap-hyperlinks` 2.3 µs against 6.0, and `truncate-end-paragraph`
+  0.3 µs against `cli-truncate`'s 9.2 and `slice-ansi`'s 9.2 for a clip -- where
+  the baseline had sigil behind all of them.

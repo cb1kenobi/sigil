@@ -1,7 +1,8 @@
-import { stringWidth } from '../width/index.js';
+import { matcher } from '../ansi/strip.js';
+import { graphemes, graphemeWidth, stringWidth } from '../width/index.js';
 import { isBreakSpace } from './breaks.js';
 import { createSgrState, isSgr, type SgrState } from './sgr-state.js';
-import { type Token, tokenize } from './tokens.js';
+import { type Token, tokenize, tokenizeRange } from './tokens.js';
 
 export { isBreakSpace } from './breaks.js';
 export { createSgrState, isSgr, type SgrState } from './sgr-state.js';
@@ -266,6 +267,9 @@ function layout(text: string, opts: WrapOptions | number, ends?: number[]): stri
   // walks the whole thing rather than one per line
   const state = createSgrState();
   const lines: string[] = [];
+  // one matcher for every line, which each of them starts again from its own
+  // beginning
+  const sequences = matcher();
 
   // the lines are what `split(/\r?\n/)` would give, found by hand so that each
   // one's offset is known: a `\r` is half of a line break only in front of `\n`
@@ -278,7 +282,8 @@ function layout(text: string, opts: WrapOptions | number, ends?: number[]): stri
     const lineEnd = newline !== -1 && stop > base && text[stop - 1] === '\r' ? stop - 1 : stop;
 
     wrapLine(
-      tokenize(text.slice(base, lineEnd)),
+      text.slice(base, lineEnd),
+      sequences,
       lines.length === 0 && !continued ? firstRoom : restRoom,
       restRoom,
       hard,
@@ -300,6 +305,44 @@ function layout(text: string, opts: WrapOptions | number, ends?: number[]): stri
 }
 
 /**
+ * What a run of text with no sequence in it has to be for the wrapper to read it
+ * without a segmenter: a space, a tab, or a printable ASCII character.
+ *
+ * Every one of those is a cluster of its own and one column wide, because a
+ * grapheme break rule has nothing to join two of them with -- only a combining
+ * mark, a joiner, a selector or a prepended character does, and none of those is
+ * ASCII. A control character is left out for the same reason it is not
+ * printable: `CR LF` is one cluster. The tab is in because the wrapper reads it
+ * as the one space it writes, and is no cluster that anything joins to either.
+ * Sticky, and shared, so that it is asked about a run in place rather than on a
+ * copy of it.
+ */
+const PLAIN = /[\t -~]*/y;
+
+/**
+ * Whether a code unit is plain: a tab, a space or printable ASCII.
+ *
+ * @param code - The code unit.
+ * @returns Whether `PLAIN` would take it.
+ */
+function isPlain(code: number): boolean {
+  return code === 0x09 || (code >= 0x20 && code <= 0x7e);
+}
+
+/** What was read from one stretch of a line that had to be segmented. */
+interface Window {
+  clusters: string[];
+  /** The columns of each cluster, which a space holds none of: it is a break. */
+  widths: number[];
+}
+
+/** Stands for a word that was read from more than one stretch. */
+const mixed: Window = { clusters: [], widths: [] };
+
+/** No sequences, to hand to a write that has none. */
+const NO_SEQUENCES: string[] = [];
+
+/**
  * Wraps one line of the input into one or more output lines.
  *
  * A sequence takes effect on the state when it is committed to a line rather
@@ -308,7 +351,14 @@ function layout(text: string, opts: WrapOptions | number, ends?: number[]): stri
  * along it: a word carrying `ESC[39m` would have turned the foreground off
  * before the line that still has it open got to close it.
  *
- * @param tokens - The line's tokens.
+ * It reads the line where it lies and never builds a token per character: a
+ * run of plain text is walked by code unit, a word is the stretch of the line
+ * between two breaks, and the gap in front of it is the spaces and sequences
+ * that stretch begins after. What a token list was is only made for a word that
+ * has to be broken, which is the one place a cluster at a time is needed.
+ *
+ * @param line - The line, without its newline.
+ * @param sequences - A matcher, left anywhere.
  * @param first - The room on the first output line.
  * @param rest - The room on the lines after it.
  * @param hard - Whether to break a word too long for a line.
@@ -322,7 +372,8 @@ function layout(text: string, opts: WrapOptions | number, ends?: number[]): stri
  *   blanks are indentation.
  */
 function wrapLine(
-  tokens: Token[],
+  line: string,
+  sequences: RegExp,
   first: number,
   rest: number,
   hard: boolean,
@@ -345,34 +396,50 @@ function wrapLine(
   let started = false;
 
   // read but not committed: the spaces between two words, and any sequences
-  // among them. A break here drops the spaces; an SGR sequence is dropped from
-  // the output too, because opening the next line from the state is what puts
-  // it back. Anything else travels with the word -- see `dropPending()`.
-  let pending: Token[] = [];
+  // among them, as they are written and as the sequences alone. A break here
+  // drops the spaces; an SGR sequence is dropped from the output too, because
+  // opening the next line from the state is what puts it back. Anything else
+  // travels with the word -- see `dropPending()`.
+  let pending = '';
   let pendingWidth = 0;
+  let pendingSequences: string[] = [];
 
-  // the word being read. Sequences inside it travel with it, so a word that
-  // moves to the next line takes its own styling along.
-  let word: Token[] = [];
+  // the word being read: where it starts and ends in the line, the sequences
+  // inside it, which travel with it so that a word that moves to the next line
+  // takes its own styling along, and the columns of it and of its first cluster.
+  // `-1` is no word at all
+  let wordStart = -1;
+  let wordEnd = 0;
   let wordWidth = 0;
-  // the offset of the token being read, and of the word's first cluster: where
-  // the next row starts when the word moves down, and the base of the walk
-  // through it when it is broken
-  let at = marks?.base ?? 0;
-  let wordAt = at;
+  let wordFirst = 0;
+  let wordSequences: string[] = [];
+  // what the word was read from: plain text, which is `undefined`, a segmented
+  // stretch and which of its clusters, or more than one of them
+  let wordWindow: Window | undefined;
+  let wordIndex = 0;
+  let wordCount = 0;
 
-  /** Writes tokens to the current line, and lets their styling take effect. */
-  const emit = (list: Token[]) => {
-    for (const token of list) {
-      if (!started) {
-        opened = state.open();
-        started = true;
-      }
-      content += token.text;
-      used += token.width;
-      if (token.type === 'sequence') {
-        state.apply(token.text);
-      }
+  // the offset of the line in the text, so that where a word starts in the line
+  // is where the next row starts in the text when the word moves down, and the
+  // base of the walk through it when it is broken
+  const base = marks?.base ?? 0;
+
+  /**
+   * Writes text to the current line, and lets the styling in it take effect.
+   *
+   * @param text - What is written.
+   * @param width - The columns it takes.
+   * @param among - The sequences in it, in order.
+   */
+  const emit = (text: string, width: number, among: string[]) => {
+    if (!started) {
+      opened = state.open();
+      started = true;
+    }
+    content += text;
+    used += width;
+    for (const sequence of among) {
+      state.apply(sequence);
     }
   };
 
@@ -392,75 +459,133 @@ function wrapLine(
     atLineStart = false;
   };
 
+  /** Writes the spaces and sequences between two words. */
+  const emitPending = () => {
+    if (pending !== '') {
+      emit(pending, pendingWidth, pendingSequences);
+    }
+    clearPending();
+  };
+
+  const clearPending = () => {
+    pending = '';
+    pendingWidth = 0;
+    if (pendingSequences.length > 0) {
+      pendingSequences = [];
+    }
+  };
+
   /**
    * Throws away the pending run, keeping the effect of the sequences in it: the
    * text they styled is not being written here, but they still happened.
    *
-   * A sequence the state does not model is handed back instead of dropped.
-   * Nothing puts one back the way `open()` puts an attribute back -- a
-   * hyperlink passes through untouched, and untouched only happens when it is
-   * written out -- so deleting it deletes what it said: an OSC 8 open in the gap
-   * before a word that wrapped took the link away, and the close after one left
-   * every later line, and anything concatenated onto the result, inside the
-   * hyperlink.
+   * A sequence the state does not model is written instead of dropped. Nothing
+   * puts one back the way `open()` puts an attribute back -- a hyperlink passes
+   * through untouched, and untouched only happens when it is written out -- so
+   * deleting it deletes what it said: an OSC 8 open in the gap before a word that
+   * wrapped took the link away, and the close after one left every later line,
+   * and anything concatenated onto the result, inside the hyperlink.
    *
    * @returns The sequences that have to be written on the next line.
    */
-  const dropPending = (): Token[] => {
-    const carried: Token[] = [];
+  const dropPending = (): string[] => {
+    const carried: string[] = [];
 
-    for (const token of pending) {
-      if (token.type !== 'sequence') {
-        continue;
-      }
-      if (isSgr(token.text)) {
-        state.apply(token.text);
+    for (const sequence of pendingSequences) {
+      if (isSgr(sequence)) {
+        state.apply(sequence);
       } else {
-        carried.push(token);
+        carried.push(sequence);
       }
     }
 
-    pending = [];
-    pendingWidth = 0;
+    clearPending();
     return carried;
   };
 
-  /** Writes a word too long for one line, breaking between clusters. */
-  const emitBroken = () => {
-    let here = wordAt;
+  /** Writes what the gap carried that the state cannot reopen, in front of the word it applies to. */
+  const emitCarried = () => {
+    const carried = dropPending();
+    if (carried.length > 0) {
+      emit(carried.join(''), 0, carried);
+    }
+  };
 
-    for (const token of word) {
+  /**
+   * Writes a word too long for one line, breaking between clusters.
+   *
+   * A word read from plain text has a column and a cluster to the code unit, so
+   * it is cut by arithmetic; one read from a segmented stretch has its clusters
+   * and widths already; and one with a sequence in it, or one that straddles the
+   * two, is read again from the line for its tokens.
+   */
+  const emitBroken = () => {
+    if (wordSequences.length === 0 && wordWindow === undefined) {
+      for (let at = wordStart; at < wordEnd;) {
+        if (used > 0 && used + 1 > room) {
+          endLine(base + at);
+        }
+        // as many as fit, and at least the one a line always holds
+        const take = Math.min(wordEnd - at, Math.max(Math.floor(room - used), 1));
+        emit(line.slice(at, at + take), take, NO_SEQUENCES);
+        at += take;
+      }
+      return;
+    }
+
+    let here = base + wordStart;
+
+    if (wordSequences.length === 0 && wordWindow !== mixed) {
+      const { clusters, widths } = wordWindow as Window;
+      for (let i = wordIndex; i < wordIndex + wordCount; i++) {
+        const cluster = clusters[i] as string;
+        const width = widths[i] as number;
+        if (used > 0 && used + width > room) {
+          endLine(here);
+        }
+        emit(cluster, width, NO_SEQUENCES);
+        here += cluster.length;
+      }
+      return;
+    }
+
+    // the walk reads the line with the matcher the scan is in the middle of
+    const resume = sequences.lastIndex;
+    const tokens = tokenizeRange(line, wordStart, wordEnd, sequences);
+    sequences.lastIndex = resume;
+
+    for (const token of tokens) {
       if (used > 0 && used + token.width > room) {
         endLine(here);
       }
-      emit([token]);
+      emit(token.text, token.width, token.type === 'sequence' ? [token.text] : NO_SEQUENCES);
       here += token.text.length;
     }
   };
 
-  /** The columns the word's first cluster takes, which is the least of it a line can hold. */
-  const firstWidth = (): number => word.find((token) => token.type === 'cluster')?.width ?? 0;
+  /** Writes the word as it is, or broken where it has to be. */
+  const emitWord = (broken: boolean) => {
+    if (broken) {
+      emitBroken();
+    } else {
+      emit(line.slice(wordStart, wordEnd), wordWidth, wordSequences);
+    }
+  };
 
   const placeWord = () => {
-    if (word.length === 0) {
+    if (wordStart < 0) {
       return;
     }
 
     if (used + pendingWidth + wordWidth <= room) {
-      emit(pending);
-      emit(word);
+      emitPending();
+      emitWord(false);
     } else if (used > 0) {
-      // there is something to break away from, so the word moves down whole.
-      // What the gap carried that the state cannot reopen goes down with it,
-      // in front of the word it applies to
-      endLine(wordAt);
-      emit(dropPending());
-      if (hard && wordWidth > room) {
-        emitBroken();
-      } else {
-        emit(word);
-      }
-    } else if (atLineStart && hard && pendingWidth > 0 && pendingWidth + firstWidth() <= room) {
+      // there is something to break away from, so the word moves down whole
+      endLine(base + wordStart);
+      emitCarried();
+      emitWord(hard && wordWidth > room);
+    } else if (atLineStart && hard && pendingWidth > 0 && pendingWidth + wordFirst <= room) {
       // the spaces in front of the first word of the input line are the text's
       // own indentation, so they are kept even though the word does not fit
       // beside them -- as long as some of it does. Indentation that leaves no
@@ -469,60 +594,194 @@ function wrapLine(
       // width and ended at once by the break that followed it. A word that may
       // not be broken is the unit that has to fit, and the branch above has
       // already found that it does not
-      emit(pending);
-      pending = [];
-      pendingWidth = 0;
-      if (hard && used + wordWidth > room) {
-        emitBroken();
-      } else {
-        emit(word);
-      }
+      emitPending();
+      emitWord(hard && used + wordWidth > room);
     } else {
       // already at the start of a line, or at the start of one whose own
       // indentation left no room: no break will help, so the word is either
       // split or allowed to run over. Dropping the indentation keeps the
       // effect of any styling among it, as a break does
-      emit(dropPending());
-      if (hard && wordWidth > room) {
-        emitBroken();
-      } else {
-        emit(word);
-      }
+      emitCarried();
+      emitWord(hard && wordWidth > room);
     }
 
-    pending = [];
-    pendingWidth = 0;
-    word = [];
+    wordStart = -1;
     wordWidth = 0;
+    if (wordSequences.length > 0) {
+      wordSequences = [];
+    }
   };
 
-  for (const token of tokens) {
-    const here = at;
-    at += token.text.length;
+  /** A space or a tab. A tab counts as one space and is written as one, so that what was measured is what comes out. */
+  const blank = () => {
+    placeWord();
+    pending += ' ';
+    pendingWidth += 1;
+  };
 
-    if (token.type === 'sequence') {
-      if (word.length === 0) {
-        pending.push(token);
-      } else {
-        word.push(token);
+  /**
+   * Part of a word: the stretch `line[from, to)` of it, `width` columns wide.
+   *
+   * @param from - Where the stretch starts.
+   * @param to - Where it ends.
+   * @param width - The columns it takes.
+   * @param firstWidth - The columns of the first cluster in it.
+   * @param window - The segmented stretch it is a cluster of, when it is one.
+   * @param index - Which of the stretch's clusters it is.
+   */
+  const piece = (
+    from: number,
+    to: number,
+    width: number,
+    firstWidth: number,
+    window?: Window,
+    index = 0
+  ) => {
+    if (wordStart < 0) {
+      wordStart = from;
+      wordFirst = firstWidth;
+      wordWindow = window;
+      wordIndex = index;
+      wordCount = 1;
+    } else if (wordWindow !== window) {
+      wordWindow = mixed;
+    } else {
+      wordCount += 1;
+    }
+    wordEnd = to;
+    wordWidth += width;
+  };
+
+  /**
+   * Reads plain text, which is a column and a cluster to the code unit.
+   *
+   * @param from - Where it starts.
+   * @param to - Where it ends.
+   */
+  const plain = (from: number, to: number) => {
+    for (let at = from; at < to;) {
+      const code = line.charCodeAt(at);
+      if (code === 0x20 || code === 0x09) {
+        blank();
+        at += 1;
+        continue;
       }
+
+      let end = at + 1;
+      while (end < to) {
+        const next = line.charCodeAt(end);
+        if (next === 0x20 || next === 0x09) {
+          break;
+        }
+        end += 1;
+      }
+      piece(at, end, end - at, 1);
+      at = end;
+    }
+  };
+
+  /**
+   * Reads a stretch that has to be segmented.
+   *
+   * @param from - Where it starts.
+   * @param to - Where it ends.
+   */
+  const segmented = (from: number, to: number) => {
+    const window: Window = { clusters: graphemes(line.slice(from, to)), widths: [] };
+    let at = from;
+
+    for (let i = 0; i < window.clusters.length; i++) {
+      const cluster = window.clusters[i] as string;
+      const end = at + cluster.length;
+      if (isBreakSpace(cluster)) {
+        window.widths.push(0);
+        blank();
+      } else {
+        const width = graphemeWidth(cluster);
+        window.widths.push(width);
+        piece(at, end, width, width, window, i);
+      }
+      at = end;
+    }
+  };
+
+  /**
+   * Reads the text between two sequences, which is the unit the segmenter is
+   * asked about: a cluster may not span a sequence, and may span anything else.
+   *
+   * Only what is near a character that is not plain has to be segmented. A
+   * cluster joins a character to its neighbour only when the neighbour is not
+   * ASCII, so two plain characters side by side are never joined and a boundary
+   * between them is one wherever it is looked at from. A stretch is therefore the
+   * characters that are not plain with one plain character on each side of them,
+   * which is the most a cluster can take from either, and a plain character
+   * between two such stretches is in both.
+   *
+   * @param from - Where the run starts.
+   * @param to - Where it ends.
+   */
+  const run = (from: number, to: number) => {
+    let at = from;
+
+    while (at < to) {
+      PLAIN.lastIndex = at;
+      PLAIN.test(line);
+      const stop = Math.min(PLAIN.lastIndex, to);
+      if (stop >= to) {
+        plain(at, to);
+        return;
+      }
+
+      const start = stop > at ? stop - 1 : at;
+      plain(at, start);
+
+      let end = stop;
+      for (;;) {
+        while (end < to && !isPlain(line.charCodeAt(end))) {
+          end += 1;
+        }
+        if (end + 1 < to && !isPlain(line.charCodeAt(end + 1))) {
+          end += 1;
+          continue;
+        }
+        break;
+      }
+
+      end = Math.min(end + 1, to);
+      segmented(start, end);
+      at = end;
+    }
+  };
+
+  let at = 0;
+  sequences.lastIndex = 0;
+
+  for (let match = sequences.exec(line); ; match = sequences.exec(line)) {
+    const stop = match === null ? line.length : match.index;
+    if (stop > at) {
+      run(at, stop);
+    }
+    if (match === null) {
+      break;
+    }
+
+    // a zero-length match would not advance, and the matcher cannot produce
+    // one -- every alternative requires an introducer -- but a guard here is
+    // cheaper than an infinite loop if that ever stops being true
+    if (match[0] === '') {
+      sequences.lastIndex = stop + 1;
+      at = stop;
       continue;
     }
 
-    if (isBreakSpace(token.text)) {
-      placeWord();
-      // a tab counts as one space and is written as one, so that what was
-      // measured is what comes out
-      pending.push({ text: ' ', type: 'cluster', width: 1 });
-      pendingWidth += 1;
-      continue;
+    at = stop + match[0].length;
+    if (wordStart < 0) {
+      pending += match[0];
+      pendingSequences.push(match[0]);
+    } else {
+      wordEnd = at;
+      wordSequences.push(match[0]);
     }
-
-    if (word.length === 0) {
-      wordAt = here;
-    }
-    word.push(token);
-    wordWidth += token.width;
   }
 
   placeWord();
@@ -532,10 +791,7 @@ function wrapLine(
   // be inventing something the text never said. Dropping them would be worse --
   // a caller joining wrapped pieces would lose the styling the next piece was
   // meant to inherit.
-  const trailing = pending
-    .filter((token) => token.type === 'sequence')
-    .map((token) => token.text)
-    .join('');
+  const trailing = pendingSequences.join('');
 
   // read before the trailing sequences take effect, because they are written
   // after it: the close is only for what they do not turn off themselves, and a
@@ -619,13 +875,48 @@ export function truncate(
   if (!(width > 0)) {
     return '';
   }
-  if (stringWidth(text) <= width) {
+
+  // printable ASCII is a cluster and a column to the character, so nothing about
+  // it needs measuring or segmenting
+  const plain = ASCII.test(text);
+  if (plain ? text.length <= width : stringWidth(text) <= width) {
     return text;
   }
 
   const { head, marker, tail } = cutAt(width, mode, opts);
 
-  return cut(tokenize(text), head, marker, tail);
+  if (plain) {
+    return cutPlain(text, head, marker, tail);
+  }
+
+  // a cut at the end keeps the head and the sequences after it, so it stops
+  // reading where the head does; one that keeps the tail has to know where the
+  // tail starts, which is at the far end
+  return tail === 0 ? cutEnd(text, head, marker) : cut(tokenize(text), head, marker, tail);
+}
+
+/** Text that is nothing but printable ASCII: one column and one cluster to a code unit. */
+const ASCII = /^[\u0020-\u007E]*$/;
+
+/**
+ * `cut()` over text that is all printable ASCII, with no tokens made.
+ *
+ * Every code unit is a cluster of one column, so the head is the first `head` of
+ * them and the tail the last `tail`, and nothing is a sequence. The head is
+ * cut by whole columns -- the `floor()` is the cluster that would straddle the
+ * edge being dropped -- and the tail cannot reach into it.
+ *
+ * @param text - The text, which has to be wider than the budget.
+ * @param head - Columns kept from the start.
+ * @param marker - What marks the cut.
+ * @param tail - Columns kept from the end.
+ * @returns The cut text.
+ */
+function cutPlain(text: string, head: number, marker: string, tail: number): string {
+  const headEnd = Math.min(text.length, Math.floor(head));
+  const tailStart = text.length - Math.min(text.length - headEnd, Math.floor(tail));
+
+  return text.slice(0, headEnd) + marker + text.slice(tailStart);
 }
 
 /**
@@ -774,4 +1065,167 @@ function cut(tokens: Token[], head: number, marker: string, tail: number): strin
   }
 
   return firstHidden === tokens.length ? out + marker : out;
+}
+
+/**
+ * `cut()` for a cut at the end, which reads the text only as far as the cut.
+ *
+ * With no tail the result is the text up to the first cluster that does not fit,
+ * the marker, and then only what `cut()` keeps of the rest: every sequence, and
+ * the clusters of no width at the very end, which a tail of nothing still holds.
+ * So the head is found by walking the runs of text between sequences until the
+ * budget runs out -- by code unit where the run is printable ASCII, which is one
+ * column each and a cluster each wherever the next character is also ASCII, and
+ * by cluster where it is not -- and the rest is read for its sequences alone.
+ *
+ * What makes the walk by code unit exact is the one thing it looks at: the
+ * characters it counts, and the one it stops at, are all printable ASCII. A
+ * grapheme break rule joins a character to its neighbour only when the neighbour
+ * is a mark, a joiner, a selector or a prepended character, none of them ASCII,
+ * so a character with an ASCII character after it is a cluster by itself and
+ * one column wide, and the one it stops at is at least a column and so does not
+ * fit. A run that has anything else in the stretch that is read is segmented
+ * whole, as the full walk does, since a cluster can reach across to what is
+ * beyond it.
+ *
+ * @param text - The text, which has to be wider than the budget.
+ * @param head - Columns kept from the start.
+ * @param marker - What marks the cut.
+ * @returns The cut text.
+ */
+function cutEnd(text: string, head: number, marker: string): string {
+  const sequences = matcher();
+  let used = 0;
+  let at = 0;
+  // where the first cluster that does not fit starts, and whether a sequence
+  // follows the run that held it
+  let hidden = -1;
+  let following: RegExpExecArray | null = null;
+
+  for (;;) {
+    const match = sequences.exec(text);
+    const stop = match === null ? text.length : match.index;
+
+    if (stop > at) {
+      const room = head - used;
+      // the characters that would fit, and the one after them
+      const probe = Math.min(stop, at + Math.floor(room) + 1);
+      let end = at;
+      while (end < probe) {
+        const code = text.charCodeAt(end);
+        if (code < 0x20 || code > 0x7e) {
+          break;
+        }
+        end += 1;
+      }
+
+      if (end === probe) {
+        if (stop - at <= room) {
+          used += stop - at;
+        } else {
+          hidden = at + Math.floor(room);
+        }
+      } else {
+        let cluster = at;
+        for (const piece of graphemes(text.slice(at, stop))) {
+          const width = graphemeWidth(piece);
+          if (used + width > head) {
+            hidden = cluster;
+            break;
+          }
+          used += width;
+          cluster += piece.length;
+        }
+      }
+    }
+
+    if (hidden !== -1) {
+      following = match;
+      break;
+    }
+    if (match === null) {
+      return text + marker;
+    }
+    at = stop + match[0].length;
+  }
+
+  return text.slice(0, hidden) + marker + keptAfter(text, hidden, following, sequences);
+}
+
+/**
+ * What `cut()` keeps of the text after the first cluster it hides, when it keeps no
+ * tail: the sequences, and the clusters of no width after the last one that has any.
+ *
+ * @param text - The whole text.
+ * @param hidden - Where the first hidden cluster starts.
+ * @param following - The sequence after the run that holds it, if there is one,
+ *   and the matcher that found it, left just past it.
+ * @param sequences - The matcher.
+ * @returns The rest of the cut text, after its marker.
+ */
+function keptAfter(
+  text: string,
+  hidden: number,
+  following: RegExpExecArray | null,
+  sequences: RegExp
+): string {
+  // the runs of text and the sequences between them, from the hidden cluster on
+  const found: Piece[] = [];
+  let at = hidden;
+  for (let match = following; match !== null; match = sequences.exec(text)) {
+    if (match.index > at) {
+      found.push({ start: at, end: match.index, sequence: false });
+    }
+    at = match.index + match[0].length;
+    found.push({ start: match.index, end: at, sequence: true });
+  }
+  if (at < text.length) {
+    found.push({ start: at, end: text.length, sequence: false });
+  }
+
+  // where the last cluster that takes a column ends: everything after it is
+  // clusters of no width, and a tail of nothing keeps those
+  let lastWide = hidden;
+  for (let i = found.length - 1; i >= 0; i--) {
+    const { start, end, sequence } = found[i] as Piece;
+    if (sequence) {
+      continue;
+    }
+    const code = text.charCodeAt(end - 1);
+    if (code >= 0x20 && code <= 0x7e) {
+      // a character that is drawn ends a cluster that takes a column
+      lastWide = end;
+      break;
+    }
+
+    let cluster = end;
+    const clusters = graphemes(text.slice(start, end));
+    for (let p = clusters.length - 1; p >= 0 && lastWide === hidden; p--) {
+      if (graphemeWidth(clusters[p] as string) > 0) {
+        lastWide = cluster;
+      }
+      cluster -= (clusters[p] as string).length;
+    }
+    if (lastWide !== hidden) {
+      break;
+    }
+  }
+
+  let out = '';
+  for (const { start, end, sequence } of found) {
+    if (sequence) {
+      out += text.slice(start, end);
+    } else if (end > lastWide) {
+      out += text.slice(Math.max(start, lastWide), end);
+    }
+  }
+
+  return out;
+}
+
+/** A stretch of a text: a sequence, or the text between two. */
+interface Piece {
+  end: number;
+  sequence: boolean;
+  start: number;
 }
