@@ -323,9 +323,9 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
   sees: its parent, its environment (`SHLVL`, `_`) and its first milliseconds. That was
   refused for a window this narrow. Dropping the hold on macOS was measured and is not the
   answer either: without it the same stress lost 5 of 360, all at 610 to 630 ms, which is
-  the discard, and SIG-1243's test fails by construction. `sigil mcp`'s answer is
-  unchanged: it cannot tell a program that printed nothing from one whose output this lost,
-  and a program that exits having drawn nothing is the thing to be sceptical of on macOS.
+  the discard, and SIG-1243's test fails by construction. What is left is
+  said on the exit, so that a caller can tell a program that printed nothing from one whose
+  output this lost: see the next entry.
 
   `should hand over what a child wrote and ended before the host held its terminal
   (SIG-1309)` is the test, and it holds the window open instead of waiting to fall into it:
@@ -339,6 +339,60 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
   keeping the drain off there: the test is the guarantee that a late hold is enough.
   The seam is a parameter of the module's own function and nothing public: `spawn()` never
   passes one.
+
+- **The exit says when the output may be incomplete, on macOS under Node, and only then
+  (SIG-1321).** SIG-1309 narrowed the window and left it open, and `sigil mcp` could not tell
+  a program that printed nothing from one whose output was thrown away in it: both are an exit
+  and an empty screen. `PtyExit` has an optional `outputMayBeIncomplete: true`, present or
+  absent and never `false`, so that an exit that says nothing is still `{ code, signal }` and
+  every `toStrictEqual` over one stays what it was.
+
+  **The signal is the terminal not closing by itself.** node-pty reports an exit once the
+  terminal has closed, and gives it 200 ms after the child ends before it destroys the stream
+  and reports the exit anyway. A terminal that closes reaches its own end first -- measured on
+  this Mac (Darwin 27.2.0, Node 26.15.1) as an `end` on node-pty's `_socket` four or five
+  milliseconds after a quick child's exit, for `/bin/echo`, for `true` (which writes nothing), for
+  a child killed with `SIGHUP`, and for `sh -c 'echo hi; sleep 1'` under a host blocked for
+  150 ms -- and a terminal that never does gets a `close` from the destroy alone, with no
+  `end` and no `error`. That was the case in every run that lost its output: the host blocked
+  for 150 ms to 2 s with the hold taken afterwards gave `close` at 360 to 810 ms and nothing
+  before it. `watchHangup()` listens for the two and `spawnNode()` marks an exit that had
+  neither, only where `discardsUnreadOutput()`: Linux's Node 22 hold also ends in node-pty's
+  timer, by design, and loses nothing there. It reads `_socket`, which is not in node-pty's types,
+  as `fd` and `ptsName` already are, and a node-pty whose stream it cannot find marks nothing,
+  because a flag that cannot be told is not set.
+
+  **It is honest in one direction and allowed to be wrong in the other, and the doc on
+  `PtyExit` says so.** It is never set on a run whose terminal closed by itself, which is every
+  ordinary one and a program that wrote nothing among them: a flag keyed to "nothing was
+  delivered" would have been wrong for `true` and every other quiet program. Measured at a load
+  average of 37 to 70 on 18 cores, 400 runs of `node -e` and of a shell that wrote and then
+  waited 300 ms were flagged 0 times, and 300 runs of `/bin/echo` 14 times, 9 of which delivered
+  nothing. It **is** set on runs where nothing was lost, and cannot tell them from the ones
+  that lost something: 300 runs of `/usr/bin/true` were flagged 20 times, since a child that ended
+  before the hold leaves a terminal that cannot close whatever it wrote, and a run whose output
+  the read before the hold did recover is flagged for the same reason. A host starved for the
+  200 ms between node-pty learning that the child had ended and reading the end of the terminal
+  is flagged too, which is also the slowness that loses output; a host that was merely blocked
+  after the spawn is not, and was measured not to be (0 of 60 runs blocked for 300 ms, 1 s and
+  2.5 s, in review). A grandchild holding the terminal was expected to be flagged and is not:
+  on macOS the session leader's exit ends the terminal whatever a descendant holds (0 of 40
+  runs of five shell shapes, in review). The alternatives were an exit with zero bytes delivered, which flags every quiet program and
+  misses a program that wrote and lost its tail, and a time threshold, which has nothing to be
+  measured from. Bun has no such signal: it reads the output itself and hands over the last of it
+  before `exited` resolves, so it is never set there, and neither on Windows, where nothing is
+  held and ConPTY drains first.
+
+  `should say the output may be incomplete where the terminal never closed by itself, on macOS
+  only (SIG-1321)` holds the recovered case through the `afterSpawn` seam, where the flag is
+  expected on macOS and absent on Linux; `should say the output may be incomplete when macOS threw
+  it away` blocks the host for 1.5 s, so that there is nothing to recover, and `should not say the
+  output may be incomplete for a run whose terminal closed by itself` runs a child that writes
+  and one that does not. Sabotaged: `watchHangup()` always answering false fails the first two,
+  always true fails the third and every other test that compares an exit exactly. The last is the
+  one that can fail on a host stalled for 200 ms around an exit, which is what the flag is for.
+  `sigil mcp` says it in the footer and in `app_stop`: see "A program whose output may be
+  incomplete" in `packages/cli/AGENTS.md`.
 
 - **A command that cannot start is refused before anything starts.** node-pty
   reports a command that is not there as an exit of `1` with nothing written, and

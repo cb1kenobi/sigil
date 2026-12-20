@@ -1,4 +1,4 @@
-import { spawn } from '../src/index.js';
+import { spawn, type PtyExit } from '../src/index.js';
 import { discardsUnreadOutput, endsReadAtHangup, nodeExit, spawnNode } from '../src/node.js';
 import { events, fixture, knownPid, read } from './helpers.js';
 import { strip } from '@ttylabs/sigil/ansi';
@@ -35,6 +35,67 @@ function ended(pid: number): boolean {
   } catch (e: unknown) {
     return process.platform === 'linux' && (e as NodeJS.ErrnoException).code === 'ENOENT';
   }
+}
+
+/**
+ * Runs a child that writes a line and ends, with the host blocked from the spawn until the
+ * child has ended: the window SIG-1309 measured, held open rather than waited for.
+ */
+async function runWithHostAway(
+  /** Where the host cannot be asked whether the child has ended, how long it is blocked for. */
+  awayMs = 250,
+  /** How many bytes it writes before its `END`. */
+  size = 10
+): Promise<{
+  chunks: Uint8Array[];
+  exit: PtyExit;
+  atExit: string;
+}> {
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value !== undefined) {
+      env[key] = value;
+    }
+  }
+  const chunks: Uint8Array[] = [];
+  const backend = spawnNode(
+    {
+      args: [fixture('flood.mjs'), String(size)],
+      cols: 80,
+      command: process.execPath,
+      cwd: undefined,
+      env,
+      rows: 24,
+      verbatim: false,
+    },
+    (data) => {
+      chunks.push(data);
+    },
+    (pid) => {
+      // where the child cannot be asked, a quarter of a second (the default) is far longer than a node
+      // takes to start and end, and on a machine too busy for that the test passes having
+      // asked nothing, which is the one way it can be quiet and wrong. Not longer: macOS
+      // throws unread output away about 650 ms after the child ends, before any hold
+      // could exist, and a block that reached it would fail for that instead
+      const pause = new Int32Array(new SharedArrayBuffer(4));
+      const start = Date.now();
+      while (
+        process.platform === 'linux'
+          ? !ended(pid) && Date.now() < start + 10_000
+          : Date.now() < start + awayMs
+      ) {
+        Atomics.wait(pause, 0, 0, 5);
+      }
+    }
+  );
+  // nothing is handed over before the event loop reports something, as ever
+  expect(chunks).toHaveLength(0);
+  let atExit = '';
+  const exit = await backend.exited.then((e) => {
+    atExit = Buffer.concat(chunks).toString();
+    return e;
+  });
+  return { atExit, chunks, exit };
 }
 
 describe('spawn() under Node', () => {
@@ -258,52 +319,10 @@ describe('spawn() under Node', () => {
       // 200 ms later as though the child had written nothing: `sigil mcp` told an agent a
       // program that printed one line had printed none. The wait is where the host is
       // blocked, so nothing is read, held or reported until it is over
-      const env: Record<string, string> = {};
-      for (const [key, value] of Object.entries(process.env)) {
-        if (value !== undefined) {
-          env[key] = value;
-        }
-      }
-      const chunks: Uint8Array[] = [];
-      const backend = spawnNode(
-        {
-          args: [fixture('flood.mjs'), String(size)],
-          cols: 80,
-          command: process.execPath,
-          cwd: undefined,
-          env,
-          rows: 24,
-          verbatim: false,
-        },
-        (data) => {
-          chunks.push(data);
-        },
-        (pid) => {
-          // where the child cannot be asked, a quarter of a second is far longer than a node
-          // takes to start and end, and on a machine too busy for that the test passes having
-          // asked nothing, which is the one way it can be quiet and wrong. Not longer: macOS
-          // throws unread output away about 600 ms after the child ends, before any hold
-          // could exist, and a block that reached it would fail for that instead
-          const pause = new Int32Array(new SharedArrayBuffer(4));
-          const start = Date.now();
-          while (
-            process.platform === 'linux'
-              ? !ended(pid) && Date.now() < start + 10_000
-              : Date.now() < start + 250
-          ) {
-            Atomics.wait(pause, 0, 0, 5);
-          }
-        }
-      );
-      // nothing is handed over before the event loop reports something, as ever
-      expect(chunks).toHaveLength(0);
-      let atExit = '';
-      const exit = await backend.exited.then((e) => {
-        atExit = Buffer.concat(chunks).toString();
-        return e;
-      });
+      const { chunks, exit, atExit } = await runWithHostAway(250, size);
 
-      expect(exit).toStrictEqual({ code: 3, signal: null });
+      expect(exit).toMatchObject({ code: 3, signal: null });
+      expect(chunks.length).toBeGreaterThan(0);
       expect(atExit).toBe(`${'x'.repeat(size)}END`);
     }
   );
@@ -377,6 +396,57 @@ describe('spawn() under Node', () => {
       } finally {
         rmSync(dir, { force: true, recursive: true });
       }
+    }
+  );
+
+  it.skipIf(windows)(
+    'should say the output may be incomplete where the terminal never closed by itself, on macOS only (SIG-1321)',
+    async () => {
+      // the same run: the host was away until the child had ended, so the terminal was held
+      // after it and could not close, and node-pty reported the exit when its wait for the
+      // close was over. The output was recovered here, which is the case the flag is allowed
+      // to be set for without anything having been lost; elsewhere nothing is held after the
+      // child has ended in a way that discards, so the exit says nothing
+      // blocked for 450 ms where the child cannot be asked: a child still running when the hold
+      // is taken closes its terminal as usual and has no flag, so the block has to outlast a
+      // node's start on a busy runner, and stay under the 650 ms the kernel keeps output for
+      const { exit } = await runWithHostAway(450);
+
+      expect(exit).toStrictEqual({
+        code: 3,
+        signal: null,
+        ...(discardsUnreadOutput(process.platform) ? { outputMayBeIncomplete: true } : {}),
+      });
+    }
+  );
+
+  it.skipIf(process.platform !== 'darwin')(
+    'should say the output may be incomplete when macOS threw it away, which is what the flag is for (SIG-1321)',
+    async () => {
+      // a host away for longer than the kernel keeps unread output, about 650 ms after the
+      // child ended: there is nothing to read when the host returns, and what reaches the
+      // caller is the exit alone, which looks exactly like a program that printed nothing
+      const { atExit, exit } = await runWithHostAway(1500);
+
+      expect(atExit).toBe('');
+      expect(exit).toStrictEqual({ code: 3, signal: null, outputMayBeIncomplete: true });
+    }
+  );
+
+  it.skipIf(windows)(
+    'should not say the output may be incomplete for a run whose terminal closed by itself (SIG-1321)',
+    async () => {
+      // the ordinary run, one that wrote and one that wrote nothing: the second is what a
+      // flag keyed to "nothing was delivered" would get wrong. Neither waited on node-pty's
+      // 200 ms for a terminal to close, so a host too slow to read for that long is the one
+      // thing that could fail this, which is also what the flag is for
+      const wrote = spawn(process.execPath, [fixture('flood.mjs'), '10']);
+      const silent = spawn(process.execPath, ['-e', 'process.exit(0)']);
+      const written = read(wrote);
+
+      expect(await wrote.exited).toStrictEqual({ code: 3, signal: null });
+      expect(written.text()).toBe('xxxxxxxxxxEND');
+      expect(await silent.exited).toStrictEqual({ code: 0, signal: null });
     }
   );
 
@@ -505,7 +575,7 @@ describe('spawn() under Node', () => {
       pty.write('x');
       pty.resize(10, 10);
 
-      expect(kill.mock.calls.filter(([pid]) => pid === pty.pid)).toStrictEqual([]);
+      expect(kill.mock.calls.filter(([pid]) => pid === knownPid(pty))).toStrictEqual([]);
       expect([pty.cols, pty.rows]).toStrictEqual([80, 24]);
     } finally {
       kill.mockRestore();

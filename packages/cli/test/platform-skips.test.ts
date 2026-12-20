@@ -19,7 +19,8 @@ const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '../../..');
 const script = join(root, 'scripts', 'platform-skips.mjs');
 
-const { PLATFORM_SILENT } = (await import(pathToFileURL(script).href)) as {
+const { CANARY_BLIND, PLATFORM_SILENT } = (await import(pathToFileURL(script).href)) as {
+  CANARY_BLIND: string;
   PLATFORM_SILENT: string;
 };
 
@@ -80,7 +81,14 @@ describe('the words a skip and a demo share', () => {
       'demos/config/04-watch.js',
     ]) {
       expect(readFileSync(join(root, file), 'utf-8'), file).toContain(PLATFORM_SILENT);
+      expect(readFileSync(join(root, file), 'utf-8'), file).toContain(CANARY_BLIND);
     }
+  });
+
+  it('should keep a blind control and an excused check apart', () => {
+    // a note holding both would be counted as excused, and the number would stop meaning that
+    expect(CANARY_BLIND).not.toContain(PLATFORM_SILENT);
+    expect(PLATFORM_SILENT).not.toContain(CANARY_BLIND);
   });
 
   it("should be found in a demo's output the way the demo prints it", () => {
@@ -98,6 +106,19 @@ describe('the words a skip and a demo share', () => {
       `the user file is replaced atomically: -- (${PLATFORM_SILENT} for this, so there was nothing to publish)`,
     ]);
     expect(excused('nothing to see\n', PLATFORM_SILENT)).toEqual([]);
+  });
+
+  it("should name the step a blind line belongs to when a handler's line is between them", () => {
+    const stdout = [
+      'the user file is replaced atomically, the way an editor saves:',
+      '  [all] editor.theme: "dark" -> "light"',
+      `  (${CANARY_BLIND})`,
+    ].join('\n');
+    expect(excused(stdout, CANARY_BLIND)).toEqual([
+      `the user file is replaced atomically, the way an editor saves: -- (${CANARY_BLIND})`,
+    ]);
+    // and it is not read as the other thing
+    expect(excused(stdout, PLATFORM_SILENT)).toEqual([]);
   });
 });
 
@@ -149,6 +170,74 @@ describe('the count of what the platform excused', () => {
       '`test/demos.test.ts > should run demos/config/04-watch.js`: the step'
     );
     expect(stdout).not.toContain('no bun');
+  });
+
+  it('should list a wait the second watcher was blind for beside the number, and not in it', () => {
+    const { stdout, code } = run(
+      durations([
+        {
+          project: 'sigil',
+          file: 'test/config/watch-real.test.ts',
+          ms: 9000,
+          tests: [
+            [
+              'a watcher > survives a replace',
+              'p',
+              40,
+              0,
+              [`${CANARY_BLIND} (waiting for the second replace; it was told: rename:config.json)`],
+            ],
+            ['a watcher > says what changed', 'p', 12, 0],
+          ],
+        },
+        {
+          project: 'cli',
+          file: 'test/demos.test.ts',
+          ms: 9000,
+          tests: [
+            [
+              'should run demos/config/04-watch.js',
+              'p',
+              8000,
+              0,
+              [`the step -- (${CANARY_BLIND})`],
+            ],
+          ],
+        },
+      ])
+    );
+    expect(code).toBe(0);
+    // the heading's number is checks that were excused, and nothing was
+    expect(stdout).toContain('### Platform-silent checks (macOS, yojimbo-2): 0');
+    expect(stdout).toContain('0 tests skipped and 0 demo steps excused, out of 3 tests');
+    expect(stdout).toContain('The second watcher heard nothing about 2 published writes');
+    expect(stdout).toContain('`test/config/watch-real.test.ts > a watcher > survives a replace`');
+    expect(stdout).toContain('it was told: rename:config.json');
+    expect(stdout).toContain(
+      '`test/demos.test.ts > should run demos/config/04-watch.js`: the step'
+    );
+    expect(stdout).not.toContain('::warning::');
+  });
+
+  it('should say one published write in the singular', () => {
+    const { stdout } = run(
+      durations([
+        {
+          project: 'sigil',
+          file: 'a.test.ts',
+          ms: 1,
+          tests: [['one', 'p', 1, 0, [`${CANARY_BLIND} (waiting for a replace)`]]],
+        },
+      ])
+    );
+    expect(stdout).toContain('heard nothing about 1 published write,');
+  });
+
+  it('should say nothing about a blind control when there was none', () => {
+    const { stdout } = run(
+      durations([{ project: 'sigil', file: 'a.test.ts', ms: 1, tests: [['one', 'p', 1, 0]] }])
+    );
+    expect(stdout).not.toContain('The second watcher');
   });
 
   it('should say zero for a job that was not excused, and not leave it out', () => {

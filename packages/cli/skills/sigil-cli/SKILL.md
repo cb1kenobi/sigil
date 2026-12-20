@@ -574,6 +574,14 @@ layout, colour and alignment (a screen over 20,000 cells is refused, and it take
   moment. A program that animates never goes quiet, so wait on its text.
 - **A timeout is a result, not an error.** `app_wait` says why it ended: the text
   appeared, the screen went quiet, the program ended or it timed out.
+- **A program that ended with "output may be incomplete" on its footer is not one that
+  printed nothing.** On macOS a program that writes and exits before the server has read its
+  terminal can lose what it wrote, and the screen is then blank or short. The footer and
+  `app_stop` say so, and `structuredContent.exit.outputMayBeIncomplete` is `true`; run it
+  again, or keep it running for a moment after it prints, as
+  `sh -c 'program; s=$?; sleep 1; exit $s'` does: it keeps the program's exit code rather
+  than `sleep`'s. Without
+  the note the screen is what the pty delivered, which is not a promise on Windows.
 - **A session lives until `app_stop`.** There are at most 16 at once. Every one is
   killed when the client closes stdin, on `SIGTERM`, `SIGINT` and `SIGHUP`, and when
   the server exits. A pty has one output stream, so stderr is in the screen.
