@@ -2259,8 +2259,10 @@ what settled it is the measurement.
     (about 7,200 events a second under the runners' directory, load 72) lost none either.
     So load, three jobs, file traffic at several times what the suite makes, and the `fseventsd` CPU
     (up to 317% in a window) do not reproduce it. No watch test has failed since the fix
-    either: 37 macOS jobs of 16 PRs rerun after it finished green, and the two that failed
-    failed other tests.
+    either: 44 macOS jobs of 16 PRs were rerun after it, 42 finished green, and the two
+    that failed (both in run 50442174199) failed other tests, with every watch test in
+    them passing. Counted from each run's rerun attempts, once per job, for jobs that
+    started after 15:40Z.
   - **Disk pressure is neither shown nor ruled out.** A 256 MB APFS image under
     `RUNNER_TEMP` was filled step by step with a probe on it. At 91% used (26 MB
     free) 249 probes lost none. Below about 6 MB free APFS refuses the writes themselves
