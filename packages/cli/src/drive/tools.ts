@@ -643,7 +643,7 @@ export function driveTools(sessions: Sessions): ProtocolTool[] {
                 ? `ended by ${info.exit.signal}`
                 : `exited with code ${info.exit.code}`;
           const command = [info.command, ...info.args].map(shown).join(' ');
-          return `${info.id} ${state}: ${command} (pid ${info.pid}), ${info.cols}x${info.rows}, in ${shown(info.cwd)}`;
+          return `${info.id} ${state}: ${command} (${info.pid === undefined ? 'pid not known' : `pid ${info.pid}`}), ${info.cols}x${info.rows}, in ${shown(info.cwd)}`;
         });
         return {
           content: [
@@ -660,7 +660,7 @@ export function driveTools(sessions: Sessions): ProtocolTool[] {
               cwd: info.cwd,
               exit: info.exit ?? null,
               id: info.id,
-              pid: info.pid,
+              pid: info.pid ?? null,
               rows: info.rows,
               running: info.exit === undefined,
             })),
