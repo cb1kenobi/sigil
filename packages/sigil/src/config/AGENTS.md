@@ -2429,11 +2429,12 @@ publishes, the wait succeeds, and every test passes with its control silently bl
   rightly forgotten as a stranger but which proves the platform names temp files. So a
   note needs the canary to have been told something, and nothing it was told to name a
   temp file -- one the test **ever** wrote on that directory (`Canary.written`, which a
-  mark does not clear). A name ending `.tmp` that this test did not write was counted as one
-  for a while, because `config.save()` writes a temp file of its own and run
-  50524069307's one blind note was a canary told that and the destination (macOS node 22,
-  in the test that saves); SIG-1325 took the suffix back out, see the entry below; and a verdict waits `GRACE` (250 ms, what `ranOut()` gives the
+  mark does not clear); and a verdict waits `GRACE` (250 ms, what `ranOut()` gives the
   watcher the other way) and is asked again, because the config watcher is first in line.
+  (A name ending `.tmp` that this test did not write was counted as one for a while,
+  because `config.save()` writes a temp file of its own and run 50524069307's one blind
+  note was a canary told that and the destination, on macOS node 22 in the test that
+  saves; SIG-1325 took the suffix back out, see the entry below.)
   The same 42 runs then carried none, and that was a sample: 120 runs, 24 at once, still
   carried one. It was the first wait of a canary, in `should publish nothing for a real
   change a higher layer shadows`, told only `rename:config.json`. `changed()` arms the
