@@ -2756,15 +2756,18 @@ events from one that will not.
 
 Two limits worth knowing, both named rather than guarded. A change that lands
 between the config's own read and your `watch()` call is not delivered **on its
-own**, because nothing was watching yet — it is not lost, though: the next event
-diffs against the value the config is still holding, so that earlier change
-arrives merged into the next publish. And a filesystem event can be **dropped** —
+own** under `poll` or a custom source, because nothing was watching yet — it is
+not lost, though: the next event diffs against the value the config is still
+holding, so that earlier change arrives merged into the next publish. Under
+`fs.watch` the watcher re-reads once, about 150ms after it starts, so the change
+is published then (a layer holding an unsaved `set()` is left alone by that
+read, where an event would overwrite it). And a filesystem event can be **dropped** —
 measured at about 3% for a watcher written to immediately after it is created,
 under heavy parallel load — which in the steady state costs latency and recovers
 on the next write. During a climb it would be permanent, so while the watcher is
 not on the directory it wants it re-checks every `interval`. (`interval` has two
 jobs: that re-check under `fs.watch`, and how often the file is stat'd under
-`poll`. A debounce `setTimeout` runs on every event, and under `poll` a
+`poll`. A debounce `setTimeout` runs on every event, a one-shot re-read follows each `fs.watch` the source opens or closes, and under `poll` a
 `watchFile` runs for as long as you are watching; all of them are unref'd, so
 none holds the process open.)
 
