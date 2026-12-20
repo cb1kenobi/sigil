@@ -113,6 +113,23 @@ const MIN_INTERVAL = 10;
 export const REARM_SETTLE = 100;
 
 /**
+ * The longest a burst of changes to what is watched may postpone the re-read,
+ * in milliseconds, counted from the first of them.
+ *
+ * `REARM_SETTLE` is trailing, and a trailing wait with nothing to end it is
+ * pushed back by every call that lands inside it: an app calling
+ * `Config.recheck()` every few tens of milliseconds as a file tree opens and
+ * closes watchers would never be read for, and an event the platform dropped
+ * would stay lost for as long as it kept up. Five times the settle: long enough
+ * that ordinary bursts -- a `watch()` arming several layers, a pane opening a
+ * handful of watchers -- are still one read, short enough that a loss waits
+ * half a second at worst before the read that finds it, and a burst that long
+ * is read twice a second at a `readFileSync` and a compare per layer. See "A
+ * re-read has a maximum wait" in `AGENTS.md`.
+ */
+export const REARM_MAX_WAIT: number = REARM_SETTLE * 5;
+
+/**
  * How many times the climb may fail before it gives up.
  *
  * It fails only where the directory it just found has vanished between the
@@ -716,14 +733,49 @@ function fsSource(interval: number): WatchSource {
 
   const dirs = new Map<string, Dir>();
 
-  /** The one pending re-read, which every change to what is watched resets. */
+  /** The one pending re-read, which a change to what is watched moves, up to the cap. */
   let rearm: ReturnType<typeof setTimeout> | undefined;
+
+  /** When the first change of the current burst was asked, by `performance.now()`. */
+  let burst = 0;
+
+  /** When the pending re-read is due, by the same clock. */
+  let due = 0;
+
+  /** When the latest change was asked, the ones the cap left alone included. */
+  let last = 0;
 
   /** Forgets the pending re-read. */
   const unrearm = (): void => {
     if (rearm !== undefined) {
       clearTimeout(rearm);
       rearm = undefined;
+    }
+  };
+
+  /** Sets the one timer, `wait` from `now`. */
+  const arm = (now: number, wait: number): void => {
+    due = now + wait;
+    rearm = setTimeout(fire, wait);
+    rearm.unref?.();
+  };
+
+  /** The re-read, and the one after it that a capped read owes the latest call. */
+  const fire = (): void => {
+    rearm = undefined;
+    for (const entry of dirs.values()) {
+      for (const listener of entry.listeners) {
+        listener(true);
+      }
+    }
+    // compared with when this was due and not with the clock, so a read the cap
+    // did not bring forward -- due exactly a settle after the latest call -- owes
+    // nothing, however early or late the timer ran; a listener can have gone in
+    // the loop above, and with none left there is nobody to read for
+    if (last + REARM_SETTLE > due && rearm === undefined && dirs.size > 0) {
+      const now = performance.now();
+      burst = now;
+      arm(now, Math.max(0, last + REARM_SETTLE - now));
     }
   };
 
@@ -738,23 +790,37 @@ function fsSource(interval: number): WatchSource {
    * The listeners are told `true`: nothing was seen, so a layer with an unsaved
    * edit keeps it.
    * Trailing, so the layers of one `watch()` arming one after another cost one
-   * re-read after the last of them rather than one each. A one-shot and not a
+   * re-read after the last of them rather than one each -- but only up to
+   * `REARM_MAX_WAIT` after the first: a call past that does not move the timer
+   * and the next one after it fires starts a new burst. A read the cap brought
+   * forward can land inside the restart of a call made just before it, so where
+   * the latest call is less than a settle old when it fires, it is followed by
+   * one more read a settle after that call -- which is what the burst would have
+   * ended with uncapped, and is what makes the last restart of a churn followed
+   * by a read that comes after it. A one-shot and not a
    * poll: it is set by a change and clears itself, so nothing here runs while
    * the watch is steady. What it cannot see is a watch **somebody else's** code
    * adds or closes in this process, which is outside this source and is the
    * limit `AGENTS.md` records.
    */
   const rearmed = (): void => {
-    unrearm();
-    rearm = setTimeout(() => {
-      rearm = undefined;
-      for (const entry of dirs.values()) {
-        for (const listener of entry.listeners) {
-          listener(true);
-        }
+    const now = performance.now();
+    last = now;
+    let wait = REARM_SETTLE;
+    if (rearm === undefined) {
+      burst = now;
+    } else {
+      // the pending timer is never set past the cap, so once the cap is reached
+      // it is already due and the call has nothing to add to it but `last`, which
+      // is what says a read is owed after it
+      const left = burst + REARM_MAX_WAIT - now;
+      if (left <= 0) {
+        return;
       }
-    }, REARM_SETTLE);
-    rearm.unref?.();
+      wait = Math.min(wait, left);
+      unrearm();
+    }
+    arm(now, wait);
   };
 
   /** Closes a directory's watcher, if it has one. */
@@ -929,7 +995,7 @@ function fsSource(interval: number): WatchSource {
     return entry.at !== was;
   };
 
-  return (path, onEvent) => {
+  const source: WatchSource = (path, onEvent) => {
     // the **real** file's directory, which is where its entry changes. A
     // symlinked config is a supported layout rather than an exotic one -- it is
     // what every dotfile manager makes of one, and `writeAtomic()` deliberately
@@ -1001,4 +1067,18 @@ function fsSource(interval: number): WatchSource {
       }
     };
   };
+
+  // what `Config.recheck()` calls: the app opened or closed a watcher of its own,
+  // which restarts libuv's one stream under ours exactly as our own `fs.watch`
+  // does, so the answer is the same trailing re-read through the same timer --
+  // and a call made close to one of ours, or to another of its own, is one read
+  // rather than two. Nothing to ask while nothing is watched: the last
+  // disposer cleared the timer, and one set now would fire over no listener
+  source.recheck = (): void => {
+    if (dirs.size > 0) {
+      rearmed();
+    }
+  };
+
+  return source;
 }

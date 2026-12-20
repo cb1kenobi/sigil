@@ -2771,6 +2771,42 @@ jobs: that re-check under `fs.watch`, and how often the file is stat'd under
 `watchFile` runs for as long as you are watching; all of them are unref'd, so
 none holds the process open.)
 
+#### A watcher of your own: `config.recheck()`
+
+On macOS every `fs.watch` in an event loop (a worker thread has its own) is served by
+one stream, which Node restarts whenever **any** watcher is added or closed, and an event that was in
+flight under every other watcher at that moment is dropped — measured at about
+-5 to +10 ms around the change, and never delivered late. The watcher re-reads
+after the watches **it** opens and closes, so that is a delay rather than a
+loss. One your app opens — a file-tree pane, a log tail, a dev reload, or another
+`Config` — it cannot see, so tell it:
+
+```js
+const tail = fs.watch(logFile, onLog);
+config.recheck(); // after the fs.watch() ...
+
+tail.close();
+config.recheck(); // ... and after the close()
+```
+
+`recheck()` schedules what the watcher's own restarts schedule, through the same
+timer: one re-read of each watched layer, asked about 100ms after the last call and
+read one debounce later, so calls close together are one read. It is the quiet kind of re-read — a layer holding an
+unsaved `set()` keeps it, and a read that fails says nothing — and it does
+nothing at all while nothing is being watched, under `poll: true` (a poll stats
+the file on a timer and loses nothing to a restart) or over a custom `source`
+without a `recheck()` of its own. **The limit, plainly:** it narrows the window
+for watchers you tell it about and does nothing for ones you do not. Calls
+that keep arriving closer than 100ms apart keep postponing the read, but never
+past half a second from the first of them: it is read then, and the next call
+starts a new wait. An app that
+cannot accept a lost edit while it churns watchers it cannot name passes
+`poll: true`.
+
+A custom `source` takes part by carrying a `recheck()` property, a function that
+does what it does after changing what it watches: `onEvent(true)` for each
+listener, once, a moment from now.
+
 ### The schema
 
 Config's own schema, declared by dotted path, in the parser's own type

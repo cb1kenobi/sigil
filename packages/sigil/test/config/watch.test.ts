@@ -891,6 +891,146 @@ describe('watch()', () => {
       expect(store.reads()).toBe(before + 1);
       expect(errors).to.deep.equal([]);
     });
+
+    describe('config.recheck(), for a watch the app opened or closed itself', () => {
+      // SIG-1320. `Config` does not re-read anything here: it asks the source, which
+      // owns the settle timer, and whatever the source then says arrives the way
+      // any `onEvent(true)` does -- which the describe above pins. So these are
+      // about the one thing `Config` adds, which is **whether and when it asks**
+
+      /** A source with a `recheck()` that counts, and fires `true` as the real one would. */
+      function rechecking(value: unknown): {
+        asked: () => number;
+        config: ReturnType<typeof createConfigSync>;
+        errors: unknown[];
+        source: ReturnType<typeof fakeSource>;
+        store: ReturnType<typeof stubStore>;
+      } {
+        const store = stubStore(value);
+        const source = fakeSource();
+        let asked = 0;
+        source.recheck = (): void => {
+          asked++;
+          source.fire(true);
+        };
+        const errors: unknown[] = [];
+        const config = createConfigSync({
+          layers: [{ name: 'user', store }],
+          watch: { onError: (e) => errors.push(e), source },
+        });
+        return { asked: () => asked, config, errors, source, store };
+      }
+
+      it('should ask the source it is watching through, once per call', () => {
+        const { asked, config } = rechecking({ a: 1 });
+        config.watch(() => {});
+
+        config.recheck();
+        expect(asked()).toBe(1);
+        config.recheck();
+        expect(asked()).toBe(2);
+      });
+
+      it('should publish what the file holds now, through the source and the debounce', () => {
+        const { config, store } = rechecking({ a: 1 });
+        const seen: ConfigChange[] = [];
+        config.watch('a', (change) => seen.push(change));
+
+        // a write the platform dropped: no event, so nothing but the re-read finds it
+        store.set({ a: 2 });
+        config.recheck();
+        expect(seen).to.deep.equal([]);
+        vi.advanceTimersByTime(50);
+
+        expect(seen).to.deep.equal([{ path: 'a', previous: 1, value: 2 }]);
+      });
+
+      it('should leave an unsaved set alone, as every re-read nothing prompted does', () => {
+        const { asked, config, store } = rechecking({ a: 1 });
+        config.watch('a', () => {});
+
+        config.set('a', 50);
+        store.set({ a: 2 });
+        config.recheck();
+        vi.advanceTimersByTime(50);
+
+        expect(asked()).toBe(1);
+        expect(config.get('a')).toBe(50);
+        expect(config.layers[0]?.dirty).toBe(true);
+      });
+
+      it('should not replace the timer of an event already waiting', () => {
+        const { asked, config, source, store } = rechecking({ a: 1 });
+        config.watch('a', () => {});
+
+        config.set('a', 50);
+        store.set({ a: 2 });
+        // the real event, then the app's call before its debounce is up: the event's
+        // reload must still be the one that runs, and it overwrites
+        source.fire();
+        config.recheck();
+        vi.advanceTimersByTime(50);
+        expect(asked()).toBe(1);
+        expect(config.get('a')).toBe(2);
+      });
+
+      it('should do nothing before anything is watched', () => {
+        const { asked, config } = rechecking({ a: 1 });
+        config.recheck();
+        expect(asked()).toBe(0);
+      });
+
+      it('should do nothing once the last handler is gone', () => {
+        const { asked, config } = rechecking({ a: 1 });
+        const stop = config.watch(() => {});
+        stop();
+
+        config.recheck();
+        expect(asked()).toBe(0);
+      });
+
+      it('should ask again after the watch was stopped and started', () => {
+        // the source is the one the **current** watch is on, so a second watch is a
+        // second source and not a stale reference to the first
+        const { asked, config } = rechecking({ a: 1 });
+        config.watch(() => {})();
+        config.watch(() => {});
+
+        config.recheck();
+        expect(asked()).toBe(1);
+      });
+
+      it('should be a no-op over a source that has no recheck', () => {
+        // the optional member: a source written before it existed keeps working
+        const store = stubStore({ a: 1 });
+        const source = fakeSource();
+        const errors: unknown[] = [];
+        const config = createConfigSync({
+          layers: [{ name: 'user', store }],
+          watch: { onError: (e) => errors.push(e), source },
+        });
+        config.watch(() => {});
+
+        expect(source.recheck).toBe(undefined);
+        config.recheck();
+        // a call that went through would throw, and a thrown one is reported
+        expect(errors).to.deep.equal([]);
+        vi.advanceTimersByTime(500);
+        expect(store.reads()).toBe(1);
+      });
+
+      it('should report a recheck that throws through onError, and not throw', () => {
+        const { config, errors, source } = rechecking({ a: 1 });
+        config.watch(() => {});
+        const boom = new Error('boom');
+        source.recheck = (): void => {
+          throw boom;
+        };
+
+        expect(() => config.recheck()).not.toThrow();
+        expect(errors).to.deep.equal([boom]);
+      });
+    });
   });
 
   it('should overwrite an unsaved set, and say so', () => {

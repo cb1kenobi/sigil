@@ -121,11 +121,12 @@ vi.mock('node:fs', async (importOriginal) => {
   };
 });
 
-const { createSource, REARM_SETTLE } = await import('../../src/config/watch.js');
+const { createSource, REARM_MAX_WAIT, REARM_SETTLE } = await import('../../src/config/watch.js');
 // after the mock and through it, exactly as the subject reaches it: the source
 // resolves with `realPathOf()`, so a fixture that spelled the expected path any
 // other way is comparing against a second answer to the same question
 const { realPathOf } = await import('../../src/config/atomic.js');
+const realConfig = await import('../../src/config/index.js');
 
 let root: string;
 
@@ -836,6 +837,248 @@ describe('the re-read after the source changed what it watches', () => {
     expect(calls.slice(-2)).to.deep.equal([`watch ${sub}`, `watch ${two}`]);
     vi.advanceTimersByTime(REARM_SETTLE);
     expect(one.told()).toBe(2);
+  });
+
+  it('should re-read every directory when the app says it changed a watch of its own', () => {
+    // SIG-1320: the app opened or closed an `fs.watch` this source knows nothing
+    // about, which restarts the same stream. No `fs.watch` of ours was called, so
+    // the answer is the one timer, asked for by name
+    const source = createSource({});
+    const one = counted('one', source);
+    const two = counted('two', source);
+    vi.advanceTimersByTime(REARM_SETTLE);
+    expect([one.told(), two.told()]).to.deep.equal([1, 1]);
+    const watches = calls.length;
+
+    source.recheck?.();
+    expect(vi.getTimerCount()).toBe(1);
+    vi.advanceTimersByTime(REARM_SETTLE - 1);
+    expect([one.told(), two.told()]).to.deep.equal([1, 1]);
+    vi.advanceTimersByTime(1);
+    expect([one.told(), two.told()]).to.deep.equal([2, 2]);
+    // said as nothing seen, so a layer holding an unsaved edit keeps it
+    expect(one.last()).toBe(true);
+    // and it asked the filesystem for nothing: it is a re-read, not a re-arm
+    expect(calls).to.have.length(watches);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('should make calls close together one re-read, from the last of them', () => {
+    const source = createSource({});
+    const one = counted('one', source);
+    vi.advanceTimersByTime(REARM_SETTLE);
+
+    source.recheck?.();
+    vi.advanceTimersByTime(REARM_SETTLE - 40);
+    source.recheck?.();
+    vi.advanceTimersByTime(REARM_SETTLE - 1);
+    expect(one.told()).toBe(1);
+    vi.advanceTimersByTime(1);
+    expect(one.told()).toBe(2);
+    vi.advanceTimersByTime(REARM_SETTLE * 10);
+    expect(one.told()).toBe(2);
+  });
+
+  it("should share the timer with the source's own restarts", () => {
+    // one close of ours and one call of the app's, near each other, are one read
+    const source = createSource({});
+    const one = counted('one', source);
+    const two = counted('two', source);
+    vi.advanceTimersByTime(REARM_SETTLE);
+    expect([one.told(), two.told()]).to.deep.equal([1, 1]);
+
+    two.stop();
+    vi.advanceTimersByTime(60);
+    source.recheck?.();
+    expect(vi.getTimerCount()).toBe(1);
+    // trailing from the call, so the timer the close set is the one moved: nothing
+    // at the close's own deadline, one read at the call's
+    vi.advanceTimersByTime(REARM_SETTLE - 60);
+    expect(one.told()).toBe(1);
+    vi.advanceTimersByTime(60);
+    expect(one.told()).toBe(2);
+    vi.advanceTimersByTime(REARM_SETTLE * 10);
+    expect(one.told()).toBe(2);
+  });
+
+  it('should read within the cap while recheck() keeps arriving, once per burst', () => {
+    // an app that opens and closes watchers as a pane scrolls calls recheck() more
+    // often than the settle, and a trailing wait with no end was pushed back by
+    // every one of them
+    const source = createSource({});
+    const one = counted('one', source);
+    vi.advanceTimersByTime(REARM_SETTLE);
+    expect(one.told()).toBe(1);
+
+    const heard: number[] = [];
+    let before = one.told();
+    for (let at = 0; at <= 2000; at += 50) {
+      source.recheck?.();
+      vi.advanceTimersByTime(50);
+      if (one.told() !== before) {
+        // when it was heard, after the advance, so the bound below is the cap's own
+        heard.push(at + 50);
+        before = one.told();
+      }
+    }
+    // the first read is no later than the cap after the first call, which was at 0
+    expect(heard[0]).toBeLessThanOrEqual(REARM_MAX_WAIT);
+    // one per burst and not one per call: forty calls, four or so reads
+    expect(heard.length).toBeGreaterThanOrEqual(3);
+    expect(heard.length).toBeLessThanOrEqual(5);
+    // and every one of them is at least a cap after the one before, within a call
+    for (let i = 1; i < heard.length; i++) {
+      expect(heard[i]! - heard[i - 1]!).toBeGreaterThanOrEqual(REARM_MAX_WAIT - 50);
+    }
+
+    // the churn stops and what is left is read once, then nothing
+    vi.advanceTimersByTime(REARM_MAX_WAIT * 4);
+    const settled = one.told();
+    vi.advanceTimersByTime(REARM_MAX_WAIT * 4);
+    expect(one.told()).toBe(settled);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('should not push the pending read back once the cap is reached', () => {
+    const source = createSource({});
+    const one = counted('one', source);
+    vi.advanceTimersByTime(REARM_SETTLE);
+    expect(one.told()).toBe(1);
+
+    source.recheck?.();
+    // calls inside the settle each move the timer, but never past the cap, so the
+    // last of them, a few ms short of the cap, is read **at** the cap and not a
+    // settle after its own call
+    let elapsed = 0;
+    while (elapsed + 60 <= REARM_MAX_WAIT - 20) {
+      vi.advanceTimersByTime(60);
+      elapsed += 60;
+      source.recheck?.();
+    }
+    expect(one.told()).toBe(1);
+    expect(vi.getTimerCount()).toBe(1);
+    vi.advanceTimersByTime(REARM_MAX_WAIT - elapsed - 1);
+    expect(one.told()).toBe(1);
+    vi.advanceTimersByTime(1);
+    expect(one.told()).toBe(2);
+  });
+
+  it('should follow a read the cap brought forward with one a settle after the last call', () => {
+    // the read at the cap lands inside the restart of a call made just before it,
+    // and with the churn over nothing else would read after that restart
+    const source = createSource({});
+    const one = counted('one', source);
+    vi.advanceTimersByTime(REARM_SETTLE);
+    expect(one.told()).toBe(1);
+
+    source.recheck?.();
+    let elapsed = 0;
+    while (elapsed + 60 <= REARM_MAX_WAIT - 20) {
+      vi.advanceTimersByTime(60);
+      elapsed += 60;
+      source.recheck?.();
+    }
+    // the last call is 20 ms short of the cap
+    expect(REARM_MAX_WAIT - elapsed).toBe(20);
+    vi.advanceTimersByTime(REARM_MAX_WAIT - elapsed);
+    expect(one.told()).toBe(2);
+    // the owed read, a settle after the last call and not a settle after the cap
+    expect(vi.getTimerCount()).toBe(1);
+    vi.advanceTimersByTime(elapsed + REARM_SETTLE - REARM_MAX_WAIT - 1);
+    expect(one.told()).toBe(2);
+    vi.advanceTimersByTime(1);
+    expect(one.told()).toBe(3);
+    // and that one, due a settle after the call, owes nothing
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(REARM_SETTLE * 10);
+    expect(one.told()).toBe(3);
+  });
+
+  it('should start a new burst, and a new cap, with the call after the read', () => {
+    const source = createSource({});
+    const one = counted('one', source);
+    vi.advanceTimersByTime(REARM_SETTLE);
+
+    // keep the burst alive up to the cap, so the read is the cap's and not the settle's
+    source.recheck?.();
+    let elapsed = 0;
+    while (elapsed + 60 <= REARM_MAX_WAIT - 20) {
+      vi.advanceTimersByTime(60);
+      elapsed += 60;
+      source.recheck?.();
+    }
+    vi.advanceTimersByTime(REARM_MAX_WAIT - elapsed - 1);
+    expect(one.told()).toBe(1);
+    vi.advanceTimersByTime(1);
+    expect(one.told()).toBe(2);
+
+    // a fresh burst waits the settle again rather than inheriting the spent cap
+    source.recheck?.();
+    vi.advanceTimersByTime(REARM_SETTLE - 1);
+    expect(one.told()).toBe(2);
+    vi.advanceTimersByTime(1);
+    expect(one.told()).toBe(3);
+  });
+
+  it('should clear the cap with the last listener, so the next burst starts fresh', () => {
+    const source = createSource({});
+    const one = counted('one', source);
+    // a burst still live, near its cap, when the last listener goes
+    let elapsed = 0;
+    while (elapsed + 60 <= REARM_MAX_WAIT - 20) {
+      source.recheck?.();
+      vi.advanceTimersByTime(60);
+      elapsed += 60;
+    }
+    expect(one.told()).toBe(0);
+    one.stop();
+    expect(vi.getTimerCount()).toBe(0);
+
+    const two = counted('two', source);
+    vi.advanceTimersByTime(REARM_SETTLE - 1);
+    expect(two.told()).toBe(0);
+    vi.advanceTimersByTime(1);
+    expect(two.told()).toBe(1);
+  });
+
+  it('should set no timer while nothing is watched', () => {
+    // the last disposer cleared it, and one set now would fire over no listener
+    const source = createSource({});
+    expect(vi.getTimerCount()).toBe(0);
+    source.recheck?.();
+    expect(vi.getTimerCount()).toBe(0);
+
+    const one = counted('one', source);
+    one.stop();
+    source.recheck?.();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('should have no recheck on the poll source, which loses nothing to a restart', () => {
+    expect(createSource({ poll: true }).recheck).toBe(undefined);
+  });
+
+  it('should be what Config.recheck() reaches over the default source', () => {
+    // the wiring and nothing else: `Config` asks the source it built, the built-in
+    // source has a `recheck()`, and a write the platform never told anybody of
+    // is read once the settle has passed
+    const { createConfigSync, json } = realConfig;
+    const file = join(root, 'config.json');
+    writeFileSync(file, '{ "a": 1 }');
+    const config = createConfigSync({ layers: [{ name: 'user', store: json(file) }], env: {} });
+    const seen: unknown[] = [];
+    config.watch('a', (change) => seen.push(change.value));
+    vi.advanceTimersByTime(REARM_SETTLE + 50);
+    expect(seen).to.deep.equal([]);
+
+    writeFileSync(file, '{ "a": 2 }');
+    // no event: the watcher is a fake that was never fired
+    vi.advanceTimersByTime(REARM_SETTLE * 10);
+    expect(seen).to.deep.equal([]);
+
+    config.recheck();
+    vi.advanceTimersByTime(REARM_SETTLE + 50);
+    expect(seen).to.deep.equal([2]);
   });
 
   it('should forget a pending re-read when the last listener goes', () => {

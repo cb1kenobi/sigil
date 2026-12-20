@@ -21,6 +21,7 @@ import type {
   ConfigStore,
   Loss,
   WatchOptions,
+  WatchSource,
   WritableConfigStore,
   WriteOptions,
 } from './types.js';
@@ -239,6 +240,8 @@ export class Config {
   readonly #saving = new Map<string, number>();
   /** What to call to stop watching, one per watched layer. */
   #stops: (() => void)[] = [];
+  /** The source the watch is running on, which `recheck()` asks. */
+  #source: WatchSource | undefined;
 
   /**
    * Builds a config from declarations and the documents their stores read.
@@ -816,6 +819,46 @@ export class Config {
   }
 
   /**
+   * Says the app opened or closed a file watcher of its own, so the files this
+   * config watches are re-read once, a moment from now, in case that cost them
+   * an event.
+   *
+   * On macOS libuv serves every `fs.watch` in an event loop from one stream and
+   * restarts it whenever one is added or closed, dropping any event in flight
+   * under **every** other watcher -- within about -5 to 10 ms of the change,
+   * measured. The built-in watcher already re-reads after the watches it opens
+   * and closes itself; one the app opens (a file-tree pane, a log tail, a dev
+   * reload) is invisible to it, and this is how to tell it. Call it after the
+   * `fs.watch()` or the `close()`.
+   *
+   * It schedules exactly what the watcher's own restarts do and through the same
+   * timer: one trailing re-read per layer, so calls close together -- and one
+   * close to the watcher's own -- are one read. The read is the quiet kind: a
+   * layer holding an unsaved `set()` or `delete()` keeps it, a read already
+   * waiting for a real event is not replaced, and a read that fails is neither
+   * retried nor reported, because nothing is known to have moved.
+   *
+   * **What it is not.** It narrows the window for a watcher the app tells it
+   * about and does nothing for one it does not. It does nothing while nothing
+   * is watching (the first `watch()` re-reads on its own), over `poll: true`
+   * (which stats the file on a timer and loses nothing to a restart), and over a
+   * custom `source` that has no `recheck()` -- the app wrote that source and
+   * knows when it might have dropped something. It does not close a loss that
+   * lands outside the re-read's own wait: see "A watcher added or closed in the
+   * same event loop drops an event in flight" in `AGENTS.md`.
+   *
+   * Never throws: a source whose `recheck()` throws is reported through
+   * `onError`, as one that refuses to start is.
+   */
+  recheck(): void {
+    try {
+      this.#source?.recheck?.();
+    } catch (e: unknown) {
+      this.#onError(e);
+    }
+  }
+
+  /**
    * Starts watching every layer that has a path to watch.
    *
    * @throws Nothing: a source that refuses to watch one layer is reported and
@@ -823,6 +866,7 @@ export class Config {
    */
   #start(): void {
     const source = createSource(this.#watchOpts);
+    this.#source = source;
 
     for (const layer of this.#layers) {
       const at = layer.declared.store.source;
@@ -883,6 +927,7 @@ export class Config {
       }
     }
     this.#stops = [];
+    this.#source = undefined;
 
     for (const timer of this.#timers.values()) {
       clearTimeout(timer);
