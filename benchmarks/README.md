@@ -23,6 +23,7 @@ pnpm install                      # its own install, its own lockfile
 pnpm test                         # the correctness tests
 pnpm bench                        # every suite; writes results/*.json and prints a table
 pnpm bench smoke --quick          # one suite, a short run to see that it works
+pnpm bench tui                    # sigil against Ink: five scenarios, a few minutes
 node scripts/run.mjs --out /tmp/results smoke    # results somewhere else
 ```
 
@@ -71,6 +72,8 @@ benchmarks/
     index.mjs      exports `name` and `run({ quick })`, which resolves with results
     scenario.mjs   what both sides do (by convention)
     *.test.mjs     the scenario's correctness test
+  suites/startup/  the cold-start suite: tree.mjs, generate.mjs, variants.mjs, scenarios.mjs
+  suites/tui/      sigil against Ink (see "The tui suite"): scenario.mjs, sigil.mjs, ink.mjs, child.mjs
   results/         one JSON per run; ignored by git
 ```
 
@@ -242,7 +245,21 @@ fields; a change to a field's meaning moves `schema`.
 ```
 
 A `spawn` result's competitors also carry `rss`, a summary of the same shape in bytes, and
-only a `spawn` result may. A result with a field this list does not name is refused.
+only a `spawn` result may. A competitor may also carry `footprint`, what installing or
+importing it weighs, as non-negative integers: `packedBytes` (the tarballs of everything
+in the installed tree), `unpackedBytes`, `codeBytes` (`.js`, `.mjs` and `.cjs`),
+`nativeBytes` (`.node`, `.wasm`, `.so`, `.dylib`), `packages`, `files`, `installScripts`,
+`modules` and `staticBytes` (the bundles a static `import` of one entry loads). No other
+key is accepted. `from` in `createResult()` names a directory with its own `node_modules`
+to read a competitor's version from, for a suite that installs what it measures somewhere
+of its own.
+
+Any result's competitors, not only a `spawn` result's, may also carry `bytes` (bytes written
+per iteration: to the terminal for a frame, the length of a string for a render) and
+`allocated` (bytes V8 allocated per iteration, `v8.getHeapStatistics().total_allocated_bytes`,
+so the heap and nothing native), summaries of the same shape as `timing`, where a sample is
+one iteration. A competitor key this section does not name is refused.
+
 `timing` and `rounds` are milliseconds. A percentile is the nearest rank, so it is
 always a sample that was measured. `n` is a sample count: calls for an in-process
 result, spawns for a spawn result.
@@ -279,8 +296,293 @@ generated from the installed packages that shows what each answers. A sample is 
 batch of calls for a short input and every figure is divided back to one call; the
 result says so. The decisions are in [`AGENTS.md`](AGENTS.md).
 
+## The parse suite
+
+`pnpm bench parse` times argument parsing in process, with startup left out (cold
+start is its own suite), against **Commander** (the headline row), yargs, cac,
+citty, Clipanion and `node:util`'s `parseArgs()`. The decisions behind it, and what
+each framework is n/a for and why, are in [`AGENTS.md`](AGENTS.md).
+
+| Scenario      | What every framework is given                                                         |
+| ------------- | ------------------------------------------------------------------------------------- |
+| `flags`       | Five booleans and two valued options on one command                                   |
+| `typed`       | An int, a number, a `choices` list and a repeated option (`--tag a --tag b`), coerced |
+| `subcommands` | `app db migrate up --dry-run --env staging`: three levels, options on the leaf        |
+| `inherited`   | The same tree, with `--verbose` declared on the root and used after `up`              |
+| `wide-tree`   | Fifty sibling commands with ten options each, dispatching to the last one             |
+| `variadic`    | `<files...>` given a hundred entries, and a flag                                      |
+| `errors`      | An unknown command, timed to the point where the error exists, and not rendered       |
+
+Each scenario writes up to three results, and they are never one table:
+
+- `<scenario>` is **build + parse**: every call builds the program and parses. It is
+  the only comparison sigil is in, because `parse()` is not exported and `main()`
+  initializes the schema it is handed on every call.
+- `<scenario>-prebuilt` is **parse against a program built once**, for the frameworks
+  that allow it. sigil is n/a.
+- `floor-<scenario>` is the raw tokenizers (minimist, mri, yargs-parser), which have no
+  commands and validate nothing, so they do less than any framework above. They are a
+  floor to read the tables against and not competitors.
+
+`construction` is the build of the wide tree alone, which is what "build + parse"
+includes and "prebuilt" leaves out, and its result says so: its mode is `construction`
+and every competitor's note names the build rather than a parse. Before anything is timed, every framework is
+checked to have produced the scenario's values, and a reused program is checked to
+carry nothing from the argv before it; `pnpm test` runs the same checks. What
+"equivalent" means per scenario is `expected` in `suites/parse/scenarios.mjs`.
+
+**n/a**, and never emulated:
+
+| Framework        | Scenarios it cannot take, and why                                                                        |
+| ---------------- | -------------------------------------------------------------------------------------------------------- |
+| `util.parseArgs` | `typed` (strings only, no `choices`), `subcommands`, `inherited`, `wide-tree`, `errors` (no commands)    |
+| cac              | `typed` (no `choices`), `subcommands` and `inherited` (no nesting), `errors` (an event and not an error) |
+| citty            | `typed` (no number type, no repeated option), `inherited` (options are not inherited), `variadic`        |
+| Clipanion        | `inherited` (a base class declares them again on each command)                                           |
+| sigil            | the prebuilt results: no public entry parses against a schema built once                                 |
+
+### What the numbers say, and what they do not
+
+Read this before quoting anything: the figures below are from one run on a loaded,
+shared machine (load average 11 to 15 throughout) and are **not quotable**. The
+baseline is a run on an idle machine. They are here for the shape, which is the part
+that does not move.
+
+- **sigil's `main()` is slower than Commander on every build + parse scenario: about
+  7x on `flags`, 8x on `typed`, 10x on `subcommands`, 9x on `inherited`, 13x on
+  `variadic`, 5x on `wide-tree` and 5x on `errors`** (27 microseconds against 4 on
+  `flags`). That is sigil doing more against Commander doing less, and the `notes` on
+  each result say so: `main()` initializes and validates the whole schema, parses,
+  calls the matched command's `run()` and resolves with a `RunResult`, and it is
+  always async. Most of the gap looks like initialization: a CPU profile of a loop of
+  `flags` calls puts about a third of the time in functions of the option registry
+  chunk (declaring and validating options) and 13 percent in garbage collection. The
+  profile is of the minified `dist/`, so it names the file and not the function.
+- **The prebuilt rows show what a program that builds once would pay, and sigil has no
+  such row.** Commander parses `flags` against a built program in about 2 microseconds
+  and its build + parse is about 4, so most of what it spends in "build + parse" is the
+  build; the wide tree shows it most (0.19 ms against 0.004 ms). That is the cost
+  sigil pays on every call and cannot avoid today. **A public parse against a schema
+  built once would complete the comparison**, and is the follow-up.
+- **yargs is the slowest framework on every scenario but `wide-tree`**: 30 to 180x
+  Commander on build + parse and 6 to 230x on a prebuilt program. Two causes show:
+  building a yargs instance is itself expensive (`flags`, which has no commands, is
+  131 microseconds to build and parse and 28 prebuilt), and a command's builder runs
+  when the command is reached, so a tree declares its options during the parse even
+  when the instance was built once.
+- **Clipanion is slowest on the wide tree and on variadic arguments** (1.5 ms and 0.7
+  ms), and the prebuilt rows are the same figures as build + parse. That one is
+  Clipanion's design: `Cli#process()` compiles every registered command into a state
+  machine on each call, so a program built once is compiled again by every parse, and
+  the compile grows with the number of commands and options.
+- **`util.parseArgs` is the fastest framework on `flags`** (about a microsecond) and
+  mri the fastest tokenizer (0.3 microseconds); Commander is faster than
+  `parseArgs` on `variadic`.
+- A slowdown that is a defect, rather than the design above, was not found here: that
+  sigil initializes its schema on every `main()` call is the `init*()` rule (copy,
+  never decorate), and a CLI calls `main()` once per process. The wide tree is one
+  size, so how the cost grows with the tree is not measured.
+
+## The startup suite
+
+`pnpm bench startup`: how long a CLI with **60 commands in three levels** takes to print
+its first output, in a spawned process, and how much memory it peaks at. Each of
+the five scenarios is one result file, with `node -e ''` as the first row of
+every table because every other number sits on it.
+
+| App                              | What it is                                                                        |
+| -------------------------------- | --------------------------------------------------------------------------------- |
+| sigil (source, routed)           | a `commands/` directory run from source; a group's `index.js` describes it        |
+| sigil (source, commands.json)    | the same, with a `commands.json` per level                                        |
+| sigil (sigil build)              | `sigil build` output: the tree baked in, the runtime bundled, one chunk a command |
+| commander (eager / lazy import)  | every command module imported up front / an `import()` in the action              |
+| yargs (eager / lazy import)      | command modules imported up front / an `import()` in the handler                  |
+| citty (eager / lazy subCommands) | objects / functions that import their module                                      |
+| oclif (no manifest / manifest)   | `commands/` found by pattern / the same after `oclif manifest`                    |
+
+The scenarios are `--version`, `--help` at the root, `--help` for a leaf three levels
+down, running that leaf (one printed line) and an unknown command (which must fail
+and name it). Each runs every app through the same check before it is timed, and
+the result says in each competitor's notes how many of the 60 command modules that
+run read.
+
+The apps are written when the suite runs, from one description of the tree
+(`suites/startup/tree.mjs`), into `suites/startup/apps/` (ignored by git) and removed
+afterwards. cac is not measured: it matches only the first word of the command line,
+so a tree three levels deep cannot be declared in it.
+
+**What the structure says, before any number does.** Which command modules a run
+reads is deterministic, and it is the thing the apps differ in. An eager app (Commander,
+yargs and citty written the usual way, and oclif without a manifest) reads all 60
+on every run, including `--version`. The lazy ones read none for `--version`, the
+root `--help` and an unknown command and one for a run; sigil reads the same from
+source and built. What that costs is the gap between an eager row and the floor,
+and the numbers come from SIG-1283 on an idle machine, not from the one that
+wrote this paragraph.
+
+## The footprint suite
+
+`pnpm bench footprint` weighs sigil against the stacks it replaces and times the import of
+each. It needs a network (npm installs each stack) and `pnpm build` at the root.
+
+| Scenario         | sigil                                    | Against                                                                                                             |
+| ---------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `parser-only`    | `@ttylabs/sigil`                         | commander, yargs, `@oclif/core`, cac, citty, one install each                                                       |
+| `typical-cli`    | the root, `/ansi`, `/components`         | commander, chalk, ora, cli-table3, `@inquirer/prompts`, dotenv, debug                                               |
+| `full-screen`    | `/app`, `/components`, `/jsx-runtime`    | ink, react, ink-text-input, ink-select-input                                                                        |
+| `toolchain`      | `@ttylabs/cli`, reported on its own      | (`rolldown` and `oxc-parser`, which it loads, and `@ttylabs/mcp` and `@ttylabs/pty`; a devDependency, not compared) |
+| `sigil-subpaths` | every public subpath of `@ttylabs/sigil` | (itself: what an app pays for what it imports)                                                                      |
+
+Each stack is installed into a fresh directory under `os.tmpdir()` with **npm**, from the
+`package.json` and `package-lock.json` in `suites/footprint/stacks/<stack>/` (`npm ci`, install
+scripts off), with npm's cache, configuration and registry set inside that directory so
+nothing touches `~/.npm`. sigil and the toolchain are `pnpm pack`ed from this checkout, which
+is the tarball a publish ships, and installed from it. The directory is removed afterwards.
+
+Every result carries, for each stack, what the install weighs and how long a fresh `node`
+takes to import its entry points, beside `node -e ''` and `node` running the same script with
+nothing to import. Import time is not subtracted in the result; a report subtracts. sigil
+loads its parser and help screen at `main()`, so its import is less work than a package that
+does its work at load, and each result says so. Not a CI gate and not part of `pnpm test`:
+the correctness tests (`pnpm test` here) install the stacks and import every entry, and
+`SIGIL_BENCH_OFFLINE=1` skips the part that needs a network.
+
+### What it found
+
+As of the change that added it, measured on macOS arm64 with node 26.15.1. Bytes and counts
+do not depend on load, so they can be quoted; times are not here, and come from SIG-1283's
+run on an idle machine. The native figure is the platform's.
+
+| Install                                                          | Packages | Files |  Packed | Unpacked |             Of which code |
+| ---------------------------------------------------------------- | -------: | ----: | ------: | -------: | ------------------------: |
+| `@ttylabs/sigil` (whole tarball)                                 |        1 |   659 | 2.05 MB |  6.32 MB |                   1.24 MB |
+| commander                                                        |        1 |    12 | 52.6 kB |   207 kB |                    127 kB |
+| yargs                                                            |       15 |   150 |  147 kB |   558 kB |                    310 kB |
+| `@oclif/core`                                                    |       39 |   567 |  699 kB |  2.63 MB |                   1.27 MB |
+| cac                                                              |        1 |     5 | 13.3 kB |  41.7 kB |                   19.1 kB |
+| citty                                                            |        1 |     7 | 10.3 kB |  34.6 kB |                   18.8 kB |
+| commander + chalk + ora + cli-table3 + inquirer + dotenv + debug |       49 |   369 |  347 kB |  1.16 MB |                    537 kB |
+| ink + react + ink-text-input + ink-select-input                  |       47 | 5,248 | 1.55 MB |  8.88 MB |                   4.73 MB |
+| `@ttylabs/cli` + sigil + rolldown + oxc-parser (devDependency)   |        9 |   782 | 14.0 MB |  35.1 MB | 3.57 MB (+25.8 MB native) |
+
+Read it for what it says. sigil is **one package with no install scripts and no dependencies**,
+and that is the claim it makes. It is not the smallest thing on disk: it is larger than every
+parser it is set against taken alone, larger than the seven-package CLI stack, and smaller
+than Ink's tree only in unpacked bytes and file count. What sigil ships is the parser **and**
+the terminal, the components, the renderer and the toolchain's runtime; the bytes of the
+tarball are 1.24 MB of runtime code (`dist/` `.mjs`) and the rest is declarations (1.74 MB),
+`registry/` (the sources `sigil add` copies, 2.19 MB) and the package's README (748 kB). An
+app imports a subpath, not the tarball: `sigil-subpaths` has the static graph of each, from
+1.3 kB (`/suggest`) to 841 kB (`/components`).
+
+## The components suite
+
+`pnpm bench components` ([SIG-1281](https://linear.app/cb1kenobi/issue/SIG-1281)):
+sigil's spinner, progress bar, table and prompts against the packages an ordinary
+command-line program reaches for. This is the path that does not take over the
+screen, which is what the Ink suite is for.
+
+| Component | sigil                                      | Against                                              |
+| --------- | ------------------------------------------ | ---------------------------------------------------- |
+| Spinner   | `createSpinner()`                          | ora                                                  |
+| Progress  | `createProgress()`                         | cli-progress                                         |
+| Table     | `table()`                                  | cli-table3, and `console.table()` as a floor         |
+| Prompts   | `text`, `confirm`, `select`, `multiselect` | @inquirer/prompts, @clack/prompts, Enquirer, prompts |
+
+Eighteen scenarios, one result file each:
+
+- `import-spinner`, `import-progress`, `import-table`, `import-prompts` (spawned): start
+  node, import the component's entry, exit. An empty file is the floor in each.
+- `table-ascii`, `table-cjk`: 1,000 rows by 6 columns, rendered to a string.
+- `spinner-tty`, `spinner-pipe`, `progress-tty`, `progress-pipe`: a thousand updates, on
+  a stream that claims to be a terminal and on one that does not. The bytes and the
+  writes are in each competitor's `notes`: the result format has no field for them.
+- `prompt-<kind>-first-frame` and `prompt-<kind>-answer` for `text`, `confirm`,
+  `select` (200 choices, the 26th is taken) and `multiselect` (200 choices, three are
+  taken). The first is the call until the question is on screen; the second is the
+  first typed key until the value comes back.
+
+```sh
+pnpm bench components            # all eighteen, a few minutes
+pnpm bench components --quick    # to see that it works; not for quoting
+pnpm test                        # includes this suite's correctness tests
+```
+
+**A terminal is a fake one, and the same fake for every library.** `suites/components/
+fake-tty.mjs` is an output stream that claims to be a TTY, counts what it is written
+and keeps nothing during a timed run, plus an input stream a script types into. Every
+library was given it through the option its own documentation names (`stream`,
+`input`/`output`, `stdin`/`stdout`), and none needed a real pty. Colour is forced to
+truecolor while anything draws and put back afterwards, so a run from a terminal and
+a run from a pipe measure the same work.
+
+**What each side is allowed to differ in is reported, not removed.** sigil's
+documented rule for a log -- a spinner writes a line per change, a bar writes a line
+every ten percent -- is not what ora or cli-progress do, and the pipe scenarios exist to
+show it. The rest is in each result's `notes` and in [`AGENTS.md`](AGENTS.md).
+
+### What the suite has found so far
+
+Facts that do not depend on how loaded the machine was; the timings wait for the
+baseline run (SIG-1283) and are not quoted here.
+
+- **`table()` has no borders**, and no option for them, so a bordered table is
+  not-applicable for sigil. The like-for-like row is cli-table3 with its borders taken
+  off; its default borders are a second row in the same result.
+- **cli-progress cannot be made to paint on every update.** It records the value and
+  paints from a timer at ten frames a second, so a loop that never yields draws the
+  first frame and the last. sigil paints every update, so the two do different work by
+  design: 313 bytes in 13 writes against 1,833 in 126 for a thousand updates.
+- **Where there is no terminal they disagree on purpose.** For a thousand spinner updates
+  ora writes two lines (35 bytes) and sigil writes a thousand and two (8,926 bytes);
+  for the bar, cli-progress writes nothing unless `noTTYOutput` is on and sigil writes
+  eleven lines.
+- **On a terminal sigil's spinner writes a seventh of ora's bytes** for the same
+  thousand updates (6,247 bytes in 1,009 writes against 45,989 in 5,009), because its
+  canvas writes what changed and ora clears and redraws the line.
+- **Enquirer's Ctrl-C throws on node 26** (`ERR_USE_AFTER_CLOSE` from a `pause()` on a
+  readline interface it just closed), so no scenario cancels a prompt.
+
+The byte counts are for macOS with a Unicode locale; sigil draws ASCII spinner frames
+where `unicodeSupported()` says no.
+
+## The tui suite
+
+sigil's renderer against [Ink](https://github.com/vadimdemedes/ink) 8 and React 19, on
+what a full-screen app goes through. `pnpm bench tui` runs it; `pnpm bench tui --quick`
+proves that it works and is not a run to quote.
+
+| Scenario             | What one sample is                                                                                                          |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `static-render`      | One call: a 40-element tree (boxes, borders, flex rows, text) rendered to a string at 80 columns                            |
+| `stress-frame`       | One frame: SIG-933's screen, a thousand rows sorted in the frame and four chart panels as strings, 200 by 60                |
+| `incremental-update` | One update: a counter in one row of a 500-row list changes, and the frame it causes                                         |
+| `list-scroll`        | One frame: a 10,000-item list scrolled by one row                                                                           |
+| `first-frame`        | One run: from just before the process starts on a pty until the first frame is on it, with the peak memory of separate runs |
+
+Ink runs in React's production and development builds and with `incrementalRendering` on
+and off, and each of those is a contender with its own row. `bytes` is bytes written to
+the terminal per frame, which is where a terminal spends its time and what a paint diff is
+for; `allocated` is V8 heap bytes per frame, and reading the counter allocates a little
+itself (a read costs roughly 0.2 to 0.35 MiB), which is in every frame sample of every
+contender: read `allocated` as a comparison between rows, and a small allocation as
+below its floor.
+
+Before anything is timed, `verify()` mounts every contender, reads the screen back
+through a terminal emulator and compares it with sigil's: the same screen, row for row,
+for the static tree, the update and the scroll, and for the stress frame the same chart
+panels (their words, numbers and curves; rules and border glyphs are taken out) and the
+same table rows (see `AGENTS.md` for what differs on purpose). `first-frame` is the
+exception: its heading is checked, not its screen. The same check is the suite's test,
+so `pnpm test` runs it.
+
+`first-frame` needs a real terminal for both sides and uses `@ttylabs/pty`, which is
+`link:../packages/pty` here and needs `pnpm build` at the root. Its children are run with
+truecolor and without `CI` set, whatever the shell has: Ink does not draw until it ends
+when it thinks it is in CI.
+
 ## Files
 
 - [`AGENTS.md`](AGENTS.md): the decisions, and the measurements behind them.
-- [`../docs/ink-opentui/`](../docs/ink-opentui): the Ink and OpenTUI comparison that
-  predates this directory, still run by hand from a copy until its suite moves in.
+- [`../docs/history/a-full-screen-performance-budget.md`](../docs/history/a-full-screen-performance-budget.md):
+  what the Ink and OpenTUI comparison that `suites/tui/` came from ran, and found.

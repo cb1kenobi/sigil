@@ -11,3 +11,7 @@ permissions:
   # install stops asking.
   '@ttylabs/sigil':
     skills: false
+  # the toolchain ships one as well, and the suite that builds an app with it
+  # (startup) has no agent to teach either
+  '@ttylabs/cli':
+    skills: false

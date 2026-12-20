@@ -1,0 +1,9 @@
+{
+  "name": "footprint-cac",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "cac": "7.1.1"
+  }
+}
