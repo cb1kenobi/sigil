@@ -584,13 +584,13 @@ the entry it belongs to.
   ceilings exist to refuse. **A single tree-shaken bundle** of one component
   loads 2.3 to 5 ms faster than the dist's graph (spinner 33.6 -> 28.5, progress
   33.9 -> 28.1, prompt 36 -> 29.8, table 28.7 -> 26.4), from about 48 files to
-  one -- which is the cost of 380 files in `dist/` for 40 entries, and is a
+  one -- which is what splitting `dist/` into about 380 top-level entries costs, and is a
   decision about the shape of the package rather than a change to make in a
   startup ticket. **`NODE_COMPILE_CACHE`** took `--version` from 34.7 to 33.1 ms
   and `--help` from 47.2 to 44.2, and needs an opt-in the app can ask for, which
   is public API. **Loading the extension machinery lazily** (the manifest, the
-  jsonc reader and `extension` are imported statically by `init-command.ts`,
-  `load-command.ts`, `parse.ts` and `help.ts`) is about 0.5 to 0.8 ms and
+  jsonc reader and `extension` are imported statically by `parser/command/init-command.ts`,
+  `load-command.ts`, `parser/parse.ts` and `parser/help.ts`) is about 0.5 to 0.8 ms and
   reaches into files the parser owns. **Skipping the framework sheet's parse at
   colour level 0** would change what `--help` prints for a theme. **`download.ts`
   split** buys nothing in an app build, which already tree-shakes it: no
