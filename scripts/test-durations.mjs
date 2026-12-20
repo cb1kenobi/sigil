@@ -57,6 +57,10 @@
  * jobs the first two leave, the same set as the rows. It is not `--platform-silent` and is
  * refused with it, and `--top`, `--sort` and `--files` mean nothing to it.
  *
+ * The summary line of every table counts the jobs `--os` and `--node` kept, and not every file
+ * read, so that it says what the rows under it are over. A job that `--file` or `--test`
+ * leave no row of still counts, here and under `--notes`: those two narrow the cases and not the jobs.
+ *
  * Options
  *
  *   --runs N        how many of the latest runs to read (default 10), newest first
@@ -115,10 +119,14 @@ function summarize(samples, failed) {
 
 /**
  * Groups the samples of every artifact into one row per case (or per file) on
- * each OS and node. `artifacts` are the parsed files, each `{ run, data }`.
+ * each OS and node, and says how many jobs that is. `artifacts` are the parsed files, each
+ * `{ run, data }`. A job is kept by `--os` and `--node`, and `jobs` is the jobs those two
+ * kept, as in `collectNotes()`, so that the summary line and the table are over one set: a
+ * job that `--file` or `--test` leave with no row is still a job.
  */
 function collect(artifacts, filter) {
   const groups = new Map();
+  let jobs = 0;
   for (const { run, data } of artifacts) {
     const os = OS_NAMES[data.platform] ?? data.platform;
     const node = String(data.node).split('.')[0];
@@ -128,6 +136,7 @@ function collect(artifacts, filter) {
     if (filter.node && !filter.node.includes(node)) {
       continue;
     }
+    jobs++;
     for (const module of data.modules) {
       const where = `${module.project} ${module.file}`;
       if (filter.file && !where.toLowerCase().includes(filter.file)) {
@@ -152,12 +161,13 @@ function collect(artifacts, filter) {
       }
     }
   }
-  return [...groups.values()].map((group) => ({
+  const rows = [...groups.values()].map((group) => ({
     os: group.os,
     node: group.node,
     name: group.name,
     ...summarize(group.samples, group.failed),
   }));
+  return { rows, jobs };
 }
 
 /** A duration for a column: two decimals below 10 ms, one above, and no trailing zero. */
@@ -655,7 +665,8 @@ function main() {
   }
 
   const sortKey = values.sort;
-  const rows = collect(artifacts, filter).sort(
+  const collected = collect(artifacts, filter);
+  const rows = collected.rows.sort(
     (a, b) => b[sortKey] - a[sortKey] || a.name.localeCompare(b.name)
   );
   const top = Number(values.top);
@@ -665,7 +676,7 @@ function main() {
     return;
   }
   console.log(
-    `${runs.length} runs, ${without} with no artifacts, ${artifacts.length} jobs, ${rows.length} ${values.files ? 'file' : 'case'} rows ` +
+    `${runs.length} runs, ${without} with no artifacts, ${collected.jobs} jobs, ${rows.length} ${values.files ? 'file' : 'case'} rows ` +
       `(ms; sorted by ${sortKey}; showing ${shown.length})`
   );
   if (shown.length) {
