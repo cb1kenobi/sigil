@@ -3,6 +3,7 @@ import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import type { Readable, Writable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
+import type { TestContext } from 'vitest';
 
 /** The toolchain's entry, run from source: what `sigil mcp` is when nothing is built. */
 const entry = resolve(dirname(fileURLToPath(import.meta.url)), '../src/sigil.ts');
@@ -24,28 +25,61 @@ interface Response {
 /** The servers a test started and has not finished with, so a failed one is not left running. */
 const started = new Set<McpClient>();
 
-/** Ends every server a test left running, which the sessions of each die with. */
-export function endClients(): void {
+/** Every server this test started, gone or not, so a failed test can say what each one wrote. */
+const clients: McpClient[] = [];
+
+/**
+ * Ends every server a test left running, which the sessions of each die with, and for a test that
+ * failed writes what each server said on stderr to the test's own output. A server's stack is
+ * otherwise in a string nobody prints, since stderr is collected rather than inherited. A test that
+ * passed prints nothing, whatever its servers wrote and however they exited.
+ *
+ * Meant for `afterEach(endClients)`: the context is what says whether the test failed.
+ */
+export function endClients(context?: TestContext): void {
   for (const client of started) {
     client.child.kill('SIGKILL');
   }
   started.clear();
+  const failed = context?.task.result?.state === 'fail';
+  for (const client of clients.splice(0)) {
+    if (failed && client.stderr !== '') {
+      console.error(
+        `server stderr (${client.args.join(' ') || 'no arguments'}):\n${client.stderr}`
+      );
+    }
+  }
 }
 
 /** A client of `sigil mcp`, over the child's stdin and stdout. */
 export class McpClient {
-  readonly child: ChildProcessByStdio<Writable, Readable, null>;
+  readonly child: ChildProcessByStdio<Writable, Readable, Readable>;
+  /** What followed `sigil mcp`, which says which server a failure's stderr is. */
+  readonly args: readonly string[];
+  /** What the server wrote to stderr, which is where a warning goes. */
+  stderr = '';
   /** Resolves once the server has gone, with how. */
   readonly exited: Promise<{ code: number | null; signal: NodeJS.Signals | null }>;
   readonly #waiting = new Map<number, (response: Response) => void>();
   #id = 0;
 
-  constructor() {
-    this.child = spawn(process.execPath, [entry, 'mcp'], {
-      env: { ...process.env, NODE_NO_WARNINGS: '1' },
-      stdio: ['pipe', 'pipe', 'inherit'],
+  /**
+   * @param args - What follows `sigil mcp`: its flags.
+   * @param env - What to set in the server's environment, over the test's own.
+   * @param cwd - Where to start the server. The test's own by default.
+   */
+  constructor(args: readonly string[] = [], env: Record<string, string> = {}, cwd?: string) {
+    this.args = args;
+    this.child = spawn(process.execPath, [entry, 'mcp', ...args], {
+      cwd,
+      env: { ...process.env, NODE_NO_WARNINGS: '1', ...env },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    this.child.stderr.setEncoding('utf-8').on('data', (chunk: string) => {
+      this.stderr += chunk;
     });
     started.add(this);
+    clients.push(this);
     createInterface({ input: this.child.stdout }).on('line', (line) => {
       const response = JSON.parse(line) as Response;
       this.#waiting.get(response.id)?.(response);
