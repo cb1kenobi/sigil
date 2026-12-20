@@ -285,15 +285,16 @@ fresh process, which is right for a command and cannot work for a screen: the ap
 has to keep running between "press down" and "what is on screen now". Here a
 session does.
 
-| Tool         | What it does                                                                                      |
-| ------------ | ------------------------------------------------------------------------------------------------- |
-| `app_start`  | Runs `command` with `args`, in `cwd`, at `cols` by `rows`; answers a session id                   |
-| `app_keys`   | Presses keys and answers the screen once the output has gone quiet                                |
-| `app_type`   | Types text, a line break being Enter, and answers the screen the same way                         |
-| `app_screen` | Reads the screen now: the rows, the cursor, the title and whether the program still runs          |
-| `app_wait`   | Waits for `text` to be on the screen, for `idle_ms` of quiet, or for the program to end           |
-| `app_resize` | Gives the terminal a new size, which the program hears as `SIGWINCH`, and answers with the screen |
-| `app_stop`   | Hangs the program up (and kills it if it ignores that), answers how it ended and its screen       |
+| Tool         | What it does                                                                                       |
+| ------------ | -------------------------------------------------------------------------------------------------- |
+| `app_start`  | Runs `command` with `args`, in `cwd`, at `cols` by `rows`; answers a session id                    |
+| `app_keys`   | Presses keys and answers the screen once the output has gone quiet                                 |
+| `app_type`   | Types text, a line break being Enter, and answers the screen the same way                          |
+| `app_screen` | Reads the screen now: the rows, the cursor, the title and whether the program still runs, or a PNG |
+| `app_wait`   | Waits for `text` to be on the screen, for `idle_ms` of quiet, or for the program to end            |
+| `app_resize` | Gives the terminal a new size, which the program hears as `SIGWINCH`, and answers with the screen  |
+| `app_stop`   | Hangs the program up (and kills it if it ignores that), answers how it ended and its screen        |
+| `app_list`   | Lists the sessions, running and ended, until `app_stop` forgets them; for when an id is lost       |
 
 A session of the `hello` example, as an agent sees it:
 
@@ -325,7 +326,10 @@ app_keys     { "session": "s1", "keys": "enter down enter" }
   program is running. A full-screen app often shows its focus only as a colour, so
   `format: "styled"` adds the runs of cells that are bold, coloured or
   highlighted: `row 5 col 2-57: fg=ansi:7 bg=ansi:4`. `ansi:N` is a palette
-  colour and `#rrggbb` a 24-bit one.
+  colour and `#rrggbb` a 24-bit one. To judge how a screen _looks_, `app_screen` with
+  `format: "png"` answers an image of it at the terminal's own size, drawn by
+  `@ttylabs/screenshot` in its default colours and font, with the status line and
+  no rows. It is refused above 20,000 cells (200 by 100) and takes no `scrollback`.
 - **A program can draw before it reads the keyboard.** `app_wait` for its text and
   then for a quiet moment (`app_wait` with nothing else) before the first key.
   Waiting for `text` is what to do for a program that animates, since it never
@@ -334,9 +338,15 @@ app_keys     { "session": "s1", "keys": "enter down enter" }
   wrote to stderr is in the screen with the rest, and `app_stop` returns the
   screen from just before it ended and what it left behind after.
 
-It starts **any program the server's user can run**, with the arguments and in the
-directory the client names, the way a shell tool does; there is no sandbox, and an
-MCP client's own approval of each tool call is the control. Every program is ended
+By default it starts **any program the server's user can run**, with the arguments and in
+the directory the client names, the way a shell tool does, and an MCP client's own
+approval of each tool call is the control. The host can narrow that in the server's
+arguments: `sigil mcp --cwd <dir>` holds every session to that directory or inside it,
+and `sigil mcp --allow <command>` (repeatable) starts only the commands it names. A
+refusal says what is allowed. Neither is a sandbox -- `--allow` limits which program starts and not what it does: a program that was allowed can
+still do whatever the user can, `--allow node` still runs `node -e`, and its arguments and environment are the client's
+(`NODE_OPTIONS` and `LD_PRELOAD` load code before the program's own first line). The server prints one line on stderr as it starts when an
+entry is a common interpreter such as `node` or `sh`; silence is not a promise that the program is closed. Every program is ended
 when the client closes its input, when the server gets `SIGTERM`, `SIGINT` or
 `SIGHUP`, and when it exits any other way -- a hangup first and a kill for what
 ignores it, with the process group of what it started. A server that is itself

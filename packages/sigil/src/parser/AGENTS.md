@@ -243,7 +243,12 @@ The sharpest question in the design, and the ticket did not name it.
   exactly that. The dogfood is `demos/parser/12-formats.js` instead, where `list`
   is the stdout answer and `report` beside it is the stderr one.
 
-  **Its bare run walks every one of its own header's command lines**, which was
+  **The toolchain has since adopted it, on exactly this entry's terms.**
+  `sigil check` (SIG-1267), `sigil build` and `sigil package` (SIG-1286) take
+  `--json`, and `check` refuses `--tree` together with a format, so stdout is given
+  up rather than shared. See `packages/cli/AGENTS.md`.
+
+  **The demo's bare run walks every one of its own header's command lines**, which was
   `['list']` until somebody ran it and saw a table -- the one presentation that
   shows none of the design. A reader's own arguments still win, which is every
   parser demo's rule, so the tour is the else branch rather than a replacement.
@@ -464,7 +469,8 @@ The sharpest question in the design, and the ticket did not name it.
   serializer refusing what it cannot represent, which is the ticket's own call.
 - **Suppressing a command's own stdout**, with the spawned-child measurement.
 - **`sigil check --json`**, with the `--tree` measurement -- which is a finding
-  about what a candidate command looks like rather than a gap.
+  about what a candidate command looks like rather than a gap. Done since, in SIG-1267,
+  by refusing `--tree` with a format.
 - **A format on `--help` or `--version`**, because help is the answer to the
   question and a version is a question about the program rather than a command's
   answer. Both are pinned so the absence is a decision.

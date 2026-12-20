@@ -11,5 +11,12 @@ Serve a full-screen app to an agent over MCP: start it, press keys, read the scr
 ## Usage
 
 ```
-sigil mcp
+sigil mcp [options]
 ```
+
+## Options
+
+| Option | Type | Description |
+| --- | --- | --- |
+| `--allow [command]` | `string` | Start only this command, as written or as PATH resolves it. It limits which program starts, not what the program does (may be repeated) |
+| `--cwd [dir]` | `string` | Run programs in this directory or inside it, and nowhere else |
