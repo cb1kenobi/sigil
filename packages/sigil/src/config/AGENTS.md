@@ -2035,7 +2035,9 @@ sources; the state -- the handler set, the debounce, the reload -- is on
   narrower question. It also makes `MAX_CLIMB` giving up recoverable rather than
   final. What is **not** closed is the cold-start drop in the steady state, which
   is one stat per second per layer forever to guard -- which is `poll`, and `poll`
-  is the answer for anybody who cannot accept it.
+  is the answer for anybody who cannot accept it. (SIG-1312 closed it for a clean
+  layer, with a one-shot re-read after every arming rather than a guard; a layer
+  holding an unsaved edit still waits for the next event.)
 
 - **Polling turned out to be a different shape rather than the same one with a
   flag, and four measurements say so.** `fs.watchFile` polls **a path**, so each
@@ -2160,6 +2162,147 @@ sources; the state -- the handler set, the debounce, the reload -- is on
   which is the only comparison that means anything. It read 4,406 B before
   the first review round's fixes and 5,064 B before the second's, which is why
   the instruction is to measure it again rather than to carry the number.
+
+#### A watcher added or closed in the same event loop drops an event in flight (SIG-1312)
+
+SIG-1306 measured about 35,000 probes on the macOS runner with no loss, and every
+one of them kept its watchers fixed. SIG-1307's reviewer saw one of several cold
+watchers hear nothing for 600 ms and suspected libuv. This is the measurement of
+that suspicion, and **it is real, on macOS, and it is a loss and not a delay.**
+
+- **The mechanism is libuv's, read rather than inferred.** On macOS every
+  `fs.watch` in an **event loop** is served by one FSEvents stream, and
+  `src/unix/fsevents.c` destroys and recreates it whenever a watcher is added or
+  closed. `uv__fsevents_init()` appends the handle and sets
+  `fsevent_need_reschedule` (L838), `uv__fsevents_close()` removes it and sets the
+  same flag (L878), and the CF thread's `uv__fsevents_reschedule()` then calls
+  `uv__fsevents_destroy_stream()` (L428: `FSEventStreamStop` L389,
+  `FSEventStreamInvalidate` L392) and builds a new stream over every remaining
+  handle's path (L468). The new one is created with `kFSEventStreamEventIdSinceNow`
+  (L366), and the comment above it (L357-361) says in so many words that the last
+  seen event id is **deliberately not remembered**, so nothing is replayed: an
+  event the old stream had not yet handed over, and a write that lands between
+  the old stream and the new one, are gone for **every** handle -- not only the
+  one that was added. The flag is what makes a burst of adds one restart rather
+  than one each (L416-424). `fsevents.c` is **byte-identical** at libuv 1.50.0
+  (node 24.0), 1.51.0 (node 22.19 and 22.22) and 1.52.1 (node 24.18 and 26.15),
+  all 906 lines, and `latency` is 0.05 with `NoDefer | FileEvents` (L340, L354).
+  The stream is per `uv_loop_t` (`handle->loop->cf_state`), so a worker thread has
+  its own and is not deafened by the main thread's watchers.
+
+- **Measured with a bare `fs.watch` and no sigil code**, macOS 27.2.0, node
+  26.15.1 (libuv 1.52.1), load average 7 to 37 while the add and close runs went
+  (`uptime`; another builder's work was on the machine). Watcher A on directory X;
+  a unique file written in X; watcher B added on, or closed on, directory Y
+  `off` ms after the write (negative: before it); 40 trials per cell, 800 ms to
+  hear it and the same watcher listened for 1.5 s more:
+
+  | `off` (ms)   | -200 | -20 | -10 | -5  | -2  | 0   | 2   | 5   | 10  | 20  | 50  | 200 |
+  | ------------ | ---- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+  | B **added**  | 0    | 0   | 0   | 1   | 0   | 6   | 2   | 1   | 6   | 0   | 0   | 0   |
+  | B **closed** | 0    | 0   | 0   | 0   | 0   | 1   | 0   | 0   | 11  | 0   | 0   | 0   |
+
+  Events A never heard, of 40. **16 of 240 within -5..10 ms for an add, 12 of 240
+  for a close, and 0 of 480 outside it**, with 0 of 390 for a run that changed
+  nothing and 0 of 400 for a single cold watcher written to 0 to 40 ms after it
+  opened -- so a stream's first start loses nothing and a _restart_ does. **Every
+  miss was a loss: none arrived in the 1.5 s after.** The window is the time an
+  event is in flight, which is why it ends where it does: the median latency of
+  an event is 11 to 12 ms, and a restart before then discards it. Node 24.18.0
+  (the same libuv) agrees: of 40, an add lost 1 at 0 ms and 2 at 10 ms, a close
+  lost 8 at 10 ms, nothing elsewhere.
+
+- **What it costs this module, measured on the real watcher.** Two layers in two
+  directories, `config.watch()` arming the first and then the second -- which is
+  the restart -- and an atomic replace of the first layer's file written the
+  moment `watch()` returned: **19 of 300 lost** (6%), and 1 of 140 at 1 ms, none
+  of 140 at 2 or 4. A lost edit stays lost until the next write, which is the
+  cold-start loss `watch-real.test.ts`'s `changed()` re-applies around, for
+  one of its causes. It is closed for a clean layer now, which is why
+  `watch-real.test.ts` has a `warm()`: a first write inside the re-read's wait is
+  published by the re-read whether or not any event arrived, and four of its tests
+  would have passed with a watcher that hears nothing, the symlink one included.
+
+- **The fix is a re-read, from the source and not from `Config`.** `fsSource()`
+  sets one unref'd, trailing timer (`REARM_SETTLE`, 100 ms) at every `fs.watch`
+  it opens and every one it closes -- asked there, and not at "the watch moved",
+  because a close followed by a failed open, and two restarts that end where they
+  began, are restarts too (review round 1 found both) -- and when it fires every
+  directory's listeners are told, so `Config` re-reads each layer through its own
+  debounce and publishes what moved. After the same loop: **0 of 300**, the
+  slowest event heard at 163 ms. The file is read _after_ the new stream is up,
+  so what the old one dropped is in it; the compare makes the read free where
+  nothing was dropped. It is the re-read the design already had a place for and
+  **not a poll**: set by a change, cleared by firing and by the last listener
+  going, and a steady watch holds no timer.
+
+  **The re-read says nothing was seen, and a layer with an unsaved edit does not
+  take it** (review round 1). `WatchSource`'s `onEvent` takes an optional
+  `recheck`, and the source passes `true`. It is typed `unknown` and only exactly
+  `true` counts, so a custom source written against the old `() => void` that
+  hands `onEvent` straight to `fs.watch` or an emitter's `change` listener still
+  compiles and still means "re-read": a `boolean` parameter refused those under
+  `strictFunctionTypes` with TS2345, a type break the runtime did not need (found
+  in review, and pinned by `watch-source-types.test.ts`). A reload is a reload -- an event
+  overwrites an unsaved `set()` and says so -- but a re-read with no event is
+  not one: without the flag `config.set('a', 2)` followed by `config.watch(h)`
+  put `a` back to the file's value 150 ms later with no write by anybody,
+  reproduced by the reviewer on `set`, on `watch()` and on a re-target. `touched`
+  is asked at the read and not at the request, so an edit made while the
+  debounce waited is kept too; a read that fails is neither retried nor
+  reported, since nothing is known to have moved; and a re-read never replaces
+  an event's own timer already waiting. What it costs: a dropped event for a
+  layer that holds an unsaved edit waits for the next event, which is the same
+  loss on the layer whose edit would have been overwritten anyway. A file edited
+  between `createConfig()` and `watch()` is now published 150 ms after
+  `watch()` rather than at the next event, which is the better answer and is
+  recorded because it is new.
+
+  Not in `Config`, for two reasons: only a real `fs.watch` loses an event, so a
+  re-read after every arm would add one to every injected source and every poll
+  for nothing; and a retarget inside the source is invisible to `Config`, which
+  sees `source()` called once. Not `debounce`, because that is the caller's
+  number and may be zero, and a read at zero is a read before the stream is back.
+  Not gated on `darwin`, for the reason the Linux and Windows paragraph below
+  gives.
+
+- **What it does not fix is a watcher this source did not add.** Another
+  `fs.watch` in the app, or another `Config`, starting or closing within about
+  -5 to 10 ms of a config write restarts the stream under this one and it is
+  outside anything sigil can see: there is no module-level registry of watchers,
+  deliberately, and a poll to catch it is what `poll: true` is. An app that
+  cannot accept a few-in-a-thousand lost edit while it churns its own watchers
+  passes `poll: true`. And `REARM_SETTLE` is a measured guess about the CF
+  thread's restart time: 0 of 300 at load 7 to 37, and a restart slower than it
+  and the debounce together reopens the loss with nothing to say so.
+
+- **Linux and Windows lose nothing, as the source says they would.** One
+  throwaway CI run (run 50526091747 on PR #1277, since reverted; a probe script
+  and a workflow of its own, with the `test` and `leaks` jobs switched off) ran
+  the same bare probe on GitHub's hosted images, node 24.24.0 (libuv 1.52.1),
+  30 trials per offset at -200, -20, -5, 0, 5, 10, 20 and 50 ms, in the four
+  modes: **0 of 240 missed in each of control, add, close and cold on both
+  platforms, and none arrived late either**. Ubuntu (job 155901947946, kernel
+  7.0.0-1024-azure) heard every event in under 4 ms; Windows (job 155901947681,
+  10.0.26100) in a median of 1 ms, 64 ms at the worst. Linux gives each
+  `fs.watch` its own `inotify` watch and Windows its own
+  `ReadDirectoryChangesW`, so neither has a shared stream to restart -- it is
+  libuv's macOS file alone. So the re-read is a read for nothing there, a
+  `readFileSync` and a compare per arm, and it is left ungated for that price:
+  a platform check would be a second mechanism, and a source that behaved
+  differently by platform is how the suite comes to pass on the one it was
+  written on.
+
+- **The tests.** `the re-read after the source changed what it watches` in
+  `watch-fs.test.ts` is deterministic (a wrapped `node:fs`, fake timers) and
+  sabotaged: no re-read on a close, none on the error path, none cleared with
+  the last listener, a timer the process has to wait for, one that is not
+  trailing, a settle of zero and a call without `true`. The `Config` side is
+  `a re-read the source asked for with nothing seen` in `watch.test.ts`,
+  sabotaged at the dirty guard, the downgrade guard and the silent failure. The
+  300-trial loops above are **not** in the suite: it is a claim about the platform, and a platform
+  claim in a suite that runs on nine node-and-os combinations is the flakiest
+  thing there is.
 
 #### How it is tested without a flaky suite
 
