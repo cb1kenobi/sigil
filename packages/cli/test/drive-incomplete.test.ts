@@ -1,5 +1,5 @@
 import { footer, INCOMPLETE_OUTPUT } from '../src/drive/screen.ts';
-import { Sessions } from '../src/drive/sessions.ts';
+import { MAX_SESSIONS, Sessions } from '../src/drive/sessions.ts';
 import { driveTools } from '../src/drive/tools.ts';
 import type { PtyExit } from '@ttylabs/pty';
 import { createEmulator } from '@ttylabs/sigil/vt';
@@ -94,6 +94,24 @@ describe('sigil mcp, when a program may have lost its output (SIG-1321)', () => 
     expect(await run.data('app_screen', {})).toMatchObject({ exit: { code: 0, signal: null } });
     expect(await run.data('app_screen', {})).not.toHaveProperty('exit.outputMayBeIncomplete');
     expect(await run.call('app_stop', {})).not.toContain('incomplete');
+  });
+});
+
+describe('sigil mcp, at its session cap', () => {
+  it('should count the sessions it holds, ended ones included, and say so', async () => {
+    const sessions = new Sessions();
+    for (let one = 0; one < MAX_SESSIONS; one++) {
+      await sessions.start({ command: 'node' });
+    }
+    // the one started last ends, and holds its slot until app_stop forgets it
+    fake.exit?.({ code: 0, signal: null });
+
+    const error = await sessions.start({ command: 'node' }).catch((err: unknown) => err);
+    expect(String(error)).toContain(
+      `There are already ${MAX_SESSIONS} sessions held, running or ended`
+    );
+    expect(String(error)).toContain('app_stop');
+    expect(String(error)).not.toContain('running;');
   });
 });
 

@@ -12115,9 +12115,28 @@ is the whole of it; `Sessions.start()` applies it, so no path to a spawn skips i
   start (the planted-`node` test and the missing-command one), `shown()` taken out (the listing
   test) and the directory check taken out (the `--cwd` start test). The link test returns early on
   Windows where the runner may not make a file link (`EPERM`).
-- **Known and left.** The message "There are already 16 sessions running" counts ended ones,
-  as `MAX_SESSIONS` always has. (`canonical()`'s `toLowerCase()` was recorded here and is
-  gone: SIG-1293, below.)
+- **The cap counts every session held, and says "held" (SIG-1291).** An ended session keeps
+  its slot until `app_stop` forgets it, and `app_list` shows it, so the count was right and the
+  message's word was wrong: it now reads "There are already 16 sessions held, running or ended;
+  stop one with app_stop first". Counting only the running ones was the other answer and is
+  refused, because it would let an agent that never stops what ended grow `Sessions` without
+  bound. (`canonical()`'s `toLowerCase()` was recorded here and is gone: SIG-1293, below.)
+- **`format` is read first, by one function that names what the tool takes (SIG-1291).**
+  `formatOf()` in `tools.ts` is the one definition: each handler calls it (through
+  `screenOptions()`, or directly on `app_screen`) before it presses, types, resizes or
+  waits, and its error lists exactly the formats that tool accepts -- `"text" or "styled"`
+  everywhere but `app_screen`, `"text", "styled" or "png"` there. A refusal after the action
+  reads to the agent as nothing having happened and the retry presses twice, and
+  `app_keys { format: "png" }` is how an agent meets it, since `app_screen` accepts `png` and
+  the others do not. The handlers already read it first when SIG-1291 began; what changed is
+  the single definition and `app_screen`'s message, and `test/drive.test.ts` now pins the
+  order by proving the line is unchanged after a refused `app_keys` (sabotage: move
+  `screenOptions()` after `session.press()`, which fails it and the older "send nothing" test). `--allow` entries are
+  de-duplicated by resolved path, first seen kept, so a repeated entry is not listed twice in
+  the refusal or the instructions; a file under two spellings that resolve to different strings (a case variant on a
+  case-insensitive disk) stays two, which is harmless -- `allowed()` takes the first match -- and
+  needs no case rule here.
+  `app_stop`'s `force` says "SIGKILL on POSIX", since Windows has no signal.
 
 #### `--allow` and `--cwd` compare names the way the disk spells them (SIG-1293)
 
