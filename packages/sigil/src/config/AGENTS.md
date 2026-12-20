@@ -2609,21 +2609,40 @@ never is.
   excused. A run that **failed** is data: its tests ran. The cost of the marker is one
   key in a file and no bump of `format`, which the entry on the file records as unbumped
   for the notes themselves.
-- **The runner's name comes from `gh api`, not from the artifact.** Neither the artifact's
-  name nor the file holds it; the job summary's heading does and is not reachable. So
-  with `--platform-silent` each run's jobs are asked for once and kept as
-  `<dir>/<run>/.jobs.json`, and an artifact is matched to its job by node, OS and attempt
-  (`Test on node 22 and macos-latest` and `test-durations-node22-macOS-a1`). A hosted job
-  is `github-hosted`, because its runner is a VM named for that one job and would make a
-  row of every run; a job with no match is `?`. A re-run of a job is its own job and may
-  be on another runner, which is the reason runner is a grouping and not a note.
+- **The runner is read from the file, and `gh api` is the fallback for a file that does not
+  name one (SIG-1310).** The first version of this had no field to read, so with
+  `--platform-silent` each run's jobs were asked for once, kept as `<dir>/<run>/.jobs.json`,
+  and an artifact was matched to its job by node, OS and attempt (`Test on node 22 and
+  macos-latest` and `test-durations-node22-macOS-a1`). The reporter now writes `runner` and
+  `runnerEnvironment` (see "The durations file keeps what a test said about itself" in
+  `packages/sigil/src/testing/AGENTS.md`), and `runnerOf()` reads them first: the file is what
+  the job said of itself and wins over the jobs file when a run has both. `gh api` is asked
+  only for a run with at least one file that names no runner, so a run from after the change
+  costs no network call and has no `.jobs.json`. A hosted job is `github-hosted`, because its
+  runner is a VM named for that one job and would make a row of every run; a file with
+  neither field and no job found is `?`. A re-run of a job is its own job and may be on
+  another runner, which is the reason runner is a grouping and not a note.
+
+  **The fallback is kept, and has a date.** The history it serves is days old, but the fields
+  exist only from the first run of the PR that wrote them, and an old file read without
+  its jobs file would group as `?`. The artifacts are kept 14 days, so 14 days after that
+  PR merges every artifact `gh` can still download names its runner, and `fetchJobs()`,
+  `runnersOf()`, `MATRIX_OS` and the `.jobs.json` skip in `jsonFiles()` can be deleted with
+  the jobs-file half of the tests. A `--dir` that kept older runs would then show them as `?`,
+  which is what it would be asked for.
+
 - **`--since` goes to `gh run list --created`, and an offline directory is read whole.**
   A range by date has to be asked of GitHub, so `--since` is refused with run ids or
   `--offline`, which name their own range. `--offline` reads the runs in `--dir` newest
   first by id.
 - **Tested** by `test-durations.test.ts` over files it writes, with a `.jobs.json` beside
-  them and no `gh`: a skip and a step counted, a re-run on another runner, a file with
+  the older ones and no network (the one test that says what `gh` is asked puts a stand-in
+  script for it first on `PATH`, so it is skipped on Windows; the decision it checks is not
+  a platform's): a skip and a step counted, a re-run on another runner, a file with
   no notes, a file with a note and no marker, an interrupted run and a run with no jobs
   file. Sabotaged: the matcher made exact (three tests fail, one of them the existing
   summary's), `hasCount()` made always true (the two row tests fail), the attempt dropped
   from the runner join (the same two) and the reporter's marker removed (the reporter test fails).
+  For SIG-1310, sabotaged: the reader ignoring the file's runner (four tests fail, the `gh`
+  one among them), the reporter not writing it (the reporter test), `github-hosted` decided
+  by name and not by the environment (three), and `gh` asked for every run (the `gh` test).
