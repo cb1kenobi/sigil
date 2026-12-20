@@ -435,20 +435,21 @@ jobs:
   # startup suite builds an app with and the tui suite imports. A glob that
   # matches nothing exits 0 (see "Commands" in `AGENTS.md`), and a name that is
   # wrong exits 1, so a package a suite starts to read and this list lacks fails
-  # the job, and that failure is the guard. `^build` builds what they depend on.
+  # the job, and that failure is the guard. `^build` would build what they depend on, and
+  # they depend on nothing outside the list: turbo runs five tasks.
   # Nothing here is gated on Bun or zsh, so neither is installed.
   #
-  # 20 minutes. The suite takes 55 s on a laptop with eight performance cores;
-  # a hosted runner has four, and the job adds a checkout, two installs and a
-  # build, so a run is expected to take 5 to 7 minutes. 20 is about three times
-  # that and above the 15 minute floor, and a job that runs out is cancelled,
-  # which is a red job and not a silent one (SIG-1254).
+  # 15 minutes. The first run on a hosted runner took 3 min 55 s, of which the tests
+  # were 3 min 31 s (against 55 s on a laptop with eight performance cores, since a
+  # hosted runner has four) and the checkout, both installs and the build about 20 s.
+  # 15 is the floor and 3.8 times that, which is well clear of a slow runner, and a
+  # job that runs out is cancelled, which is a red job and not a silent one (SIG-1254).
   benchmarks:
     name: Benchmark correctness tests
     needs: changes
     if: needs.changes.outputs.packages == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
 
     steps:
       - name: Checkout repository
