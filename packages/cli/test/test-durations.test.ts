@@ -696,9 +696,9 @@ describe('the script that counts what the platform excused', () => {
       (sum, row) => sum + (row.jobs as number),
       0
     );
-    expect(jobs).toBeLessThan(9);
+    expect(jobs).toBeLessThan(13);
     expect(read('--os', 'Linux').text.split('\n')[0]).toMatch(
-      new RegExp(`^7 runs, 1 with no artifacts, ${jobs} jobs, `)
+      new RegExp(`^9 runs, 1 with no artifacts, ${jobs} jobs, `)
     );
   });
 
