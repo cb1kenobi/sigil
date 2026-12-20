@@ -3567,7 +3567,7 @@ other is refused with numbers.
   reader of that line depend on it. The reasoning, the clock-shaped evidence that
   is refused, and what an unbuilt app gets are under "The utility layer" in
   `packages/sigil/src/style/AGENTS.md`. `--no-shake` ships the base set and no
-  variant, because nothing reads the evidence; `warnEmptyShake()` counts a
+  variant, because nothing reads the evidence; `emptyShakeNotes()` counts a
   variant as something kept.
 
 - **Measured on `test/fixtures/styled/`, which draws with utilities**: 383 rules
@@ -3828,7 +3828,7 @@ other is refused with numbers.
   - **The shapes that are not read are listed where an author will find them**,
     which is `packages/cli/README.md` under "What the shake reads", the
     `build.safelist` JSDoc in `src/config.ts`, and `skills/sigil-cli/SKILL.md`.
-    The message `warnEmptyShake()` writes is unchanged: it is only printed when
+    The message `emptyShakeNotes()` writes is unchanged: it is only printed when
     _everything_ was dropped, and naming the shapes there would say nothing to an
     app that dropped some.
 
@@ -3884,7 +3884,7 @@ other is refused with numbers.
   bound on what it added, since the rest of the app may have kept some of the
   same rules, and it is what can be named per file where the summary's count is
   one sum over all of them. It goes through `writeNote()` beside
-  `warnEmptyShake()`, a note rather than a diagnostic for that function's
+  `emptyShakeNotes()`, a note rather than a diagnostic for that function's
   reason -- the build's own finding about the app's whole sheet, with no line to
   point at -- so it is dropped under `--quiet` and is not counted in the
   summary's warnings. The path is shown relative to the app root through
@@ -3893,7 +3893,7 @@ other is refused with numbers.
   deliberately not offered as the fix: it adds rules and this is about having
   too many. What does work is making the file shallow enough to parse, or
   `--no-shake`, which keeps every rule anyway. `sigil package` says it too
-  (SIG-645), through the same function: `warnUnparsed()` lives in
+  (SIG-645), through the same function: `unparsedNotes()` lives in
   `commands/_inspect.ts` beside `utilityRules()`, which is the other thing both
   commands say about a shake, rather than in `build.ts` with a copy in
   `package.ts`. It prints after the update-check refusals, so an app that is not
@@ -3904,11 +3904,11 @@ other is refused with numbers.
   "not counted as a warning" is not asserted for `package`: it holds because a
   note never touches the counts, and `build`'s test reaches its summary.
 
-  **`warnEmptyShake()` is shared the same way** (SIG-655). It had stayed in
-  `build.ts` when `warnUnparsed()` moved, so a packaged binary could ship with
+  **`emptyShakeNotes()` is shared the same way** (SIG-655). It had stayed in
+  `build.ts` when `unparsedNotes()` moved, so a packaged binary could ship with
   an empty utility sheet and no word about why -- the same absence `sigil build`
   prints a note for. It lives in `commands/_inspect.ts` now and `package` calls
-  it before `warnUnparsed()`, in `build`'s order, after the update-check
+  it before `unparsedNotes()`, in `build`'s order, after the update-check
   refusals `package` has and before anything is compiled. Its tests sit in the same stub-`node` block as
   SIG-645's, and are skipped on Windows with it.
 
@@ -9989,7 +9989,7 @@ about what a valid app is would be the worse half of the feature.
   build with nothing unlisted runs once.
 
   **What it tells whom.** Two notes, which are prose about what the build did
-  (`noteAddons()`, silenced by `--quiet`, uncounted): the package left as an
+  (`addonNotes()`, silenced by `--quiet`, uncounted): the package left as an
   import, the addon and what it is for, and the line to add; and that an addon
   was carried and is the machine's own. Two warnings, counted and located
   (`addonDiagnostics()`): a package left as an import that is not in the app's
@@ -11543,6 +11543,101 @@ listing spells `'9.9.9'` and never names them. A read seam written `afterRead?.(
 with it. A file that names none of the helpers is not required to import the fixture, and a
 digest field (`sha256:`) is not a name.
 
+#### The suite never reaches the developer's runtime cache (SIG-1298)
+
+`package-prompt-tty.test.ts` spawns `sigil package` with `{ ...process.env }` and answers the runtime
+prompt with Enter, so it builds a real Bun binary. The child reads the cache from `@ttylabs/sigil/paths`:
+`XDG_CACHE_HOME`, or on a machine that does not set it the platform's own directory -- `~/Library/Caches`
+on macOS. So a local `pnpm test` used the developer's real runtime cache: during the 2026-12-18 batch it
+moved the mtime of `.sigil-used` in a cached Bun, which is the last-use marker the dormant-entry sweep
+reads, and a Bun the machine did not have would have been fetched into it. CI never saw it, because a
+runner has no cache worth protecting. The rule that no test, probe or reviewer writes there was already
+written down; this was the suite breaking it.
+
+- **Every test file gets a cache of its own, set in `test/setup.ts` before the file loads.**
+  `process.env.XDG_CACHE_HOME` is a fresh path under `os.tmpdir()`, unconditionally -- a developer who has
+  the variable set has it pointing at the real cache -- and `setup.ts` removes it in its own `afterAll`.
+  It is a path and not a `tempDir()`: that makes the directory at once, and vitest runs no hook of a file
+  whose tests are all skipped, so each of the files skipped where Bun is missing left an empty
+  `sigil-xdg-cache-*` behind, which `pnpm test:leaks` reported and CI failed on. Whatever writes there
+  makes it, and a file that runs nothing never does.
+  It is the setup file and not each spawn because the spawns are the thing that was forgotten: nearly
+  every test here passes `...process.env` to its child, and fixing call sites one by one would leave the
+  next one to be written without it. A test that wants a cache of its own still stubs the variable
+  (`package-command.test.ts`, `package-addon.test.ts`), and `vi.unstubAllEnvs()` hands back this one,
+  not the developer's.
+- **A spawn that could resolve a runtime is refused at the spawn (SIG-1301).** `setup.ts` wraps
+  `node:child_process` with `guardSpawns()` (`test/cache-guard.ts`): `spawn`, `spawnSync`, `execFile`,
+  `execFileSync` and `fork` ask `unsafeCache()` about the environment the child is **given** -- `options.env`,
+  or this process's own when there is none, which is what a child inherits -- and throw before it exists,
+  naming `XDG_CACHE_HOME`. SIG-1298's guard checked the test's environment once per test, which left two
+  gaps open: a child whose environment was built from nothing (`env: { PATH }`), and a test that stubs the
+  variable somewhere real, spawns, and puts it back, which no check made between tests can see. Both
+  are one gap -- the wrong moment, on the wrong environment -- and the spawn is the place that sees both.
+  What is checked is a call whose program is `process.execPath`, or is named `node` or `bun` (with an
+  `.exe`, `.cmd` or `.bat`), and every `fork`, because those are what run the toolchain's `package` and
+  `build`, the only things that read `<cache>/sigil/runtimes`. A built app has its runtime inside it,
+  and `git`, `tar`, `sh`, `codesign` and `npm` do not know what a runtime is, so refusing them would be
+  noise that gets the check switched off. Read from what the tests and `src/` spawn today: node by
+  `process.execPath` nearly everywhere and `bun` by name in a few, and the rest are neither. Not
+  checked: a call with `shell` set, whose program is a line of shell and not a file, and `exec` and
+  `execSync`, which always go through one -- `pnpm exec sigil package` is a hole nothing here spawns, and so is a launcher in front of node
+  (`env`, `npx`, `bunx`, `npm run`) or a `sigil` bin spawned by its path, which are not named `node` or
+  `bun`. The variable is read by its exact name, so another case in an explicit `env` is refused on
+  Windows, where the child would have seen it, which fails safe. The
+  promisified `execFile` rejects rather than throwing, as the real one does.
+  The first time the check ran it refused one thing in the whole suite: `demos.test.ts` runs a pinned
+  demo in an environment built from nothing, and a demo has no use for a cache, so that call passes
+  `XDG_CACHE_HOME` on top of `pinnedEnvironment()`. It is the call site and not the function's `KEPT` list,
+  because the website's capture scripts use that function outside any setup file and would be handed a
+  developer's real cache variable.
+  It is `vi.mock('node:child_process')` in the setup file and not a spawn helper, because a mock in a
+  setup file reaches every test file **and** the toolchain's `src/` that a test imports (measured: both
+  saw the wrapper), so no call site opts in and the sixty files that spawn are not edited. What it does
+  not reach is code vite does not process: `dist/` and `node_modules` import the real module, so a
+  spawn made by `@ttylabs/sigil/testing`'s helpers is not seen, and neither is a module taken with
+  `createRequire()` or `process.getBuiltinModule()`. Those start the app under test, which
+  resolves no runtime. `execFile` is wrapped on its `util.promisify.custom` too, since that is a function
+  of its own that calls the original and would be a way past. The wrapper hands back the same module as
+  `default`, so a default import is guarded.
+- **`beforeEach` in `setup.ts` is kept, for what a spawn cannot see.** It asks `unsafeCache()` about
+  `process.env` and throws when `XDG_CACHE_HOME` is unset, relative or outside `os.tmpdir()`. Code in this
+  process that reads the variable itself -- an in-process `sigil package` -- never spawns, so the spawn check
+  does not apply to it, and a test that left the variable somewhere real is still caught before the next one
+  runs. That is a narrower job than it had: it is no longer what stops a child, and the last test of a
+  file is still not covered by it. The temporary directory is read once, as `TEMP`, when
+  `cache-guard.ts` loads, because `package-addon.test.ts` points `TMPDIR` at a directory of its own for a
+  while. Both are lexical: a `realpath` of the temporary directory is reported as outside it.
+  `cache-isolation.test.ts` pins the two things the ticket names against the real module -- an
+  environment of `{ PATH }` and a cache stubbed somewhere real and put back are each refused, and the
+  child never ran, proved by a marker file it would have written -- and `guardSpawns()` itself over a
+  `child_process` that records calls: where the options sit in each signature, `promisify`, `fork`, the
+  names, `shell` and `default`. Sabotaged by taking `guardSpawns()` out of the mock (the three tests
+  against the real module fail), by reading `process.env` instead of `options.env` (five fail) and by
+  dropping the `promisify.custom` wrapper (one fails).
+- **The prompt test fetches nothing, and that took one seeded file.** An empty temporary cache made the
+  picker's first row the newest release the registries listed -- Bun 1.5.0 that day -- so the test downloaded
+  138 MB from the network into the cache it was now given, on every run, and what it built depended on
+  what had been published. `seedListings()` writes a fresh, empty `bun-versions.json` and
+  `node-versions.json` into that cache, which is the file `remember()` writes and `latest()` reuses for a
+  day: the same seam the product has, so the picker offers what is installed and the test builds with the
+  Bun it already has. The two other options the ticket names were refused. Pinning with `--runtime bun`
+  would stop the test exercising the prompt, which is its subject. Seeding the temporary cache from the
+  installed binary (a copy or a symlink under `bun/<version>`) needs the record `sigil-verified.json` to
+  pass `distrust()`, which is the check that a cached runtime is the bytes a registry published -- a
+  forged one in a test is a second implementation of what that check is for, and a copy of the real one
+  reads the developer's cache. The test asserts that `<cache>/sigil/runtimes/bun` was never created.
+- **Measured.** The whole `packages/cli` suite was run with `HOME` pointing into a scratch directory and
+  no `XDG_CACHE_HOME`, which is where the platform default lands, before and after: before, it wrote
+  `runtimes/bun/1.5.0` and both listings, from this one file; after, nothing at all under `Library/Caches/sigil`.
+  A full `pnpm test` with the developer's own `HOME` was **not** run, because a run that could
+  write to the real cache is what this change exists to prevent: the scratch `HOME` stands for it,
+  since the platform default is `$HOME/Library/Caches`, and the real cache was only read, with a
+  `find ~/Library/Caches/sigil -newer` against a marker made before the work.
+- **Not changed.** Nothing under `packages/cli/src/`: the variable a child reads is the one the paths
+  module already honors. The shared listing is the product's cache and the picker's behavior with it is
+  unchanged. Other packages' suites run no `sigil package`.
+
 ### `sigil check` returns its report as data (SIG-1267)
 
 `check` is the command an agent runs most often after an edit, and it declared `readOnly` and
@@ -11594,9 +11689,133 @@ Without a format selected it returns nothing and writes what it always wrote, by
   in the first two, and the third is a verdict about the pairing of two flags and not about a file:
   squeezing it into a diagnostic would invent a `file` for it. Order is the text form's: a fatal
   diagnostic ends the run before the `--bin` pairing is asked.
-- **Not done here:** `sigil build` and `sigil reference --check` have the same prose-only shape and
-  are follow-ups. `build`'s output is a report of work done and `reference --check` already has
-  `--json` meaning something else (the surface snapshot), so neither is the same one-line change.
+- **Not done here:** `sigil reference --check` has the same prose-only shape and `--json` already
+  means something else there (the surface snapshot), so it is not the same one-line change.
+  `build` and `package` were the other follow-up, and are the next entry.
+
+#### `sigil build` and `sigil package` return theirs too (SIG-1286)
+
+An agent could read `check`'s result as data and not `build`'s or `package`'s, which print the
+diagnostics, the files written and the binary's path as text. Both are `format: true` now, with the
+shape `check` settled on, so the three agree: the report is what `run()` returns and the serializer
+is the framework's; without a format the output is exactly what it was; with one, stdout is the
+serializer's and the text report is **not also drawn**; and a fatal result is returned with
+`process.exitCode = 1` written beside it, never thrown, for the reason the entry above gives.
+
+- **One report per command, built on `checkReport()` and not beside it.** A build's report is
+  `check`'s `{ ok, diagnostics, types }` with what the build added: `out`, `bin`, `extension`,
+  `shared`, `files`, `inlined`, `styles` and `notes`. A package's is the same base with `out`,
+  `runtime`, `binaries`, `styles` and `notes`. `buildReport()` and `packageReport()` live in their
+  own commands, since what they add is each command's own; `checkReport(found, more)` grew the one
+  parameter, because both commands learn diagnostics after the read -- the `sigil` key's warning,
+  an addon's, a template the bundle refused -- and the report lists them after the read's own, which
+  is the order the text form writes them in.
+- **Every field is present on every report.** A report of a run that built nothing has `bin`, `out`
+  and the rest as `null` or empty, never absent, for the reason `check`'s records have every field:
+  a key that comes and goes is the silent loss `lossyAs()` exists to stop.
+- **Paths are relative to the app, with forward slashes, bytes for sizes.** A diagnostic names its
+  file that way and the report reads as one thing; a size is a number a script can compare, and the
+  table's `kB` and `MB` are the text form's. An `--out` outside the app is a path that climbs
+  (`../../out/app.mjs`), which is what the summary line already says. `files` is the chunk table,
+  sourcemaps left out as the table leaves them out; `signed` is the Signed column's word
+  (`ad-hoc` or the identity), `null` where signing is not a thing.
+- **`ok` is whether the output was written, which is the exit code's fact.** A warning found after
+  the read -- an addon entry that carries nothing -- is in `diagnostics` and does not change it, as
+  in the text form, where only the read's own errors and a refused bundle stop a build. Set from
+  whether the run got as far as writing and not read off the diagnostics, so the two cannot come
+  apart if a later producer ever emits an error; today they are equivalent, and nothing pins which
+  of the two a report was built from.
+- **A refused bundle is a report; a refused request is an error.** A template the bundle cannot
+  compile is a finding about a file, so it is a diagnostic with `ok: false` and exit 1, as a type
+  error is. Everything the text form throws that is about the request -- not an app, an `--out` that
+  would empty the source, `--runtime` missing where nobody can be asked, a target Bun cannot build,
+  a runtime that cannot be fetched -- is still thrown, so under a format it is the serialized error
+  on stderr with stdout empty, which `check` does for `--bin`. A package with no runtime named is
+  refused under a format at a terminal as anywhere else, which the next entry records (it was asked
+  here at first, and SIG-1294 reversed that).
+- **What the text form draws on stderr is a note, and a note is kept.** `createNotes()` in
+  `_inspect.ts` is where a build or a package `say()`s one: it draws it, which `writeNote()` does
+  not do under a format because a format implies quiet, and keeps its words for `notes`. Drawing and
+  keeping are one call so the two readers cannot drift, and the download line is the case that
+  needs it: it has to be drawn _before_ the download, so it cannot be gathered afterwards.
+  `warnEmptyShake()`, `warnUnparsed()`, `warnInlinedExternal()` and `noteAddons()` became
+  producers (`emptyShakeNotes()` and the others) that return notes and write nothing; the commands
+  say them. `plainText()` in `report.ts` is the one definition of what a note's words are, shared
+  with the summary's plain form.
+- **A refusal that is thrown takes what was found before it.** Warnings and notes the text form
+  wrote to stderr before a request was refused (a read warning, `Using bun from sigil.json`, a
+  download line) are not in the serialized error, which is only the refusal's message. That is
+  `check`'s `--bin` precedent, and the alternative -- a report beside an error -- is two documents.
+  `notes` carries what stderr would have said **of a run that produced a report**.
+- **Diagnostics are not drawn under a format, which `writeDiagnostics()` does not check.** Unlike a
+  note it is not quiet-aware -- a diagnostic is the answer, so it survives `-q` -- so each command
+  asks `format !== undefined` once and counts with `tally()` where it would have written. That is
+  the one place `run()` asks, as `check`'s does.
+- **Not in the report, deliberately:** the command count and the template count the summary line
+  says, and the sourcemaps. They are prose about work done, and `--tree` is where an app's command
+  list lives. `reference --check` stays as the entry above leaves it.
+
+Measured with `sigil build` and `sigil package --runtime bun` over `test/fixtures/buildable`: stdout
+is one document and stderr is empty, the exit code is the text form's, and the cross-target run's
+only note is the download line. Sabotaged: drawing the read's diagnostics under a format, dropping
+`process.exitCode`, dropping what a refused bundle returns, dropping `notes` and passing `checkReport()`
+no `more` each fail a test in `build-command.test.ts` or `package-command.test.ts`.
+
+#### A format means nobody is asked (SIG-1294)
+
+`sigil package --json` with no runtime from a flag or `sigil.json` asked which runtime to embed
+when stdin was a terminal, over the one document the format promises. The rule is now one sentence:
+**a command that takes a format never prompts**, at a terminal or without one. `--json` with no
+runtime refuses exactly as a run with no terminal does -- `--runtime is required where there is
+nobody to ask`, thrown, so under a format it is the serialized error on stderr, stdout empty, exit 1.
+A person at a terminal who wants the question leaves the format off, and the message says so
+(`run this at a terminal without --json or --format and it will ask`).
+
+- **A format is a request for data, and a prompt is not data.** A script or an agent that selects one
+  is the caller least able to answer, and a picker drawn on a terminal it holds through a pty is
+  output nobody asked for. The alternative -- ask, since somebody might be there -- is the "refusal
+  for someone who can answer" that SIG-1286 argued for, and it made `--json` mean two things
+  depending on a fact about the stream. One behavior everywhere is what makes the flag safe to put
+  in a script written at a terminal.
+- **Where it is asked.** `chooseRuntime()` in `commands/package.ts` takes the `data` flag `run()`
+  already computes (`format !== undefined`, the one question `build.ts` records that `run()` asks)
+  and throws `required(true)` before `askRuntime()` is reached, so the registries are not asked
+  for their release lists either. `askRuntime()` and its `canReadKeys()` check are unchanged,
+  because the text form still asks at a terminal.
+- **The other commands that prompt take no format, so the rule has nothing to do there.** Of the
+  toolchain's commands, `check`, `build` and `package` are the only ones with `format: true`. `sigil new`
+  (`select`, `text` and `confirm` for each unanswered option, `--yes` takes the defaults) and
+  `sigil add` (`confirm`, `--yes` writes) prompt and have no `--json`; `sigil completion` asks
+  before editing a startup file and has none either. They are out of scope, and a format added to one
+  of them later takes this rule with it. `check` and `build` never prompted.
+- **Not changed here, and changed by SIG-1300:** the note `Using bun from sigil.json. ... remove
+  "package.runtime" to be asked` was left as the text form's sentence, and it reached a report's
+  `notes` still promising a question. See the entry below.
+
+Covered by `package-prompt-tty.test.ts`, which spawns on a faked terminal and without one and types
+Enter either way, so a prompt that fired would be answered and the run would build. Sabotaged by
+skipping the `data` check: both cases fail, the terminal one on the picker.
+
+#### The note that `sigil.json` chose the runtime promises no question under a format (SIG-1300)
+
+`sigil package` says `Using bun from sigil.json.` when the file, and not a flag, decided the runtime,
+and ended it with `Pass --runtime to override, or remove "package.runtime" to be asked.` Since SIG-1286
+that note is also in a `--json` report's `notes`, and since SIG-1294 a run with a format is never
+asked -- so a caller was told to remove the key to be asked, and the run it was in would then refuse.
+
+- **Under a format the sentence stops at `Pass --runtime to override.`** The second half is dropped
+  rather than reworded to "needs `--runtime`, or asks only without `--json`": the note says who
+  decided and how to decide otherwise, and what removing the key does is already the refusal's own
+  message, which names `--runtime` and the terminal. The text form's sentence is unchanged.
+- **One definition.** `runtimeNote()` in `commands/package.ts` builds both, from the `data` flag
+  `run()` already computes and `chooseRuntime()` and `required()` already take. Two spellings of one
+  note is how the two forms would come apart on the next edit.
+
+Covered by the `the note that sigil.json chose the runtime` block at the end of
+`package-command.test.ts`, which pins the text form's full sentence and both format spellings
+(`--json`, `--format json`) with the clause absent, through the stubbed runtime server. Sabotaged by
+ignoring `data` (the format test fails, and so does the older `--json` note test) and by dropping the
+clause from the text form (the text test fails).
 
 ### `sigil mcp`: an agent runs a full-screen app and reads its screen (SIG-1268)
 
@@ -11710,9 +11929,10 @@ signal handling around `serveTools()`.
   closing under the program, which the kernel hangs up. `Session.kill()` is a `SIGKILL` to the
   process group (`-pid`: the child leads its session and so its group) and then to the child.
   That is the half that reaches what the program started -- `npm start` is a node under a
-  shell -- and it is POSIX's: Windows has no groups, and ConPTY ending ends what is on its
-  console. A program that ended on the hangup may have left a child that ignores it, so the
-  group is signalled after an exit as well (`#sweep()`), and only for a minute after the exit:
+  shell -- and it is POSIX's: Windows has no groups, and what reaches the children there is
+  the console, and libuv's job for a node program's own (see "What a Windows session leaves"
+  below, which is measured). A program that ended on the hangup may have left a child that
+  ignores it, so the group is signalled after an exit as well (`#sweep()`), and only for a minute after the exit:
   a group id is its leader's pid and cannot be given to another while the group has members,
   but an empty group's can, so a session that ended an hour ago and was never stopped is not
   asked. Inside that minute a reused pid is theoretically possible and is not guarded
@@ -11741,15 +11961,21 @@ signal handling around `serveTools()`.
   of one `spawn`. The `#sweep()` in `Session.kill()` is not covered either -- it is reached
   only by `killNow()` on a program that has ended and left a child, which is a crash after
   `stop()` would have swept it -- and is kept as the same rule at the other exit.
-- **`app_start` waits for the pid where Windows has not named it yet.** node-pty on Windows
-  learns a child's pid once the child has started, after `spawn()` has returned (`@ttylabs/pty`
-  reads it when asked for that reason), so `app_start` answered `pid 0` there -- measured by
+- **`app_start` waits for the pid where Windows has not named it yet, and the wait is the
+  pty's (SIG-1296).** node-pty on Windows learns a child's pid once the child has started,
+  after `spawn()` has returned, so `app_start` answered `pid 0` there -- measured by
   SIG-1289 -- and an agent that signals 0 signals its own process group, which is how one
-  of that ticket's probes ended its own test runner. `Session.start()` waits for a pid that is
-  not 0, polling every 10 ms, until the program has one, has ended, or 5 s have passed;
-  elsewhere the pid is the spawn's and nothing waits. Past the bound the answer says the pid
-  is not known (`pid: null`) rather than naming 0. `should answer the pid of the program it
-  started` asks it on every platform, against the pid the program prints itself.
+  of that ticket's probes ended its own test runner. SIG-1268 waited in `Session.start()`,
+  polling every 10 ms; that was a decision about a pty made in the toolchain, so it moved
+  into `@ttylabs/pty` (see "`pid` is never `0`, and `started` is the wait for it" in `packages/pty/AGENTS.md`) and
+  `Session.start()` awaits `pty.started`. `Session.pid` is `number | undefined` now, and
+  the answer says `pid: null` when the pty could not name one -- the child ended first, or
+  five seconds passed -- rather than naming 0, and `app_list` says the same of each session
+  (`pid not known` in its text). SIG-1288 wrote `app_list` before this landed and its branch built on its
+  own, which left `main` with a `SessionInfo.pid` of `number` over a `Session.pid` that may
+  be `undefined`: a type error nothing but the merged tree could see. `should answer the pid of the program it
+  started` asks it on every platform, against the pid the program prints itself, and
+  `drive-pid.test.ts` is that `start()` takes the pty's promise, with a pty whose comes late.
 - **A tool that sends something checks every argument before it sends.** `app_keys`,
   `app_type` and `app_resize` used to write to the pty first and only then read `settle_ms`,
   `format` and `scrollback`, so `{ keys: 'enter', settle_ms: 5000 }` pressed Enter and then
@@ -11762,11 +11988,316 @@ signal handling around `serveTools()`.
 - **The fixtures end themselves.** `hold.mjs` and `held.mjs` exit after two minutes, so a
   test that fails to kill them leaves nothing running on a developer's machine -- the
   sabotage runs above left ten.
-- **Not done.** A PNG screenshot: `@ttylabs/screenshot` takes a `CellGrid`, which an adapter
-  over the emulator's `Line`s would be, but it is a dependency of about two megabytes of fonts
-  for every install of the toolchain, and it is not the text's problem; the image content type
-  is already in `ToolContent`. Progress and elicitation (SIG-722) -- nothing a session does is
-  a question. Windows was not measured here: the tests that name pids and signals are skipped
-  there except the stdin close, and the `hello` test runs there on trust in ConPTY's redraw.
+- **Not done.** Progress and elicitation (SIG-722) -- nothing a session does is
+  a question. Windows was measured afterwards (SIG-1289, below).
   A `sigil mcp --cwd` or an allow-list of commands: the ticket's proposal was whatever the
-  client names, documented as having exactly that power.
+  client names, documented as having exactly that power. SIG-1288 added both, as flags that
+  are off by default; see "What `app_start` may run" below.
+
+#### What `app_start` may run, and `app_list` (SIG-1288)
+
+`app_start` still runs whatever the client names, because that is what the host asked for
+when it added the server: a developer's own agent in their own checkout, with the power of
+a shell tool. The ticket asked whether the default should become the app's own bin plus
+`node`, and it did not -- a default that cannot run `sh`, `npm` or a test runner makes the
+tool useless for the first thing an agent tries, and an agent that is refused would be sent
+to the shell tool, which has no limits at all. The limits are the host's to opt into, in the
+server's own arguments, where an MCP host's config already holds them. `src/drive/limits.ts`
+is the whole of it; `Sessions.start()` applies it, so no path to a spawn skips it.
+
+- **`--cwd <dir>` holds the working directory, and a symlink or `..` does not escape it.**
+  The directory is `realpath()`ed once as the server starts (and the server refuses to start
+  on one that is not a directory, an empty `--cwd=` included). Every start resolves `cwd` against it -- so a relative `cwd` is
+  relative to the root and the default is the root, not wherever the host started the server --
+  takes the real path of that (SIG-1293) and refuses what is not inside. What is
+  started is the real path that was checked, not the spelling, so a link changed between the
+  check and the spawn is not followed; the window left is the directory itself being swapped,
+  which a program that already runs as the user can do anyway. `..foo` is a name and `..` is
+  not, and a path on another drive is not inside.
+- **`--allow <command>` is repeatable and matches paths, not names, and an entry is read
+  once.** The client's command and each entry are resolved the way a shell would, with
+  `whichSync()` against the **server's** `PATH` (a path-like command against the session's
+  directory), and the two resolved paths are compared as the disk spells them (SIG-1293, below).
+  The entries are resolved **as the server starts** and the absolute paths are what is kept
+  and what a refusal lists: looked up again at every start, an entry means whatever file wins
+  the lookup then, and a `PATH` with an empty or relative entry -- or Windows, which searches
+  the working directory first -- let a file written into the server's directory become
+  `--allow node` (found by the review, and tested with a planted `node`). An entry that
+  resolves to nothing stops the server, as a `--cwd` that is not there does, since it would
+  otherwise refuse every start and say nothing; the cost is that a program built after the
+  server started needs the server restarted. So `--allow node` allows `node` and
+  `/usr/local/bin/node` where `PATH` says they are one file, and what is started is the
+  path that was compared rather than the name, so the `PATH` a client puts in `env` does
+  not choose which program that is. A relative entry resolves against the server's directory
+  and a relative command against the session's, so with `--cwd` the two can name one file
+  with different spellings; the refusal lists the resolved paths, and the absolute one
+  always matches. A **link is another name** and is refused, the one place the two flags differ in
+  how they read a link: following it would let an entry for busybox's `ls` start its `sh`,
+  and the cost of refusing is that a link has to be allowed by its own path. A command that
+  is not there says so (`Cannot find`) and one that is not on the list names the list. Under
+  `--allow` the session's command is the resolved absolute path, so `app_list` shows that.
+- **Neither is a sandbox, and the docs say so in those words.** `--allow node` lets the
+  program run `node -e ...`, its `args` and `env` are the client's (`NODE_OPTIONS` included,
+  and the `PATH` an allowed `#!/usr/bin/env node` script looks `node` up in), and a program
+  started in the directory can `cd` out of it. They say where an app may run and
+  which one, which is what a project-scoped agent wants. Making them contain anything would
+  mean a mechanism per platform, and an allow-list of `node` is the case that cannot be
+  contained at all.
+- **No `sigil.json` key.** The server's arguments are one place to say it and an MCP host's
+  config already holds them; a key would be a second place, in a file the app owns and the
+  host does not read.
+- **The refusal names what is allowed**, and so do the server's instructions and `app_start`'s
+  description, which are built from the limits: the agent cannot find out before a call fails
+  otherwise. With no limits they say what they said, and the instructions now also name
+  `app_list`.
+- **`app_list` takes nothing and lists every session until `app_stop` removes it**, running
+  or ended, in the order they started: the id, the command and its arguments, the working
+  directory, the size, the pid and how it ended, one line each, with a word that holds a space, a line break or nothing quoted
+  so an argument or a directory name cannot write a line of its own (DEL, the C1 controls and U+2028/U+2029 are escaped as well, which JSON leaves alone). Ended ones stay because that is how
+  `sessions.ts` has always kept them and `app_wait` on one still answers; there is no
+  expiry, so an agent that does not stop what ended keeps a slot of the sixteen, and this is
+  how it finds them. The environment is not listed, since it can hold secrets. The working
+  directory and arguments are kept by `Sessions` rather than `Session`, which keeps neither.
+- **Tested end to end** in `test/drive-limits.test.ts` over a real server, with a root, a
+  sibling outside it and a junction (a directory link Windows makes without a privilege)
+  leading out. Sabotaged seven ways, each failing the test named for it: `inside()` always
+  true (the directory and the combined test), `realpath()` taken out (the link, and the
+  sessions that report one), the command started as written rather than as resolved (the
+  `PATH` test), links followed in `--allow` (the link test), an entry looked up again at every
+  start (the planted-`node` test and the missing-command one), `shown()` taken out (the listing
+  test) and the directory check taken out (the `--cwd` start test). The link test returns early on
+  Windows where the runner may not make a file link (`EPERM`).
+- **Known and left.** The message "There are already 16 sessions running" counts ended ones,
+  as `MAX_SESSIONS` always has. (`canonical()`'s `toLowerCase()` was recorded here and is
+  gone: SIG-1293, below.)
+
+#### `--allow` and `--cwd` compare names the way the disk spells them (SIG-1293)
+
+`canonical()` made a Windows path comparable with `toLowerCase()`, and `inside()` used
+`relative()`, which on win32 lowercases both sides the same way. Neither is NTFS's rule: the
+Kelvin sign (U+212A) lowercases to `k` and NTFS keeps the two names apart (measured, below),
+so a look-alike directory beside the root was inside it, and a look-alike file was the allowed
+program, in the one place that is an access check. There is no case rule left in
+`src/drive/limits.ts`, and that is the decision: the question "are these one name" is the
+file system's, and `realpathSync.native()` is how to ask it.
+
+- **Both flags read a path through `onDisk()`, which is `realpathSync.native()`.** Node's own
+  `realpath()` is a walk that hands back each name as it was typed; the native one asks the OS,
+  and what it returns is **the name as stored**: every link resolved, an 8.3 name
+  (`RUNNER~1`) made long, and every component in the case it is stored in. Two spellings of
+  one file are then one string, with no table of ours to be wrong about. It is the same call
+  on every platform, so macOS (APFS folds case and folds `ß` to `SS`, measured) is held to
+  the same rule as Windows and a test written for one runs on all three. `resolveRoot()` and
+  `limit()` use it for `--cwd`; the real path is still what is started.
+- **`inside()` is an exact prefix that stops at a separator.** Both paths are on-disk
+  spellings, so a case-sensitive compare is the right one -- `relative()` was the thing that
+  lowercased. `rootbeer` is not inside `root`, `root` itself is, and a drive root already
+  ends in a separator. There is no `..` to read, since a real path has none.
+- **`--allow` compares `onDisk()` spellings, and not a file's identity -- which is not what
+  the ticket preferred.** `statSync(path, { bigint: true })`'s `dev` and `ino` do work on
+  Windows (the file index; one file under three spellings of its case was one `dev`/`ino`,
+  and a different file differed), and the first design used them. They were refused for files
+  because **a hard link has the same `ino` as its target** (measured: `nlink` 2 and one
+  `ino`), and the rule this flag already had is that a link is another name, so a
+  name that is not on the list is refused. (Since the review, what is started is always the
+  entry, so the refusal no longer decides _which program_ runs -- busybox's `ls` entry cannot
+  be made to start its `sh` either way -- but it is still the answer to "was this name on
+  the list", which a host reads from the refusal.) Identity would have called the two names
+  one program; the on-disk path calls them two, which is also what the string compare did
+  before. A hard link to an allowed program is refused, on every platform, and
+  `should refuse a hard link to a program that is on the list` is the guard.
+- **A symlink is named by where it is, and never by its identity.** `onDisk()` sees
+  through a link, which would make a link its target and undo the rule above, so `nameOf()`
+  takes `lstat()` first: a symbolic link (a Windows junction reads as one) is named by the
+  directory it is in as the disk spells it and by its own name **as written**. An earlier
+  draft named it by `dev:ino` and **the review broke it**: a hard link to a symlink is
+  another name for the same inode (`ln -P`; on Linux `link(2)` never follows a symlink, and
+  `CreateHardLink` links the reparse point), so `evil/sh` was the allowed `bin/tool`, and
+  because the target is relative it ran whatever sat beside `evil/sh`. The cost of naming a
+  link by its spelling is that a link written in another case than the entry is refused,
+  which is the safe direction and rare -- a Windows file link needs a privilege. The entry
+  keeps the spelling `whichSync()` gave it at startup, `PATHEXT`'s upper case included, so
+  `--allow tool` for a link stored as `tool.exe` matches the bare name and refuses the
+  absolute path typed in the stored case; name the link in the case it is stored in. `ino` is not
+  used at all now, so the guard against a file system that reports 0 went with it.
+  `should refuse a hard link to a symlink that is on the list` is the guard (POSIX only:
+  Windows has no `ln -P`).
+- **What is started is the matching entry, and not the client's spelling.** A spelling can go
+  through a directory link the client made (`j/tool` for a `j` that points at the entry's
+  directory), which `onDisk()` sees through, so it matches -- and starting it would start
+  whatever `j` points at when the spawn happens. The entry is the path the host named and
+  resolved at startup, so it is the one thing that is not the client's to change, and it is
+  also what `app_list` shows. Before this change an accepted string was the entry itself,
+  so that was true by construction; the on-disk compare made it a thing to hold on purpose.
+  `should start the entry, and not a spelling through a directory link the client made`.
+- **Measured on GitHub's Windows runners** (run 50414746615, node 22 job 155550483893, a
+  probe that was removed again): `tmpdir()` is `C:\Users\RUNNER~1\AppData\Local\Temp`,
+  `realpathSync.native()` of it is `...\runneradmin\...` and `realpathSync()` of it is the
+  8.3 spelling again. `realpathSync.native('...\ÇAFÉ\TOOL.TXT')` is `...\Çafé\Tool.txt`, the
+  stored case, where `realpathSync()` returned the spelling it was given. `k` and U+212A,
+  `ß` and `SS`, and `İ` and `i` were each **distinct** directories on NTFS, so
+  `toLowerCase()` was wrong in the permissive direction for the first. A hard link had the
+  same `dev` and `ino` as its target and `nlink` 2. A junction and a file symlink both
+  read as symbolic links under `lstat()`, with an `ino` of their own, and `native()` of
+  each is its target. On macOS (APFS, measured locally) the Kelvin sign and `ß` are **one**
+  name with `k` and `SS`, and `native()` returns the stored case there too.
+- **The tests ask the file system rather than the platform.** A non-ASCII name in another
+  case (`Çafé` and `ÇAFÉ`) is accepted where the file system says it is one name and refused
+  (`Cannot find`, `does not exist`) where it says it is two; the Kelvin look-alike is
+  accepted where `mkdir` says `EEXIST` and refused as `outside` or as not on the list where
+  it made a second one. So the one test asserts an acceptance on APFS and a refusal on NTFS
+  and ext4, and nothing is skipped. The Windows run is what proves the refusal half, and
+  it was run: with `toLowerCase()` and `relative()` put back, on a throwaway branch (run
+  50417641737, job 155559817988) exactly the two Kelvin tests failed (`promise resolved ...
+  instead of rejecting`), where macOS cannot fail them; the real change passed all three
+  Windows jobs (run 50418729869, node 22 job 155563542556, node 24 job 155563542869). Locally the `realpathSync()` sabotage (node's own walk) fails all four case tests
+  and the identity-for-files one fails the hard link test, identity for links the
+  hard-link-to-a-symlink one, and starting what the client typed the entry ones.
+  `limit()` is called directly: nothing there starts a program.
+- **Known and left.** `realpathSync.native()` is `GetFinalPathNameByHandle` on Windows, which
+  is known to fail on a few volumes (a RAM disk, some `subst` and network drives) where node's
+  own `realpath()` works: `--cwd` there refuses to start as "not a directory that exists",
+  and `--allow` falls back to the exact string, which is refusal. An app execution alias
+  (`python.exe` under `WindowsApps`) is the same. The prefix and the string compare are exact, so a file system whose
+  `realpath` does not return the stored case (a case-insensitive Linux directory with
+  `casefold`, or a network share) would compare two spellings of one name as two -- refused,
+  which is the safe direction. Between the check and the spawn a path can still be swapped,
+  as the SIG-1288 entry says.
+
+#### `app_screen` takes `format: "png"`, drawn by `@ttylabs/screenshot` (SIG-1287)
+
+An agent that has to judge layout, colour or alignment is better served by an image
+than by runs of cells. `app_screen` answers one with `format: "png"`: an image content
+part (`image/png`, base64) and the one status line of the text form, with no rows, and the
+same `structuredContent`. The code is `src/drive/screenshot.ts`.
+
+- **A format and not a tool.** The tool list stays at seven, the description grows by one
+  sentence, and an agent already knows where the screen comes from. `app_keys`, `app_type`,
+  `app_wait` and `app_resize` keep `text` and `styled` and refuse `png` (their schema does not
+  list it, and one passed anyway is refused before the call sends anything, as every argument of theirs is): an image after every key is a cost nobody asked for, and the way to see the result
+  of one is `app_screen` after it.
+- **The adapter is a view, and it lives here.** `EmulatorGrid` is a `CellGrid` over an emulator
+  because a `Line`'s `fg`, `bg` and `attrs` already are the canvas's colour numbering and
+  `ATTR` bits, so `cellStyle()` builds a `Style` from them and a link from the emulator's table;
+  `styleAt()` is `0` because the screenshot asks `cellStyle()` first. It is not in
+  `@ttylabs/screenshot`: nothing else there takes an emulator, so it has one user and one
+  home, and the package would take on a `@ttylabs/sigil/vt` import for it. When a second user
+  wants it, that is where it moves.
+- **A dependency, loaded on the first PNG.** `@ttylabs/screenshot` is in `dependencies` (pinned
+  `workspace:*` like the others) and in `sigil.json`'s `external`, for the reason `@ttylabs/pty`
+  is a dependency: `npx sigil mcp` has to work, and an optional peer is a second install step an
+  agent cannot see the reason for. It costs about two megabytes of fonts in every install of the
+  toolchain, which the ticket weighed and which is the price of the one tool that needs them.
+  External rather than inlined because it reads its fonts from a directory beside its `dist/`,
+  which an inlined copy would lose. It is `import()`ed inside `screenPng()`, so `initialize`,
+  `tools/list` and every text call never read it.
+- **The terminal's own size, the package's defaults.** No size, font or colour knobs: the image is
+  `cols` by `rows` cells at the default font size, in the dark default colours with `env: {}` so the
+  server's environment decides nothing and the same screen is the same picture everywhere. The
+  cursor is not drawn, which is the screenshot package's rule. The screen is refused above 20,000
+  cells (`MAX_SCREENSHOT_CELLS`, 200 by 100 and about 1,700 pixels a side; the cap is the
+  tool's and not the package's, which allows far more): a 1000 by 1000 session would be a
+  picture of 8,000 by 18,000 pixels, more than a client shows. A PNG at the cap took about 85 ms
+  to draw. `scrollback` other than 0 with `png` is an error, since the image is the screen alone.
+- **Tested** in `test/drive-screenshot.test.ts`: the emulator is fed bytes and the PNG is decoded
+  with `@ttylabs/sigil/png`, for its size (a whole number of pixels per cell, and twice as wide
+  for twice the columns), its blank-versus-drawn pixels, a palette background and a 24-bit one,
+  the size cap, the adapter's wide cells and link, and one end to end over the protocol.
+  Sabotaged by drawing every cell in the default style (the colour test fails), every cell as a
+  space (the drawn, wide-cell and end to end tests fail), the cap out (the cap test fails), the
+  attributes left out of `cellStyle()` (the inverse and adapter tests fail) and the scrollback check
+  out (the end to end test fails). Inverse is the one that matters: many apps show a focus with it.
+
+#### What a Windows session leaves running, measured (SIG-1289)
+
+The promise that a program and whatever it started end with the session or the server was
+measured on POSIX and only assumed on Windows, where there are no process groups to kill and no
+signals to send a server, and the cases that would have checked it were skipped. They are
+measured now, on GitHub's `windows-latest`, by `left()` and the shell cases in
+`test/drive.test.ts`: a program starts a child of its own and the test asks
+`process.kill(pid, 0)` of it once the session or server has ended (`ESRCH` is gone, on Windows
+too), and kills what is still there. The first measurement printed each answer as a
+`MEASURED` line; those are gone, and the figures stay here (how to read them again is at the end
+of this entry). Runs 50391849105 (commit `a8b95669d`) and 50394558240 (`4cc7e94cd`) measured the first six rows with node 22, 24 and 26,
+and run 50400579618 (`bc832854e`; node 24 job 155502048201, node 26 job 155502048221) the two
+shell rows and the detached child:
+
+| how it ended                                                  | the program | what it started |
+| ------------------------------------------------------------- | ----------- | --------------- |
+| `app_stop`, a program that takes the hangup                   | gone        | gone            |
+| `app_stop`, a program that ignores it                         | gone        | gone            |
+| `app_stop`, a program that ends and a child that does not     | gone        | gone            |
+| stdin closed, a program that ends and a child that does not   | gone        | gone            |
+| stdin closed, a program that ignores the hangup               | gone        | gone            |
+| the server terminated outright (`TerminateProcess`)           | gone        | gone            |
+| `app_stop`, `cmd.exe` holding a child that ignores the hangup | not asked   | gone            |
+| stdin closed, the same                                        | not asked   | gone            |
+| `app_stop`, a child started with `detached: true`             | gone        | **alive**       |
+
+So **nothing was left, bar a child that detached, and no mechanism was added**: no `taskkill /T
+/F`, no job object of our own, no native code. Every process was gone within the ten seconds
+`gone()` allows. What ends them is what `@ttylabs/pty` already does, recorded in
+`packages/pty/AGENTS.md`: a child under ConPTY shares the pseudoconsole's console with
+everything it starts that stays on it, and `kill()` there -- the only half of `Session.kill()`
+that reaches Windows, since `#signalGroup()` is a no-op -- closes that console, which ends the
+processes on it. There are **two** things that end a child on Windows, and the first six rows
+cannot tell them apart: the console, and **libuv's own job object**, which puts every child that
+`child_process.spawn()` starts without `detached` in a kill-on-close job, so that a node
+program's children die with it. The fixture is a node program, so those rows hold the child
+either way. The two shell rows are what isolates the console: `cmd.exe` is not libuv, its child
+is in no job, and it is gone all the same. Which of `kill()` and the console closing does the
+work is still not separated -- the terminated-outright row has no `kill()` in it and leaves
+nothing, which is the only thing said -- and a program that ignores the hangup is ended on
+Windows by whichever comes first of the 1.5 s grace's `kill()`, node-pty's console-list kill
+and Windows' own timeout for a console close (Node raises `SIGHUP` there). It is better than
+POSIX in one respect: a **killed** server leaves nothing, where on macOS it leaves the program's
+child (above).
+
+What is **not** reached is a child that left both, and that is the limit on every platform: a
+child started with `detached: true` is a session of its own on POSIX and, on Windows, has no
+console and is outside libuv's job. It **survives `app_stop` on both** -- macOS locally, and
+`alive true` on the run above (and on run 50394558240, node 22 job 155484222631 and node 26
+job 155484222905). Which of the two it is outside on Windows is not separated either. It is not worked around: a program that deliberately leaves what started
+it is outside what "ended with the session" can mean, and a job object of ours would be native
+code. `should leave a child that a program detached` asserts the limit on every platform, so the
+day something reaches it, that test says this entry is out of date.
+
+The tests that stay POSIX-only say why. `by a signal` is skipped on Windows because
+`child.kill('SIGTERM')` there is `TerminateProcess`: no handler of the server's runs, so nothing
+about its signal handling could be asserted, and the killed-outright row is what stands in for it.
+A stopped program's own exit is asserted on both: `SIGHUP` where there are signals and
+`0xC000013A` (`STATUS_CONTROL_C_EXIT`, what a closing console ends a program with) where there
+are not.
+
+**`app_start` answered `pid: 0` on Windows, which this measurement found.** `Session.pid` was
+read from node-pty when the answer was built, and node-pty on Windows learns it only once the
+child has started (the shell case's pid at `app_start` was `0`). Nothing in the server uses it
+on Windows -- `#signalGroup()` is the one reader and it is POSIX's -- but a test that signalled it
+would have signalled `0`: the first version of the shell case did, and ended its own test runner
+with no message. So the shell cases ask for the child's pid, which the child prints, and never
+for the program's. #1240 fixed the answer: `Session.start()` now waits for the pid (see
+"`app_start` waits for the pid where Windows has not named it yet" above), and `should answer the pid of the program it started` is what fails if it is `0`
+again.
+
+**The `MEASURED` lines are deleted (SIG-1297), and the assertions beside them are what stays.**
+Five unconditional `console.log`s were how the table above was read off CI, and once its figures
+were here they were noise in every local and CI run that said nothing a failure would not. What
+fails if a platform one day leaves something behind is `left()`'s `toStrictEqual`, the shell
+case's `survived`, the killed-outright case's `survived` on Windows and the detached case's own
+assertion; a green run prints nothing. To measure
+again -- a new Windows image, a new node -- put a `console.log` of what `left()`, `gone()` or
+`alive()` answered back where it was, push, and read the Windows job's log with `gh api
+--allow-escape-sequences repos/cb1kenobi/sigil/actions/jobs/<id>/logs`; it does not need to be
+kept. Sabotaged
+on macOS by taking the group kill out of `#signalGroup()`: the four cases with a child that
+ignores the hangup fail (and the three signals and the second-signal case with them), where
+`plain, stopped` passes, since its child ends on the hangup by itself. Not covered: a Windows
+program that is neither node nor `cmd.exe` (Python, Go) holding a child. It was **not
+measured, on purpose**: the two parents that were are the two the answer turns on, because
+the `cmd.exe` row is a parent that is not libuv, whose child is in no kill-on-close job, and
+it is gone all the same -- so a Python or a Go parent is that row's reasoning over again, with
+the console (which they share with what they start) doing the same work. A fixture for one
+would need that runtime on the runner and would measure the same mechanism. If a native parent
+is ever seen leaving a child on Windows, that is a new row and this paragraph is wrong. Also
+not covered: `cmd.exe` quoting for a path with a space, which the shell
+case avoids by passing none.

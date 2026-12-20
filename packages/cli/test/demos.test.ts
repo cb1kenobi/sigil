@@ -315,7 +315,12 @@ describe('running the demos', () => {
     // `expect` from the test's own context, since a snapshot taken by a concurrent test
     // needs to know which test took it
     it.concurrent(`should run ${name}`, async ({ expect }) => {
-      const { code, stderr, stdout } = await run(file, root, [], pinned ? pinnedEnvironment() : {});
+      // a demo has no use for a runtime cache, and the suite refuses to start a node that is not
+      // told which one is its own (SIG-1301), so a pinned demo keeps the one `test/setup.ts` made
+      const env = pinned
+        ? { ...pinnedEnvironment(), XDG_CACHE_HOME: process.env.XDG_CACHE_HOME }
+        : {};
+      const { code, stderr, stdout } = await run(file, root, [], env);
 
       expect(`${stdout}${stderr}`, 'a stack reached the output').not.toMatch(STACK);
       expect(code, 'exit code').toBe(expected?.code ?? 0);
