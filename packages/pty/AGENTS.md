@@ -343,7 +343,8 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
   **Re-measured with the test on `main` (SIG-1324): the empty screen still occurs, under
   load, and the note stays.** `pnpm vitest run packages/cli/test/drive-limits.test.ts`
   alone, on this Mac (Darwin 27.2.0, 18 cores, Node 26.15.1) at `83e238b6a`, which has
-  #1253 and #1278, looped 100 times each way, a run about 3 s:
+  #1253 and #1278, looped 100 times idle and 200 times (two loops of 100) under load, a run
+  about 3 s:
   - **Idle: 0 of 100.** "Idle" is relative: other builders shared the machine, and the load
     average was 14 to 18 throughout.
   - **Under 54 `node -e 'for(;;);'` busy loops** (three per core, started with
