@@ -87,7 +87,7 @@ every suite follows them.
   95th percentile and not a single mean, and the load average, node version, OS and
   CPU recorded with every result.
 - **Not a CI gate.** Too noisy on a shared runner. The correctness tests are the part
-  that can run in CI.
+  that runs in CI, in the `benchmarks` job of `test.yml` (SIG-1330).
 
 ## Layout
 

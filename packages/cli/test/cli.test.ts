@@ -913,7 +913,13 @@ describe('@ttylabs/cli', () => {
       // did, silent, for four until it was cancelled by hand (SIG-1254)
       const jobs = [...(workflows.find(({ file }) => file === 'test.yml')?.workflow.jobs ?? [])];
 
-      expect(jobs.map(([id]) => id).sort()).toStrictEqual(['changes', 'check', 'leaks', 'test']);
+      expect(jobs.map(([id]) => id).sort()).toStrictEqual([
+        'benchmarks',
+        'changes',
+        'check',
+        'leaks',
+        'test',
+      ]);
       for (const [id, job] of jobs) {
         const minutes = job.head
           .map((line) => /^ {4}timeout-minutes:\s*(\d+)\s*$/.exec(line)?.[1])
