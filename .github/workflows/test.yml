@@ -301,6 +301,20 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+      # What the platform excused, in the job's summary (SIG-1305). A watch test whose
+      # platform delivered no file event skips itself, and the config demo prints that
+      # it did and exits 0: nothing turns red, so a macOS runner that excuses them on
+      # most runs would quietly stop testing the watcher. This reads the file the step
+      # above keeps and writes how many checks each job did not make. It reports and
+      # never fails, and a missing file is a line saying the count is unknown, which is
+      # why it runs whatever the tests came to. `packages/sigil/src/config/AGENTS.md`
+      # has "A check that was excused is counted".
+      - name: Count the checks the platform excused
+        if: always()
+        run: node scripts/platform-skips.mjs
+        env:
+          SIGIL_TEST_DURATIONS: ${{ runner.temp }}/test-durations.json
+
       # The free space on the volumes this job worked in, printed, put in the job
       # summary, and warned about below 20 GiB (SIG-1313). The Mac mini's disk
       # filled on 2026-12-19, and the first anyone knew was a job failing with

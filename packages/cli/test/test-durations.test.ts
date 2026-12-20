@@ -47,7 +47,7 @@ interface Artifact {
     project: string;
     file: string;
     ms: number;
-    tests: [string, string, number, number][];
+    tests: ([string, string, number, number] | [string, string, number, number, string[]])[];
   }[];
 }
 
@@ -144,12 +144,28 @@ describe('the reporter that keeps every test duration', () => {
       'should be skipped',
       'should be written',
       'should pass on its second attempt',
+      'should be skipped with a reason',
+      'should keep a note it passed with',
     ]);
     expect(cases['a group > should pass']![0]).toBe('p');
     expect(cases['should fail']![0]).toBe('f');
     expect(cases['should be skipped']![0]).toBe('s');
     expect(cases['should be written']![0]).toBe('s');
     expect(cases['should pass on its second attempt']).toEqual(['p', expect.any(Number), 1]);
+    // a test that said something about itself has a fifth element, and one that did not has none
+    expect(cases['should be skipped with a reason']).toEqual([
+      's',
+      expect.any(Number),
+      0,
+      ['a reason it gave'],
+    ]);
+    expect(cases['should keep a note it passed with']).toEqual([
+      'p',
+      expect.any(Number),
+      0,
+      ['a note', 'and another'],
+    ]);
+    expect(cases['should be skipped']).toEqual(['s', expect.any(Number), 0]);
     // a body that waits 60 ms cannot have taken less, whatever the machine was doing
     expect(
       cases['a group > and a nested one > should take a little while']![1]
