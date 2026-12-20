@@ -1,4 +1,5 @@
 import { strip } from '../ansi/strip.js';
+import { clusterEnd } from './cluster.js';
 import { wideRanges } from './east-asian-width.js';
 import { segment } from './segment.js';
 
@@ -131,15 +132,134 @@ export function stringWidth(str: string): number {
     return str.length;
   }
 
+  // text with colour in it is read as it is, without a regular expression to take
+  // the sequences out first, when it holds nothing a sequence could change the
+  // meaning of -- see `measure()`
+  let measured = measure(str);
+  if (measured >= 0) {
+    return measured;
+  }
+
   const text = strip(str);
   if (asciiOnly.test(text)) {
     return text.length;
+  }
+
+  if (text !== str) {
+    measured = measure(text);
+    if (measured >= 0) {
+      return measured;
+    }
   }
 
   let width = 0;
   for (const cluster of segment(text)) {
     width += graphemeWidth(cluster);
   }
+  return width;
+}
+
+/**
+ * Whether a code unit is printable ASCII.
+ *
+ * @param unit - What `charCodeAt()` answered.
+ * @returns `true` for `U+0020` to `U+007E`.
+ */
+function isPlain(unit: number): boolean {
+  return unit >= 0x20 && unit < 0x7f;
+}
+
+/**
+ * Where a complete CSI sequence that starts at an index ends -- `ESC [`,
+ * parameters, intermediates and a final byte, which is every SGR -- or `-1`.
+ *
+ * It is the first alternative of `strip()`'s grammar that starts with `ESC [`,
+ * for the case where it is whole. A sequence that runs off the end of the string,
+ * or has a byte in it that is not a parameter, an intermediate or a final, is
+ * `-1` and left to `strip()`, which reads those the terminal's way.
+ *
+ * @param text - The text.
+ * @param i - The index of an `ESC`.
+ * @returns The index one past the final byte, or `-1`.
+ */
+function csiEnd(text: string, i: number): number {
+  if (text.charCodeAt(i + 1) !== 0x5b) {
+    return -1;
+  }
+
+  let j = i + 2;
+  let unit = text.charCodeAt(j);
+  while (unit >= 0x30 && unit <= 0x3f) {
+    unit = text.charCodeAt(++j);
+  }
+  while (unit >= 0x20 && unit <= 0x2f) {
+    unit = text.charCodeAt(++j);
+  }
+  return unit >= 0x40 && unit <= 0x7e ? j + 1 : -1;
+}
+
+/**
+ * Measures text without the segmenter, when `clusterEnd()` can find its
+ * clusters: it adds each cluster's width as `stringWidth()` does, and gives up
+ * with `-1` the moment a code point is one it does not know.
+ *
+ * A printable ASCII character followed by another, or by the end, is a cluster
+ * of one column without asking anything, so a line of text with a few names in
+ * it spends its time on the names.
+ *
+ * A complete CSI sequence is skipped where it stands, which is what `strip()`
+ * would do to it, so that coloured text is read once rather than stripped and
+ * then read. It is taken only between printable ASCII, and the end: the clusters
+ * of the stripped text are what is measured, and a sequence between a base and a
+ * combining mark, or inside a joined emoji, has to be gone before they are
+ * found. Anything else beside one -- a code point that is not ASCII, any other
+ * kind of sequence -- is `-1`, and `stringWidth()` strips and tries again.
+ *
+ * @param text - The text.
+ * @returns The width, or `-1` for text that has to be stripped, or split by the segmenter.
+ */
+function measure(text: string): number {
+  const n = text.length;
+  let width = 0;
+  let i = 0;
+
+  while (i < n) {
+    const unit = text.charCodeAt(i);
+    if (isPlain(unit)) {
+      const after = text.charCodeAt(i + 1);
+      // an `ESC` is checked when it is reached: it is taken only if what follows it is plain too
+      if (i + 1 === n || isPlain(after) || after === 0x1b) {
+        width++;
+        i++;
+        continue;
+      }
+    } else if (unit === 0x1b) {
+      i = csiEnd(text, i);
+      if (i < 0) {
+        return -1;
+      }
+      const after = text.charCodeAt(i);
+      if (i < n && !isPlain(after) && after !== 0x1b) {
+        return -1;
+      }
+      continue;
+    }
+
+    const end = clusterEnd(text, i);
+    if (end < 0) {
+      return -1;
+    }
+
+    if (end - i === 1) {
+      width += unitWidth(unit);
+    } else if (end - i === 2 && unit >= 0xd800 && unit <= 0xdbff) {
+      width += codePointWidth(text.codePointAt(i)!);
+    } else {
+      width += clusterWidth(text.slice(i, end));
+    }
+    i = end;
+  }
+
   return width;
 }
 
@@ -172,7 +292,36 @@ export function graphemes(str: string): string[] {
     // one code unit is one cluster, and a border is painted a cell at a time
     return [str];
   }
-  return asciiOnly.test(str) ? str.split('') : segment(str);
+  return asciiOnly.test(str) ? str.split('') : (split(str) ?? segment(str));
+}
+
+/**
+ * Splits text without the segmenter, when `clusterEnd()` can find its clusters.
+ *
+ * @param str - The string to split.
+ * @returns The clusters, or `undefined` for text the segmenter has to split.
+ */
+function split(str: string): string[] | undefined {
+  const n = str.length;
+  const clusters: string[] = [];
+  let i = 0;
+
+  while (i < n) {
+    if (isPlain(str.charCodeAt(i)) && (i + 1 === n || isPlain(str.charCodeAt(i + 1)))) {
+      clusters.push(str[i]!);
+      i++;
+      continue;
+    }
+
+    const end = clusterEnd(str, i);
+    if (end < 0) {
+      return undefined;
+    }
+    clusters.push(str.slice(i, end));
+    i = end;
+  }
+
+  return clusters;
 }
 
 /**
@@ -200,6 +349,57 @@ export function graphemes(str: string): string[] {
  * @returns The number of columns.
  */
 export function graphemeWidth(cluster: string): number {
+  return cluster.length === 1 ? unitWidth(cluster.charCodeAt(0)) : clusterWidth(cluster);
+}
+
+// what `clusterWidth()` answered for a cluster of one code unit, plus one, so
+// that zero is "not asked yet" -- and for one astral code point, by its value
+let unitWidths: Uint8Array | undefined;
+const codePointWidths = new Map<number, number>();
+
+/**
+ * The width of a cluster of one code unit, remembered.
+ *
+ * The answer is a pure function of the code unit, and nothing about it is worth
+ * working out twice: this is every character of every line that is not ASCII,
+ * and the regular expressions behind it cost more than the lookup.
+ *
+ * @param unit - The code unit.
+ * @returns Its width as `clusterWidth()` says it.
+ */
+function unitWidth(unit: number): number {
+  unitWidths ??= new Uint8Array(0x10000);
+  const known = unitWidths[unit]!;
+  if (known !== 0) {
+    return known - 1;
+  }
+  const width = clusterWidth(String.fromCharCode(unit));
+  unitWidths[unit] = width + 1;
+  return width;
+}
+
+/**
+ * The width of a cluster of one astral code point, remembered.
+ *
+ * @param codePoint - The code point.
+ * @returns Its width as `clusterWidth()` says it.
+ */
+function codePointWidth(codePoint: number): number {
+  let width = codePointWidths.get(codePoint);
+  if (width === undefined) {
+    width = clusterWidth(String.fromCodePoint(codePoint));
+    codePointWidths.set(codePoint, width);
+  }
+  return width;
+}
+
+/**
+ * Works out the width of one cluster, with nothing remembered.
+ *
+ * @param cluster - One cluster.
+ * @returns The number of columns.
+ */
+function clusterWidth(cluster: string): number {
   const first = cluster.codePointAt(0);
 
   if (first === undefined) {
