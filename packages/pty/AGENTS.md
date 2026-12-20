@@ -203,8 +203,8 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
   `holdSlave()`, and its own behavior on macOS under a blocked host was not asked about.
 
 - **On macOS the hold is taken after the output has been read, because a hold taken late
-  throws it away (SIG-1309).** `drive-limits.test.ts` in `packages/cli` (on the SIG-1288 branch,
-  not yet on `main`) failed once on the macOS runner, on Node 24: `app_wait` on a program that prints one line, `where.mjs`, and
+  throws it away (SIG-1309).** `packages/cli/test/drive-limits.test.ts` (SIG-1288, on `main`
+  since #1253) failed once on the macOS runner, on Node 24: `app_wait` on a program that prints one line, `where.mjs`, and
   ends answered `cursor row 0 col 0 | exited with code 0 | waited 205 ms: the program ended`
   over a screen with nothing on it. The emulator is not where it was lost:
   `spawnInEmulator()` detaches at the exit, and node-pty reports that only once the terminal
@@ -339,6 +339,36 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
   keeping the drain off there: the test is the guarantee that a late hold is enough.
   The seam is a parameter of the module's own function and nothing public: `spawn()` never
   passes one.
+
+  **Re-measured with the test on `main` (SIG-1324): the empty screen still occurs, under
+  load, and the note stays.** `pnpm vitest run packages/cli/test/drive-limits.test.ts`
+  alone, on this Mac (Darwin 27.2.0, 18 cores, Node 26.15.1) at `83e238b6a`, which has
+  #1253 and #1278, looped 100 times each way, a run about 3 s:
+  - **Idle: 0 of 100.** "Idle" is relative: other builders shared the machine, and the load
+    average was 14 to 18 throughout.
+  - **Under 54 `node -e 'for(;;);'` busy loops** (three per core, started with
+    `timeout 900` and killed by pid after) **and the host at normal priority: 5 of 200**, 1 of 100 and 4 of 100 in
+    two loops, with the load average at 100 to 130 by then. Every one failed the same test, `sigil mcp
+    --cwd` > `should run a program in the directory, and in one inside it`, on the same
+    assertion, the first `app_wait` on `where.mjs` in that test: it answered a blank
+    screen over `cursor row 0 col 0 | exited with code 0`. All five carried SIG-1321's
+    `output may be incomplete`, so the remaining loss is the window this entry says is left
+    open, now reported as such rather than silent. Nothing in the loop was a timeout or
+    anything but that.
+  - **CI since #1253 merged (2026-12-19 22:37 UTC): 0 failures.** `scripts/test-durations.mjs`
+    over the 40 runs of `test.yml` that were not cancelled (38 with artifacts; 20 of them
+    after #1278 merged at 05:56 UTC on the 20th) shows `drive-limits.test.ts` with 0 failures in
+    every `fail` column: 2,539 samples of its cases on macOS over about 110 jobs, 2,517 on Linux and 2,124
+    on Windows. Two of the 40 are the pushes to `main` that merged #1253, which failed
+    `@ttylabs/cli#type-check` before any test ran, and one macOS job on node 24 failed
+    `example-editor`'s UTF-8 test by a 5 s timeout, nothing to do with this file. Job logs
+    were not searched for the output note: a passing test does not print it.
+
+  So the loss is not seen on a runner that is not oversubscribed, and is seen about once in
+  forty runs of this file with the host competing three to one for the cores. It is the
+  same residual window as above, not a new one, and it was **not** fixed here: the test could
+  read `outputMayBeIncomplete` and run the program again, which is a decision about what
+  the file promises, and a ticket of its own.
 
 - **The exit says when the output may be incomplete, on macOS under Node, and only then
   (SIG-1321).** SIG-1309 narrowed the window and left it open, and `sigil mcp` could not tell
