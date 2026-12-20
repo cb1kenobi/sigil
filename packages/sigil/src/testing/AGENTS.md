@@ -1857,8 +1857,10 @@ fifth element, so a file without one is the file it was and is no bigger. The fo
 not bumped: `scripts/test-durations.mjs` reads the first three elements by position and
 ignores what follows, and a reader that predates the element reads the new file
 unchanged. `scripts/platform-skips.mjs` is the other reader, and counts a note that holds
-the phrase "the platform delivered no event" -- what that is for is under "A check that
-was excused is counted" in `packages/sigil/src/config/AGENTS.md`.
+the phrase "the platform delivered no event", and lists apart a note holding "the second watcher
+heard nothing about a write that was published" -- what both are for is under "A check that
+was excused is counted" and "A wait that succeeded while the second watcher heard nothing" in
+`packages/sigil/src/config/AGENTS.md`.
 
 - **The second reporter was the thing refused, and a second file with it.** The file
   already has every test's state and a skip's note is one more fact about the same
