@@ -555,3 +555,44 @@ the entry it belongs to.
   before. Covered by `a command with a run of its own` in `test/help/help.test.ts`, by
   `should spell the command slot optional where the command has a run of its own` in
   `packages/cli/test/reference.test.ts` and by the usage-line case in `test/command-line.test.ts`.
+
+- **What `--version` and `--help` load in a built app, and why `--help` costs
+  what it costs (SIG-1340).** Measured on the `startup` suite's 60-command
+  `bench-app`, as of this change. `--version` loads about 19 files and 130 KB
+  minified: the entry, `parse`, the manifest chunk (`jsonc`, the routes, the
+  download kernel and the manifest reader), `program-name`, `load-command`,
+  `settings` and `i18n`. `--help` adds five -- `help`, `output`, `label`,
+  `command-slot` and one `theme` chunk of about 144 KB holding layout, style,
+  the element tree, wrap, width, the cell buffer and the framework sheet -- and
+  the same chunk answers `--help` on a root and on a leaf, which is why help-root
+  and help-leaf read within a millisecond of each other. Top-level evaluation is
+  **not** where the cost is: stamping each chunk's start and end gave
+  `theme` 0.6 ms and every other chunk under 0.1 ms, 20 ms for the entry
+  including `main()`. What `--help` adds is compile and then cold execution of
+  `renderToLines()`, in an unminified build: settling styles about 1.1 ms,
+  measuring 2.7 to 3.2, arranging 1.5 to 2.2, painting 0.9 to 1.1, reading the
+  lines back 0.3, with `helpView()` about 1.25 and parsing `FRAMEWORK_CSS` about
+  1.5 on top. That profile is flat -- no function is more than a few percent --
+  so there is no hotspot to take out, and what is left of the 14 ms gap to
+  Commander is code run once, cold, in the interpreter.
+
+  Tried and not taken, because each is a change to something other than
+  startup. **Merging the render core into one chunk** with
+  `codeSplitting.groups` saved about 2 ms on spinner, progress and prompt and
+  made table slightly worse, and put 60 to 105 KB into the entries that are
+  deliberately lean (`style`, `theme`, `layout`, `ansi`), which `dist.test.ts`
+  ceilings exist to refuse. **A single tree-shaken bundle** of one component
+  loads 2.3 to 5 ms faster than the dist's graph (spinner 33.6 -> 28.5, progress
+  33.9 -> 28.1, prompt 36 -> 29.8, table 28.7 -> 26.4), from about 48 files to
+  one -- which is the cost of 380 files in `dist/` for 40 entries, and is a
+  decision about the shape of the package rather than a change to make in a
+  startup ticket. **`NODE_COMPILE_CACHE`** took `--version` from 34.7 to 33.1 ms
+  and `--help` from 47.2 to 44.2, and needs an opt-in the app can ask for, which
+  is public API. **Loading the extension machinery lazily** (the manifest, the
+  jsonc reader and `extension` are imported statically by `init-command.ts`,
+  `load-command.ts`, `parse.ts` and `help.ts`) is about 0.5 to 0.8 ms and
+  reaches into files the parser owns. **Skipping the framework sheet's parse at
+  colour level 0** would change what `--help` prints for a theme. **`download.ts`
+  split** buys nothing in an app build, which already tree-shakes it: no
+  `node:crypto` import survives in the bundle. Each of those is a follow-up with
+  its figure rather than a thing this entry decided against.

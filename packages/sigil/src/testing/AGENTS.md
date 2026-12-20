@@ -2607,6 +2607,25 @@ changes. The full before-and-after, the A/B runs and the sabotage passes are in
   -- where the reset lives, what it does mid-flush and to a stalled scope, what it reports --
   are in `src/signals/AGENTS.md`.
 
+- **What each component import evaluates, as of SIG-1340.** Statically, an import of
+  `components/spinner` reaches 48 files and 259 KB, `progress` 46, `table` 27 files and
+  176 KB and `prompt` 61 files and 320 KB, and the cost of each is the compile of that
+  text plus a per-file resolve and read of about 0.1 ms, not evaluating it: stamping the
+  start and end of every chunk's top level put the whole built app's under 1 ms in total.
+  The graphs are wide because `components/note.ts` is imported by about thirty
+  components for three helpers, `unicodeSupported()`, `labelLine()` and `formatLine()`,
+  which brings `note` and `border-label` (two files, 3 KB) into every one of them
+  including the spinner and the table. Moving the helpers to a leaf module would drop
+  two files from each and is entangled with the registry, since an ejected component
+  imports its siblings from `@ttylabs/sigil/components`; it is a follow-up, not part of
+  SIG-1340. The one change that ticket made to a graph every entry shares is
+  `debug()` handing a namespace `DEBUG` did not enable one shared silent console
+  (`src/debug/AGENTS.md`), which moved the four imports by nothing measurable: 60
+  interleaved fresh-process runs at load 14 read spinner 35.6 -> 35.6 ms of CPU,
+  progress 35.5 -> 35.4, table 28.9 -> 29.0 and prompt 39.5 -> 39.7 -- ratios of
+  1.000, 0.997, 1.003 and 1.005. What does shorten them is a different shape of
+  `dist/`, recorded under "Tried and not taken" in the help entry.
+
 ### A self-hosted runner's disk, and reading fseventsd when the watcher fails (SIG-1313)
 
 **The Mac mini that runs the `Test on ... macos-latest` jobs ran out of disk on
