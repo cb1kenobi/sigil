@@ -228,3 +228,93 @@ export function describeLimits(limits: Limits): string {
   const text = parts.join('; ');
   return `${text[0]!.toUpperCase()}${text.slice(1)}. Anything else is refused.`;
 }
+
+/**
+ * Programs whose whole job is to run what they are handed: `node -e`, `sh -c`,
+ * `npx <package>`. A courtesy list for a warning and not a rule -- a program that
+ * is not on it can be as open (a test runner runs the files it is pointed at),
+ * so nothing may read a name's absence as meaning anything (SIG-1292).
+ */
+const INTERPRETERS: ReadonlySet<string> = new Set([
+  'ash',
+  'bash',
+  'bun',
+  'bunx',
+  'busybox',
+  'cmd',
+  'corepack',
+  'csh',
+  'dash',
+  'deno',
+  'env',
+  'fish',
+  'ksh',
+  'mksh',
+  'node',
+  'nodejs',
+  'npm',
+  'npx',
+  'perl',
+  'php',
+  'pnpm',
+  'pnpx',
+  'powershell',
+  'pwsh',
+  'py',
+  'ruby',
+  'sh',
+  'tcsh',
+  'ts-node',
+  'tsx',
+  'yarn',
+  'zsh',
+]);
+
+/** `python`, `python3`, `python3.12`, `python3.13t`, `pythonw` and `pypy3`. */
+const PYTHON = /^(?:python|pythonw|pypy)\d*(?:\.\d+)*t?$/;
+
+/** What a program is called, without the folder and without the extension Windows adds. */
+function programName(path: string): string {
+  return basename(path)
+    .toLowerCase()
+    .replace(/\.(?:bat|cmd|com|exe)$/, '');
+}
+
+/**
+ * What to tell the person starting the server when `--allow` names an
+ * interpreter, which is where the flag is most plainly not what it seems to:
+ * `--allow node` starts `node -e '<anything>'`.
+ *
+ * The program's arguments and environment are the client's whichever program it
+ * is (`NODE_OPTIONS` and `LD_PRELOAD` run code before a program's own first line)
+ * and the flag deliberately does not restrict either -- see "What `app_start`
+ * may run" in `packages/cli/AGENTS.md` -- so this is the only thing it says
+ * about them, once, where the person who typed the entry is looking.
+ *
+ * An entry is named by its own file name and by what a link resolves to, since
+ * `--allow` asks for a link by its own path and `runner -> node` is `node`. A
+ * wrapper script is not read: a name that is not here claims nothing. A link to
+ * `busybox` is the one target not named: BusyBox acts as the name it was started
+ * under, which the client cannot change, and on Alpine nearly every command is
+ * such a link, so `--allow ls` is `ls` and not a shell -- which is why `ash`,
+ * Alpine's own shell and a link to it there, has to be on the list by name. `--allow busybox` itself
+ * still warns, and `/bin/sh` still warns by its own name.
+ *
+ * @param allow - What `resolveAllow()` read.
+ * @returns A line for stderr, or `undefined` where nothing on the list is one.
+ */
+export function interpreterWarning(allow: readonly string[]): string | undefined {
+  const names = allow.flatMap((entry) => {
+    try {
+      const target = programName(realpathSync(entry));
+      return target === 'busybox' ? [programName(entry)] : [programName(entry), target];
+    } catch {
+      return [programName(entry)];
+    }
+  });
+  const found = [...new Set(names.filter((name) => INTERPRETERS.has(name) || PYTHON.test(name)))];
+  if (found.length === 0) {
+    return undefined;
+  }
+  return `sigil mcp: --allow ${found.join(', ')} lets a client run whatever it passes as arguments or sets in env (node -e, sh -c, NODE_OPTIONS). --allow says which program starts and not what it does: it is not a sandbox.`;
+}
