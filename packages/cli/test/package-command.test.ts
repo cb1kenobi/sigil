@@ -28,7 +28,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { delimiter, dirname, join, resolve } from 'node:path';
+import { delimiter, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
@@ -1671,6 +1671,326 @@ describe('sigil package', () => {
         expect([shaken, unshaken]).toStrictEqual([none, none]);
       },
       300_000
+    );
+  });
+
+  /**
+   * `--json` and `--format`, over what `run()` returns (SIG-1286).
+   *
+   * The shape `check` settled in SIG-1267: the report is what `run()` returns, a selected format
+   * owns stdout, and what the text form draws -- the table, the summary, a download line, a note
+   * -- is carried by the report instead, so stderr is empty when the run succeeds.
+   */
+  describe('--json', () => {
+    /** The body `package --json` wrote, parsed. */
+    interface Body {
+      binaries: { file: string; signed: string | null; size: number; target: string }[];
+      diagnostics: { code: string | null; severity: string }[];
+      notes: string[];
+      ok: boolean;
+      out: string | null;
+      runtime: string | null;
+      styles: { kept: number; total: number; variants: number } | null;
+      types: { checked: boolean; skipped: string | null };
+    }
+
+    /** How the report names a file, which is how a diagnostic names one. */
+    const shown = (app: string, file: string): string => displayPath(relative(app, file));
+
+    /**
+     * What a run has to be given to fetch a runtime for another platform with nothing real
+     * behind it: a stand-in npm, a stand-in `bun`, and a runtime cache that starts empty, so
+     * that what is said about the fetch does not depend on what an earlier test left in it.
+     */
+    async function crossRun(app: string, ...argv: string[]) {
+      serveRuntimes();
+      seams.cacheRoot = tempDir('sigil-pkg-json-cache-');
+
+      try {
+        return await withBun(stubBun(), () =>
+          sigil('package', app, '--out', out, ...argv, '--target', label(CROSS[0] as Target))
+        );
+      } finally {
+        seams.cacheRoot = undefined;
+      }
+    }
+
+    it.skipIf(process.platform === 'win32')(
+      'should write the binaries, the runtime and what it fetched as one document, with stderr empty',
+      async () => {
+        const app = join(fixtures, 'buildable');
+        const target = CROSS[0] as Target;
+        const { err, out: stdout } = await crossRun(app, '--runtime', 'bun', '--json');
+        const body: Body = JSON.parse(stdout);
+
+        expect(body.ok).toBe(true);
+        expect(body.runtime).toBe('bun');
+        expect(body.out).toBe(shown(app, out));
+        // one target, so it keeps the unsuffixed name
+        expect(body.binaries).toStrictEqual([
+          {
+            file: shown(app, join(out, outputName('buildable', target, [target]))),
+            // a binary for another platform is signed by nothing, and says nothing
+            signed: null,
+            size: statSync(join(out, outputName('buildable', target, [target]))).size,
+            target: label(target),
+          },
+        ]);
+        // the download line, which is the one thing a text run says before it fetches
+        expect(body.notes).toStrictEqual([expect.stringContaining('Fetching bun')]);
+        expect(body.notes[0]).toContain('which is not on this machine');
+        // the table, the note and the summary are all the report's now
+        expect(err).toBe('');
+        expect(process.exitCode).toBeFalsy();
+      },
+      60_000
+    );
+
+    it.skipIf(process.platform === 'win32')(
+      'should leave the text form as it was, with the table on stdout and the note on stderr',
+      async () => {
+        const { err, out: stdout } = await crossRun(
+          join(fixtures, 'buildable'),
+          '--runtime',
+          'bun'
+        );
+
+        expect(stdout).toContain(label(CROSS[0] as Target));
+        expect(stdout).toMatch(/\d+\.\d MB/);
+        expect(err).toContain('Fetching bun');
+        expect(() => JSON.parse(stdout)).toThrow();
+      },
+      60_000
+    );
+
+    it.skipIf(process.platform === 'win32')(
+      'should carry the note that sigil.json chose the runtime, and only then',
+      async () => {
+        const app = linkedFixture(join(fixtures, 'buildable'), 'sigil-pkg-json-app-');
+
+        writeFileSync(join(app, 'sigil.json'), JSON.stringify({ package: { runtime: 'bun' } }));
+
+        const declared = await crossRun(app, '--json');
+        const body: Body = JSON.parse(declared.out);
+
+        expect(body.ok).toBe(true);
+        expect(body.notes[0]).toBe(`Using bun from ${CONFIG_FILE}. Pass --runtime to override.`);
+        expect(declared.err).toBe('');
+
+        const flagged: Body = JSON.parse((await crossRun(app, '--json', '--runtime', 'bun')).out);
+
+        expect(flagged.notes.some((note) => note.startsWith('Using bun from'))).toBe(false);
+      },
+      60_000
+    );
+
+    it('should write errors as diagnostics with ok false, build nothing, and exit 1', async () => {
+      const { err, out: stdout } = await sigil(
+        'package',
+        join(fixtures, 'typecheck', 'broken'),
+        '--out',
+        out,
+        '--runtime',
+        'bun',
+        '--json'
+      );
+      const body: Body = JSON.parse(stdout);
+
+      expect(body.ok).toBe(false);
+      expect(body.diagnostics[0]).toMatchObject({ code: 'TS2322', severity: 'error' });
+      // nothing was packaged, so there is nothing to name: present and empty, not absent
+      expect(body).toMatchObject({ binaries: [], out: null, runtime: null, styles: null });
+      expect(err).toBe('');
+      expect(process.exitCode).toBe(1);
+      expect(readdirSync(out)).toStrictEqual([]);
+    }, 60_000);
+
+    it.skipIf(process.platform === 'win32')(
+      'should write a template the bundle refused as a diagnostic, and exit 1',
+      async () => {
+        // `check` reads the command module and not what it imports, so the bundle is what finds
+        // this one -- and the report carries it where the text form writes it
+        const app = linkedFixture(join(fixtures, 'templated'), 'sigil-pkg-json-bad-tpl-');
+        writeFileSync(
+          join(app, 'src', 'helper.ts'),
+          [
+            "import { ui } from '@ttylabs/sigil/template';",
+            '',
+            'export const one = () => ui`<text class="a ${\'b\'} c">x</text>`;',
+            '',
+          ].join('\n')
+        );
+        writeFileSync(
+          join(app, 'src', 'commands', 'greet.ts'),
+          [
+            "import { command, type AnyCommand } from '@ttylabs/sigil';",
+            "import { one } from '../helper.ts';",
+            '',
+            'const greet: AnyCommand = command({',
+            "  desc: 'Greet with a template that does not compile',",
+            '  run() {',
+            '    one();',
+            '  },',
+            '});',
+            '',
+            'export default greet;',
+            '',
+          ].join('\n')
+        );
+
+        const { err, out: stdout } = await withBun(stubBun(), () =>
+          sigil(
+            'package',
+            app,
+            '--out',
+            out,
+            '--runtime',
+            'bun',
+            '--target',
+            label(hostTarget()),
+            '--json'
+          )
+        );
+        const body: Body = JSON.parse(stdout);
+
+        expect(body.ok).toBe(false);
+        expect(body.diagnostics).toContainEqual(
+          expect.objectContaining({ code: 'SIGIL_TEMPLATE_SYNTAX', severity: 'error' })
+        );
+        expect(body.binaries).toStrictEqual([]);
+        expect(err).toBe('');
+        expect(process.exitCode).toBe(1);
+        expect(readdirSync(out)).toStrictEqual([]);
+      },
+      60_000
+    );
+
+    it('should refuse what it refused before as an error, in the serialized form on stderr', async () => {
+      // a refusal is a verdict about the request and not about a file, as `check` records
+      const { err, out: stdout } = await sigil(
+        'package',
+        join(fixtures, 'buildable'),
+        '--out',
+        out,
+        '--runtime',
+        'bun',
+        '--target',
+        'windows-arm64',
+        '--json'
+      );
+
+      expect(stdout).toBe('');
+      expect(JSON.parse(err).error.message).toContain('Bun cannot build windows-arm64');
+      expect(process.exitCode).toBe(1);
+    }, 60_000);
+
+    it('should refuse to choose a runtime where nobody can be asked, as an error', async () => {
+      const { err, out: stdout } = await sigil(
+        'package',
+        join(fixtures, 'buildable'),
+        '--out',
+        out,
+        '--json'
+      );
+
+      expect(stdout).toBe('');
+      expect(JSON.parse(err).error.message).toContain('--runtime is required');
+      expect(process.exitCode).toBe(1);
+    }, 60_000);
+
+    it('should name its own options, --json and --format among them', async () => {
+      const { out: stdout } = await sigil('package', '--help');
+
+      expect(stdout).toContain('--json');
+      expect(stdout).toContain('--format');
+    });
+
+    it.skipIf(!hasBun)(
+      'should write a real binary, its size, and how it was signed',
+      async () => {
+        removeOutWhenDone();
+        // a real compile writes under Bun's own cache, which belongs to this test
+        vi.stubEnv('BUN_INSTALL_CACHE_DIR', tempDir('sigil-pkg-json-bun-'));
+        vi.stubEnv('XDG_CACHE_HOME', tempDir('sigil-pkg-json-xdg-'));
+
+        try {
+          const app = join(fixtures, 'buildable');
+          const { err, out: stdout } = await sigil(
+            'package',
+            app,
+            '--out',
+            out,
+            '--runtime',
+            'bun',
+            '--json'
+          );
+          const body: Body = JSON.parse(stdout);
+          const file = join(out, BINARY);
+
+          expect(body.ok).toBe(true);
+          expect(body.binaries).toStrictEqual([
+            {
+              file: shown(app, file),
+              // macOS signs every binary this command writes, ad hoc unless told otherwise
+              signed: process.platform === 'darwin' ? 'ad-hoc' : null,
+              size: statSync(file).size,
+              target: label(hostTarget()),
+            },
+          ]);
+          expect(err).toBe('');
+          expect(process.exitCode).toBeFalsy();
+        } finally {
+          vi.unstubAllEnvs();
+        }
+      },
+      180_000
+    );
+  });
+
+  describe('the note that sigil.json chose the runtime', () => {
+    /** The note's words, from the stderr the text form drew or from the report's `notes`. */
+    async function declared(...argv: string[]) {
+      const app = linkedFixture(join(fixtures, 'buildable'), 'sigil-pkg-note-app-');
+
+      writeFileSync(join(app, 'sigil.json'), JSON.stringify({ package: { runtime: 'bun' } }));
+      serveRuntimes();
+      seams.cacheRoot = tempDir('sigil-pkg-note-cache-');
+
+      try {
+        return await withBun(stubBun(), () =>
+          sigil('package', app, '--out', out, ...argv, '--target', label(CROSS[0] as Target))
+        );
+      } finally {
+        seams.cacheRoot = undefined;
+      }
+    }
+
+    it.skipIf(process.platform === 'win32')(
+      'should still say that removing the key is how to be asked, in the text form',
+      async () => {
+        const { err } = await declared();
+
+        // the text form wraps a long note to the terminal's width, so compare the words
+        expect(err.replaceAll(/\s+/g, ' ')).toContain(
+          `Using bun from ${CONFIG_FILE}. Pass --runtime to override, or remove "package.runtime" to be asked.`
+        );
+      },
+      60_000
+    );
+
+    it.skipIf(process.platform === 'win32')(
+      'should promise no question under a format, which is never asked',
+      async () => {
+        for (const flag of [['--json'], ['--format', 'json']]) {
+          const { err, out: stdout } = await declared(...flag);
+          const notes: string[] = JSON.parse(stdout).notes;
+
+          expect(notes[0]).toBe(`Using bun from ${CONFIG_FILE}. Pass --runtime to override.`);
+          expect(notes.join('\n')).not.toContain('to be asked');
+          expect(err).toBe('');
+        }
+      },
+      60_000
     );
   });
 });

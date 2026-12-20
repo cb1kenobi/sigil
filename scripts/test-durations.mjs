@@ -11,6 +11,8 @@
  *   node scripts/test-durations.mjs --files                 a row per test file, not per case
  *   node scripts/test-durations.mjs 49249973608 49238053891 these runs and no others
  *   node scripts/test-durations.mjs --offline --dir DIR     what is already in DIR, no `gh`
+ *   node scripts/test-durations.mjs --platform-silent --runs 40   what the platform excused, per job
+ *   node scripts/test-durations.mjs --platform-silent --since 2026-12-19
  *
  * Every `Test on ...` job uploads the file `scripts/test-durations-reporter.mjs`
  * wrote, as the artifact `test-durations-node<N>-<OS>-a<attempt>`, kept 14
@@ -21,6 +23,17 @@
  * once and then read from `--dir`, so the attempts of a job re-run afterwards are
  * missed until `--dir/<run>` is deleted. See "Every test's
  * duration is kept in CI" in packages/sigil/src/testing/AGENTS.md.
+ *
+ * `--platform-silent` is a different table over the same files: how many checks each
+ * job excused because the platform delivered no file event, which is what
+ * `scripts/platform-skips.mjs` writes to one job's summary, over a range of runs and
+ * grouped by OS, node and runner. A job whose file predates SIG-1305's notes is "no
+ * data" and is never a 0; see `hasCount()` there. The runner's name is not in the file,
+ * so `gh api` is asked for each run's jobs once and they are kept beside the artifacts
+ * (`<run>/.jobs.json`), matched to an artifact by node, OS and attempt; a job whose
+ * runner cannot be found is `?`, and a GitHub-hosted one is `github-hosted` rather than
+ * the name of a VM that exists for that job alone. See "A check that was excused is
+ * counted" in packages/sigil/src/config/AGENTS.md.
  *
  * What a number is, because the log it replaces never said: a case's sample is
  * one job's duration of it, so `n` is the number of jobs that ran it (a re-run
@@ -37,6 +50,8 @@
  *
  *   --runs N        how many of the latest runs to read (default 10), newest first
  *   --branch NAME   only runs of this branch
+ *   --since DATE    only runs created on or after DATE (YYYY-MM-DD), newest `--runs` of them; asks `gh`
+ *   --platform-silent  the count of excused checks per OS, node and runner, and not the durations
  *   --os LIST       Windows, Linux, macOS; comma separated (default all)
  *   --node LIST     major versions, comma separated (default all)
  *   --file TEXT     only files whose project and path contain TEXT
@@ -45,19 +60,26 @@
  *   --sort KEY      max (default), p99, median or n
  *   --top N         rows to print (default 30; 0 for all)
  *   --width N       characters of the case column (default 100; 0 for all)
- *   --json          print the rows as JSON, not a table
+ *   --json          print the rows as JSON, not a table (`--platform-silent`: its own rows)
  *   --dir DIR       where artifacts are kept (default: sigil-test-durations in the tmpdir)
  *   --offline       read DIR as it is and run no `gh`; with no run ids, every run in it
  */
 
+import { count, hasCount } from './platform-skips.mjs';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { parseArgs } from 'node:util';
 
 const OS_NAMES = { win32: 'Windows', linux: 'Linux', darwin: 'macOS' };
 const SORTS = ['max', 'p99', 'median', 'n'];
+/** What `matrix.os` in `test.yml` begins with, to the name `runner.os` gives the artifact. */
+const MATRIX_OS = [
+  ['ubuntu', 'Linux'],
+  ['macos', 'macOS'],
+  ['windows', 'Windows'],
+];
 
 /** The nearest-rank percentile of an ascending list. */
 function percentile(sorted, fraction) {
@@ -182,8 +204,110 @@ function gh(args) {
   return result;
 }
 
+/**
+ * The jobs of a run as `fetchJobs()` kept them, keyed by node, OS and attempt, which is
+ * all an artifact's name says of its job: `test-durations-node22-macOS-a1`. A job's own
+ * name is `Test on node 22 and macos-latest`, whose OS is the matrix's and not the
+ * runner's, so it goes through `MATRIX_OS`. A run with no file, or one that is not
+ * readable, has no jobs, and its artifacts say `?` for their runner.
+ *
+ * @returns {Map<string, string>} node, OS and attempt to the runner's name.
+ */
+function runnersOf(dir, run) {
+  const runners = new Map();
+  let jobs;
+  try {
+    jobs = JSON.parse(readFileSync(join(dir, run, '.jobs.json'), 'utf8'));
+  } catch {
+    return runners;
+  }
+  for (const job of Array.isArray(jobs) ? jobs : []) {
+    const match = /^Test on node (\d+) and (\S+)$/.exec(job?.name ?? '');
+    const os = MATRIX_OS.find(([prefix]) => match?.[2].startsWith(prefix))?.[1];
+    if (match && os) {
+      runners.set(
+        `${match[1]}\t${os}\t${job.attempt}`,
+        job.hosted ? 'github-hosted' : String(job.runner || '?')
+      );
+    }
+  }
+  return runners;
+}
+
+/**
+ * One row per OS, node and runner: the jobs seen, how many had no data, how many of those
+ * with data excused a check, the checks excused in all, and each job's count newest run
+ * first (`null` for no data). `artifacts` are `{ run, name, data }`, `name` being the
+ * artifact's directory, and `runners` is `runnersOf()` for each run.
+ */
+function collectSilent(artifacts, runners, filter) {
+  const groups = new Map();
+  for (const { run, name, data } of artifacts) {
+    const os = OS_NAMES[data.platform] ?? data.platform;
+    const node = String(data.node).split('.')[0];
+    if (filter.os && !filter.os.includes(os.toLowerCase())) {
+      continue;
+    }
+    if (filter.node && !filter.node.includes(node)) {
+      continue;
+    }
+    const attempt = /-a(\d+)$/.exec(name)?.[1];
+    const runner = runners.get(run)?.get(`${node}\t${os}\t${attempt}`) ?? '?';
+    const key = `${os}\t${node}\t${runner}`;
+    const group = groups.get(key) ?? { os, node, runner, counts: [] };
+    const found = hasCount(data) ? count(data) : undefined;
+    group.counts.push(found ? found.skipped.length + found.steps.length : null);
+    groups.set(key, group);
+  }
+  return [...groups.values()]
+    .map(({ counts, ...group }) => {
+      const known = counts.filter((value) => value !== null);
+      return {
+        ...group,
+        jobs: counts.length,
+        noData: counts.length - known.length,
+        excusedJobs: known.filter((value) => value > 0).length,
+        checks: known.reduce((sum, value) => sum + value, 0),
+        counts,
+      };
+    })
+    .sort(
+      (a, b) => a.os.localeCompare(b.os) || b.node - a.node || a.runner.localeCompare(b.runner)
+    );
+}
+
+/** The text of `collectSilent()`'s rows: a count is `-` where there is no data, which is not 0. */
+function silentTable(rows) {
+  const head = ['OS', 'node', 'runner', 'jobs', 'no data', 'excused', 'checks', 'per job'];
+  const body = rows.map((row) => [
+    row.os,
+    row.node,
+    row.runner,
+    String(row.jobs),
+    String(row.noData),
+    `${row.excusedJobs}/${row.jobs - row.noData}`,
+    String(row.checks),
+    row.counts.map((value) => (value === null ? '-' : String(value))).join(' '),
+  ]);
+  const sizes = head.map((text, column) =>
+    body.reduce((widest, line) => Math.max(widest, line[column].length), text.length)
+  );
+  const left = new Set([0, 2, 7]);
+  const line = (cells) =>
+    cells
+      .map((cell, column) =>
+        column === cells.length - 1
+          ? cell
+          : left.has(column)
+            ? cell.padEnd(sizes[column])
+            : cell.padStart(sizes[column])
+      )
+      .join('  ');
+  return [line(head), ...body.map(line)].join('\n');
+}
+
 /** The ids of the latest completed runs of the Test workflow. */
-function latestRuns(count, branch) {
+function latestRuns(limit, branch, since) {
   const args = [
     'run',
     'list',
@@ -192,18 +316,49 @@ function latestRuns(count, branch) {
     '--status',
     'completed',
     '--limit',
-    String(count),
+    String(limit),
     '--json',
     'databaseId',
   ];
   if (branch) {
     args.push('--branch', branch);
   }
+  if (since) {
+    args.push('--created', `>=${since}`);
+  }
   const result = gh(args);
   if (result.status !== 0) {
     throw new Error(`gh run list failed: ${result.stderr.trim()}`);
   }
   return JSON.parse(result.stdout).map((run) => String(run.databaseId));
+}
+
+/**
+ * Keeps what a run's jobs say about where they ran, in `dir/<run>/.jobs.json`, once:
+ * the name, the attempt, the runner and whether it is self-hosted. The artifact does not
+ * hold any of it. A failure is a line on stderr and no file, so the next look asks again.
+ */
+function fetchJobs(dir, run) {
+  const file = join(dir, run, '.jobs.json');
+  if (existsSync(file)) {
+    return;
+  }
+  const result = gh([
+    'api',
+    '--paginate',
+    `repos/{owner}/{repo}/actions/runs/${run}/jobs?filter=all&per_page=100`,
+    '--jq',
+    '.jobs[] | {name, attempt: .run_attempt, runner: .runner_name, hosted: ((.labels | index("self-hosted")) == null)}',
+  ]);
+  if (result.status !== 0) {
+    console.error(`run ${run}: its jobs could not be read: ${result.stderr.trim()}`);
+    return;
+  }
+  const jobs = result.stdout
+    .split('\n')
+    .filter((line) => line.trim())
+    .map((line) => JSON.parse(line));
+  writeFileSync(file, JSON.stringify(jobs));
 }
 
 /** Downloads a run's artifacts into `dir/<run>` once; says whether it has any. */
@@ -232,10 +387,12 @@ function fetchRun(dir, run) {
   return false;
 }
 
-/** Every `.json` file under a directory, at any depth. */
+/** Every `.json` file under a directory, at any depth, but for the ones this script keeps (`.jobs.json`). */
 function jsonFiles(dir) {
   return readdirSync(dir, { recursive: true, withFileTypes: true })
-    .filter((entry) => entry.isFile() && entry.name.endsWith('.json'))
+    .filter(
+      (entry) => entry.isFile() && entry.name.endsWith('.json') && !entry.name.startsWith('.')
+    )
     .map((entry) => join(entry.parentPath, entry.name));
 }
 
@@ -251,7 +408,9 @@ function main() {
       node: { type: 'string' },
       offline: { type: 'boolean', default: false },
       os: { type: 'string' },
+      'platform-silent': { type: 'boolean', default: false },
       runs: { type: 'string', default: '10' },
+      since: { type: 'string' },
       sort: { type: 'string', default: 'max' },
       test: { type: 'string' },
       top: { type: 'string', default: '30' },
@@ -276,21 +435,37 @@ function main() {
     byFile: values.files,
   };
 
+  if (values.since !== undefined) {
+    if (!/^\d{4}-\d\d-\d\d$/.test(values.since)) {
+      throw new Error(`--since is a date as YYYY-MM-DD, not ${values.since}`);
+    }
+    if (positionals.length || values.offline) {
+      throw new Error('--since asks gh for runs, so it cannot go with run ids or --offline');
+    }
+  }
+  const silent = values['platform-silent'];
+
   let runs = positionals;
   if (!runs.length) {
     runs = values.offline
-      ? readdirSync(values.dir, { withFileTypes: true })
+      ? // a run's id grows with time, so newest first is the order `gh run list` gives
+        readdirSync(values.dir, { withFileTypes: true })
           .filter((entry) => entry.isDirectory())
           .map((entry) => entry.name)
-      : latestRuns(Number(values.runs), values.branch);
+          .sort((a, b) => Number(b) - Number(a) || b.localeCompare(a))
+      : latestRuns(Number(values.runs), values.branch, values.since);
   }
   mkdirSync(values.dir, { recursive: true });
   const artifacts = [];
+  const runners = new Map();
   let without = 0;
   for (const run of runs) {
     if (!values.offline && !fetchRun(values.dir, run)) {
       without++;
       continue;
+    }
+    if (silent && !values.offline) {
+      fetchJobs(values.dir, run);
     }
     const where = join(values.dir, run);
     const files = existsSync(where) ? jsonFiles(where) : [];
@@ -303,11 +478,33 @@ function main() {
         if (!Array.isArray(data.modules)) {
           throw new Error('not a test durations file');
         }
-        artifacts.push({ run, data });
+        artifacts.push({ run, name: basename(dirname(file)), data });
       } catch (error) {
         console.error(`${file}: ${error.message}`);
       }
     }
+  }
+
+  if (silent) {
+    for (const run of new Set(artifacts.map((artifact) => artifact.run))) {
+      runners.set(run, runnersOf(values.dir, run));
+    }
+    const rows = collectSilent(artifacts, runners, filter);
+    if (values.json) {
+      console.log(JSON.stringify(rows, null, 2));
+      return;
+    }
+    // both figures count the rows `--os` and `--node` kept, so the line agrees with the table
+    const jobs = rows.reduce((sum, row) => sum + row.jobs, 0);
+    const noData = rows.reduce((sum, row) => sum + row.noData, 0);
+    console.log(
+      `${runs.length} runs, ${without} with no artifacts, ${jobs} jobs, ${noData} with no data ` +
+        `(checks the platform excused, a job's count where it has one and \`-\` where it does not, newest run first)`
+    );
+    if (rows.length) {
+      console.log(silentTable(rows));
+    }
+    return;
   }
 
   const sortKey = values.sort;

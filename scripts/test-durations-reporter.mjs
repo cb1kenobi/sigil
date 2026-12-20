@@ -8,12 +8,15 @@
  * run: the root `vitest.config.ts` adds it to `reporters` then and not
  * otherwise, so a run without the variable is exactly the run it was.
  *
- * The file is one JSON document: `{ format, node, platform, vitest, reason,
- * cost, modules }`. `cost` is the milliseconds the reporter spent reading the
- * results. Each module is `{ project, file, ms, tests }` and each test is
- * `[name, state, ms, retries]`: `state` is `p`, `f` or `s` (skipped, which
+ * The file is one JSON document: `{ format, notes, node, platform, vitest,
+ * reason, cost, modules }`, `notes` being `true`. `cost` is the milliseconds the
+ * reporter spent reading the results. Each module is `{ project, file, ms, tests }`
+ * and each test is `[name, state, ms, retries]`: `state` is `p`, `f` or `s` (skipped, which
  * includes a todo), `ms` is the test's own duration to 0.01 ms, and `retries`
- * is how many retries it took. A module holds its project and path once and not
+ * is how many retries it took. A test that said something about itself has a
+ * fifth element, `notes`, a list of strings: the reason a skipped test gave to
+ * `ctx.skip()`, and what a test put in `task.meta.notes`. Most tests have
+ * none and no fifth element. A module holds its project and path once and not
  * once per test, and a name is its describe path joined by ` > `, so it is the
  * names that take the room. See "Every test's duration is kept in CI" in
  * packages/sigil/src/testing/AGENTS.md.
@@ -27,6 +30,25 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 const STATES = { passed: 'p', failed: 'f', skipped: 's', pending: 's' };
+
+/**
+ * What a test said about itself: the reason it gave to `ctx.skip()`, and the strings
+ * in `task.meta.notes`. Anything else in either place is not a note.
+ *
+ * @param {{ note?: unknown }} result
+ * @param {{ notes?: unknown }} meta
+ * @returns {string[]}
+ */
+function notesOf(result, meta) {
+  const notes = [];
+  if (typeof result.note === 'string' && result.note !== '') {
+    notes.push(result.note);
+  }
+  if (Array.isArray(meta?.notes)) {
+    notes.push(...meta.notes.filter((note) => typeof note === 'string' && note !== ''));
+  }
+  return notes;
+}
 
 export default class TestDurationsReporter {
   vitest = '';
@@ -53,12 +75,18 @@ export default class TestDurationsReporter {
         const tests = [];
         for (const test of module.children.allTests()) {
           const diagnostic = test.diagnostic();
-          tests.push([
+          const result = test.result();
+          const row = [
             test.fullName,
-            STATES[test.result().state] ?? '?',
+            STATES[result.state] ?? '?',
             Math.round((diagnostic?.duration ?? 0) * 100) / 100,
             diagnostic?.retryCount ?? 0,
-          ]);
+          ];
+          const notes = notesOf(result, test.meta());
+          if (notes.length > 0) {
+            row.push(notes);
+          }
+          tests.push(row);
         }
         modules.push({
           project: module.project.name,
@@ -70,6 +98,10 @@ export default class TestDurationsReporter {
       mkdirSync(dirname(file), { recursive: true });
       const document = {
         format: 1,
+        // this file keeps what a test said about itself, so a count of what the platform
+        // excused read from it is a count: a file without the marker is from before
+        // SIG-1305 and has none of that to read (`hasCount()` in `platform-skips.mjs`)
+        notes: true,
         node: process.versions.node,
         platform: process.platform,
         vitest: this.vitest,
