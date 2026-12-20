@@ -97,10 +97,15 @@ const MIN_INTERVAL = 10;
  * "A watcher added or closed in the same event loop drops an event in flight" in
  * `AGENTS.md`. The re-read is what makes that a delay instead of a loss, so it
  * has to land **after** the new stream is up: the file it reads then holds
- * whatever the old one dropped. A hundred is several times what a restart takes
- * on an idle machine (0 of 300 lost under load) and `debounce` adds its own wait
- * on top, so the read happens a debounce after this -- or at this, where an
- * event's read was already waiting and this one yielded to it; never before.
+ * whatever the old one dropped. How long a restart takes was not established. On
+ * the macOS runner, at a load of four to eight per CPU, the last write lost was at
+ * most 9 ms after the call in all 240 trials -- a lower bound on the deaf period,
+ * which a hundred is about ten times -- while an upper bound reached 120 ms in at
+ * least one and at most six of one run's 60, and the data cannot tell that from a
+ * stream down for 120 ms. What carries a hundred is the real watcher, which lost 0
+ * of 120 with it (see `AGENTS.md`). `debounce` adds its own wait on
+ * top, so the read happens a debounce after this -- or at this, where an event's
+ * read was already waiting and this one yielded to it; never before.
  *
  * Not `debounce` itself: that is the caller's number, down to zero, and a read at
  * zero is a read before the stream is back.

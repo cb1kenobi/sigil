@@ -16,7 +16,7 @@ import { describe, expect, it } from 'vitest';
  * `pnpm type-check` covers the test tree, so a narrowed type fails the build.
  *
  * The runtime half -- that an argument which is not `true` is an ordinary event
- * -- is in `watch.test.ts`.
+ * -- is `should take anything but \`true\` for an event` in `watch.test.ts`.
  */
 describe('a WatchSource written against the earlier onEvent', () => {
   it('should compile handing onEvent straight to fs.watch or an emitter', () => {

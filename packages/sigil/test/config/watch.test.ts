@@ -20,6 +20,22 @@ afterEach(() => {
 });
 
 /**
+ * What a fake source can be told to do.
+ *
+ * `fire()` is an event and `fire(true)` is the re-read a real source asks for
+ * when it saw nothing -- the two calls `WatchSource` gives a meaning to. `fireRaw()`
+ * is whatever else a source may call it with, and what a source that hands
+ * `onEvent` straight to `fs.watch` passes, `('change', name)`: the type allows it,
+ * and it is an ordinary event. It is typed to take anything because that is the
+ * point of it, and it is the way in for a test about an argument that is not `true`.
+ */
+interface FakeSource extends WatchSource {
+  fire: (recheck?: true) => void;
+  fireRaw: (...args: unknown[]) => void;
+  live: () => number;
+}
+
+/**
  * A source that fires on demand, which is what makes every test in this file
  * free of sleeps and of the filesystem.
  *
@@ -27,20 +43,30 @@ afterEach(() => {
  * retry, the diff and the dispatch are all a function of "something said the
  * file may have moved", and this is that something with a method on it.
  */
-function fakeSource(): WatchSource & { fire: (recheck?: boolean) => void; live: () => number } {
+function fakeSource(): FakeSource {
   const listeners = new Set<(recheck?: boolean) => void>();
   const source = ((_path: string, onEvent: (recheck?: boolean) => void) => {
     listeners.add(onEvent);
     return () => {
       listeners.delete(onEvent);
     };
-  }) as WatchSource & { fire: (recheck?: boolean) => void; live: () => number };
+  }) as FakeSource;
 
-  source.fire = (recheck?: boolean): void => {
+  source.fire = (recheck?: true): void => {
     // a copy, because a handler can stop the watch it was told by
     // eslint-disable-next-line unicorn/no-useless-spread
     for (const listener of [...listeners]) {
-      listener(recheck);
+      if (recheck === true) {
+        listener(true);
+      } else {
+        listener();
+      }
+    }
+  };
+  source.fireRaw = (...args: unknown[]): void => {
+    // eslint-disable-next-line unicorn/no-useless-spread
+    for (const listener of [...listeners]) {
+      (listener as (...args: unknown[]) => void)(...args);
     }
   };
   source.live = (): number => listeners.size;
@@ -846,7 +872,8 @@ describe('watch()', () => {
 
       config.set('a', 50);
       store.set({ a: 2 });
-      source.fire('change' as never);
+      // what `fs.watch(path, onEvent)` would call it with, which is the rule broken
+      source.fireRaw('change', 'config.json');
       vi.advanceTimersByTime(50);
 
       expect(config.get('a')).toBe(2);

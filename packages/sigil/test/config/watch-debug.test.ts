@@ -24,10 +24,10 @@ vi.hoisted(() => {
   process.env.DEBUG = 'sigil:config';
 });
 
-/** A source that fires on demand, as in `watch.test.ts`. */
+/** A source that fires on demand, as in `watch.test.ts`: `onEvent()` and nothing else. */
 function fakeSource(): WatchSource & { fire: () => void } {
-  const listeners = new Set<() => void>();
-  const source = ((_path: string, onEvent: () => void) => {
+  const listeners = new Set<(recheck?: boolean) => void>();
+  const source = ((_path: string, onEvent: (recheck?: boolean) => void) => {
     listeners.add(onEvent);
     return () => void listeners.delete(onEvent);
   }) as WatchSource & { fire: () => void };
