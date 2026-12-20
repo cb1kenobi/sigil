@@ -2274,8 +2274,9 @@ that suspicion, and **it is real, on macOS, and it is a loss and not a delay.**
   cannot accept a few-in-a-thousand lost edit while it churns its own watchers
   passes `poll: true`. And `REARM_SETTLE` is set from measurements of the CF
   thread's restart time, taken on Chris's Mac and on the macOS CI runner (the next
-  entry), at about ten times the restart measured there -- 100 ms over about 10 ms
-  -- and is not itself one: a restart slower than it and the debounce together reopens the loss
+  entry), at about ten times the last write lost after a restart there -- 100 ms
+  over about 10 ms, and that figure is a lower bound on how long the stream is deaf
+  rather than the restart's length -- and is not itself one: a restart slower than it and the debounce together reopens the loss
   with nothing to say so, and nothing here can say so (the entry after that).
 
 - **`REARM_SETTLE` holds on the macOS runner, at a load of four to eight per CPU
@@ -2322,9 +2323,10 @@ that suspicion, and **it is real, on macOS, and it is a loss and not a delay.**
   repaired loss looks like. Latency p90 was 151 to 153 ms, so between 6 and 29
   trials a job were ones the re-read answered and the rest heard the event
   themselves: the sample that tested `REARM_SETTLE` is the 12 to 58 trials of the
-  slow kind, not 120. So `REARM_SETTLE` stays **100**, with a measured restart a
-  tenth of it and no loss at a load the local measurement never reached, and the
-  one unresolved trial is recorded rather than explained away. The probe is not
+  slow kind, not 120. So `REARM_SETTLE` stays **100**, with the last write lost a
+  tenth of it (a lower bound on the deaf period, not its length) and no loss at a
+  load the local measurement never reached, and the unresolved 120 ms trials are
+  recorded rather than explained away. The probe is not
   kept: it took about 140 s and is a claim about the platform, which the suite
   does not make.
 
