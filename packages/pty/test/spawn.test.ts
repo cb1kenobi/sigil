@@ -43,7 +43,9 @@ function ended(pid: number): boolean {
  */
 async function runWithHostAway(
   /** Where the host cannot be asked whether the child has ended, how long it is blocked for. */
-  awayMs = 250
+  awayMs = 250,
+  /** How many bytes it writes before its `END`. */
+  size = 10
 ): Promise<{
   chunks: Uint8Array[];
   exit: PtyExit;
@@ -58,7 +60,7 @@ async function runWithHostAway(
   const chunks: Uint8Array[] = [];
   const backend = spawnNode(
     {
-      args: [fixture('flood.mjs'), '10'],
+      args: [fixture('flood.mjs'), String(size)],
       cols: 80,
       command: process.execPath,
       cwd: undefined,
@@ -303,20 +305,25 @@ describe('spawn() under Node', () => {
     }
   );
 
-  it.skipIf(windows)(
-    'should hand over what a child wrote and ended before the host held its terminal (SIG-1309)',
-    async () => {
+  // a macOS terminal holds about a kilobyte, so a child that wrote more would still be waiting
+  // for a reader when the host looked and the window would not be the one asked about. A Linux
+  // one holds about 12 KB, and 6,000 bytes is what a read of 4,095 at a time cannot take whole
+  // (SIG-1323): Node 22 delivered 4,095 of them with no hold, and all of them with a late one
+  it.for(process.platform === 'linux' ? [10, 6000] : [10])(
+    'should hand over what a child wrote and ended before the host held its terminal (SIG-1309), writing %i bytes',
+    { skip: windows },
+    async (size) => {
       // a host the scheduler took away between starting the child and holding its terminal
       // for as long as a quick child takes to write and end. Opening the terminal's other
       // end after that threw the output away on macOS, and node-pty then reported the exit
       // 200 ms later as though the child had written nothing: `sigil mcp` told an agent a
       // program that printed one line had printed none. The wait is where the host is
       // blocked, so nothing is read, held or reported until it is over
-      const { chunks, exit, atExit } = await runWithHostAway();
+      const { chunks, exit, atExit } = await runWithHostAway(250, size);
 
       expect(exit).toMatchObject({ code: 3, signal: null });
       expect(chunks.length).toBeGreaterThan(0);
-      expect(atExit).toBe('xxxxxxxxxxEND');
+      expect(atExit).toBe(`${'x'.repeat(size)}END`);
     }
   );
 

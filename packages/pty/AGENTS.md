@@ -267,8 +267,47 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
   blocks the host in `afterSpawn` until the child says it has written and then asserts the
   line arrives; without the `setImmediate` it fails, every run. The same blocks as in the table, with the drain, delivered 8 of 8 at 10, 50 and 200
   ms; and the stress above lost **2 of 240** (3 of 240 on a rerun after the review) against 8 of 240. `exited` is still late on that path, by about 210 ms after the hold, because the open has already kept the terminal from closing and node-pty gives up on it by its timer; the output is complete when it arrives. It is macOS only, with
-  `discardsUnreadOutput()`: Linux keeps what was written until it is read, and its
-  descriptor was not measured to be non-blocking, so a read there could wait for ever.
+  `discardsUnreadOutput()`: Linux keeps what was written until it is read, which SIG-1323
+  measured rather than assumed, in the paragraph below.
+
+  **Linux does not need it, and was measured not to (SIG-1323).** Two questions were left
+  open by the above: whether node-pty's master descriptor is non-blocking on Linux, which
+  decides whether a synchronous read there could wait for ever, and whether a hold taken
+  late loses output on Node 22, whose libuv ends a read at a hangup (SIG-1203). One run on
+  `ubuntu-latest`, Node 22.24.0 (libuv 1.51.0), 24.24.0 and 26.15.0 (libuv 1.52.1), with a
+  probe test in a commit that was reverted in the next:
+  - **The descriptor is non-blocking.** `/proc/self/fdinfo/<fd>` says `flags: 0104002`, which
+    has `O_NONBLOCK` (`04000`); an empty read threw `EAGAIN`; and after a child ended, one
+    read returned its output and the next threw `EIO`, which `drainMaster()` already treats
+    as the end. So the drain would not block there. It is not applied, because nothing
+    needs it.
+  - **A hold taken late loses nothing.** The host was blocked in `afterSpawn` until
+    `/proc/<pid>/stat` said the child was a zombie or gone, as SIG-1309's test does, and
+    then went on as `spawnNode()` does. For a child that wrote 13, 3,000, 4,095, 4,097,
+    6,000, 8,000 and 10,000 bytes, 25 runs each (175 per Node), **no run was
+    short**: 175 of 175 complete on each Node, including Node 22, where the hold is taken
+    after the child has ended. The probe does not say why; the likely reason is the one SIG-1203 gives for taking it
+    straight after the spawn: the kernel hangs a terminal up when its last slave closes,
+    but libuv sees the hangup only when it polls, and the poll comes after the hold has
+    reopened the slave.
+  - **What the hold is worth is the same measurement without it.** Node-pty directly, the
+    same block and nothing held: Node 22 delivered **4,095 bytes in 25 of 25 runs** at 4,097
+    bytes and up (exactly one read, SIG-1203's number), and Node 24 and 26 delivered all of
+    them. So the Node 22 hold is what saves a late host, and it does.
+  - **A drain adds nothing, and the hold that goes with it on macOS costs 200 ms.** Read
+    first and not held, every run was complete on all three Nodes, with `exited` at a
+    median of 5 to 8 ms, as it was with the hold alone. Read first and held, which is what
+    macOS does, was complete too, and `exited` came at a median of 205 to 208 ms on every
+    Node (at most 231), 24 and 26 included, where those Nodes' own exit is at a median of 5
+    to 12 ms: node-pty gives up on a terminal that was held by its 200 ms timer. The drain
+    itself is not what costs, but `discardsUnreadOutput()` gates the hold as well as the
+    drain, so turning it on for Linux would put 200 ms on every exit under Node 24 and 26
+    for output nothing there loses.
+
+  So the gate stays: the drain is macOS only, and Linux keeps `endsReadAtHangup()`'s hold
+  for Node 22 alone. This is a measurement on one runner image for a child that wrote what
+  fits in a pty (about 12 KB); a host so late that the child is still blocked writing is
+  not a late hold, because the child then ends only once something reads.
 
   **What it does not close is written down rather than hidden.** A host away for about 600 ms
   after the child ended loses the output before there is a hold to take, which is SIG-1243's
@@ -291,11 +330,13 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
   `should hand over what a child wrote and ended before the host held its terminal
   (SIG-1309)` is the test, and it holds the window open instead of waiting to fall into it:
   `spawnNode()` takes an `afterSpawn` callback, called with the pid between the spawn and the
-  hold, and the test blocks the host in it until the child has ended (`/proc` on Linux, half
-  a second elsewhere) and then asserts all 13 bytes and the exit code arrive. With the
+  hold, and the test blocks the host in it until the child has ended (`/proc` on Linux, a quarter
+  of a second elsewhere) and then asserts all 13 bytes and the exit code arrive. With the
   drain taken out it delivered **0 of 13** on 3 of 3 runs on Node 26.15.1 on that Mac; with
-  it, all of them. It runs everywhere but Windows, where nothing is held; on Linux it
-  passes without the drain too, which is the point of keeping it there as the guarantee.
+  it, all of them. It runs everywhere but Windows, where nothing is held, and on Linux it
+  also writes 6,000 bytes and `END`, which is more than the 4,095 a read takes, so Node 22's late hold is
+  pinned as well (SIG-1323). On Linux it passes without the drain, which is the point of
+  keeping the drain off there: the test is the guarantee that a late hold is enough.
   The seam is a parameter of the module's own function and nothing public: `spawn()` never
   passes one.
 
