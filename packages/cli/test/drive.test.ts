@@ -54,6 +54,8 @@ describe('sigil mcp', () => {
     const info = await client.initialize();
     expect(info.serverInfo).toMatchObject({ name: 'sigil' });
     expect(String(info.instructions)).toContain('app_start');
+    // the picture is app_screen's, and an agent reads this before it reads any schema
+    expect(String(info.instructions)).toContain('format "png"');
 
     const listed = await client.request('tools/list');
     const tools = (listed.result as { tools: { inputSchema: unknown; name: string }[] }).tools;
@@ -270,6 +272,58 @@ describe('sigil mcp', () => {
       client.close();
       await client.exited;
     });
+  });
+
+  describe('a bad format', () => {
+    it(
+      'should be refused before the keys are sent, and name the formats the tool takes',
+      { timeout: SLOW },
+      async () => {
+        const { client, id } = await started(process.execPath, [fixture('echo.mjs')]);
+        await client.text('app_wait', { session: id, text: 'ready', timeout_ms: BOOT });
+        await client.text('app_type', { session: id, text: 'abc' });
+        const before = await client.text('app_screen', { session: id });
+
+        // an Enter here would print `got:abc`, and the key before it would change the line
+        const keys = await client.call('app_keys', { format: 'png', keys: 'x enter', session: id });
+        expect(keys.isError).toBe(true);
+        expect(keys.content[0]?.text).toContain('Expected format to be "text" or "styled"');
+        expect(keys.content[0]?.text).not.toContain('png"');
+
+        expect(await client.text('app_screen', { session: id })).toBe(before);
+        await client.text('app_type', { session: id, text: 'z\n' });
+        expect(await client.text('app_wait', { session: id, text: 'got:' })).toContain('got:abcz');
+        client.close();
+        await client.exited;
+      }
+    );
+
+    it(
+      'should name the picture on app_screen, which is the one tool that takes it',
+      { timeout: SLOW },
+      async () => {
+        const { client, id } = await started(process.execPath, [fixture('echo.mjs')]);
+        await client.text('app_wait', { session: id, text: 'ready', timeout_ms: BOOT });
+        const screen = await client.call('app_screen', { format: 'gif', session: id });
+        expect(screen.isError).toBe(true);
+        expect(screen.content[0]?.text).toContain(
+          'Expected format to be "text", "styled" or "png"'
+        );
+        for (const name of ['app_wait', 'app_resize']) {
+          const answer = await client.call(name, {
+            cols: 40,
+            format: 'gif',
+            rows: 10,
+            session: id,
+          });
+          expect(answer.content[0]?.text, name).toContain(
+            'Expected format to be "text" or "styled"'
+          );
+        }
+        client.close();
+        await client.exited;
+      }
+    );
   });
 
   describe('a call that is wrong', () => {

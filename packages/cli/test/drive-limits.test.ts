@@ -254,6 +254,15 @@ describe('sigil mcp --cwd', () => {
 });
 
 describe('sigil mcp --allow', () => {
+  it('should list an entry once however many times it was given', { timeout: SLOW }, async () => {
+    expect(resolveAllow([process.execPath, process.execPath])).toStrictEqual([process.execPath]);
+    const client = await server(['--allow', process.execPath, '--allow', process.execPath]);
+    const { instructions } = await client.initialize();
+    expect(String(instructions).split(process.execPath)).toHaveLength(2);
+    client.close();
+    await client.exited;
+  });
+
   it(
     'should start a program on the list, however its path is spelled',
     {
