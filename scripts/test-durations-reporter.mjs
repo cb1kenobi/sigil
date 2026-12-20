@@ -8,10 +8,10 @@
  * run: the root `vitest.config.ts` adds it to `reporters` then and not
  * otherwise, so a run without the variable is exactly the run it was.
  *
- * The file is one JSON document: `{ format, node, platform, vitest, reason,
- * cost, modules }`. `cost` is the milliseconds the reporter spent reading the
- * results. Each module is `{ project, file, ms, tests }` and each test is
- * `[name, state, ms, retries]`: `state` is `p`, `f` or `s` (skipped, which
+ * The file is one JSON document: `{ format, notes, node, platform, vitest,
+ * reason, cost, modules }`, `notes` being `true`. `cost` is the milliseconds the
+ * reporter spent reading the results. Each module is `{ project, file, ms, tests }`
+ * and each test is `[name, state, ms, retries]`: `state` is `p`, `f` or `s` (skipped, which
  * includes a todo), `ms` is the test's own duration to 0.01 ms, and `retries`
  * is how many retries it took. A test that said something about itself has a
  * fifth element, `notes`, a list of strings: the reason a skipped test gave to
@@ -98,6 +98,10 @@ export default class TestDurationsReporter {
       mkdirSync(dirname(file), { recursive: true });
       const document = {
         format: 1,
+        // this file keeps what a test said about itself, so a count of what the platform
+        // excused read from it is a count: a file without the marker is from before
+        // SIG-1305 and has none of that to read (`hasCount()` in `platform-skips.mjs`)
+        notes: true,
         node: process.versions.node,
         platform: process.platform,
         vitest: this.vitest,

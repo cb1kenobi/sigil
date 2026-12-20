@@ -2394,3 +2394,51 @@ count from, which is never printed as `0`.
   hold no second watcher, and any test that really needs an event, fail on a platform
   that is told nothing, as they should. The reverted tree prints `0` on a platform
   that delivers.
+
+#### The count over runs: `test-durations.mjs --platform-silent` (SIG-1308)
+
+**The summary above is one job's count, and this is the same count over a range of runs.**
+`node scripts/test-durations.mjs --platform-silent --runs 40` (or `--since 2026-12-19`)
+downloads the `test-durations-*` artifacts the way the durations table does and prints one
+row per OS, node and runner: the jobs seen, how many had **no data**, how many of the rest
+excused a check, the checks excused in all, and each job's count newest run first. It
+is the first step of the ticket only. The baseline and the threshold need what SIG-1306
+says a normal rate on the runner is, so neither is here and the entry above still says
+**Revisit it when SIG-1306 has a figure.** What this is for until then is that the
+question has a command: a runner that has begun to excuse the watch tests on most runs
+is a column of non-zero numbers in `per job`, which a summary read one job at a time
+never is.
+
+- **One definition of the count.** It imports `count()` and `hasCount()` from
+  `scripts/platform-skips.mjs` and spells no phrase of its own, so a reworded reason
+  is the failure `packages/cli/test/platform-skips.test.ts` already raises and not a
+  second reader quietly counting nothing.
+- **A file from before the notes is "no data", shown as `-` and never as `0`.** The
+  durations file has no fifth element on a test with nothing to say, so an old file and a
+  new one that excused nothing look the same from their tests, and reading the first as
+  `0` would say a job tested everything it never reported on. The reporter now writes
+  `notes: true` at the top of the file, and `hasCount()` is true for a file with that
+  marker. A file from before the marker that has a note anywhere is read as having them
+  (the runs of #1271 itself), and a run whose `reason` is `interrupted` -- a stall's end,
+  a cancel -- is "no data" too, since it may not have reached what it would have
+  excused. A run that **failed** is data: its tests ran. The cost of the marker is one
+  key in a file and no bump of `format`, which the entry on the file records as unbumped
+  for the notes themselves.
+- **The runner's name comes from `gh api`, not from the artifact.** Neither the artifact's
+  name nor the file holds it; the job summary's heading does and is not reachable. So
+  with `--platform-silent` each run's jobs are asked for once and kept as
+  `<dir>/<run>/.jobs.json`, and an artifact is matched to its job by node, OS and attempt
+  (`Test on node 22 and macos-latest` and `test-durations-node22-macOS-a1`). A hosted job
+  is `github-hosted`, because its runner is a VM named for that one job and would make a
+  row of every run; a job with no match is `?`. A re-run of a job is its own job and may
+  be on another runner, which is the reason runner is a grouping and not a note.
+- **`--since` goes to `gh run list --created`, and an offline directory is read whole.**
+  A range by date has to be asked of GitHub, so `--since` is refused with run ids or
+  `--offline`, which name their own range. `--offline` reads the runs in `--dir` newest
+  first by id.
+- **Tested** by `test-durations.test.ts` over files it writes, with a `.jobs.json` beside
+  them and no `gh`: a skip and a step counted, a re-run on another runner, a file with
+  no notes, a file with a note and no marker, an interrupted run and a run with no jobs
+  file. Sabotaged: the matcher made exact (three tests fail, one of them the existing
+  summary's), `hasCount()` made always true (the two row tests fail), the attempt dropped
+  from the runner join (the same two) and the reporter's marker removed (the reporter test fails).
