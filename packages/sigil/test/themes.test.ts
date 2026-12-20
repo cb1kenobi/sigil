@@ -229,3 +229,16 @@ describe('MONO, which tells its roles apart by attribute alone', () => {
     expect(new Set([neutral, ...variants]).size).toBe(5);
   });
 });
+
+describe('the shipped sheets and element position (SIG-1339)', () => {
+  // A child added to or taken from a list restyles only itself unless a sheet reads
+  // position (`:first-child`, `:nth-child`, a sibling combinator), and the narrow
+  // path is worth having because nothing the framework ships does.
+  it('should read no position in the framework sheet', () => {
+    expect(themedCascade().readsPosition()).toBe(false);
+  });
+
+  it.each(SHIPPED)('should read no position in the %s theme', (_name, css) => {
+    expect(themedCascade({ theme: css as string }).readsPosition()).toBe(false);
+  });
+});

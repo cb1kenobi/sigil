@@ -1987,13 +1987,21 @@ dependency. Regenerate with `node scripts/generate-utilities.mjs` from inside
   does, an insertion changes what no sibling matches, and `touchChildren()` marks
   only the children this restyler did not resolve under this parent. That is
   `#under`: the parent each element was last resolved under, written by `#resolve()`
-  and dropped by `forget()`. It is what separates a new child, and one moved from
-  another parent while it stayed in the tree, from a sibling that was not touched --
-  an element's entry in `#styles` is for the ancestors it had, and a descendant
-  combinator reads those. A `StyleTarget` with no `parent` is never under anything,
-  so it is always marked, which is the old answer. The framework's own sheet and
-  every built-in theme read no position, so a prompt gets the narrow one; an app whose
-  sheet has one pays what it paid. `test/style/invalidate.test.ts` pins both
+  and dropped by `forget()`. It is what separates a child this restyler has not
+  resolved under this parent -- a new one, or one moved from another parent while it
+  stayed in the tree -- from a sibling that was not touched: an element's entry in
+  `#styles` is for the ancestors it had, and a descendant combinator reads those. A
+  `StyleTarget` with no `parent` is never under anything, so it is always marked, which
+  is the old answer. The framework's own sheet and every built-in theme read no position
+  (`test/themes.test.ts` holds that), so a prompt gets the narrow one; an app whose
+  sheet has one pays what it paid.
+  **An element taken out and put back under the same parent is the case `#under` cannot
+  see**, since its parent never changed: edited while detached it records no mark (it is
+  in no tree), so `drainMarks()` in the renderer calls `touchClasses()` on a `removed`
+  element that is still attached when the frame runs, the whole-subtree restyle it
+  always had, and `forget()`s one that is not. The same precedent as
+  `noteAttached()` in `src/layout/AGENTS.md`; `renderer.test.ts` pins both an edited
+  class and an edited prop. `test/style/invalidate.test.ts` pins both
   directions: the count of elements resolved for an insertion and for a removal
   (two, and none), the moved child restyled without a `forget()`, and five sheets that
   do read position restyling eight elements where the narrow one restyles two.
