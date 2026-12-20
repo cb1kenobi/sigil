@@ -2263,11 +2263,13 @@ what settled it is the measurement.
     that failed (both in run 50442174199) failed other tests, with every watch test in
     them passing. Counted from each run's rerun attempts, once per job, for jobs that
     started after 15:40Z.
-  - **Disk pressure is neither shown nor ruled out.** A 256 MB APFS image under
-    `RUNNER_TEMP` was filled step by step with a probe on it. At 91% used (26 MB
-    free) 249 probes lost none. Below about 6 MB free APFS refuses the writes themselves
-    with `ENOSPC`, so a probe has no event to wait for, and no steady state with
-    writes working and the volume fuller than 91% was observed -- on a small image and not on
+  - **Disk pressure is neither shown nor ruled out.** A 256 MiB APFS image under
+    `RUNNER_TEMP`, which `df` reports as a volume of 262,104 KiB, was filled step by step
+    with a probe on it. With 26,000 KiB available, which is 90.1% used and which `df`'s
+    capacity column shows as 91% because it rounds up, 249 probes lost none. Filled
+    further, the volume stopped at 5,700 KiB available (98%): APFS refuses the writes
+    themselves with `ENOSPC` there, so a probe has no event to wait for, and no steady state with
+    writes working and less than 26,000 KiB available was observed -- on a small image and not on
     the Data volume `fseventsd` keeps its log on. Free space on that volume fell from 105.6 to 103.4 GB over the
     two hours the reruns used it, which is a rate to watch and no more.
   - **Which of the reboot and the disk mattered is not known**, and nothing since can
