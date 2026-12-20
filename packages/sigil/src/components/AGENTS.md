@@ -2477,9 +2477,10 @@ the subpath that owns it. This is the direction SIG-1226 took for the eight them
   sequences and what it strips from a slice depends on where the slice was cut
   -- `ESC[31m` measured whole is nothing and with the `ESC` dropped is four
   columns -- so no running sum reproduces it. The gate is `hasIntroducer()`
-  from `src/ansi/strip.ts`, which is the same test `strip()` itself makes
-  before doing anything, so the two cannot come to disagree about what gets
-  stripped. It is published on `@ttylabs/sigil/ansi`, which this file did not
+  from `src/ansi/strip.ts`, which is a superset of the test `strip()` itself
+  makes before doing anything (SIG-1334: `strip()` stopped asking about
+  U+0080 to U+008F, which open nothing), so the gate can only be wider than
+  what gets stripped. It is published on `@ttylabs/sigil/ansi`, which this file did not
   choose lightly: `prompt` is a registry entry, an ejected copy may import only
   what the package exports, and the generator refuses `../ansi/strip.js`. Any
   other control character -- a tab, a line break, `NUL`, `DEL` -- is one
