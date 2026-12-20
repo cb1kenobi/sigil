@@ -52,18 +52,20 @@ export async function resolveRoot(dir: string): Promise<string> {
  * written into the server's directory become `--allow node`.
  *
  * @param entries - What was typed.
- * @returns The absolute paths, in the order given.
+ * @returns The absolute paths, in the order given, each once.
  * @throws Where one is empty or resolves to nothing, which is a typo that would
  *   otherwise refuse every start without saying why.
  */
 export function resolveAllow(entries: readonly string[]): string[] {
-  return entries.map((entry) => {
+  const resolved = entries.map((entry) => {
     const found = entry === '' ? undefined : whichSync(entry);
     if (found === undefined) {
       throw new Error(`--allow ${JSON.stringify(entry)} is not a program that can be found`);
     }
     return found;
   });
+  // after resolving, so `node` and its path are one entry; a `Set` keeps first-seen order
+  return [...new Set(resolved)];
 }
 
 /**

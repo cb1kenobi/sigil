@@ -42,7 +42,7 @@ export const stacks = [
   { id: 'citty', source: 'citty' },
   { id: 'typical-cli', source: 'typical-cli' },
   { id: 'ink-app', source: 'ink-app' },
-  { id: 'toolchain', source: 'toolchain', tarballs: ['cli', 'mcp', 'pty', 'sigil'] },
+  { id: 'toolchain', source: 'toolchain', tarballs: ['cli', 'mcp', 'pty', 'screenshot', 'sigil'] },
 ];
 
 /**

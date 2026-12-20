@@ -61,7 +61,7 @@ export class Sessions {
     }
     if (this.#all.size + this.#starting >= MAX_SESSIONS) {
       throw new Error(
-        `There are already ${MAX_SESSIONS} sessions running; stop one with app_stop first (${[...this.#all.keys()].join(', ')})`
+        `There are already ${MAX_SESSIONS} sessions held, running or ended; stop one with app_stop first (${[...this.#all.keys()].join(', ')})`
       );
     }
     this.#starting++;
