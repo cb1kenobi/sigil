@@ -93,6 +93,22 @@ const WAIT = 4000;
  */
 interface Canary {
   expected: Set<string>;
+  /** Every event since the last `mark()`, as `type:name`, whether or not it was about the write. */
+  events: string[];
+  /**
+   * Every temp name this test has written on the directory, **never** forgotten at a mark. A
+   * late event for an earlier write's temp file is not about the write in hand, so
+   * `expected` has forgotten it; it still proves the platform names temp files, which is the
+   * one thing a blind note says it does not.
+   */
+  written: Set<string>;
+  /**
+   * How many times the canary has been marked. A canary armed microseconds after the config
+   * file was written is told a stale `rename:config.json` for **that** write -- 12 of 192 at a
+   * gap of 0 to 2 ms, none of 96 at 10 ms -- which is an event and not a temp file, so the
+   * first wait on a canary cannot say what the platform names. See `blindness()`.
+   */
+  marks: number;
   heard: number;
   watcher: FSWatcher;
 }
@@ -135,7 +151,103 @@ function hear(canary: Canary, filename: string | Buffer | null | undefined): voi
 /** Forgets what the canary has heard and expected: the next write is a new question. */
 function mark(canary: Canary): void {
   canary.expected.clear();
+  canary.events.length = 0;
   canary.heard = 0;
+  canary.marks++;
+}
+
+/**
+ * The words a note carries when a wait **succeeded** and the canary heard nothing about it.
+ *
+ * Not `the platform delivered no event`, which `scripts/platform-skips.mjs` counts as a
+ * check that was excused: this is a check that was **not** excused, because the config
+ * watcher published, and it says the control was blind rather than that the platform was.
+ * `CANARY_BLIND` in that script is the other spelling and `platform-skips.test.ts` fails
+ * when the two part.
+ */
+const BLIND = 'the second watcher heard nothing about a write that was published';
+
+/** The words of the one note that lists what a replace was reported as. */
+const REPLACE_EVENTS = 'what the second watcher was told for one atomic replace';
+
+/**
+ * What the canaries were told since their last mark, spelled for a note: `type:name`, with a
+ * temp file this test wrote -- any of them -- as `<temp>` so that two runs read the same.
+ */
+function told(all: Iterable<Canary>): string {
+  const events: string[] = [];
+  for (const canary of all) {
+    for (const event of canary.events) {
+      const at = event.indexOf(':');
+      events.push(canary.written.has(event.slice(at + 1)) ? `${event.slice(0, at)}:<temp>` : event);
+    }
+  }
+  return events.length > 0 ? events.join(', ') : 'nothing';
+}
+
+/**
+ * The note for a wait that succeeded while the canaries were told things and none of them
+ * was a temp file this test wrote, or `undefined` otherwise: when one was about the
+ * write, when one names an earlier write's temp file, when the canary was told nothing at
+ * all, when the test is not about events, or when there is no canary to ask.
+ *
+ * A canary on its **first** wait is not asked either: `changed()` arms it a few milliseconds
+ * after the test wrote `config.json`, and a watcher armed that soon is told a stale
+ * `rename:config.json` for that write -- an event, and not a temp file -- so a lost or late
+ * temp event after it reads as a destination-only platform (reproduced once in 120 runs under
+ * load). The waits after it, on a canary that has been through a mark, are what a
+ * platform's naming shows in, and every job makes several.
+ *
+ * Told **nothing** is not blind: it is a canary that was cold or late, which a loaded
+ * machine makes of one (measured: 6 of 42 runs under load, in the test that makes its
+ * canary and writes microseconds later), and that is the platform's hour and not what the
+ * platform names. What is blind is a canary that was told about `config.json` and never
+ * about a temp file, which is a platform that names a rename-over by its destination.
+ *
+ * It is not a verdict and it is not a skip: the config watcher published, so the test
+ * passes. See "The second watcher counts what it was asked about" in
+ * `packages/sigil/src/config/AGENTS.md`.
+ */
+function blindness(what: string): string | undefined {
+  const all = [...canaries.values()];
+  // a temp file of anybody's: `config.save()` writes one of its own, which a canary hears
+  // late in the test that saves, and which is the platform naming a temp file all the same
+  const named = (canary: Canary): boolean =>
+    canary.events.some((event) => {
+      const name = event.slice(event.indexOf(':') + 1);
+      return canary.written.has(name) || name.endsWith('.tmp');
+    });
+  if (
+    !byEvents ||
+    all.length === 0 ||
+    !all.every((it) => it.marks > 1 && it.heard === 0 && it.events.length > 0 && !named(it))
+  ) {
+    return undefined;
+  }
+  return `${BLIND} (waiting for ${what}; it was told: ${told(all)})`;
+}
+
+/**
+ * How long a blind verdict is held back before it is written, in milliseconds. The canary
+ * is a second `fs.watch` and the config watcher is first in line, so a wait can succeed
+ * a few milliseconds before the canary's own event lands; `ranOut()` gives the watcher
+ * 250 ms in the other direction for the same reason.
+ */
+const GRACE = 250;
+
+/** What this test says about itself, kept with its duration (`task.meta.notes`). */
+let notes: string[] = [];
+
+/** Writes down that a wait succeeded blind, once per wait, after the grace has not changed it. */
+async function noteIfBlind(what: string, grace = GRACE): Promise<void> {
+  if (blindness(what) === undefined) {
+    return;
+  }
+  await new Promise((r) => setTimeout(r, grace));
+  const note = blindness(what);
+  if (note !== undefined && !notes.includes(note)) {
+    notes.push(note);
+  }
 }
 
 /** The canary on a directory, made on the first write that needs one. */
@@ -144,8 +256,14 @@ function canaryOn(dir: string): Canary {
   if (!canary) {
     const made: Canary = {
       expected: new Set(),
+      events: [],
       heard: 0,
-      watcher: watch(dir, { persistent: false }, (_type, filename) => hear(made, filename)),
+      marks: 0,
+      written: new Set(),
+      watcher: watch(dir, { persistent: false }, (type, filename) => {
+        made.events.push(`${type}:${filename ?? '(none)'}`);
+        hear(made, filename);
+      }),
     };
     canary = made;
     canaries.set(dir, made);
@@ -214,6 +332,7 @@ async function ranOut(what: string, ok: () => boolean): Promise<Error | undefine
 function scenario(name: string, body: () => Promise<void>, events = true): void {
   it(name, { timeout: 4 * WAIT + 5000 }, async (ctx) => {
     byEvents = events;
+    notes = [];
     try {
       await body();
     } catch (e: unknown) {
@@ -221,6 +340,12 @@ function scenario(name: string, body: () => Promise<void>, events = true): void 
         ctx.skip(e.message);
       }
       throw e;
+    } finally {
+      // kept by the durations reporter, so that a job can say which waits its control
+      // was blind for (`scripts/platform-skips.mjs`)
+      if (notes.length > 0) {
+        (ctx.task.meta as { notes?: string[] }).notes = notes;
+      }
     }
   });
 }
@@ -239,6 +364,7 @@ async function until(what: string, ok: () => boolean): Promise<void> {
   const end = Date.now() + WAIT;
   while (Date.now() < end) {
     if (ok()) {
+      await noteIfBlind(what);
       return;
     }
     await new Promise((r) => setTimeout(r, 10));
@@ -262,6 +388,7 @@ function atomically(path: string, text: string, fresh = true): void {
   }
   const temp = `${path}.${Math.random().toString(36).slice(2)}.tmp`;
   canary.expected.add(basename(temp));
+  canary.written.add(basename(temp));
   writeFileSync(temp, text);
   renameSync(temp, path);
 }
@@ -295,6 +422,7 @@ async function changed(path: string, text: string, ok: () => boolean): Promise<v
     const next = Math.min(end, Date.now() + 200);
     while (Date.now() < next) {
       if (ok()) {
+        await noteIfBlind(`${text} to be applied to ${basename(path)}`);
         return;
       }
       await new Promise((r) => setTimeout(r, 10));
@@ -361,6 +489,11 @@ describe('a real watch over a real atomic write', () => {
 
       atomically(path, '{"a":3}');
       await until('the second replace', () => seen.length === 2);
+      // what the platform called this one replace, for the record a CI run keeps: the
+      // rename's second half can land a moment after the publish, so it is read after a
+      // short wait. A measurement and not an assertion, so nothing here can fail
+      await new Promise((r) => setTimeout(r, 300));
+      notes.push(`${REPLACE_EVENTS}: ${told(canaries.values())}`);
 
       atomically(path, '{"a":4}');
       await until('the third replace', () => seen.length === 3);
@@ -512,20 +645,24 @@ describe('a real watch over a real atomic write', () => {
   });
 });
 
-describe('what the second watcher counts as the platform having delivered', () => {
-  /** A canary that holds no real watcher, so that nothing arrives but what a test hands it. */
-  function silent(): Canary {
-    const canary: Canary = {
-      expected: new Set(),
-      heard: 0,
-      watcher: { close() {} } as unknown as FSWatcher,
-    };
-    canaries.set(join(root, 'silent'), canary);
-    return canary;
-  }
+/** A canary that holds no real watcher, so that nothing arrives but what a test hands it. */
+function silent(): Canary {
+  const canary: Canary = {
+    expected: new Set(),
+    events: [],
+    heard: 0,
+    marks: 2,
+    written: new Set(),
+    watcher: { close() {} } as unknown as FSWatcher,
+  };
+  canaries.set(join(root, 'silent'), canary);
+  return canary;
+}
 
+describe('what the second watcher counts as the platform having delivered', () => {
   beforeEach(() => {
     byEvents = true;
+    notes = [];
   });
 
   it('should not count the directory the write is in, a file written before it, or a stranger', () => {
@@ -598,5 +735,150 @@ describe('what the second watcher counts as the platform having delivered', () =
     hear(canary, 'config.json.first.tmp');
 
     expect(await ranOut('a replace', () => false)).toBeInstanceOf(Stalled);
+  });
+});
+
+describe('a wait that succeeded while the second watcher heard nothing', () => {
+  /** What the listener of a real canary does with one event, without a platform. */
+  function tell(canary: Canary, type: string, filename: string): void {
+    canary.events.push(`${type}:${filename}`);
+    hear(canary, filename);
+  }
+
+  /** A canary that was told to expect a temp file, as `atomically()` does. */
+  function writing(name = 'config.json.abc.tmp'): Canary {
+    const canary = silent();
+    canary.expected.add(name);
+    canary.written.add(name);
+    return canary;
+  }
+
+  beforeEach(() => {
+    byEvents = true;
+    notes = [];
+  });
+
+  it('should say so, with what the platform did report, when only the destination was named', async () => {
+    // what a platform that names a rename-over by its destination alone would tell it
+    tell(writing(), 'rename', 'config.json');
+
+    await noteIfBlind('the second replace', 0);
+
+    expect(notes).toEqual([
+      `${BLIND} (waiting for the second replace; it was told: rename:config.json)`,
+    ]);
+  });
+
+  it('should say nothing when the second watcher heard about the write', async () => {
+    const canary = writing();
+    tell(canary, 'rename', 'config.json.abc.tmp');
+    tell(canary, 'rename', 'config.json');
+
+    await noteIfBlind('the second replace', 0);
+
+    expect(notes).toEqual([]);
+    // and a temp name reads the same on every run, whatever it was
+    expect(told([canary])).toBe('rename:<temp>, rename:config.json');
+  });
+
+  it('should say nothing when it was told nothing, which is a late or cold canary', async () => {
+    // measured under load: 6 of 42 runs of this file, a canary made microseconds before the
+    // write, and the config watcher published first. That is the platform's hour
+    writing();
+    await noteIfBlind('a replace', 0);
+    expect(notes).toEqual([]);
+  });
+
+  it("should say nothing when it was told an earlier write's temp name, which the platform does name", async () => {
+    // measured: `mark()` forgot the previous write's name, whose late events then looked like
+    // strangers beside `config.json`; the platform had named a temp file all the same
+    const canary = writing('config.json.second.tmp');
+    canary.written.add('config.json.first.tmp');
+    tell(canary, 'rename', 'config.json.first.tmp');
+    tell(canary, 'rename', 'config.json');
+
+    await noteIfBlind('a replace', 0);
+
+    expect(notes).toEqual([]);
+    expect(told([canary])).toBe('rename:<temp>, rename:config.json');
+  });
+
+  it('should say nothing when it was told a temp file somebody else wrote, as config.save() does', async () => {
+    // measured on the macOS runner: a canary told the save's own temp name, late, and the
+    // destination, in the test that saves before it writes
+    const canary = writing();
+    tell(canary, 'rename', 'config.json.ea7700d13e9a7bc3.tmp');
+    tell(canary, 'rename', 'config.json');
+
+    await noteIfBlind('a replace', 0);
+
+    expect(notes).toEqual([]);
+  });
+
+  it('should say nothing on the first wait of a canary, whose only event may be a stale one', async () => {
+    // reproduced once in 120 runs under load: armed a few ms after config.json was written,
+    // told that write late, and then not told the temp file within the grace
+    const canary = writing();
+    canary.marks = 1;
+    tell(canary, 'rename', 'config.json');
+
+    await noteIfBlind('a replace', 0);
+    expect(notes).toEqual([]);
+
+    mark(canary);
+    tell(canary, 'rename', 'config.json');
+    await noteIfBlind('a replace', 0);
+    expect(notes).toHaveLength(1);
+  });
+
+  it('should say nothing when there is no second watcher, or the test does not wait on events', async () => {
+    await noteIfBlind('a replace', 0);
+    expect(notes).toEqual([]);
+
+    tell(writing(), 'rename', 'config.json');
+    byEvents = false;
+    await noteIfBlind('a replace', 0);
+    expect(notes).toEqual([]);
+  });
+
+  it('should say it once for a wait however many times it asks', async () => {
+    tell(writing(), 'rename', 'config.json');
+    await noteIfBlind('a replace', 0);
+    await noteIfBlind('a replace', 0);
+    expect(notes).toHaveLength(1);
+  });
+
+  it('should hold a verdict back for the canary, and drop it if the canary then hears', async () => {
+    // the config watcher is first in line, so a wait can succeed a few milliseconds before
+    // the canary's own event lands
+    const canary = writing();
+    tell(canary, 'rename', 'config.json');
+    const asking = noteIfBlind('a replace', 20);
+    tell(canary, 'rename', 'config.json.abc.tmp');
+    await asking;
+    expect(notes).toEqual([]);
+  });
+
+  it('should write the note from a change that was re-applied until it showed', async () => {
+    // `changed()` is the other wait, and the one most tests use. A canary already on the
+    // directory is the one it finds, so it is told only the destination once the write is made
+    const canary = silent();
+    canaries.set(root, canary);
+    canaries.delete(join(root, 'silent'));
+    const path = join(root, 'config.json');
+    await changed(path, '{}', () => {
+      tell(canary, 'rename', 'config.json');
+      return true;
+    });
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toContain('waiting for {} to be applied to config.json');
+  });
+
+  it('should write the note from the wait itself, and not only when asked directly', async () => {
+    // the wiring: `until()` is what a test calls, and it must leave the note on a blind wait
+    tell(writing(), 'rename', 'config.json');
+    await until('a replace', () => true);
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toContain(BLIND);
   });
 });

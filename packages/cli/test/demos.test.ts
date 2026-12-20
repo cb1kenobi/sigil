@@ -306,17 +306,18 @@ function drawn(stdout: string): string {
 }
 
 /**
- * The words a demo says when the platform delivered no file event for a step, as
- * `scripts/platform-skips.mjs` counts them. A demo cannot import them, so it spells
- * them out, and `platform-skips.test.ts` fails when its spelling and this one part.
- * Read from the script rather than imported, so that the test needs no declaration
- * for a `.mjs` the build has no other reason to compile.
+ * The words a demo says when the platform delivered no file event for a step, and when
+ * a step published while its second watcher heard nothing, as `scripts/platform-skips.mjs`
+ * reads them. A demo cannot import them, so it spells them out, and
+ * `platform-skips.test.ts` fails when its spelling and these part. Read from the script
+ * rather than imported, so that the test needs no declaration for a `.mjs` the build has
+ * no other reason to compile.
  */
-async function platformSilent(): Promise<string> {
-  const { PLATFORM_SILENT } = (await import(
+async function platformPhrases(): Promise<string[]> {
+  const { CANARY_BLIND, PLATFORM_SILENT } = (await import(
     pathToFileURL(join(root, 'scripts', 'platform-skips.mjs')).href
-  )) as { PLATFORM_SILENT: string };
-  return PLATFORM_SILENT;
+  )) as { CANARY_BLIND: string; PLATFORM_SILENT: string };
+  return [PLATFORM_SILENT, CANARY_BLIND];
 }
 
 describe('running the demos', () => {
@@ -338,8 +339,9 @@ describe('running the demos', () => {
 
       expect(`${stdout}${stderr}`, 'a stack reached the output').not.toMatch(STACK);
       // kept with the test's duration, so that a CI job can say how many steps the
-      // platform excused (`scripts/platform-skips.mjs`)
-      const notes = excused(stdout, await platformSilent());
+      // platform excused, and which the second watcher was blind for
+      // (`scripts/platform-skips.mjs`)
+      const notes = (await platformPhrases()).flatMap((phrase) => excused(stdout, phrase));
       if (notes.length > 0) {
         (task.meta as { notes?: string[] }).notes = notes;
       }
