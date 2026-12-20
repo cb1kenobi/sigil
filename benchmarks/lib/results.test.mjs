@@ -2,12 +2,13 @@ import { describeMachine, finishMachine } from './machine.mjs';
 import {
   assertResult,
   createResult,
+  FOOTPRINT_KEYS,
   formatResult,
   validateResult,
   writeResult,
 } from './results.mjs';
 import { summarize } from './stats.mjs';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -83,6 +84,36 @@ describe('validateResult', () => {
 
     expect(validateResult(result)).toStrictEqual([
       'competitors[0].rss is only measured for a spawn result',
+    ]);
+  });
+
+  it('should take bytes written and bytes allocated on a result that was not spawned', () => {
+    const result = sample({
+      competitors: [
+        {
+          name: 'a',
+          package: 'node:util',
+          timing: summarize([1, 2, 3]),
+          rounds: [2, 2],
+          bytes: summarize([100, 120]),
+          allocated: summarize([4096, 8192]),
+        },
+        { name: 'b', package: 'tinybench', timing: summarize([2, 4, 6]), rounds: [4, 4] },
+      ],
+    });
+
+    expect(validateResult(result)).toStrictEqual([]);
+    expect(result.competitors[0].bytes.median).toBe(100);
+  });
+
+  it('should refuse bytes whose statistics are out of order, as it does a time', () => {
+    const result = sample();
+    result.competitors[0].bytes = { n: 2, min: 5, median: 1, mean: 3, p95: 9, max: 9 };
+    result.competitors[1].allocated = 12;
+
+    expect(validateResult(result)).toStrictEqual([
+      expect.stringContaining('competitors[0].bytes must satisfy min <= median <= p95 <= max'),
+      'competitors[1].allocated must be an object',
     ]);
   });
 
@@ -171,6 +202,77 @@ describe('validateResult', () => {
   });
 });
 
+describe('the footprint of a competitor', () => {
+  it('should be accepted with the fields it names, and survive JSON', () => {
+    const result = sample();
+    result.competitors[0].footprint = { packedBytes: 10, packages: 3, installScripts: 0 };
+
+    expect(validateResult(JSON.parse(JSON.stringify(result)))).toStrictEqual([]);
+  });
+
+  it.each([
+    [
+      'a field it does not name',
+      { weight: 1 },
+      'competitors[0].footprint.weight is not a field of competitors[0].footprint',
+    ],
+    [
+      'a negative size',
+      { packedBytes: -1 },
+      'competitors[0].footprint.packedBytes must be a non-negative integer',
+    ],
+    ['a fraction', { files: 1.5 }, 'competitors[0].footprint.files must be a non-negative integer'],
+    ['a string', { files: '3' }, 'competitors[0].footprint.files must be a non-negative integer'],
+    ['nothing at all', {}, 'competitors[0].footprint must be an object with at least one field'],
+  ])('should refuse %s', (_, footprint, message) => {
+    const result = sample();
+    result.competitors[0].footprint = footprint;
+
+    expect(validateResult(result)).toStrictEqual([message]);
+  });
+
+  it('should be named in the README, every field of it', () => {
+    const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+
+    for (const key of FOOTPRINT_KEYS) {
+      expect(readme, key).toContain(key);
+    }
+  });
+
+  it('should print beside the time', () => {
+    const result = sample();
+    result.competitors[1].footprint = { packages: 1234 };
+
+    expect(formatResult(result)).toMatch(/b\s+\S+\s+median.*packages 1,234/);
+  });
+
+  it('should take the version of a competitor from the install it names', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sigil-bench-from-'));
+    dirs.push(dir);
+    mkdirSync(join(dir, 'node_modules', 'elsewhere'), { recursive: true });
+    writeFileSync(
+      join(dir, 'node_modules', 'elsewhere', 'package.json'),
+      JSON.stringify({ name: 'elsewhere', version: '7.7.7' })
+    );
+
+    const result = sample({
+      competitors: [
+        { name: 'a', package: 'node:util', timing: summarize([1, 2, 3]), rounds: [2, 2] },
+        {
+          name: 'b',
+          package: 'elsewhere',
+          from: dir,
+          timing: summarize([2, 4, 6]),
+          rounds: [4, 4],
+        },
+      ],
+    });
+
+    expect(result.competitors[1]).toMatchObject({ package: 'elsewhere', version: '7.7.7' });
+    expect(result.competitors[1]).not.toHaveProperty('from');
+  });
+});
+
 describe('the result format in the README', () => {
   it('should be a result the validator accepts, once its comments are taken out', () => {
     // the README says the validator is the specification, so its one worked example
@@ -227,5 +329,26 @@ describe('formatResult', () => {
     expect(text).toContain('unit / sample');
     expect(text).toMatch(/a\s+v\d+\.\d+\.\d+\S*\s+median 2\.0000 ms.* x1\.00/);
     expect(text).toMatch(/b\s+\d+\.\d+\.\d+\s+median 4\.0000 ms.* x2\.00/);
+  });
+
+  it('should say how much a competitor wrote and allocated when it was measured', () => {
+    const text = formatResult(
+      sample({
+        competitors: [
+          {
+            name: 'a',
+            package: 'node:util',
+            timing: summarize([1, 2, 3]),
+            rounds: [2, 2],
+            bytes: summarize([3545]),
+            allocated: summarize([6.5 * 1024 * 1024]),
+          },
+          { name: 'b', package: 'tinybench', timing: summarize([2, 4, 6]), rounds: [4, 4] },
+        ],
+      })
+    );
+
+    expect(text).toMatch(/a .*written 3545 B  allocated 6\.50 MiB/);
+    expect(text.split('\n').at(-1)).not.toContain('written');
   });
 });

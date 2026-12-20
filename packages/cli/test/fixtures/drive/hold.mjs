@@ -4,6 +4,7 @@
 //   hold.mjs              ends on a hangup, as a program does by default
 //   hold.mjs ignore       ignores the hangup and the termination signal, so only a kill ends it
 //   hold.mjs mixed        ends on a hangup itself, and holds a child that ignores it
+//   hold.mjs detached     ends on a hangup, and holds a child it detached from its own group and console
 import { spawn } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -21,6 +22,8 @@ const child = spawn(
     ...(process.argv[2] === 'mixed' ? ['ignore'] : process.argv.slice(2, 3)),
   ],
   {
+    // detached is a session of its own on POSIX and no console at all on Windows
+    detached: process.argv[2] === 'detached',
     stdio: ['ignore', 'pipe', 'ignore'],
   }
 );
