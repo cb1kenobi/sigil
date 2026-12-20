@@ -23,6 +23,11 @@ import { getHeapStatistics } from 'node:v8';
  * @typedef {object} Workload
  * @property {() => import('@ttylabs/sigil/element').Element} App - The root, taking no props.
  * @property {() => void | Promise<void>} step - Moves the data on by one reading.
+ * @property {() => unknown} [produce] - The first half of `step()`: takes the next reading,
+ *   and writes nothing to the screen.
+ * @property {(reading: any) => void} [apply] - The second half: writes a reading to what is
+ *   on screen. `step()` is `apply(produce())`. A workload that has both can be measured
+ *   with `timeWrites`.
  * @property {readonly (string)[]} [sheets] - Its stylesheets.
  * @property {(handle: { app: import('@ttylabs/sigil/app').App, stdin: import('node:stream').PassThrough }) => void | Promise<void>} [ready] -
  *   Called once the app has mounted, before the first frame is measured, with what a
@@ -128,7 +133,15 @@ const allocated = () => getHeapStatistics().total_allocated_bytes;
  * the JIT's and the first layout's, and a steady state is the question.
  *
  * @param {Workload} workload
- * @param {{ columns?: number, rows?: number, frames?: number, warmup?: number }} [opts]
+ * `timeWrites` moves the start of the timer, and is off by default, which is the
+ * budget's (SIG-290): the reading is taken and written before the clock starts, and
+ * the effects that write schedules run before it as well, so `ms` is the frame alone.
+ * With it, the reading is still taken outside, and the clock starts at the write of it:
+ * the write, the effects it runs and the frame are inside, which is what an update costs
+ * a framework whose state changes run their effects on their own schedule. It needs a
+ * workload with `produce` and `apply`.
+ *
+ * @param {{ columns?: number, rows?: number, frames?: number, warmup?: number, timeWrites?: boolean }} [opts]
  * @returns {Promise<{ frames: Frame[], first: Frame, mounted: { bytes: number,
  *   stats: import('@ttylabs/sigil/renderer').FrameStats | undefined } }>} `mounted`
  *   is what `runApp()` wrote before it returned: the alternate screen, the modes,
@@ -147,12 +160,23 @@ export async function measureFrames(workload, opts = {}) {
 
   /** @type {Frame[]} */
   const frames = [];
+  const timeWrites = opts.timeWrites ?? false;
+  if (timeWrites && (workload.produce === undefined || workload.apply === undefined)) {
+    throw new Error('timeWrites needs a workload with produce() and apply()');
+  }
   const once = async () => {
-    await workload.step();
-    await settle();
+    const reading = timeWrites ? await workload.produce?.() : undefined;
+    if (!timeWrites) {
+      await workload.step();
+      await settle();
+    }
     const bytes = sink.bytes;
     const before = allocated();
     const t0 = performance.now();
+    if (timeWrites) {
+      workload.apply?.(reading);
+      await settle();
+    }
     view.frame();
     const ms = performance.now() - t0;
     const after = allocated();
