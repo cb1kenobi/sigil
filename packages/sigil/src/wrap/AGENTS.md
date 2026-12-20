@@ -181,12 +181,15 @@ the scan itself at 11%, the collector at 11% and the matcher at 3%.
 
 - **`PLAIN` is the whole of the invariant: a space, a tab or printable ASCII.**
   Two of those side by side are never joined, because a grapheme break rule joins
-  a character to its neighbour only when the neighbour is a mark, a joiner, a
-  selector, a spacing mark or a prepended character, and none of those is ASCII.
+  a character to its neighbour only when one of them is a mark, a joiner, a
+  selector, a spacing mark, a prepended character, a regional indicator or a
+  Hangul jamo, and none of those is ASCII.
   So each is a cluster of its own, one column wide -- a tab is a cluster of its
   own always, and the wrapper writes it as the one space it counted. A control
-  character is **not** in the class, because `CR LF` is one cluster, and a DEL or
-  a C1 character has no width it can be assumed. The class is a second statement
+  character is **not** in the class, because it takes no column and the wrapper
+  would count one (a line never holds the `LF` of a `CR LF`, so that pair is not
+  the reason inside `wrapLine()`; it is the reason `truncate()`'s own test of
+  printable ASCII leaves them out). The class is a second statement
   of `width/`'s private `asciiOnly`, with the tab added; `src/width/` is not
   edited by this ticket, so it is written here and left as a follow-up to share.
 - **A run is read in plain portions and segmented stretches, and the boundary
@@ -211,8 +214,10 @@ the scan itself at 11%, the collector at 11% and the matcher at 3%.
   made for is a word that has to be **broken**, and then only when it cannot be
   had more cheaply: a plain word is cut by arithmetic, a word read from one
   segmented stretch is cut from the clusters and widths that stretch already
-  holds, and a word with a sequence in it, or one that straddles two stretches,
-  is tokenized again with `tokenizeRange()`. That reads the line from the word
+  holds, and a word with a sequence in it is tokenized again with `tokenizeRange()`, and one
+  with none, which straddles two stretches, is segmented on its own -- the matcher
+  would scan from it to the end of the line for every such word, which made a
+  long line of accented words quadratic. That reads the line from the word
   with the one matcher the scan uses, because a sequence is read to wherever it
   ends and a word's edge is not one -- an unterminated `ESC [` followed by a tab
   ends at the word on its own and runs on in the line.

@@ -309,10 +309,10 @@ function layout(text: string, opts: WrapOptions | number, ends?: number[]): stri
  * without a segmenter: a space, a tab, or a printable ASCII character.
  *
  * Every one of those is a cluster of its own and one column wide, because a
- * grapheme break rule has nothing to join two of them with -- only a combining
- * mark, a joiner, a selector or a prepended character does, and none of those is
- * ASCII. A control character is left out for the same reason it is not
- * printable: `CR LF` is one cluster. The tab is in because the wrapper reads it
+ * grapheme break rule has nothing to join two of them with: what joins is a
+ * mark, a joiner, a selector, a spacing mark, a prepended character, a regional
+ * indicator or a Hangul jamo, and none of those is ASCII. A control character is
+ * left out because it takes no column and the wrapper would count one. The tab is in because the wrapper reads it
  * as the one space it writes, and is no cluster that anything joins to either.
  * Sticky, and shared, so that it is asked about a run in place rather than on a
  * copy of it.
@@ -549,10 +549,23 @@ function wrapLine(
       return;
     }
 
-    // the walk reads the line with the matcher the scan is in the middle of
-    const resume = sequences.lastIndex;
-    const tokens = tokenizeRange(line, wordStart, wordEnd, sequences);
-    sequences.lastIndex = resume;
+    // a word with no sequence in it is clusters from end to end, and its two ends
+    // are boundaries, so it is segmented on its own -- reading it with the matcher
+    // would scan from the word to the end of the line to find that none follows,
+    // for every such word in turn
+    let tokens: Token[];
+    if (wordSequences.length === 0) {
+      tokens = graphemes(line.slice(wordStart, wordEnd)).map((text) => ({
+        text,
+        type: 'cluster',
+        width: graphemeWidth(text),
+      }));
+    } else {
+      // the walk reads the line with the matcher the scan is in the middle of
+      const resume = sequences.lastIndex;
+      tokens = tokenizeRange(line, wordStart, wordEnd, sequences);
+      sequences.lastIndex = resume;
+    }
 
     for (const token of tokens) {
       if (used > 0 && used + token.width > room) {
@@ -1080,9 +1093,9 @@ function cut(tokens: Token[], head: number, marker: string, tail: number): strin
  *
  * What makes the walk by code unit exact is the one thing it looks at: the
  * characters it counts, and the one it stops at, are all printable ASCII. A
- * grapheme break rule joins a character to its neighbour only when the neighbour
- * is a mark, a joiner, a selector or a prepended character, none of them ASCII,
- * so a character with an ASCII character after it is a cluster by itself and
+ * grapheme break rule joins a character to its neighbour only when one of them
+ * is a mark, a joiner, a selector, a prepended character, a regional indicator
+ * or a jamo, none of them ASCII, so a character with an ASCII character after it is a cluster by itself and
  * one column wide, and the one it stops at is at least a column and so does not
  * fit. A run that has anything else in the stretch that is read is segmented
  * whole, as the full walk does, since a cluster can reach across to what is
@@ -1104,6 +1117,12 @@ function cutEnd(text: string, head: number, marker: string): string {
 
   for (;;) {
     const match = sequences.exec(text);
+    // the matcher cannot produce an empty match, which would not advance; the
+    // guard is cheaper than an endless loop if that ever stops being true
+    if (match !== null && match[0] === '') {
+      sequences.lastIndex = match.index + 1;
+      continue;
+    }
     const stop = match === null ? text.length : match.index;
 
     if (stop > at) {
@@ -1173,6 +1192,10 @@ function keptAfter(
   const found: Piece[] = [];
   let at = hidden;
   for (let match = following; match !== null; match = sequences.exec(text)) {
+    if (match[0] === '') {
+      sequences.lastIndex = match.index + 1;
+      continue;
+    }
     if (match.index > at) {
       found.push({ start: at, end: match.index, sequence: false });
     }

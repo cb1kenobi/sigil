@@ -5,9 +5,7 @@
 import { matcher } from '../../src/ansi/strip.js';
 import { graphemes, graphemeWidth, stringWidth } from '../../src/width/index.js';
 import {
-  ASCII_ELLIPSIS,
   cutAt,
-  ELLIPSIS,
   isBreakSpace,
   type TruncateMode,
   type TruncateOptions,
@@ -22,8 +20,6 @@ export interface Token {
 }
 
 const terminalWidth = (): number => 80;
-void ASCII_ELLIPSIS;
-void ELLIPSIS;
 
 function tokenize(text: string): Token[] {
   const tokens: Token[] = [];

@@ -17,7 +17,7 @@ import { describe, expect, it } from 'vitest';
  * The corpus is made of the things the AGENTS.md entries name -- a hyperlink
  * open across a break, an SGR that carries a color, a combining mark after a
  * space, a cluster wider than the room, an indent that leaves none, a lone CR --
- * mixed at random by a seeded generator, so the same thousand texts are asked on
+ * mixed at random by a seeded generator, so the same texts are asked on
  * every machine.
  */
 
@@ -255,6 +255,16 @@ describe('wrap() against the walk that made a token of every character', () => {
     }
   });
 
+  it('should wrap words that are broken across a plain stretch and a segmented one as the token walk did', () => {
+    // a word of that kind is segmented on its own, and was once read with the matcher from the
+    // word to the end of the line, which is the cost of the line squared
+    const input = 'd\u00E9veloppement-durable '.repeat(60);
+    for (const width of [3, 8, 11, 40]) {
+      same(input, { width });
+      same(input, { hard: false, width });
+    }
+  });
+
   it('should wrap a long plain paragraph as the token walk did', () => {
     const next = random(0xfeed);
     const input = text(next, 900, prose);
@@ -330,6 +340,9 @@ describe('truncate() against the walk that made a token of every character', () 
       '1\uFE0F\u20E3 keycap',
       `\u0600abcdef`,
       `abcdef`,
+      // wider as the whole than as the tokens it is cut into, so that nothing is hidden
+      `\u00A9${ESC}[m\uFE0F`,
+      `\u2764${ESC}[m\uFE0F`,
     ];
     for (const input of inputs) {
       for (const mode of modes) {
