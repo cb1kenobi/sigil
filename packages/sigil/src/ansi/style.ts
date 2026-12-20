@@ -11,7 +11,9 @@ import { nearestPaletteIndex, paletteRgb } from './quantize.js';
  * a truecolor request has to come out as a 256-color or a 16-color sequence on
  * a terminal that cannot do better -- and the level is read when the text is
  * rendered, not when the chain was built, so setting the level after building a
- * styler still changes what that styler writes.
+ * styler still changes what that styler writes. It has to be a function of the
+ * level and nothing else: what it returns is kept for as long as the level
+ * stays the same.
  *
  * `close` is the parameter rather than the whole sequence because the text
  * being styled is searched for it: a style has to be reopened after a sequence
@@ -23,7 +25,6 @@ interface Part {
 }
 
 const Parts: unique symbol = Symbol('sigil.ansi.parts');
-const Cache: unique symbol = Symbol('sigil.ansi.cache');
 const Level: unique symbol = Symbol('sigil.ansi.level');
 
 /**
@@ -57,7 +58,6 @@ export type Styles = { readonly [K in StyleName]: Styler };
 export interface Styler extends Styles {}
 
 interface InternalStyler extends Styler {
-  [Cache]: Map<StyleName, Styler>;
   [Level]: () => ColorLevel;
   [Parts]: Part[];
 }
@@ -75,7 +75,12 @@ for (const name of Object.keys(codes) as StyleName[]) {
   Object.defineProperty(proto, name, {
     configurable: true,
     get(this: InternalStyler) {
-      return chain(this, name, part);
+      const styler = chain(this, part);
+      // the answer is the same every time this styler is asked, so it is kept
+      // on the styler itself: the next read is a plain property load instead of
+      // a getter call, and it is also the cache `chain()` documents
+      Object.defineProperty(this, name, { configurable: true, value: styler });
+      return styler;
     },
   });
 }
@@ -137,24 +142,60 @@ export function createStyler(level: () => ColorLevel): Styler {
 /**
  * Builds a styler from a list of parts.
  *
+ * What a render needs from the parts -- every sequence written out, and what
+ * each close code reopens -- depends only on the level, so it is worked out
+ * once per level and kept in the closure: a styler asked for the same level
+ * again, which is nearly every call, does none of that work.
+ *
  * @param level - Reads the level to render at.
  * @param parts - The styles to apply, outermost first.
  * @returns The styler.
  */
 function build(level: () => ColorLevel, parts: Part[]): Styler {
-  const styler = ((...text: unknown[]) => render(level(), parts, text)) as InternalStyler;
+  let plan: Plan | undefined;
+
+  const styler = ((...args: unknown[]): string => {
+    const text = args.length === 1 ? String(args[0]) : joinArguments(args);
+    const at = level();
+
+    if (at === 0 || parts.length === 0 || text === '') {
+      return text;
+    }
+
+    if (plan?.level !== at) {
+      plan = planFor(at, parts);
+    }
+    return render(plan, parts, text);
+  }) as InternalStyler;
+
   Object.setPrototypeOf(styler, proto);
-  styler[Cache] = new Map();
   styler[Level] = level;
   styler[Parts] = parts;
   return styler;
 }
 
 /**
+ * What a call with no single argument writes: the arguments joined with a
+ * space, as `console.log` does.
+ *
+ * @param args - The arguments.
+ * @returns The text.
+ */
+function joinArguments(args: unknown[]): string {
+  let text = '';
+  for (let i = 0; i < args.length; i++) {
+    text += (i > 0 ? ' ' : '') + String(args[i]);
+  }
+  return text;
+}
+
+/**
  * Extends a styler with one named style, reusing the styler already built for
  * that name. Chains are read repeatedly -- a help screen asks for
  * `ansi.bold.cyan` once per command -- and without the cache every read walks a
- * getter and allocates.
+ * getter and allocates. The cache is the getter's own: it defines the answer on
+ * the styler it was asked of, so a name is built at most once per chain and
+ * every later read is an ordinary property.
  *
  * Only the named styles are cached, and only once each per chain: a style
  * already in the chain is already in effect, so `ansi.bold.bold` is `ansi.bold`
@@ -165,21 +206,11 @@ function build(level: () => ColorLevel, parts: Part[]): Styler {
  * those fresh.
  *
  * @param parent - The styler being extended.
- * @param name - The style being added.
  * @param part - The style to add.
  * @returns The extended styler.
  */
-function chain(parent: InternalStyler, name: StyleName, part: Part): Styler {
-  if (parent[Parts].includes(part)) {
-    return parent;
-  }
-
-  let styler = parent[Cache].get(name);
-  if (!styler) {
-    styler = extend(parent, part);
-    parent[Cache].set(name, styler);
-  }
-  return styler;
+function chain(parent: InternalStyler, part: Part): Styler {
+  return parent[Parts].includes(part) ? parent : extend(parent, part);
 }
 
 /**
@@ -190,7 +221,8 @@ function chain(parent: InternalStyler, name: StyleName, part: Part): Styler {
  * @returns The extended styler.
  */
 function extend(parent: InternalStyler, part: Part): Styler {
-  return build(parent[Level], [...parent[Parts], part]);
+  const parts = parent[Parts];
+  return build(parent[Level], parts.length === 0 ? [part] : [...parts, part]);
 }
 
 /**
@@ -229,8 +261,83 @@ function rgbChain(
   });
 }
 
-/** Matches one SGR sequence, in either the ESC or the single-byte C1 form. */
-const sgrPattern = new RegExp(`(?:${ESC}\\[|${CSI})([\\d;:]*)m`, 'g');
+/**
+ * What a chain writes at one level, worked out once and kept.
+ *
+ * The open and close sequences are the same for every call at a level, and so
+ * is which part a close code belongs to, so none of it is rebuilt per call.
+ */
+interface Plan {
+  /** The level this was worked out for. */
+  level: ColorLevel;
+  /** Every part's open sequence, outermost first, written end to end. */
+  open: string;
+  /** Every part's close sequence, innermost first, written end to end. */
+  close: string;
+  /**
+   * What reopening needs, which text with no sequence in it never asks for and
+   * so is worked out on the first text that does.
+   */
+  reopen: Reopen | undefined;
+}
+
+/** What it takes to reopen a chain's parts after a sequence in the text closed some. */
+interface Reopen {
+  /** Each part's open sequence, outermost first. */
+  opens: string[];
+  /** Each part's close code, as an index into `closes`. */
+  bits: number[];
+  /** The distinct close codes in the chain; the one at `k` is bit `k` of a mask. */
+  closes: number[];
+}
+
+/**
+ * Works out what a chain writes at one level.
+ *
+ * @param level - The level to render at.
+ * @param parts - The styles to apply, outermost first.
+ * @returns The plan.
+ */
+function planFor(level: ColorLevel, parts: Part[]): Plan {
+  let open = '';
+  let close = '';
+
+  for (const part of parts) {
+    open += typeof part.open === 'string' ? part.open : part.open(level);
+    close = sgr(part.close) + close;
+  }
+
+  return { close, level, open, reopen: undefined };
+}
+
+/**
+ * Works out what reopening a chain takes, for the level a plan is for.
+ *
+ * @param level - The level to render at.
+ * @param parts - The styles to apply, outermost first.
+ * @returns What reopening takes.
+ */
+function reopenFor(level: ColorLevel, parts: Part[]): Reopen {
+  const reopen: Reopen = { bits: [], closes: [], opens: [] };
+
+  for (const part of parts) {
+    let bit = reopen.closes.indexOf(part.close);
+    if (bit === -1) {
+      bit = reopen.closes.push(part.close) - 1;
+    }
+    reopen.opens.push(typeof part.open === 'string' ? part.open : part.open(level));
+    reopen.bits.push(bit);
+  }
+
+  return reopen;
+}
+
+/**
+ * Whether text holds anything `render()` has to do something about: an `ESC`, a
+ * `CSI` or a newline. One scan with a character class, where asking for each
+ * in turn is three, and the text with none of them is the common one.
+ */
+const needsWork = new RegExp(`[${ESC}${CSI}\\n]`);
 
 /**
  * Wraps text in a chain's sequences.
@@ -250,146 +357,238 @@ const sgrPattern = new RegExp(`(?:${ESC}\\[|${CSI})([\\d;:]*)m`, 'g');
  *   above, so the closes it inserts are not themselves read as the inner text
  *   ending a style.
  *
- * @param level - The level to render at.
- * @param parts - The styles to apply.
- * @param args - What to style; joined with spaces, as `console.log` does.
+ * Text with neither -- the usual case -- costs one scan and two concatenations.
+ *
+ * @param plan - What the chain writes.
+ * @param parts - The styles to apply, outermost first.
+ * @param text - What to style, already joined.
  * @returns The styled text.
  */
-function render(level: ColorLevel, parts: Part[], args: unknown[]): string {
-  let text = args.length === 1 ? String(args[0]) : args.map(String).join(' ');
+function render(plan: Plan, parts: Part[], text: string): string {
+  if (needsWork.test(text)) {
+    const esc = text.indexOf(ESC);
+    const csi = text.indexOf(CSI);
 
-  if (level === 0 || parts.length === 0 || text === '') {
-    return text;
+    if (esc !== -1 || csi !== -1) {
+      text = reopenAll(text, plan, parts, esc, csi);
+    }
+
+    if (text.includes('\n')) {
+      text = breakLines(text, plan);
+    }
   }
 
-  let openAll = '';
-  let closeAll = '';
-  const opened: [close: number, open: string][] = [];
+  return plan.open + text + plan.close;
+}
 
-  for (const part of parts) {
-    const open = typeof part.open === 'string' ? part.open : part.open(level);
-    openAll += open;
-    closeAll = sgr(part.close) + closeAll;
-    opened.push([part.close, open]);
+/**
+ * Closes and reopens the chain around every line break, `\r\n` as one.
+ *
+ * @param text - The text, with at least one `\n` in it.
+ * @param plan - What the chain writes.
+ * @returns The text with every break wrapped.
+ */
+function breakLines(text: string, plan: Plan): string {
+  let out = '';
+  let last = 0;
+
+  for (let at = text.indexOf('\n'); at !== -1; at = text.indexOf('\n', last)) {
+    const crlf = at > last && text.charCodeAt(at - 1) === 0x0d;
+    out += text.slice(last, crlf ? at - 1 : at) + plan.close + (crlf ? '\r\n' : '\n') + plan.open;
+    last = at + 1;
   }
 
-  if (text.includes(ESC) || text.includes(CSI)) {
-    text = text.replace(sgrPattern, (seq: string, params: string) =>
-      reopen(seq, params, opened, openAll)
-    );
-  }
-
-  if (text.includes('\n')) {
-    text = text.replace(/\r?\n/g, (newline) => `${closeAll}${newline}${openAll}`);
-  }
-
-  return `${openAll}${text}${closeAll}`;
+  return out + text.slice(last);
 }
 
 /** The attributes that take a color rather than being one. */
-const extendable = new Set([38, 48, 58]);
-
-/**
- * How many parameters one of those spends on its color in the semicolon form,
- * counting itself and the mode.
- *
- * `38;5;n` is a palette index and takes three. A color takes five as everything
- * emits it -- `38;2;r;g;b` -- and six as ITU T.416 actually specifies it, with a
- * color space identifier between the mode and the channels: `38;2;;r;g;b`. The
- * longer form has to be counted for the reason the skip exists at all -- read as
- * five it leaves the blue channel to be read as an attribute of its own, and a
- * blue of `0` is a reset, so `ansi.blue(foreign)` reopened blue over a red that
- * came in written the long way.
- *
- * An *empty* color space is the only one that can be told apart, because a
- * non-empty one is exactly as plausible a red channel, and five is what every
- * emitter writes -- this module's own output included. So `38;2;1;255;0;0` is
- * read as a color and a trailing attribute rather than as T.416's color space
- * `1`.
- *
- * `src/wrap/sgr-state.ts` models the same thing for the same reason; the two are
- * small enough, and far enough apart, to say it twice rather than share a module
- * across the styler and the wrapper.
- *
- * @param mode - The parameter right after the 38, as a number.
- * @param space - The parameter after that, as it was written.
- * @returns How many parameters the color spends, or `undefined` for a mode that
- * is neither.
- */
-function extendedLength(mode: number | undefined, space: string | undefined): number | undefined {
-  if (mode === 5) {
-    return 3;
-  }
-  if (mode === 2) {
-    return space === '' ? 6 : 5;
-  }
-  return undefined;
+function isExtendable(value: number): boolean {
+  return value === 38 || value === 48 || value === 58;
 }
 
 /**
- * Reopens whatever one SGR sequence in the styled text turned off.
+ * Reopens whatever every SGR sequence in the styled text turned off.
+ *
+ * A sequence is `ESC [` or the single-byte `CSI`, then digits, `;` and `:`,
+ * then `m`; anything else that starts with either is not one and is left
+ * alone, which is what the pattern this replaced matched. It is found with
+ * `indexOf()` and read a character at a time rather than through a regular
+ * expression and a callback, because the text between sequences is not looked
+ * at and the sequence is not turned into an array of strings to be read.
  *
  * The parameters are read rather than the whole sequence compared, because
  * everything that matters here has more than one spelling: `ESC[0m`, `ESC[m`,
  * `ESC[00m`, and `ESC[0;31m` are all resets, and `ESC[39;1m` turns a foreground
  * off in passing. A sub-parameter -- the `3` of `ESC[4:3m` -- is not a
- * parameter of its own, so only the part before the colon is read.
+ * parameter of its own, so only the part before the colon is read, and a
+ * parameter that has nothing before its colon is `0`.
  *
- * @param seq - The sequence, as it appeared.
- * @param params - Its parameters, unparsed.
- * @param opened - This chain's close codes and what reopens each, outermost
- * first.
- * @param openAll - The whole chain, for a reset.
- * @returns The sequence, followed by whatever has to come back after it.
+ * Only the parameters that are attributes are read, with the channels of an
+ * extended color dropped. In the semicolon form `38`, `48`, and `58` spread one
+ * color over the parameters that follow, and reading those as attributes of
+ * their own is what made a color turn a style back on over itself:
+ * `38;2;255;0;0` carries a `0` and was taken for a reset, so the whole outer
+ * chain reopened on top of the red and the text came out blue, and `38;5;39`
+ * carries the foreground's own close code and reopened the outer foreground the
+ * same way. The colon form -- `38:2:255:0:0` -- is one parameter already, so
+ * there is nothing after it belonging to the color and nothing to skip.
+ * Skipping anyway swallowed whatever followed: `ESC[38:2:255:0:0;39m` lost its
+ * `39` and left the outer style closed.
+ *
+ * How many parameters a color spends in the semicolon form, counting itself and
+ * the mode: `38;5;n` is a palette index and takes three. A color takes five as
+ * everything emits it -- `38;2;r;g;b` -- and six as ITU T.416 actually
+ * specifies it, with a color space identifier between the mode and the
+ * channels: `38;2;;r;g;b`. The longer form has to be counted for the reason the
+ * skip exists at all -- read as five it leaves the blue channel to be read as an
+ * attribute of its own, and a blue of `0` is a reset, so `ansi.blue(foreign)`
+ * reopened blue over a red that came in written the long way.
+ *
+ * An *empty* color space is the only one that can be told apart, because a
+ * non-empty one is exactly as plausible a red channel, and five is what every
+ * emitter writes -- this module's own output included. So `38;2;1;255;0;0` is
+ * read as a color and a trailing attribute rather than as T.416's color space
+ * `1`. A mode that is neither `5` nor `2` is malformed, and the rest of the
+ * sequence is the only safe reading -- the alternative leaves its tail to be
+ * read as attributes, which is the bug this is fixing.
+ *
+ * `src/wrap/sgr-state.ts` models the same thing for the same reason; the two are
+ * small enough, and far enough apart, to say it twice rather than share a module
+ * across the styler and the wrapper.
+ *
+ * A reset reopens the whole chain. Anything else reopens the parts whose close
+ * code it carried, outermost first, so the innermost style is opened last and is
+ * the one left in effect.
+ *
+ * @param text - The text, with at least one `ESC` or `CSI` in it.
+ * @param plan - What the chain writes.
+ * @param parts - The styles to apply, outermost first.
+ * @param esc - Where the first `ESC` is, or `-1`.
+ * @param csi - Where the first `CSI` is, or `-1`.
+ * @returns The text with every sequence followed by whatever it turned off.
  */
-function reopen(
-  seq: string,
-  params: string,
-  opened: [close: number, open: string][],
-  openAll: string
-): string {
-  // an SGR carrying no parameters means the same as `0`
-  const parts = params === '' ? ['0'] : params.split(';');
-  const values = parts.map((p) => Number.parseInt(p, 10) || 0);
+function reopenAll(text: string, plan: Plan, parts: Part[], esc: number, csi: number): string {
+  const { bits, closes, opens } = (plan.reopen ??= reopenFor(plan.level, parts));
+  let out = '';
+  let last = 0;
 
-  // only the parameters that are attributes, with the channels of an extended
-  // color dropped. In the semicolon form `38`, `48`, and `58` spread one color
-  // over the parameters that follow, and reading those as attributes of their
-  // own is what made a color turn a style back on over itself: `38;2;255;0;0`
-  // carries a `0` and was taken for a reset, so the whole outer chain reopened
-  // on top of the red and the text came out blue, and `38;5;39` carries the
-  // foreground's own close code and reopened the outer foreground the same way.
-  // The colon form -- `38:2:255:0:0` -- is one parameter already
-  const attrs: number[] = [];
-  for (let i = 0; i < values.length; i++) {
-    attrs.push(values[i]);
+  while (esc !== -1 || csi !== -1) {
+    const isEsc = csi === -1 || (esc !== -1 && esc < csi);
+    const start = isEsc ? esc : csi;
+    let at = isEsc ? start + 2 : start + 1;
+    let end = -1;
+    let reset = false;
+    let mask = 0;
 
-    // the colon form -- `38:2:255:0:0` -- carries the whole color inside this one
-    // parameter, so there is nothing after it belonging to the color and nothing
-    // to skip. Skipping anyway swallowed whatever followed: `ESC[38:2:255:0:0;39m`
-    // lost its `39` and left the outer style closed
-    if (extendable.has(values[i]) && !parts[i].includes(':')) {
-      // a mode that is neither `5` nor `2` is malformed, and the rest of the
-      // sequence is the only safe reading -- the alternative leaves its tail to
-      // be read as attributes, which is the bug this is fixing
-      i += (extendedLength(values[i + 1], parts[i + 2]) ?? values.length - i) - 1;
+    if (!isEsc || text.charCodeAt(start + 1) === 0x5b) {
+      // the parameters, one at a time. `state` says what the next one is:
+      // 0 an attribute, 1 the mode of an extended color, 2 the first channel
+      // or the color space, and `skip` how many more to leave alone
+      let state = 0;
+      let skip = 0;
+      let value = 0;
+      let colon = false;
+      let length = 0;
+
+      for (; ; at++) {
+        const c = at < text.length ? text.charCodeAt(at) : -1;
+
+        if (c >= 0x30 && c <= 0x39) {
+          if (!colon) {
+            value = value * 10 + (c - 0x30);
+          }
+          length++;
+          continue;
+        }
+        if (c === 0x3a) {
+          colon = true;
+          length++;
+          continue;
+        }
+        if (c !== 0x3b && c !== 0x6d) {
+          // not a sequence after all
+          break;
+        }
+
+        // the parameter that just ended
+        if (skip > 0) {
+          skip--;
+        } else if (state === 1) {
+          if (value === 5) {
+            skip = 1;
+            state = 0;
+          } else if (value === 2) {
+            state = 2;
+          } else {
+            skip = Infinity;
+            state = 0;
+          }
+        } else if (state === 2) {
+          skip = length === 0 ? 3 : 2;
+          state = 0;
+        } else if (value === 0) {
+          reset = true;
+        } else {
+          for (let k = 0; k < closes.length; k++) {
+            if (closes[k] === value) {
+              mask |= 1 << k;
+            }
+          }
+          if (isExtendable(value) && !colon) {
+            state = 1;
+          }
+        }
+
+        value = 0;
+        colon = false;
+        length = 0;
+
+        if (c === 0x6d) {
+          end = at + 1;
+          break;
+        }
+      }
+    }
+
+    // where to look next: past the sequence if there was one, else past its first character
+    const from = end === -1 ? start + 1 : end;
+    if (isEsc) {
+      esc = text.indexOf(ESC, from);
+    } else {
+      csi = text.indexOf(CSI, from);
+    }
+
+    if (end === -1) {
+      continue;
+    }
+
+    // the other kind cannot start inside a sequence, but the one just found may
+    // have been read past
+    if (esc !== -1 && esc < end) {
+      esc = text.indexOf(ESC, end);
+    }
+    if (csi !== -1 && csi < end) {
+      csi = text.indexOf(CSI, end);
+    }
+
+    // a reset, or a sequence that carried a close code, is followed by whatever
+    // it turned off
+    if (reset) {
+      out += text.slice(last, end) + plan.open;
+      last = end;
+    } else if (mask !== 0) {
+      let reopened = '';
+      for (let k = 0; k < opens.length; k++) {
+        if ((mask & (1 << bits[k])) !== 0) {
+          reopened += opens[k];
+        }
+      }
+      out += text.slice(last, end) + reopened;
+      last = end;
     }
   }
 
-  if (attrs.includes(0)) {
-    return seq + openAll;
-  }
-
-  // outermost first, so the innermost style is opened last and is the one left
-  // in effect
-  let reopened = '';
-  for (const [close, open] of opened) {
-    if (attrs.includes(close)) {
-      reopened += open;
-    }
-  }
-
-  return seq + reopened;
+  return last === 0 ? text : out + text.slice(last);
 }
 
 /**

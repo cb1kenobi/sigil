@@ -40,6 +40,27 @@ describe('styling', () => {
     expect(ansi.bold.red).not.toBe(ansi.red.bold);
   });
 
+  // the answer is kept on the styler once it is asked for, which must not make
+  // the name something it was not: not enumerable, not assignable, and gone
+  // again if it is deleted
+  it('should keep a style name read-only and out of the keys after it is read', () => {
+    const bold = createAnsi({ level: 3 }).bold;
+    const assign = (): void => {
+      (bold as unknown as Record<string, unknown>).red = 1;
+    };
+
+    expect(Object.keys(bold)).toEqual([]);
+    expect(assign).toThrow(TypeError);
+
+    const red = bold.red;
+    expect(Object.keys(bold)).toEqual([]);
+    expect(assign).toThrow(TypeError);
+    expect(bold.red).toBe(red);
+
+    expect(delete (bold as unknown as Record<string, unknown>).red).toBe(true);
+    expect(bold.red('x')).toBe(red('x'));
+  });
+
   // which is also what keeps the cache bounded: a chain built in a loop stops
   // growing instead of retaining a styler per iteration
   it('should treat a style already in the chain as a no-op', () => {

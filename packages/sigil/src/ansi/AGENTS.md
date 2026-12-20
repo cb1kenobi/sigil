@@ -1,0 +1,180 @@
+# `packages/sigil/src/ansi` — deliberate decisions
+
+These are the entries about this directory. Claude Code loads this file when it
+works with files here; other agents should read it before changing
+anything in this area. The root [AGENTS.md](../../../../AGENTS.md) holds the rules
+that apply everywhere and still applies in full, including the entries it keeps
+for the styler -- "The styler skips an extended color's own parameters" and "An
+extended color's semicolon form is five parameters or six" -- which this file
+does not repeat.
+
+## Deliberate decisions — do not "fix" these
+
+### A styler works out what it writes once per level, and reads a sequence with a scan
+
+- **A styler keeps a plan per level, and `render()` does no per-call work that
+  the level decides.** SIG-1333. `createAnsi({ level: 3 }).red(text)` was 3.6x
+  chalk's time on a 60-column line and `bold.underline.red` 6.1x (medians of the
+  baseline at `main` `eae6edffb`, `benchmarks/baseline/2026-12-20-24bedbe5.json`),
+  and the profile said where: on `main`'s dist, `render()` was 33% of self time
+  on a short line and 64% on a ten-line one, and the SGR reader 44% of
+  a text that already held sequences. `render()` rebuilt the open string, the
+  close string and a list of `[close, open]` pairs on every call -- an array, a
+  tuple per part and a template string per `sgr()` -- to answer questions that
+  only the level changes. `planFor()` writes them once per level and `build()`
+  keeps the plan in its closure, so the same styler at the same level is a
+  property read and two concatenations. What reopening needs on top of that
+  (each part's open, and which close code it owns) is `reopenFor()`'s, and it is
+  worked out on the first text that holds a sequence, which most stylers never
+  see.
+
+  **The invariant is that a part's `open` is a function of the level and
+  nothing else.** The plan is rebuilt when `level()` answers something other
+  than what it was built for -- so `ansi.level = 2` after building a chain still
+  changes what the chain writes, which `style.test.ts` pins -- and kept
+  otherwise. Every `open` that is a function is a pure one over channels it
+  closed over, and the doc on `Part` says the next one has to be.
+
+- **A style name is cached on the styler that was asked for it, with the
+  getter's own `Object.defineProperty`, where it was a `Map` per styler.** The
+  getter used to look the name up in a `new Map()` that every styler allocated,
+  including the ones `rgb()` builds and throws away -- a `new Map()` is
+  17 ns where the closure beside it is 4 -- and `ansi.red` paid a getter call and a lookup on every read. The
+  getter now defines the answer on `this` and every later read is a property
+  load, which is what chalk does. It is defined **non-enumerable, non-writable
+  and configurable**, so that a styler's keys, an assignment to a style name (a
+  `TypeError`, as it was when the name was a getter with no setter) and a
+  `delete` behave as they did; `style.test.ts` reads all three before and after
+  the first read, and a `delete` puts the getter back in charge. Only the named
+  styles are cached, for the reason `chain()` gives: a color is not.
+
+- **A call is an arrow with a rest parameter, and the single argument is
+  `String(args[0])`.** A function using `arguments` does the same and made
+  no difference that an interleaved run could see, and a `function` expression has a `prototype` and can be
+  `new`ed, which an arrow cannot -- one more thing a `Styler` would have done
+  that it did not.
+
+- **Plain text costs one scan, and the guard is three characters wide because
+  two is slow.** `needsWork` is `[ESC CSI \n]`: nothing in the text for
+  `render()` to do, which is nearly every text, is one regular-expression
+  scan, where asking `indexOf()` for the three in turn is three. Measured on
+  node 24.18.0 and 26.15.1, on a 920-character paragraph, with 64 distinct strings
+  so that nothing is hoisted: the three-character class **37 ns**, three
+  `indexOf()` calls 56 ns, and the **two**-character class `[ESC CSI]` **241 ns**
+  -- six times the cost of the three-character one on the same text. A class
+  that is only `ESC` and `CSI` is therefore not an option for finding sequences,
+  and nothing was built that depends on one; that is a measurement about this
+  engine rather than a rule, and `needsWork` is the only regular expression the
+  per-call path runs. A text that does hold one of the three then asks
+  `indexOf()` for `ESC` and `CSI`, since two scans cost what one scan with any
+  class that was tried does.
+
+- **A sequence is read a character at a time, with no array, no string and no
+  callback.** `sgrPattern.replace()` with a callback that split `params` on `;`,
+  mapped each part through `parseInt()` and built a second array of the
+  attributes was the 44%. `reopenAll()` finds the next `ESC` or `CSI` with
+  `indexOf()`, reads the digits, `;` and `:` up to the `m` with `charCodeAt()`,
+  and decides each parameter as its `;` is reached, with a small state for an
+  extended color: `state` 1 is "the mode comes next", 2 is "the color space or
+  first channel comes next", and `skip` is how many more parameters to ignore.
+  The parameter's value is the digits before its first `:`, `0` if there are none
+  (so `:3` is a `0`, which is what `parseInt(':3') || 0` gave and what reads as
+  a reset), and a parameter with a colon in it is never an extended color's
+  start. A sequence that is not one -- `ESC` with no `[`, `ESC [ 3 1` with no
+  `m`, `ESC [ 3 1 x` -- is stepped over by one character and the search goes on
+  from there, as the pattern's retry did. Text between sequences is copied once
+  by `slice()` at the first sequence that has something to reopen and is not
+  touched otherwise, and text no sequence changed comes back as the very string
+  it went in as.
+
+  **The close codes a mask is over are the chain's distinct ones, so it is at
+  most a handful of bits.** The only closes are the ones in `codes` and the
+  colors' `39` and `49` -- ten, `0` among them -- and the mask is a 32-bit
+  integer. A `Part` with an eleventh distinct close is fine; one with a thirty-third
+  is a mask that wraps, and nothing can build it.
+
+- **The reference is kept in the tests, whole.** `style-reference.test.ts` holds
+  the styler as it was before this change -- the regular expression, the callback,
+  `extendedLength()` -- and compares it with the shipped one over every sequence
+  of up to three parameters out of nineteen (the spellings of a reset, each
+  close the chains own, the three extended-color starts, a sub-parameter, an
+  empty parameter, `:3`, a colon-form color, and numbers past 2^53), in both of
+  the forms that start one, over eight chains (one part, parts sharing a close,
+  parts with different closes, a reset, an rgb, a palette background); over
+  every pair of the fragments that matter around a sequence (CR, CRLF, a lone
+  CR, `\r\r\n`, an `ESC` with nothing after it, an OSC 8 link, a private mode,
+  `ESC ESC [ 39 m`, `CSI` forms, the long and short extended colors); over four
+  thousand seeded random assemblies of both; over argument lists, `undefined`,
+  `null`, a `BigInt` and an object whose `toString()` has a newline in it; and
+  across a level change. Sabotaged nine ways -- the six-parameter count, the
+  `\r` before a `\n`, `:3` read as a number, the `CSI` form, skipping the color
+  of a colon token, the malformed-mode skip, the reopen order, a plan that
+  never rebuilds, and a palette index skipped as two parameters instead of one
+  -- and every one fails it, each in the test or tests that
+  say what it broke. It is the safety net for the next fast path, and it is
+  not a timing test: nothing in the unit suite times anything.
+
+#### Measured, as of SIG-1333
+
+On node 26.15.1, macOS arm64, `main` at `e36e4c79a`. The machine was shared
+with seven other builders and its load average was between 17 and 120 for every
+figure below, so the **ratios** are what to read. Interleaved in one process,
+the base build's `dist` against this change's, 200 calls a sample, eleven rounds,
+the corpus of `benchmarks/suites/primitives/corpus.mjs`, median of the rounds:
+
+| scenario                | after / before | after / chalk (same run) |
+| ----------------------- | -------------: | -----------------------: |
+| `style-basic-short`     |           0.51 |                     1.75 |
+| `style-basic-paragraph` |           0.57 |                     1.31 |
+| `style-chain-short`     |           0.31 |                     1.34 |
+| `style-nested-short`    |           0.30 |                     1.78 |
+| `style-truecolor-short` |           0.88 |                     1.39 |
+| `style-basic-nested`    |           0.13 |                     3.00 |
+| `style-basic-multiline` |           0.45 |                     1.15 |
+
+And the real suite (`scripts/run.mjs primitives`, medians, the same run for
+every package), against the baseline's own ratios to chalk: `style-basic-short`
+1.71x (was 3.57x), `style-basic-paragraph` 1.28x (2.20x), `style-chain-short`
+1.67x (6.07x), `style-nested-short` 1.85x (6.62x), `style-truecolor-short`
+1.43x (1.85x), `style-basic-nested` 3.28x (22.84x) and `style-basic-multiline`
+1.15x (2.84x). Every row is faster, and every aim in the ticket is met but one.
+
+**What is left, and why it is not removed.**
+
+- **`style-basic-multiline` is 1.15x chalk's, not at or below it.** Both write
+  the same bytes by the same loop -- an `indexOf('\n')` and a few `slice()` calls
+  a line -- and that loop is about 150 ns of the 230. The rest is that sigil reads
+  the single-byte `CSI` as the start of a sequence, as it always has, so it
+  scans the text twice for what chalk scans once: `ESC` and `CSI` are
+  two `indexOf()` calls of about 20 ns each over 1,020 characters. Dropping the
+  `CSI` scan changes the bytes written for text carrying one, which is the one
+  thing the ticket says may not move, and no single scan finds both -- a class of
+  the two is the 241 ns one above.
+- **`style-basic-nested` is 3x chalk's.** It reads every sequence in the text and
+  chalk replaces one exact close code; that is the extra work the ticket names and
+  keeps. It was 23x and the reader is now about 25 ns a sequence over its 16,
+  most of it the character loop itself.
+- **`style-truecolor-short` is 1.4x chalk's, and `rgb()` is not much faster than it
+  was (0.88).** A color is a fresh styler by design -- see `chain()` on why it is
+  not cached -- and a fresh function is `Object.setPrototypeOf()`, which is about
+  **43 ns** of the 150 on its own on this machine (a closure alone is 4 ns), where
+  the rest is three `assertByte()` calls, the part and its closure, the plan and
+  the two concatenations. Chalk pays the same `setPrototypeOf()`. A styler that
+  does not need one -- a color that is a cache hit -- is the unbounded cache the
+  entry on `chain()` refuses.
+- **`style-basic-short` is 1.7x chalk's.** A level call, a plan check, the one
+  scan, and the two concatenations, where picocolors does one `indexOf()` of its
+  close code and two concatenations over a constant. What is left is the
+  regular-expression call itself (about 13 ns, measured as the largest share of
+  a profile of this scenario) against `indexOf()`'s 8.
+
+#### Decisions to confirm
+
+- A name is cached as an own property of the styler rather than in a `Map`. It
+  is observable through `Object.getOwnPropertyNames()` after the first read,
+  which `style.test.ts` accepts and the ticket's "bytes written" does not cover.
+- `needsWork` is a regular expression on the hot path of every styled string
+  although a two-character class of the same kind measured six times slower: the
+  three-character one is what is fast, on node 24 and 26 alike. If a later Node
+  makes it the slow one, the cost is time and not bytes, and the equivalent
+  `indexOf()` calls are in the history of this entry.
