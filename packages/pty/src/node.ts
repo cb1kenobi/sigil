@@ -15,6 +15,12 @@ interface NodePtyChild {
   kill(signal?: string): void;
 }
 
+/** The part of a stream this listens to. */
+interface Hangup {
+  on(event: 'end', listener: () => void): unknown;
+  on(event: 'error', listener: (err: unknown) => void): unknown;
+}
+
 /** The part of `@lydell/node-pty` this calls. */
 interface NodePty {
   spawn(
@@ -192,6 +198,40 @@ function drainMaster(child: NodePtyChild): Uint8Array[] {
   return chunks;
 }
 
+/**
+ * Watches for the terminal ending by itself, and says afterwards whether it did not.
+ *
+ * node-pty reports an exit once the terminal has closed, and gives it 200 ms to close
+ * after the child has ended before it destroys the stream and reports the exit anyway:
+ * a macOS terminal that was flushed, or never read, does not close by itself, so that is
+ * how it comes to be reported (SIG-1309). An end that the stream reached on its own is an
+ * `end` or an `error`, which a destroyed stream does not emit, and node-pty's stream is
+ * its own `_socket`, which is not in its types. One that is not there, or that does not
+ * take a listener, is a node-pty this does not know, and says nothing rather than
+ * guessing.
+ *
+ * @returns A function that is true once the exit has been reported with the terminal
+ * never having ended by itself, and false when it did or when that cannot be told.
+ */
+function watchHangup(child: NodePtyChild): () => boolean {
+  const socket = (child as { _socket?: Hangup })._socket;
+  if (typeof socket?.on !== 'function') {
+    return () => false;
+  }
+  let ended = false;
+  const mark = (): void => {
+    ended = true;
+  };
+  socket.on('end', mark);
+  // node-pty's own handler lets `EAGAIN` go by without closing, so it is not an end either
+  socket.on('error', (err) => {
+    if (!String((err as { code?: unknown } | undefined)?.code).includes('EAGAIN')) {
+      mark();
+    }
+  });
+  return () => !ended;
+}
+
 /** The most `drainMaster()` takes: a bound on a loop that a child writing as fast as it is read could keep going. */
 const DRAIN_LIMIT = 1 << 20;
 
@@ -329,6 +369,7 @@ export function spawnNode(
     discardsUnreadOutput(process.platform)
       ? holdSlave(child)
       : undefined;
+  const neverClosed = discardsUnreadOutput(process.platform) ? watchHangup(child) : () => false;
   const encoder = new TextEncoder();
   child.onData((data) => {
     flushEarly();
@@ -340,7 +381,7 @@ export function spawnNode(
     child.onExit((exit) => {
       flushEarly();
       release?.();
-      resolve(nodeExit(exit));
+      resolve(neverClosed() ? { ...nodeExit(exit), outputMayBeIncomplete: true } : nodeExit(exit));
       if (windows) {
         // node-pty on Windows closes nothing when a child ends by itself: the pseudoconsole
         // stays open and the worker thread that reads it keeps running, so a process that

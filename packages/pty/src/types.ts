@@ -1,7 +1,27 @@
 import type { ChildExit } from '@ttylabs/sigil/vt';
 
-/** How a child under a pty ended: the same shape `spawnInEmulator()` over pipes reports. */
-export type PtyExit = ChildExit;
+/**
+ * How a child under a pty ended: the shape `spawnInEmulator()` over pipes reports, and
+ * one flag more where the output may not have all arrived.
+ */
+export interface PtyExit extends ChildExit {
+  /**
+   * Present, and `true`, when what the child wrote may not all have been delivered
+   * (SIG-1321). Set only on macOS under Node, and only when the exit was reported
+   * because node-pty gave up waiting for the terminal to close, which is how an exit
+   * is reported when the kernel has thrown the unread output away (SIG-1309). It is
+   * never set on a run whose terminal closed by itself, which is every ordinary one,
+   * a program that printed nothing included.
+   *
+   * It can be set when nothing was lost: a run whose output the read before the
+   * hold did recover, because a child that had ended by the time the hold was taken
+   * leaves a terminal that cannot close, and a host starved for 200 ms after node-pty
+   * learned the child had ended, before it read the end of the terminal. Absent is not a
+   * promise: Bun and Windows have no such signal, and neither has a node-pty whose
+   * stream this cannot find.
+   */
+  readonly outputMayBeIncomplete?: true;
+}
 
 /** What `spawn()` takes: the size of the terminal, where the child runs, and what it sees. */
 export interface PtyOptions {
