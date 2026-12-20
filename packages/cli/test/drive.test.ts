@@ -284,7 +284,7 @@ describe('sigil mcp', () => {
         await client.text('app_type', { session: id, text: 'abc' });
         const before = await client.text('app_screen', { session: id });
 
-        // an Enter here would print `got:abc`, and the key before it would change the line
+        // pressed, the `x` would join the line and the Enter would print `got:abcx`
         const keys = await client.call('app_keys', { format: 'png', keys: 'x enter', session: id });
         expect(keys.isError).toBe(true);
         expect(keys.content[0]?.text).toContain('Expected format to be "text" or "styled"');
@@ -316,6 +316,7 @@ describe('sigil mcp', () => {
             rows: 10,
             session: id,
           });
+          expect(answer.isError, name).toBe(true);
           expect(answer.content[0]?.text, name).toContain(
             'Expected format to be "text" or "styled"'
           );

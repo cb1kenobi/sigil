@@ -12126,12 +12126,16 @@ is the whole of it; `Sessions.start()` applies it, so no path to a spawn skips i
   `screenOptions()`, or directly on `app_screen`) before it presses, types, resizes or
   waits, and its error lists exactly the formats that tool accepts -- `"text" or "styled"`
   everywhere but `app_screen`, `"text", "styled" or "png"` there. A refusal after the action
-  reads to the agent as nothing having happened and the retry presses twice, which
-  `app_keys { format: "png" }` made easy to meet. `test/drive.test.ts` proves the screen is
-  unchanged after a refused `app_keys`; sabotaged by moving `screenOptions()` back after
-  `session.press()`, which fails it and the older "send nothing" test. `--allow` entries are
+  reads to the agent as nothing having happened and the retry presses twice, and
+  `app_keys { format: "png" }` is how an agent meets it, since `app_screen` accepts `png` and
+  the others do not. The handlers already read it first when SIG-1291 began; what changed is
+  the single definition and `app_screen`'s message, and `test/drive.test.ts` now pins the
+  order by proving the line is unchanged after a refused `app_keys` (sabotage: move
+  `screenOptions()` after `session.press()`, which fails it and the older "send nothing" test). `--allow` entries are
   de-duplicated by resolved path, first seen kept, so a repeated entry is not listed twice in
-  the refusal or the instructions; two spellings that resolve to different paths stay two.
+  the refusal or the instructions; a file under two spellings that resolve to different strings (a case variant on a
+  case-insensitive disk) stays two, which is harmless -- `allowed()` takes the first match -- and
+  needs no case rule here.
   `app_stop`'s `force` says "SIGKILL on POSIX", since Windows has no signal.
 
 #### `--allow` and `--cwd` compare names the way the disk spells them (SIG-1293)
