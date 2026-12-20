@@ -792,3 +792,301 @@ describe('the script that counts what the platform excused', () => {
     }
   );
 });
+
+/**
+ * `--notes` is a third table over the same files: every note a job left, with its run, job and
+ * test, newest run first (SIG-1326). It reads a runner the way `--platform-silent` does, so what
+ * is pinned here is what is its own: the rows and their order, the filters, and that the summary
+ * line counts the jobs the filter left and not every file read.
+ */
+describe('the script that lists the notes', () => {
+  let dir: string;
+
+  /** A job's artifact whose cases are `[name, state, notes]`, in one file. */
+  function job(
+    platform: string,
+    node: string,
+    cases: [string, 'p' | 's', string[]?][],
+    extra: Partial<Artifact> = {},
+    file = 'test/config/watch-real.test.ts'
+  ): Artifact {
+    return {
+      ...artifactOf(platform, node, []),
+      notes: true,
+      modules: [
+        {
+          project: '@ttylabs/sigil',
+          file,
+          ms: 1,
+          tests: cases.map(([name, state, notes]) =>
+            notes ? [name, state, 0, 0, notes] : [name, state, 1, 0]
+          ),
+        },
+      ],
+      ...extra,
+    };
+  }
+
+  function put(run: string, name: string, artifact: Artifact): void {
+    const where = join(dir, run, name);
+    mkdirSync(where, { recursive: true });
+    writeFileSync(join(where, 'test-durations.json'), JSON.stringify(artifact));
+  }
+
+  function readNotes(...args: string[]): { rows: Record<string, unknown>[]; text: string } {
+    const result = spawnSync(
+      process.execPath,
+      [reader, '--offline', '--dir', dir, '--notes', ...args],
+      { encoding: 'utf-8' }
+    );
+    expect(result.stderr).toBe('');
+    expect(result.status).toBe(0);
+    return {
+      text: result.stdout,
+      rows: args.includes('--json') ? (JSON.parse(result.stdout) as Record<string, unknown>[]) : [],
+    };
+  }
+
+  /** The columns a row is read by, for a comparison that says what is in it and in which order. */
+  const brief = (rows: Record<string, unknown>[]): unknown[][] =>
+    rows.map((row) => [row.run, row.os, row.node, row.runner, row.test, row.note]);
+
+  beforeAll(() => {
+    dir = tempDir('sigil-test-durations-notes-');
+    const mac = { runner: 'yojimbo-2', runnerEnvironment: 'self-hosted' };
+    // the oldest run, written first so that order is not the order the files were made in
+    put(
+      '5001',
+      'test-durations-node22-macOS-a1',
+      job('darwin', '22.19.0', [['watch', 's', [`Nothing: ${PLATFORM_SILENT}`]]], mac)
+    );
+    put(
+      '5003',
+      'test-durations-node22-macOS-a1',
+      job(
+        'darwin',
+        '22.19.0',
+        [
+          ['watch', 'p', ['first', 'second\nover two lines']],
+          ['plain', 'p'],
+        ],
+        mac
+      )
+    );
+    put(
+      '5003',
+      'test-durations-node24-macOS-a1',
+      job('darwin', '24.11.0', [['canary', 'p', ['the canary heard nothing']]], {
+        runner: 'yojimbo-3',
+        runnerEnvironment: 'self-hosted',
+      })
+    );
+    put(
+      '5003',
+      'test-durations-node22-Linux-a1',
+      job(
+        'linux',
+        '22.19.0',
+        [['canary', 'p', ['the canary heard nothing']]],
+        { runner: 'GitHub Actions 1000058407', runnerEnvironment: 'github-hosted' },
+        'test/config/canary.test.ts'
+      )
+    );
+    // a job with an empty note and one that is not text, which the reporter would not have kept, and one
+    // from before the notes: none of them has a row
+    put(
+      '5002',
+      'test-durations-node22-Windows-a1',
+      job('win32', '22.19.0', [['plain', 'p', ['', 42 as unknown as string]]])
+    );
+    put(
+      '5002',
+      'test-durations-node22-macOS-a1',
+      job('darwin', '22.19.0', [['plain', 'p']], { notes: undefined })
+    );
+  });
+
+  it('should list every note with its run, job and test, newest run first', () => {
+    expect(brief(readNotes('--json').rows)).toEqual([
+      ['5003', 'Linux', '22', 'github-hosted', 'canary', 'the canary heard nothing'],
+      ['5003', 'macOS', '24', 'yojimbo-3', 'canary', 'the canary heard nothing'],
+      ['5003', 'macOS', '22', 'yojimbo-2', 'watch', 'first'],
+      ['5003', 'macOS', '22', 'yojimbo-2', 'watch', 'second\nover two lines'],
+      ['5001', 'macOS', '22', 'yojimbo-2', 'watch', `Nothing: ${PLATFORM_SILENT}`],
+    ]);
+  });
+
+  it('should say which file, which state and which attempt a note came from', () => {
+    expect(readNotes('--json').rows[0]).toEqual({
+      run: '5003',
+      attempt: 1,
+      os: 'Linux',
+      node: '22',
+      runner: 'github-hosted',
+      file: 'test/config/canary.test.ts',
+      test: 'canary',
+      state: 'p',
+      note: 'the canary heard nothing',
+    });
+    expect(readNotes('--json').rows.at(-1)).toMatchObject({ state: 's' });
+  });
+
+  it('should keep a run named by hand in newest first order whatever order it was given', () => {
+    const result = spawnSync(
+      process.execPath,
+      [reader, '--offline', '--dir', dir, '--notes', '--json', '5001', '5003'],
+      { encoding: 'utf-8' }
+    );
+    expect(result.stderr).toBe('');
+    expect(
+      brief(JSON.parse(result.stdout) as Record<string, unknown>[]).map((row) => row[0])
+    ).toEqual(['5003', '5003', '5003', '5003', '5001']);
+  });
+
+  it('should leave out what --os, --node, --file and --test do not name', () => {
+    expect(brief(readNotes('--json', '--os', 'Linux').rows)).toEqual([
+      ['5003', 'Linux', '22', 'github-hosted', 'canary', 'the canary heard nothing'],
+    ]);
+    expect(readNotes('--json', '--node', '24').rows.map((row) => row.runner)).toEqual([
+      'yojimbo-3',
+    ]);
+    expect(readNotes('--json', '--file', 'canary.test').rows.map((row) => row.os)).toEqual([
+      'Linux',
+    ]);
+    expect(readNotes('--json', '--test', 'WATCH').rows.map((row) => row.note)).toEqual([
+      'first',
+      'second\nover two lines',
+      `Nothing: ${PLATFORM_SILENT}`,
+    ]);
+  });
+
+  it('should count in its summary the jobs the filter left, and not every job it read', () => {
+    // six jobs in three runs: all of them, then only the Linux one
+    expect(readNotes().text.split('\n')[0]).toMatch(
+      /^3 runs, 0 with no artifacts, 6 jobs, 5 notes /
+    );
+    expect(readNotes('--os', 'Linux').text.split('\n')[0]).toMatch(
+      /^3 runs, 0 with no artifacts, 1 jobs, 1 notes /
+    );
+    expect(readNotes('--node', '99').text.trim().split('\n')).toHaveLength(1);
+  });
+
+  it('should print a table with the note last and on one line', () => {
+    const [, head, ...body] = readNotes().text.trim().split('\n');
+    expect(head!.split(/\s+/)).toEqual(['run', 'OS', 'node', 'runner', 'test', 'note']);
+    expect(body).toHaveLength(5);
+    expect(body[3]).toMatch(
+      /^5003\s+macOS\s+22\s+yojimbo-2\s+\S+ > watch\s+second over two lines$/
+    );
+  });
+
+  it('should count the jobs a --platform-silent summary shows, not every file it read', () => {
+    const result = spawnSync(
+      process.execPath,
+      [reader, '--offline', '--dir', dir, '--platform-silent', '--os', 'Linux'],
+      { encoding: 'utf-8' }
+    );
+    expect(result.status).toBe(0);
+    expect(result.stdout.split('\n')[0]).toMatch(
+      /^3 runs, 0 with no artifacts, 1 jobs, 0 with no data /
+    );
+  });
+
+  it('should refuse to be asked for with --platform-silent', () => {
+    const result = spawnSync(
+      process.execPath,
+      [reader, '--offline', '--dir', dir, '--notes', '--platform-silent'],
+      { encoding: 'utf-8' }
+    );
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('--notes and --platform-silent');
+  });
+});
+
+/**
+ * What `--notes` does with a file that names no runner (one from before SIG-1310), a re-run of a
+ * job, and a note with a control character in it. Offline, so `gh` is never asked: the run's
+ * jobs are in the `.jobs.json` `gh api` would have kept.
+ */
+describe('the script that lists the notes of older files', () => {
+  let dir: string;
+  const ESC = String.fromCharCode(0x1b);
+
+  function put(run: string, name: string, notes: string[]): void {
+    const where = join(dir, run, name);
+    mkdirSync(where, { recursive: true });
+    writeFileSync(
+      join(where, 'test-durations.json'),
+      JSON.stringify({
+        ...artifactOf('darwin', '22.19.0', []),
+        notes: true,
+        modules: [
+          {
+            project: '@ttylabs/sigil',
+            file: 'test/a.test.ts',
+            ms: 1,
+            tests: [['a very long name of a test', 's', 0, 0, notes]],
+          },
+        ],
+      })
+    );
+  }
+
+  function readNotes(...args: string[]): string {
+    const result = spawnSync(
+      process.execPath,
+      [reader, '--offline', '--dir', dir, '--notes', ...args],
+      { encoding: 'utf-8' }
+    );
+    expect(result.stderr).toBe('');
+    expect(result.status).toBe(0);
+    return result.stdout;
+  }
+
+  beforeAll(() => {
+    dir = tempDir('sigil-test-durations-notes-old-');
+    // a re-run is its own job and on another runner, and an older file is named by its jobs file
+    mkdirSync(join(dir, '6002'), { recursive: true });
+    writeFileSync(
+      join(dir, '6002', '.jobs.json'),
+      JSON.stringify(
+        [1, 2].map((attempt) => ({
+          name: 'Test on node 22 and macos-latest',
+          attempt,
+          runner: `yojimbo-${attempt}`,
+          hosted: false,
+        }))
+      )
+    );
+    put('6002', 'test-durations-node22-macOS-a1', ['first attempt']);
+    put('6002', 'test-durations-node22-macOS-a2', [`${ESC}[31mred${ESC}[0m\tand\n  tabbed`]);
+    // no jobs file for this run: no runner to name
+    put('6001', 'test-durations-node22-macOS-a1', ['nowhere']);
+  });
+
+  it('should name the runner from the run jobs file, and say ? where there is none', () => {
+    const rows = (
+      JSON.parse(readNotes('--json')) as { run: string; attempt: number; runner: string }[]
+    ).map((row) => [row.run, row.attempt, row.runner]);
+    // a re-run comes before the attempt it re-ran
+    expect(rows).toEqual([
+      ['6002', 2, 'yojimbo-2'],
+      ['6002', 1, 'yojimbo-1'],
+      ['6001', 1, '?'],
+    ]);
+  });
+
+  it('should write a control character to the table as an escape and keep the line whole', () => {
+    const body = readNotes().trim().split('\n').slice(2);
+    expect(body).toHaveLength(3);
+    expect(body[0]).toMatch(/\\x1b\[31mred\\x1b\[0m and tabbed$/);
+    expect(readNotes()).not.toContain(ESC);
+    // JSON has its own escape for it
+    expect((JSON.parse(readNotes('--json')) as { note: string }[])[0]!.note).toContain(ESC);
+  });
+
+  it('should cut the test column to --width', () => {
+    expect(readNotes('--width', '12').split('\n')[2]).toContain('…');
+    expect(readNotes('--width', '12')).not.toContain('a very long name of a test');
+  });
+});

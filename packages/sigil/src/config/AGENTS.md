@@ -2743,6 +2743,10 @@ never is.
   the jobs-file half of the tests. A `--dir` that kept older runs would then show them as `?`,
   which is what it would be asked for.
 
+- **`--notes` is the same files read for the notes themselves (SIG-1326)**, and its entry is
+  under "A file names its runner" in `packages/sigil/src/testing/AGENTS.md`. It shares
+  `runnerFor()` with this mode, so the two agree about a runner, and the jobs figure in this
+  mode's summary line is the sum of the rows it prints, which the filter had not narrowed.
 - **`--since` goes to `gh run list --created`, and an offline directory is read whole.**
   A range by date has to be asked of GitHub, so `--since` is refused with run ids or
   `--offline`, which name their own range. `--offline` reads the runs in `--dir` newest
