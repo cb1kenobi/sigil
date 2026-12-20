@@ -54,10 +54,37 @@ devDependency, and not by way of the workspace either.
   version in both) or any of a listed set of competitors.
 - **The benchmarks' own tests are not in the root `pnpm test`,** because they need
   an install the root install does not do. They run from here with `pnpm test`,
-  after `pnpm build` at the root. The cost is that CI does not run them: a workflow
-  would have to install this directory first, and workflows are not part of
-  SIG-1276. The harness tests are the ones worth putting there first -- the spawn
-  harness is the code a Windows runner would find a bug in.
+  after `pnpm build` at the root. CI runs them anyway, in the `benchmarks` job of
+  `.github/workflows/test.yml` (SIG-1330), which builds what they read, installs
+  this directory with `--frozen-lockfile` and runs `pnpm test` here. Until then
+  nothing did, and that cost a red `main` nobody saw: SIG-1287 made
+  `@ttylabs/screenshot` a dependency of `@ttylabs/cli`, the footprint suite's
+  toolchain stack failed `npm install` with `ETARGET` and its drift guard failed
+  with it, two of 27 tests, with every other job green, and it was found only
+  when the suite was run by hand (SIG-1329).
+
+  The job is one job on one GitHub-hosted `ubuntu-latest`, with node 26 and no
+  matrix. The tests check that the harness is right, and none of that depends on
+  the OS the way a cleanup or a path does, so a matrix would be the same answer
+  nine times. It is not the self-hosted machine, because the footprint suite runs
+  `npm install` into scratch apps and a self-hosted job shares its home directory
+  with the jobs beside it (SIG-1139); the suite keeps npm's cache and config in
+  its own scratch directory anyway. It needs the network, which a hosted runner
+  has, and that is what `SIGIL_BENCH_OFFLINE` is for on a machine that has none.
+
+  **The build is a list of exact `--filter` names, and the list is the guard.**
+  It names the five packages `suites/footprint/stacks.mjs` packs (`cli`, `mcp`,
+  `pty`, `screenshot`, `sigil`), which are also what the startup suite builds an
+  app with and the tui suite imports. A package a suite starts to read and the list
+  lacks fails the job, which is the check; there is no test that compares the two.
+  A glob would match nothing quietly (root `AGENTS.md`, "Commands").
+
+  The job gates on correctness and not on speed. It runs `vitest run` and nothing
+  else -- no `pnpm bench`, no numbers kept, no schedule -- so "Benchmarks are not a
+  CI gate" below is still true of every timing. The harness tests are the ones
+  worth having there -- the spawn harness is the code a Windows runner would find a
+  bug in -- and they run on Linux only, which is a decision to revisit if one turns
+  out to be platform-specific.
 
 ### The runner is tinybench driven by hand, and not `vitest bench`
 
@@ -132,7 +159,8 @@ holds them.
   it. `os.loadavg()` is a five-second sample and answers zeros on Windows; a run
   shorter than that reads the same load twice, which is true and not a bug.
 - **Benchmarks are not a CI gate.** SIG-1275's rule. Regressions stay guarded by the
-  ceilings in the suite.
+  ceilings in the suite. The rule is about timings: the correctness tests are gated,
+  by the `benchmarks` job (SIG-1330), and no number a benchmark measures is.
 
 ### The spawn harness reads memory from runs that are not timed
 

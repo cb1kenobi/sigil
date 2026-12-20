@@ -404,3 +404,80 @@ jobs:
 
       - name: Check for leaked temp directories
         run: pnpm test:leaks
+
+  # The benchmarks' own correctness tests (SIG-1330): `benchmarks/` is a pnpm
+  # root of its own, so the root `pnpm test` never reaches its vitest suite and
+  # no job here ran it. Its footprint suite packs five of this repository's
+  # packages and installs them into scratch apps, and SIG-1287 made
+  # `@ttylabs/screenshot` a dependency of `@ttylabs/cli` -- the toolchain stack
+  # then failed `npm install` with `ETARGET`, two tests went red on `main`, and
+  # every job above stayed green until somebody ran the suite by hand (SIG-1329).
+  # This job is what would have seen it.
+  #
+  # It gates on correctness and not on speed. It runs `vitest run` and nothing
+  # else: no `pnpm bench`, no timings kept, nothing scheduled. "Benchmarks are
+  # not a CI gate" (SIG-1275) is about the numbers, and a harness that measures
+  # the wrong thing is a different failure from a slow one.
+  #
+  # It is one job on one hosted Linux runner, with no matrix. What the tests
+  # check is that the harness is right -- the spawn harness, the statistics, the
+  # install and the tarballs -- and none of it depends on the OS the way a
+  # cleanup or a path does, so nine answers would be one answer nine times. It
+  # is GitHub's runner and not the self-hosted machine because the footprint
+  # suite runs `npm install` into scratch apps, and a self-hosted job shares its
+  # home directory with the jobs beside it (SIG-1139). The tests keep npm's
+  # cache and config inside their own scratch directory (`installEnv()` in
+  # `suites/footprint/measure.mjs`), so nothing is written to `~/.npm` either way.
+  # The install needs the network, which a hosted runner has.
+  #
+  # The build names exactly the packages the suites read, one `--filter` each:
+  # the five the footprint stacks pack (`stacks.mjs`), which are also what the
+  # startup suite builds an app with and the tui suite imports. A glob that
+  # matches nothing exits 0 (see "Commands" in `AGENTS.md`), and a name that is
+  # wrong exits 1, so a package a suite starts to read and this list lacks fails
+  # the job, and that failure is the guard. `^build` builds what they depend on.
+  # Nothing here is gated on Bun or zsh, so neither is installed.
+  #
+  # 20 minutes. The suite takes 55 s on a laptop with eight performance cores;
+  # a hosted runner has four, and the job adds a checkout, two installs and a
+  # build, so a run is expected to take 5 to 7 minutes. 20 is about three times
+  # that and above the 15 minute floor, and a job that runs out is cancelled,
+  # which is a red job and not a silent one (SIG-1254).
+  benchmarks:
+    name: Benchmark correctness tests
+    needs: changes
+    if: needs.changes.outputs.packages == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Use Node.js 26
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Install dependencies
+        run: pnpm install
+
+      - name: Build what the benchmarks read
+        run: >-
+          pnpm exec turbo run build
+          --filter=@ttylabs/cli
+          --filter=@ttylabs/mcp
+          --filter=@ttylabs/pty
+          --filter=@ttylabs/screenshot
+          --filter=@ttylabs/sigil
+
+      - name: Install the benchmarks
+        working-directory: benchmarks
+        run: pnpm install --frozen-lockfile
+
+      - name: Run the benchmarks' tests
+        working-directory: benchmarks
+        run: pnpm test
