@@ -68,6 +68,50 @@ describe('unsafeCache()', () => {
   it('should refuse a relative cache, which the paths module would ignore', () => {
     expect(unsafeCache({ XDG_CACHE_HOME: 'cache' }, base)).toContain('not an absolute path inside');
   });
+
+  describe('the name of the variable', () => {
+    const cache = join(base, 'cache');
+
+    it('should be read in any case on Windows, where a child sees the variable by any of them', () => {
+      expect(unsafeCache({ xdg_cache_home: cache }, base, 'win32')).toBeUndefined();
+      expect(unsafeCache({ Xdg_Cache_Home: cache }, base, 'win32')).toBeUndefined();
+    });
+
+    it('should refuse a cache outside the base for what it says, in any case on Windows', () => {
+      const elsewhere = join(dirname(base), 'elsewhere');
+
+      expect(unsafeCache({ xdg_cache_home: elsewhere }, base, 'win32')).toContain(
+        'not an absolute path inside'
+      );
+    });
+
+    it.each(['linux', 'darwin'] as const)(
+      'should be exact on %s, where another case is a variable nothing reads',
+      (platform) => {
+        expect(unsafeCache({ xdg_cache_home: cache }, base, platform)).toContain('not set');
+        expect(unsafeCache({ xdg_cache_home: cache, PATH: '/bin' }, base, platform)).toContain(
+          'not set'
+        );
+      }
+    );
+
+    it('should take the name node would take when an environment spells it twice, on Windows', () => {
+      // node sorts the names and uses the first that matches ignoring case, and 'XDG_CACHE_HOME'
+      // sorts before 'xdg_cache_home'
+      const elsewhere = join(dirname(base), 'elsewhere');
+
+      expect(
+        unsafeCache({ xdg_cache_home: elsewhere, XDG_CACHE_HOME: cache }, base, 'win32')
+      ).toBeUndefined();
+      expect(
+        unsafeCache({ XDG_CACHE_HOME: elsewhere, xdg_cache_home: cache }, base, 'win32')
+      ).toContain('not an absolute path inside');
+    });
+
+    it('should still say not set on Windows when no case of it is there', () => {
+      expect(unsafeCache({ PATH: 'x' }, base, 'win32')).toContain('not set');
+    });
+  });
 });
 
 describe('a child that can resolve a runtime', () => {

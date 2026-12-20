@@ -73,8 +73,9 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
   makes ConPTY redraw, puts the exit off for as long as it keeps doing it. Bun
   leaves the terminal open after the child exits, so it is closed then, which is
   also what hangs up anything the child left running on it. That was measured on macOS
-  and with Node 24 and 26, for a host that was reading; **Node 22 on Linux lost the end of the output** (SIG-1203), and **macOS lost all of a small
-  output to a host that was not reading** (SIG-1243). Those are the next two entries.
+  and with Node 24 and 26, for a host that was reading; **Node 22 on Linux lost the end of the output** (SIG-1203), **macOS lost all of a small
+  output to a host that was not reading** (SIG-1243), and **macOS lost it again to a host that was not running
+  when the hold was taken** (SIG-1309). Those are the next three entries.
 - **Under Node 22 on Linux the terminal is held open until the output has been read, and
   the exit is reported 200 ms after the child's (SIG-1203).** `flood.mjs` failed on CI,
   node 22 on `ubuntu-latest`, with 298,981 of 300,003 bytes delivered when `exited`
@@ -200,6 +201,103 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
   but Windows, where it is a 1.5 s wait that nothing was at risk from; `discardsUnreadOutput()`
   has its own table. Windows and Bun were not measured here: Bun does not go through
   `holdSlave()`, and its own behavior on macOS under a blocked host was not asked about.
+
+- **On macOS the hold is taken after the output has been read, because a hold taken late
+  throws it away (SIG-1309).** `drive-limits.test.ts` in `packages/cli` (on the SIG-1288 branch,
+  not yet on `main`) failed once on the macOS runner, on Node 24: `app_wait` on a program that prints one line, `where.mjs`, and
+  ends answered `cursor row 0 col 0 | exited with code 0 | waited 205 ms: the program ended`
+  over a screen with nothing on it. The emulator is not where it was lost:
+  `spawnInEmulator()` detaches at the exit, and node-pty reports that only once the terminal
+  has closed. The cause is the hold, or the discard it exists for, and the failing run's own number is
+  consistent with both: **205 ms is about node-pty's 200 ms timer**, which is how it reports an
+  exit when the terminal never closes by itself, and that is what a flushed terminal does.
+  Which of the two it was cannot be told from the log; see what the drain does not reach.
+
+  `holdSlave()` opens the slave by name after `spawn()` returns, and the child is running
+  from inside `spawn()`. Opened after the child has ended, that open **flushes what the
+  child wrote and nobody has read**, synchronously and whatever flags it uses: a host that
+  did not run between the spawn and the open for as long as the child took lost the whole
+  output, and the terminal then did not report its end, so `exited` came late (200 ms after
+  the open where the host had been blocked in it, about 800 ms after the spawn in the table
+  below) with nothing delivered. Measured on this Mac (Darwin 27.2.0, Node 24.18.0) with
+  node-pty directly, the host blocked synchronously between the spawn and the open and then
+  reading as usual:
+
+  | child                                 | block before the open                     | runs delivered |
+  | ------------------------------------- | ----------------------------------------- | -------------- |
+  | `/bin/echo hi`                        | 0 ms                                      | 8 of 8         |
+  | `/bin/echo hi`                        | 3 ms, 6 ms                                | 7 of 8, 5 of 8 |
+  | `/bin/echo hi`                        | 10 ms, 15 ms, 20 ms, 30 ms, 50 ms, 100 ms | 0 of 8 each    |
+  | `node where.mjs` (about 30 ms to end) | 20 ms                                     | 1 of 1         |
+  | `node where.mjs`                      | 40 ms, 60 ms, 100 ms, and up to 2 s       | 0 of 1 each    |
+
+  The same child with **no** hold and a block of 100, 300 and 500 ms was read whole, and lost
+  at 650 and 800 ms, which is SIG-1243's discard; so it is the open, and not the child's end,
+  that took it. The flags make no difference (`O_RDWR`, `O_RDONLY`, `O_WRONLY`, each with and
+  without `O_NONBLOCK`: 0 of 6 delivered). Opening first and reading the master after it
+  recovered **0 of 8** at 10, 50 and 200 ms, so the flush is the open and not something
+  that happens later.
+
+  That is a host that was descheduled, which an idle machine never is and the CI runner
+  is: a quick child needs the host to be away for the 5 to 10 ms it takes to end, and
+  `spawn()` itself was measured under load taking up to 150 ms while the child ran. It
+  was reproduced without any injected block, with the host at `nice -n 20` under 110
+  busy loops on an 18-core machine (load average about 25 as it started, 70 to 115 as it
+  ended): **8 of 240** `/bin/echo` runs lost their output, with `exited` at 810 to 820 ms
+  where the others were at 8 ms; `node where.mjs` was not lost in 450 runs there, because it
+  takes longer to end than the host was away. It was not reproduced at all with the host at
+  normal priority: about 10,000 runs of `where.mjs`, through `spawnInEmulator()`, through
+  `Session` and through node-pty directly, under 30 to 40 busy loops with up to eight hosts
+  and eight children at a time.
+
+  What closes it is reading before opening. `drainMaster()` reads the master's descriptor
+  (node-pty's `fd`, untyped like `ptsName`, and non-blocking: an empty read is `EAGAIN`,
+  measured) synchronously until it would wait or is hung up, and `spawnNode()` holds what it
+  got and hands it to `deliver` in front of the first thing the event loop reports, a chunk
+  or the exit, or at the end of the loop's first turn (`setImmediate`) if that comes first.
+  Never before the loop turns, which is when output was always first delivered, so a listener
+  added at any point before then sees all of it in order; a `nextTick` was tried and narrowed
+  that to a listener added in the same turn, which an `await` before `onData()` misses. The
+  turn is not optional, and the first version of this went without it: a child that writes
+  once and then waits to be spoken to gives node-pty nothing more to report, so what the
+  drain took was held for an event that never came. `drive.test.ts`'s `should take a second
+  signal as an order to go now` waited 30 s on a macOS runner (node 26) for the `pids` line
+  its program had printed, with the screen empty and the program running. `should hand over
+  what a child wrote before the host held its terminal, though it then waits (SIG-1309)`
+  blocks the host in `afterSpawn` until the child says it has written and then asserts the
+  line arrives; without the `setImmediate` it fails, every run. The same blocks as in the table, with the drain, delivered 8 of 8 at 10, 50 and 200
+  ms; and the stress above lost **2 of 240** (3 of 240 on a rerun after the review) against 8 of 240. `exited` is still late on that path, by about 210 ms after the hold, because the open has already kept the terminal from closing and node-pty gives up on it by its timer; the output is complete when it arrives. It is macOS only, with
+  `discardsUnreadOutput()`: Linux keeps what was written until it is read, and its
+  descriptor was not measured to be non-blocking, so a read there could wait for ever.
+
+  **What it does not close is written down rather than hidden.** A host away for about 600 ms
+  after the child ended loses the output before there is a hold to take, which is SIG-1243's
+  discard, and a read finds nothing: with the host blocked between the spawn and the open,
+  `/bin/echo` was recovered at 500, 560 and 590 ms and not at 610 ms and up. And a child
+  that writes after the read and ends before the open still loses that part. The window is two adjacent calls,
+  so it takes a host that is descheduled in exactly there and a child quick enough to end
+  while it is, which is the 2 of 240 above and not a thing the unloaded runs ever showed. The
+  hold cannot be taken any earlier, because node-pty gives no terminal until it has started
+  the child, and it cannot be taken without the flush. What would close it is the child not
+  being able to end before the host is ready, which means starting it through something
+  that waits (a shell that reads a line and then `exec`s) and so changes what every child
+  sees: its parent, its environment (`SHLVL`, `_`) and its first milliseconds. That was
+  refused for a window this narrow. Dropping the hold on macOS was measured and is not the
+  answer either: without it the same stress lost 5 of 360, all at 610 to 630 ms, which is
+  the discard, and SIG-1243's test fails by construction. `sigil mcp`'s answer is
+  unchanged: it cannot tell a program that printed nothing from one whose output this lost,
+  and a program that exits having drawn nothing is the thing to be sceptical of on macOS.
+
+  `should hand over what a child wrote and ended before the host held its terminal
+  (SIG-1309)` is the test, and it holds the window open instead of waiting to fall into it:
+  `spawnNode()` takes an `afterSpawn` callback, called with the pid between the spawn and the
+  hold, and the test blocks the host in it until the child has ended (`/proc` on Linux, half
+  a second elsewhere) and then asserts all 13 bytes and the exit code arrive. With the
+  drain taken out it delivered **0 of 13** on 3 of 3 runs on Node 26.15.1 on that Mac; with
+  it, all of them. It runs everywhere but Windows, where nothing is held; on Linux it
+  passes without the drain too, which is the point of keeping it there as the guarantee.
+  The seam is a parameter of the module's own function and nothing public: `spawn()` never
+  passes one.
 
 - **A command that cannot start is refused before anything starts.** node-pty
   reports a command that is not there as an exit of `1` with nothing written, and

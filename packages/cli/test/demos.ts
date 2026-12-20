@@ -133,3 +133,24 @@ export function relocated(text: string, to: string, tmp: string): string {
     .replaceAll('\r\n', '\n')
     .replaceAll(/(\/tmp\/sigil-[\w-]*-demo)-[A-Za-z0-9]{6}(?!\w)/g, '$1-XXXXXX');
 }
+
+/**
+ * The steps of a demo that its own output says were excused by the platform: each
+ * line that holds `silent`, with the line before it that is not blank, which is the
+ * step's title. A test that passed with these is one that tested less than it says,
+ * and the durations file keeps them as notes so CI can count them.
+ */
+export function excused(stdout: string, silent: string): string[] {
+  const lines = stdout.split(/\r?\n/);
+  const found: string[] = [];
+  for (const [at, line] of lines.entries()) {
+    if (line.includes(silent)) {
+      const title = lines
+        .slice(0, at)
+        .reverse()
+        .find((before) => before.trim() !== '');
+      found.push(`${title?.trim() ?? '(no step)'} -- ${line.trim()}`);
+    }
+  }
+  return found;
+}
