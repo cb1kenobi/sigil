@@ -196,9 +196,11 @@ console.log(
 // measured -- so the demo makes one throwaway change and waits for it rather
 // than printing "nothing was published" about something that did happen
 console.log('\nwarming the watcher...');
-for (let tries = 0; tries < 20 && changes.length === 0; tries++) {
+const warm = Date.now() + 4000;
+while (Date.now() < warm && changes.length === 0) {
   atomically(system, JSON.stringify({ editor: { theme: 'light' }, server: { port: 81 } }));
-  for (let waited = 0; waited < 200 && changes.length === 0; waited += 10) {
+  const next = Math.min(warm, Date.now() + 200);
+  while (Date.now() < next && changes.length === 0) {
     await new Promise((r) => setTimeout(r, 10));
   }
 }

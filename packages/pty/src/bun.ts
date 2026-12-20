@@ -87,6 +87,8 @@ export function spawnBun(launch: Launch, deliver: (data: Uint8Array) => void): B
     resize(cols, rows) {
       settle(() => terminal.resize(cols, rows));
     },
+    // Bun has it when it returns from the spawn, on every platform
+    started: Promise.resolve(child.pid),
     write(data) {
       settle(() => terminal.write(data));
     },

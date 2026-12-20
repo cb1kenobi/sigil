@@ -17,6 +17,7 @@ interface Measured {
   report: { bytes: boolean; exit: unknown; text: string };
   flood: { atExit: number; exit: unknown };
   kill: unknown;
+  pid: { at: number | undefined; started: number | undefined };
   term: (string | undefined)[];
   afterExit: string;
   /** Windows only: what cmd.exe printed for a line handed over verbatim. */
@@ -100,6 +101,11 @@ describe.skipIf(skip)('spawn() under Bun', () => {
       expect(strip(m.verbatim)).not.toContain('\\"');
     }
   );
+
+  it('should name the pid at the spawn, and `started` should say the same', () => {
+    expect(m.pid.at).toBeGreaterThan(0);
+    expect(m.pid.started).toBe(m.pid.at);
+  });
 
   it('should not throw from a write or a resize while the child is exiting', () => {
     expect(m.exiting).toStrictEqual([]);
