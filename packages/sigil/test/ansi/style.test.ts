@@ -61,6 +61,28 @@ describe('styling', () => {
     expect(bold.red('x')).toBe(red('x'));
   });
 
+  it('should still answer a style name from a styler that cannot take a property', () => {
+    const frozen = Object.freeze(createAnsi({ level: 3 }));
+    expect(frozen.red('x')).toBe(`${ESC}[31mx${ESC}[39m`);
+    expect(frozen.red.bold('x')).toBe(`${ESC}[31m${ESC}[1mx${ESC}[22m${ESC}[39m`);
+
+    const sealed = Object.seal(createAnsi({ level: 3 }).bold);
+    expect(sealed.red('x')).toBe(`${ESC}[1m${ESC}[31mx${ESC}[39m${ESC}[22m`);
+  });
+
+  // the level is read before the arguments are turned into text
+  it('should read the level before it stringifies what it was given', () => {
+    const styled = createAnsi({ level: 3 });
+    const text = {
+      toString() {
+        styled.level = 0;
+        return 'x';
+      },
+    };
+
+    expect(styled.red(text)).toBe(`${ESC}[31mx${ESC}[39m`);
+  });
+
   // which is also what keeps the cache bounded: a chain built in a loop stops
   // growing instead of retaining a styler per iteration
   it('should treat a style already in the chain as a no-op', () => {

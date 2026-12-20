@@ -79,7 +79,11 @@ for (const name of Object.keys(codes) as StyleName[]) {
       // the answer is the same every time this styler is asked, so it is kept
       // on the styler itself: the next read is a plain property load instead of
       // a getter call, and it is also the cache `chain()` documents
-      Object.defineProperty(this, name, { configurable: true, value: styler });
+      // a frozen or sealed styler cannot take one, and it never needed to: the
+      // answer is just not kept
+      if (Object.isExtensible(this)) {
+        Object.defineProperty(this, name, { configurable: true, value: styler });
+      }
       return styler;
     },
   });
@@ -155,8 +159,10 @@ function build(level: () => ColorLevel, parts: Part[]): Styler {
   let plan: Plan | undefined;
 
   const styler = ((...args: unknown[]): string => {
-    const text = args.length === 1 ? String(args[0]) : joinArguments(args);
+    // the level is read before the arguments are turned into text, as it always
+    // was: a `toString()` that changes it is answered at the level it found
     const at = level();
+    const text = args.length === 1 ? String(args[0]) : joinArguments(args);
 
     if (at === 0 || parts.length === 0 || text === '') {
       return text;

@@ -15,7 +15,7 @@ does not repeat.
 - **A styler keeps a plan per level, and `render()` does no per-call work that
   the level decides.** SIG-1333. `createAnsi({ level: 3 }).red(text)` was 3.6x
   chalk's time on a 60-column line and `bold.underline.red` 6.1x (medians of the
-  baseline at `main` `eae6edffb`, `benchmarks/baseline/2026-12-20-24bedbe5.json`),
+  baseline at `main` `eae6edffb`, `benchmarks/baseline/2026-12-20-24bedbe5.json`, recorded by SIG-1275),
   and the profile said where: on `main`'s dist, `render()` was 33% of self time
   on a short line and 64% on a ten-line one, and the SGR reader 44% of
   a text that already held sequences. `render()` rebuilt the open string, the
@@ -45,8 +45,15 @@ does not repeat.
   and configurable**, so that a styler's keys, an assignment to a style name (a
   `TypeError`, as it was when the name was a getter with no setter) and a
   `delete` behave as they did; `style.test.ts` reads all three before and after
-  the first read, and a `delete` puts the getter back in charge. Only the named
-  styles are cached, for the reason `chain()` gives: a color is not.
+  the first read, and a `delete` puts the getter back in charge. A frozen,
+  sealed or non-extensible styler cannot take the property, so the getter does not
+  try and answers without keeping it -- the `Map` was mutable whatever the
+  styler was. Only the named styles are cached, for the reason `chain()` gives:
+  a color is not.
+
+- **`level()` is read before the arguments are turned into text.** It always
+  was, because the text was made inside `render()`; a `toString()` that changes
+  the level is answered at the level the call found.
 
 - **A call is an arrow with a rest parameter, and the single argument is
   `String(args[0])`.** A function using `arguments` does the same and made
@@ -168,7 +175,7 @@ every package), against the baseline's own ratios to chalk: `style-basic-short`
   regular-expression call itself (about 13 ns, measured as the largest share of
   a profile of this scenario) against `indexOf()`'s 8.
 
-#### Decisions to confirm
+#### Decisions in force that a reader may want to revisit
 
 - A name is cached as an own property of the styler rather than in a `Map`. It
   is observable through `Object.getOwnPropertyNames()` after the first read,

@@ -13,9 +13,10 @@ import { describe, expect, it } from 'vitest';
  * implementation, which is the specification, and that one agree on every input
  * -- not that either one looks right.
  *
- * Nothing here is shared with the module under test: the tables, the pattern and
- * both passes are written out again, so a change to the fast one cannot move the
- * reference with it.
+ * The pattern and both passes are written out again and nothing is imported from
+ * `style.ts`, so a change to the fast one cannot move the reference with it. The
+ * escape characters, `sgr()` and the `codes` table come from `codes.ts`, which
+ * this change did not touch.
  */
 const sgrPattern = new RegExp(`(?:${ESC}\\[|${CSI})([\\d;:]*)m`, 'g');
 const extendable = new Set([38, 48, 58]);
