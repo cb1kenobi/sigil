@@ -211,13 +211,12 @@ function told(all: Iterable<Canary>): string {
  */
 function blindness(what: string): string | undefined {
   const all = [...canaries.values()];
-  // a temp file of anybody's: `config.save()` writes one of its own, which a canary hears
-  // late in the test that saves, and which is the platform naming a temp file all the same
+  // a temp file this test wrote, ever: `mark()` forgets an earlier write's name and its late
+  // events still prove the platform names temp files. No other name counts as one -- see
+  // "The second watcher counts what it was asked about" for what was measured without the
+  // `.tmp` suffix rule that stood here
   const named = (canary: Canary): boolean =>
-    canary.events.some((event) => {
-      const name = event.slice(event.indexOf(':') + 1);
-      return canary.written.has(name) || name.endsWith('.tmp');
-    });
+    canary.events.some((event) => canary.written.has(event.slice(event.indexOf(':') + 1)));
   if (
     !byEvents ||
     all.length === 0 ||
@@ -827,16 +826,19 @@ describe('a wait that succeeded while the second watcher heard nothing', () => {
     expect(told([canary])).toBe('rename:<temp>, rename:config.json');
   });
 
-  it('should say nothing when it was told a temp file somebody else wrote, as config.save() does', async () => {
-    // measured on the macOS runner: a canary told the save's own temp name, late, and the
-    // destination, in the test that saves before it writes
+  it('should not take a name ending .tmp for a temp file this test wrote', async () => {
+    // `config.save()` writes a temp file of its own, which a canary hears late, and a suffix
+    // rule once counted it (SIG-1311). The first-wait rule below covers where it was heard --
+    // 20 of 72 loaded runs heard one, every one on a canary's first wait -- so a name this test
+    // did not write is a stranger on a later wait, and the suffix is a guess nothing needs
     const canary = writing();
     tell(canary, 'rename', 'config.json.ea7700d13e9a7bc3.tmp');
     tell(canary, 'rename', 'config.json');
 
     await noteIfBlind('a replace', 0);
 
-    expect(notes).toEqual([]);
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toContain('rename:config.json.ea7700d13e9a7bc3.tmp, rename:config.json');
   });
 
   it('should say nothing on the first wait of a canary, whose only event may be a stale one', async () => {
@@ -844,6 +846,8 @@ describe('a wait that succeeded while the second watcher heard nothing', () => {
     // told that write late, and then not told the temp file within the grace
     const canary = writing();
     canary.marks = 1;
+    // and the temp file a `config.save()` wrote, which is the other thing a first wait hears
+    tell(canary, 'rename', 'config.json.ea7700d13e9a7bc3.tmp');
     tell(canary, 'rename', 'config.json');
 
     await noteIfBlind('a replace', 0);

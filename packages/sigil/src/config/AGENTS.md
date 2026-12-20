@@ -2657,10 +2657,12 @@ publishes, the wait succeeds, and every test passes with its control silently bl
   rightly forgotten as a stranger but which proves the platform names temp files. So a
   note needs the canary to have been told something, and nothing it was told to name a
   temp file -- one the test **ever** wrote on that directory (`Canary.written`, which a
-  mark does not clear), or any name ending `.tmp`, since `config.save()` writes a temp
-  file of its own and run 50524069307's one blind note was a canary told that and the
-  destination (macOS node 22, in the test that saves); and a verdict waits `GRACE` (250 ms, what `ranOut()` gives the
+  mark does not clear); and a verdict waits `GRACE` (250 ms, what `ranOut()` gives the
   watcher the other way) and is asked again, because the config watcher is first in line.
+  (A name ending `.tmp` that this test did not write was counted as one for a while,
+  because `config.save()` writes a temp file of its own and run 50524069307's one blind
+  note was a canary told that and the destination, on macOS node 22 in the test that
+  saves; SIG-1325 took the suffix back out, see the entry below.)
   The same 42 runs then carried none, and that was a sample: 120 runs, 24 at once, still
   carried one. It was the first wait of a canary, in `should publish nothing for a real
   change a higher layer shadows`, told only `rename:config.json`. `changed()` arms the
@@ -2689,6 +2691,35 @@ publishes, the wait succeeds, and every test passes with its control silently bl
   published writes, so it could not have told a dead watcher from a silent platform (not
   counted above)`, only when N is above 0; a job that has none prints the summary it
   printed before.
+- **No name is a temp file for being spelled `.tmp`, and nothing is lost by it (SIG-1325).**
+  The suffix rule was a guess at how `config.save()` names its temp file, kept beside a
+  mechanism that did the same job -- a canary's **first** wait is not asked -- so it was
+  removed and measured rather than left as a belt over braces. Measured on this Mac,
+  `watch-real.test.ts` and `demos/config/04-watch.js` run together, 24 pairs at once, 3
+  rounds then 6 then 3 more, the load average 12 to 29 over the runs (`uptime` quoted
+  between rounds; other agents were on the machine, and 24 pairs is a heavy load of its
+  own): **288 runs of each, 1 note**. A probe that logged every `.tmp` event the canary was
+  told that the test had not written, run over 72 of them, found one or more in **20** runs (21 events) --
+  `config.save()`'s own temp file, heard late, which is the case the rule was written for --
+  and **all 21 events were on a canary's first wait** (`Canary.marks` of 1), which the first-wait
+  rule does not ask. So the suffix was never load bearing in the test once that rule
+  existed. The demo asks no first-wait question and was **not probed**: its 288 runs printed no
+  blind line, and its save step expects silence, which is never blind. A residual case is
+  left, and is a line rather than a failure: the save's own temp event arriving more than
+  `SETTLE` late, after the next step has reset what it counts, and that step's own temp
+  name then not being heard either. The one note
+  was a canary told `rename:config.json` twice in a warm wait of
+  `should stop seeing anything once the last handler goes` and no temp file at all -- a
+  late or coalesced temp event, which the old rule would have noted too, and which is the
+  case a platform that names the destination alone would produce, so it is left a note
+  rather than argued away. What remains is the rule the entry above states: a temp file this test wrote,
+  ever. A name this test did not write is a stranger, and a rule for one would have
+  to be `config.save()`'s own temp-name function imported (`tempFor()`, which is not
+  exported and would then be, for a test's sake) and not a suffix; nothing measured asks for
+  it. `should not take a name ending .tmp for a temp file this test wrote` is the
+  regression, sabotaged by putting the suffix back, and the first-wait test also tells its
+  canary a stray temp name, which documents the case and does not discriminate (a first wait
+  is not asked whatever it was told).
 - **One replace per run is recorded, and it is a measurement, not an assertion.** The
   second-replace test waits 300 ms after its second replace and puts `what the second
   watcher was told for one atomic replace: <events>` in the notes, with the events since
