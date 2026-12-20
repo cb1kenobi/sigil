@@ -20,6 +20,12 @@ export interface Exit {
   readonly code: number | null;
   /** The signal that ended it, or `null`. */
   readonly signal: string | null;
+  /**
+   * Present, and `true`, when the pty could not be sure it delivered everything the
+   * program wrote (SIG-1321): on macOS, a program that ended before its terminal was read
+   * may have lost some or all of its output. Absent is not a promise. See `PtyExit`.
+   */
+  readonly outputMayBeIncomplete?: true;
 }
 
 /** What `Session.start()` takes. */
@@ -126,7 +132,11 @@ export class Session {
     });
     void child.exited.then((exit) => {
       this.#exitedAt = Date.now();
-      this.exit = { code: exit.code, signal: exit.signal };
+      this.exit = {
+        code: exit.code,
+        signal: exit.signal,
+        ...(exit.outputMayBeIncomplete === true ? { outputMayBeIncomplete: true } : {}),
+      };
       this.#notify();
     });
   }

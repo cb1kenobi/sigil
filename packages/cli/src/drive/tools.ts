@@ -9,7 +9,7 @@
  */
 
 import { describeLimits } from './limits.ts';
-import { footer, screenText, styleRuns } from './screen.ts';
+import { footer, INCOMPLETE_OUTPUT, screenText, styleRuns } from './screen.ts';
 import { MAX_SCREENSHOT_CELLS, screenPng } from './screenshot.ts';
 import { sizeOf, type Session, type WaitReason } from './session.ts';
 import { Sessions } from './sessions.ts';
@@ -608,7 +608,7 @@ export function driveTools(sessions: Sessions): ProtocolTool[] {
             {
               text: `${session.id} ${
                 exit.signal ? `ended by ${exit.signal}` : `exited with code ${exit.code}`
-              }.\n\nThe screen just before it was stopped:\n${body(before)}${
+              }${exit.outputMayBeIncomplete === true ? `; ${INCOMPLETE_OUTPUT}` : ''}.\n\nThe screen just before it was stopped:\n${body(before)}${
                 drew
                   ? `\n\nThe screen after it ended, where it left something behind:\n${body(after)}`
                   : ''

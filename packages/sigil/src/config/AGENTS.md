@@ -2588,11 +2588,14 @@ its 5 event-driven tests with a plain `Timed out`, in three runs, and skipped th
   should fail. Measured on this Mac it does not: 100 of 100 trials, five at a time, each re-applying the
   write with a fresh temp name as `changed()` does, were told about at least one
   of the temp names; inotify and Windows are expected to name the temp file too (a create and a
-  moved-from name; an added and a renamed one) but **were not measured**, and nothing
-  would report a platform that names only the destination: the config watcher reads
-  no filename, so it publishes and every test passes, and only a dead watcher there
-  would skip rather than fail. **Revisit it if a platform is found to report only the
-  destination.**
+  moved-from name; an added and a renamed one) but **were not measured** when this
+  was written, and nothing would have reported a platform that names only the
+  destination: the config watcher reads no filename, so it publishes and every test
+  passes, and only a dead watcher there would skip rather than fail. SIG-1311 added the
+  report and measured both: every platform names the temp file (the entry
+  below), so this rule stands. **Revisit it if a platform is found to report only the
+  destination** -- the replace line in a job's durations artifact says so, and a job's
+  summary does when no temp name is told at all.
 - **The mark forgets what came before.** `mark()` empties the expected names and the
   count together when a write starts, so a late event for the previous write's temp
   file is a stranger by the time the next one is waited on. `changed()` marks once
@@ -2609,6 +2612,97 @@ its 5 event-driven tests with a plain `Timed out`, in three runs, and skipped th
   line for its steps, where with the live platform it throws on its first. The
   skip and the failure are each also pinned without a platform, by handing a canary
   with no watcher in it names and asking `ranOut()` for the verdict.
+
+#### A wait that succeeded while the second watcher heard nothing is reported, apart from the excused ones (SIG-1311)
+
+**The rule above has a blind spot it could not see itself: a platform that names a
+rename-over by its destination alone.** The second watcher counts an event only if it
+names a temp file the test wrote, so on a platform that reports `config.json` and never
+the temp name it hears nothing, and a dead config watcher there would **skip**
+instead of fail. A healthy run hides it, since the config watcher reads no filename: it
+publishes, the wait succeeds, and every test passes with its control silently blind.
+
+- **A wait that succeeds while the canary was told things and none was a temp file leaves a
+  note.** `until()` and `changed()` call `noteIfBlind()` on the way out, which writes `the second watcher heard nothing about
+  a write that was published (waiting for <what>; it was told: <events>)` into
+  `task.meta.notes`, and `scenario()` hands the list to the durations reporter. Nothing
+  fails and nothing skips -- the watcher published, which is the thing under test. The
+  demo prints the same words on a line of its own for a `change` step that published
+  while its second watcher heard nothing, and `demos.test.ts` keeps that line as a note
+  beside the excused ones. The `it was told` half is what answers the ticket's question
+  on the next run: the events the second watcher _did_ get since the write began, as
+  `type:name`, with a temp file this test wrote written `<temp>`.
+- **"Blind" is narrower than `heard === 0`, because the first version said it of a
+  healthy Mac.** Run 42 times at once on this one (load average 18 to 21), 7 of 42 runs of
+  `watch-real.test.ts` carried a note, all of them with every test passing and no skip,
+  and the platform does name temp files (`rename:<temp>, rename:config.json,
+  rename:config.json` for one replace, in 39 of 42). Two causes, both a canary and not a
+  platform. The canary was **told nothing** (6 of 7: `mark(canaryOn(dir))` makes it
+  microseconds before the first write, so it is cold, and the config watcher is already
+  warm and publishes first), which is the platform's hour and says nothing about what it
+  names. And the one told only an **earlier** write's temp name, which `mark()` had
+  rightly forgotten as a stranger but which proves the platform names temp files. So a
+  note needs the canary to have been told something, and nothing it was told to name a
+  temp file -- one the test **ever** wrote on that directory (`Canary.written`, which a
+  mark does not clear), or any name ending `.tmp`, since `config.save()` writes a temp
+  file of its own and run 50524069307's one blind note was a canary told that and the
+  destination (macOS node 22, in the test that saves); and a verdict waits `GRACE` (250 ms, what `ranOut()` gives the
+  watcher the other way) and is asked again, because the config watcher is first in line.
+  The same 42 runs then carried none, and that was a sample: 120 runs, 24 at once, still
+  carried one. It was the first wait of a canary, in `should publish nothing for a real
+  change a higher layer shadows`, told only `rename:config.json`. `changed()` arms the
+  canary a few milliseconds after the test wrote `config.json`, and a watcher armed that
+  soon is told that write late (12 of 192 at a gap of 0 to 2 ms, none of 96 at 10 ms,
+  measured with a bare `fs.watch`) -- an event, and not a temp file, so a lost or late
+  temp event after it read as a destination-only platform. So a canary is not asked on
+  its **first** wait (`Canary.marks`): the waits after it, on a canary that has been
+  through a mark, are the ones a platform's naming shows in, and a job makes several (the
+  second and third replace, the second `changed()` of the last test). The cost is
+  that a blind platform is not noted for a test's first wait, and is for the others. What
+  the rule detects is narrow and is meant to be: a platform that never names the temp
+  file **anywhere** in a warm wait. One that names the temp file for its creation and only
+  the destination for the rename still has `heard > 0`, and says so in the `<events>`
+  line of the replace it records, which is where such a platform would show.
+- **Its phrase is its own and it is not in the platform-silent number.** `CANARY_BLIND` in
+  `scripts/platform-skips.mjs` is the third spelling, held in place by
+  `platform-skips.test.ts` for the test and the demo, and a test that the two phrases
+  do not contain each other. The summary's number means **a check was excused** -- the
+  platform said nothing, so nothing was tested and a skip is the honest verdict. This is
+  the other thing: the check _was_ made, the watcher published, and what was lost is the
+  control that tells a dead watcher from a silent platform. Counting it as excused would
+  make the number say both, and a rise in it would mean either a bad hour on a runner or
+  a platform that names things differently, which want different answers. It is listed
+  in its own paragraph under the number, as `The second watcher heard nothing about N
+  published writes, so it could not have told a dead watcher from a silent platform (not
+  counted above)`, only when N is above 0; a job that has none prints the summary it
+  printed before.
+- **One replace per run is recorded, and it is a measurement, not an assertion.** The
+  second-replace test waits 300 ms after its second replace and puts `what the second
+  watcher was told for one atomic replace: <events>` in the notes, with the events since
+  that one write began. That is the answer to "what does inotify, or Windows, name in a
+  rename-over" and it is read from a run's durations artifacts. It cannot fail: it is a
+  note, and a fixed wait for what is _reported_ rather than for what must not happen.
+- **What each platform reports for a rename-over: the temp file, on all three.** Run
+  50524069307 (PR #1274, commit `65defd45e`), the one replace the second-replace test
+  records, read from each job's durations artifact, `<temp>` being the name the test wrote:
+
+  | platform         | events, in the order they arrived                                                             | jobs                                                                                               |
+  | ---------------- | --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+  | macOS (FSEvents) | `rename:<temp>`, `rename:config.json`, `rename:config.json`                                   | node 22 `yojimbo` 155895764583, node 24 `yojimbo-2` 155895764544, node 26 `yojimbo-3` 155895764558 |
+  | Linux (inotify)  | `rename:<temp>`, `change:<temp>`, `rename:<temp>`, `rename:config.json`                       | node 22 155895764603, node 24 155895764543, node 26 155895764579                                   |
+  | Windows          | `rename:<temp>`, `change:<temp>`, `rename:config.json`, `rename:<temp>`, `rename:config.json` | node 22 155895764577, node 24 155895764525, node 26 155895764609                                   |
+
+  Linux reads as the create, the modify, then the moved-from and the moved-to name, which
+  is what SIG-1307 expected and had not measured. Windows lists the temp name three times
+  and the destination twice; which Win32 action each one is was not asked. The temp name
+  arrives on all nine jobs, so **no platform here reports the
+  destination alone**, the rule is kept as it is, and nothing about "a fresh config file
+  name per test" is needed. What a job lists is the events that landed within 300 ms of
+  the publish, and a platform may coalesce, so a list is what arrived in that window
+  and not a count of what happened. All nine
+  printed `Platform-silent checks: 0`. **The note is kept, and so is the one line that
+  records the replace**: it is one line per job, and it is what answers the question
+  again the day a runner image or a node version changes what a rename-over is named.
 
 #### A check that was excused is counted, and a count is reported rather than failed on (SIG-1305)
 
@@ -2699,21 +2793,40 @@ never is.
   excused. A run that **failed** is data: its tests ran. The cost of the marker is one
   key in a file and no bump of `format`, which the entry on the file records as unbumped
   for the notes themselves.
-- **The runner's name comes from `gh api`, not from the artifact.** Neither the artifact's
-  name nor the file holds it; the job summary's heading does and is not reachable. So
-  with `--platform-silent` each run's jobs are asked for once and kept as
-  `<dir>/<run>/.jobs.json`, and an artifact is matched to its job by node, OS and attempt
-  (`Test on node 22 and macos-latest` and `test-durations-node22-macOS-a1`). A hosted job
-  is `github-hosted`, because its runner is a VM named for that one job and would make a
-  row of every run; a job with no match is `?`. A re-run of a job is its own job and may
-  be on another runner, which is the reason runner is a grouping and not a note.
+- **The runner is read from the file, and `gh api` is the fallback for a file that does not
+  name one (SIG-1310).** The first version of this had no field to read, so with
+  `--platform-silent` each run's jobs were asked for once, kept as `<dir>/<run>/.jobs.json`,
+  and an artifact was matched to its job by node, OS and attempt (`Test on node 22 and
+  macos-latest` and `test-durations-node22-macOS-a1`). The reporter now writes `runner` and
+  `runnerEnvironment` (see "The durations file keeps what a test said about itself" in
+  `packages/sigil/src/testing/AGENTS.md`), and `runnerOf()` reads them first: the file is what
+  the job said of itself and wins over the jobs file when a run has both. `gh api` is asked
+  only for a run with at least one file that names no runner, so a run from after the change
+  costs no network call and has no `.jobs.json`. A hosted job is `github-hosted`, because its
+  runner is a VM named for that one job and would make a row of every run; a file with
+  neither field and no job found is `?`. A re-run of a job is its own job and may be on
+  another runner, which is the reason runner is a grouping and not a note.
+
+  **The fallback is kept, and has a date.** The history it serves is days old, but the fields
+  exist only from the first run of the PR that wrote them, and an old file read without
+  its jobs file would group as `?`. The artifacts are kept 14 days, so 14 days after that
+  PR merges every artifact `gh` can still download names its runner, and `fetchJobs()`,
+  `runnersOf()`, `MATRIX_OS` and the `.jobs.json` skip in `jsonFiles()` can be deleted with
+  the jobs-file half of the tests. A `--dir` that kept older runs would then show them as `?`,
+  which is what it would be asked for.
+
 - **`--since` goes to `gh run list --created`, and an offline directory is read whole.**
   A range by date has to be asked of GitHub, so `--since` is refused with run ids or
   `--offline`, which name their own range. `--offline` reads the runs in `--dir` newest
   first by id.
 - **Tested** by `test-durations.test.ts` over files it writes, with a `.jobs.json` beside
-  them and no `gh`: a skip and a step counted, a re-run on another runner, a file with
+  the older ones and no network (the one test that says what `gh` is asked puts a stand-in
+  script for it first on `PATH`, so it is skipped on Windows; the decision it checks is not
+  a platform's): a skip and a step counted, a re-run on another runner, a file with
   no notes, a file with a note and no marker, an interrupted run and a run with no jobs
   file. Sabotaged: the matcher made exact (three tests fail, one of them the existing
   summary's), `hasCount()` made always true (the two row tests fail), the attempt dropped
   from the runner join (the same two) and the reporter's marker removed (the reporter test fails).
+  For SIG-1310, sabotaged: the reader ignoring the file's runner (four tests fail, the `gh`
+  one among them), the reporter not writing it (the reporter test), `github-hosted` decided
+  by name and not by the environment (three), and `gh` asked for every run (the `gh` test).
