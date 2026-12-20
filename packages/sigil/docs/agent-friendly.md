@@ -338,7 +338,9 @@ app_keys     { "session": "s1", "keys": "enter down enter" }
   printed nothing.** On macOS a program that writes and exits before the server has read its
   terminal can lose what it wrote, and the screen is then blank or short. The footer and
   `app_stop` say so, and `structuredContent.exit.outputMayBeIncomplete` is `true`; run it
-  again, or keep it running for a moment after it prints (`sh -c 'program; sleep 1'`). Without
+  again, or keep it running for a moment after it prints, as
+  `sh -c 'program; s=$?; sleep 1; exit $s'` does: it keeps the program's exit code rather
+  than `sleep`'s. Without
   the note the screen is what the pty delivered, which is not a promise on Windows.
 - **There is one output stream.** A pty gives a program one terminal, so what it
   wrote to stderr is in the screen with the rest, and `app_stop` returns the

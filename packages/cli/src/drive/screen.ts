@@ -25,7 +25,7 @@ export interface ScreenOptions {
  * that is not, so it says what to do about it and not only that it happened.
  */
 export const INCOMPLETE_OUTPUT =
-  "output may be incomplete: on macOS a program that ends before its terminal is read can lose what it printed, so a blank or short screen may not be all it wrote. Run it again, or keep it running for a moment after it prints, as sh -c 'program; sleep 1' does";
+  "output may be incomplete: on macOS a program that ends before its terminal is read can lose what it printed, so a blank or short screen may not be all it wrote. Run it again, or keep it running for a moment after it prints, as sh -c 'program; s=$?; sleep 1; exit $s' does, which keeps the exit code the program's and not sleep's";
 
 /** The attribute names, in the order they are listed. */
 const ATTRIBUTES: readonly (readonly [string, number])[] = [

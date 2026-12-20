@@ -11863,8 +11863,9 @@ signal handling around `serveTools()`.
   program ended, which is every screen-returning tool: `app_wait` answers it with `exit`, and
   `app_stop` with `; output may be incomplete: ...` on the line that says how it ended. The
   wording says what happened, where (macOS), and what to do -- run it again, or keep it running
-  a moment after it prints, `sh -c 'program; sleep 1'`, which the pty measurement shows ends by
-  the terminal closing -- because "may be incomplete" alone leaves an agent to guess. No tool's
+  a moment after it prints, `sh -c 'program; s=$?; sleep 1; exit $s'`, which the pty measurement shows ends by
+  the terminal closing, and which saves and re-raises the program's status, since a bare
+  `program; sleep 1` exits with `sleep`'s `0` and makes a failure read as a success -- because "may be incomplete" alone leaves an agent to guess. No tool's
   arguments changed, and nothing is added where the flag is absent: Bun and Windows cannot say, and
   an exit with no note is not a promise. `test/drive-incomplete.test.ts` replaces the pty with a
   fake whose exit the test sets, so the wording holds on every platform; the flag itself is the

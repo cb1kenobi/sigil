@@ -578,7 +578,9 @@ layout, colour and alignment (a screen over 20,000 cells is refused, and it take
   printed nothing.** On macOS a program that writes and exits before the server has read its
   terminal can lose what it wrote, and the screen is then blank or short. The footer and
   `app_stop` say so, and `structuredContent.exit.outputMayBeIncomplete` is `true`; run it
-  again, or keep it running for a moment after it prints (`sh -c 'program; sleep 1'`). Without
+  again, or keep it running for a moment after it prints, as
+  `sh -c 'program; s=$?; sleep 1; exit $s'` does: it keeps the program's exit code rather
+  than `sleep`'s. Without
   the note the screen is what the pty delivered, which is not a promise on Windows.
 - **A session lives until `app_stop`.** There are at most 16 at once. Every one is
   killed when the client closes stdin, on `SIGTERM`, `SIGINT` and `SIGHUP`, and when
