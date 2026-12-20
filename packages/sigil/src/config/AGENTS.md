@@ -2272,9 +2272,81 @@ that suspicion, and **it is real, on macOS, and it is a loss and not a delay.**
   outside anything sigil can see: there is no module-level registry of watchers,
   deliberately, and a poll to catch it is what `poll: true` is. An app that
   cannot accept a few-in-a-thousand lost edit while it churns its own watchers
-  passes `poll: true`. And `REARM_SETTLE` is a measured guess about the CF
-  thread's restart time: 0 of 300 at load 7 to 37, and a restart slower than it
-  and the debounce together reopens the loss with nothing to say so.
+  passes `poll: true`. And `REARM_SETTLE` is set from measurements of the CF
+  thread's restart time, taken on Chris's Mac and on the macOS CI runner (the next
+  entry), at about ten times the last write lost after a restart there -- 100 ms
+  over about 10 ms, and that figure is a lower bound on how long the stream is deaf
+  rather than the restart's length -- and is not itself one: a restart slower than it and the debounce together reopens the loss
+  with nothing to say so, and nothing here can say so (the entry after that).
+
+- **`REARM_SETTLE` holds on the macOS runner, at a load of four to eight per CPU
+  (SIG-1318).** One throwaway CI run (run 50530475817 on PR #1281, the probe a
+  test file in the ordinary suite and reverted in the next commit, no workflow
+  edit; `darwin` only, and a probe that logged and could not fail) on the
+  self-hosted runners `yojimbo` and `yojimbo-2`, two of the three runners on the
+  one Mac mini, and each job's probe reported `cpus=10`, so both jobs' load is
+  divided by ten. The one-minute load average the probe
+  saw was **41.6 and 50.3 at the start of the two jobs and 54.9 and 76.1 at the
+  end**, which is 4.2 to 7.6 per CPU -- the suite's other jobs and other pull
+  requests' were running beside it, which is the load a config test meets there. Two of the three macOS jobs ran:
+  node 26.15.0 (job 155918352497, `yojimbo`) and node 22.24.0 (job 155918352513,
+  `yojimbo-2`). The third, node 24, sat queued behind other pull requests' jobs
+  for about fifty minutes and was abandoned; node 24.18 and 26.15 are both libuv
+  1.52.1 and `fsevents.c` is byte-identical across every libuv above, but node
+  22.24.0's own libuv version was not checked.
+  Each job, per mode, 60 trials: watcher A on directory X, watcher B added on
+  (or closed on) directory Y, then a file written into X every 2 ms for 350 ms
+  starting at the call, and the writes A never heard counted 200 ms after. **The
+  last write lost after the call was at most 9 ms later on an add (node 26; 4 ms
+  on node 22; p90 1 ms), and on a close it was under half a millisecond in every
+  trial** (the figures are printed to the whole millisecond, so `0` is below
+  0.5). Those are maxima, so they hold for every one of the 240 trials: by the
+  last write lost, the stream was deaf for **about ten milliseconds or less** where
+  the setting is a hundred. One figure reads otherwise: the first write heard _after_ the last lost one is an upper
+  bound on the deaf period (it is wherever the probe happened to write next), and
+  its maximum was **120 ms** in node 26's add run, against at most 16 ms in the
+  other three runs. The run's last-lost-write maximum is 9 ms, so a trial with 120
+  there had no write observed in between -- most likely the call itself and its
+  first write taking that long under the load, since the probe's clock starts
+  before `fs.watch()` -- but the logged figures are quantiles and not trials, and
+  **the data cannot separate that from a stream that was down for 120 ms.** How
+  many trials it was cannot be read off them either: at least one, and at most six
+  of that run's 60, since its p90 was 5 ms and so no more than a tenth were above
+  that -- the per-trial values were not logged (with 60 trials the p99 is the
+  maximum, so it adds nothing). It is a bracket by write times in any case: a
+  restart shorter than the gap between two writes is seen as the gap.
+
+  What carries the decision to keep 100 is the real watcher, as the 300-trial loop
+  above does it (two layers, an atomic replace the moment `watch()` returned):
+  **0 lost of 120**, event latency p50 57 and 58 ms, and the maximum of each job
+  153 and 154 ms -- the re-read's 100 ms plus the 50 ms debounce, which is what a
+  repaired loss looks like. Latency p90 was 151 to 153 ms, so between 6 and 29
+  trials a job were ones the re-read answered and the rest heard the event
+  themselves: the sample that tested `REARM_SETTLE` is the 12 to 58 trials of the
+  slow kind, not 120. So `REARM_SETTLE` stays **100**, with the last write lost a
+  tenth of it (a lower bound on the deaf period, not its length) and no loss at a
+  load the local measurement never reached, and the unresolved 120 ms trials are
+  recorded rather than explained away. The probe is not
+  kept: it took about 140 s and is a claim about the platform, which the suite
+  does not make.
+
+- **A restart that outlasts the settle cannot be detected, and is left to be
+  undetected (SIG-1318).** The loss is an event that **never arrives**, so there
+  is nothing to notice: what the source holds is a timer firing at
+  `REARM_SETTLE` and a re-read that compared equal, which is exactly what
+  "nothing happened" looks like too. What could tell them apart is more observation after the settle: another read
+  later, which is a poll under another name -- the thing this source is the
+  alternative to and `poll: true` is for -- or a canary file written into the
+  watched directory to see whether its event arrives, which puts a file in the
+  user's config directory and adds a timing dependency of its own, and is refused.
+  The one cheap signal there is, that a re-read **found** a change no event had
+  announced, is a repaired loss and not a lost one, and it is ambiguous besides:
+  a file edited between `createConfig()` and `watch()` looks the same. So no
+  detector and no log line, and the limit is the one the entry above states: a
+  restart slower than the settle is silent. A retry loop is refused for the same
+  reason it is everywhere here. If the runner ever shows a lost edit after a
+  watcher was added, `REARM_SETTLE` is the number to question, and the probe is
+  rewritten from the description above.
 
 - **Linux and Windows lose nothing, as the source says they would.** One
   throwaway CI run (run 50526091747 on PR #1277, since reverted; a probe script
@@ -2310,19 +2382,32 @@ that suspicion, and **it is real, on macOS, and it is a loss and not a delay.**
   sleeps.** The debounce, the compare, the retry, the diff, the dispatch, the
   latch, the handler sets and every refusal run against a function that fires on
   demand, with vitest's fake timers for the debounce -- which is the repository's
-  own idiom rather than a new seam. 64 tests in tens of milliseconds.
+  own idiom rather than a new seam. That is `watch.test.ts` (73 tests as of
+  SIG-1319, under a tenth of a second in a one-file run: 71 to 86 ms, re-measured
+  for SIG-1318).
+  Its `fakeSource()` calls `onEvent()` for an event and `onEvent(true)` for a
+  re-read, and `fireRaw()` passes anything else, as a source handing `onEvent`
+  straight to `fs.watch` does; `watch-source-types.test.ts` is the compiler's
+  half, which compiles that pass-through. SIG-1319 first pinned the opposite, an
+  `@ts-expect-error` on it, and #1277's review reversed that: the parameter is
+  `unknown`, so a source written against the old `() => void` still compiles.
 - **The fs source's climb, refcount and re-target run against a wrapped
   `node:fs`**, which is `atomic-temp.test.ts`'s and `shake-walk.test.ts`'s own
   technique and for their reason: which directory the source ended up watching is
   visible nowhere outside, and the alternative is a seam whose only reader would
-  be that file. 38 tests, likewise.
-- **Seven integration tests await real events, sequenced rather than slept.** A
+  be that file. That is `watch-fs.test.ts` (48 tests as of SIG-1319), likewise.
+- **The integration tests in `watch-real.test.ts` await real events, sequenced rather than slept.** A
   negative is asserted by waiting for a **later** event and then counting, never
   by waiting a fixed time and hoping -- so "our own `save()` published nothing" is
   established by an external write afterwards whose own publish arrives, by which
-  time the save's event has certainly been handled. About 800ms for those seven,
-  against tens of milliseconds for the 106 above them, which is what says
-  the injectable source is worth having.
+  time the save's event has certainly been handled. Seven of
+  them as of SIG-1319, about 2.3 s in a one-file run (about 800 ms when
+  the first was written), against under a tenth of a second each, in the same kind of run,
+  for the files above them and `watch-debug.test.ts` (57 to 86 ms, re-measured
+  for SIG-1318), which is what says the injectable source is worth having. A
+  count here is anchored to the change that took it and is no claim
+  about the tree today: re-derive it with `pnpm vitest run <file>` rather than
+  trusting it.
 - **And the first change in each of them is re-applied until it lands**, which is
   not a sleep dressed up: every one writes microseconds after `watch()`, so every
   one is in the cold-start window by construction. Re-applying is safe because the
