@@ -5,6 +5,7 @@ import {
   findHomeDirectory,
   listRuns,
   newestRun,
+  refuseHomeDirectory,
   orderSuites,
   readRun,
   runFileName,
@@ -111,15 +112,20 @@ describe('hostHash', () => {
     );
   });
 
-  it('should change when the memory, the CPU or the node version of the hardware does', () => {
+  it('should change when the OS, the architecture, the CPU, the cores or the memory does', () => {
     for (const change of [
-      { memoryBytes: machine.memoryBytes * 2 },
+      { os: `${machine.os}x` },
+      { arch: `${machine.arch}x` },
       { cpu: `${machine.cpu} X` },
       { cores: machine.cores + 1 },
-      { arch: `${machine.arch}x` },
+      { memoryBytes: machine.memoryBytes * 2 },
     ]) {
       expect(hostHash({ ...machine, ...change })).not.toBe(hostHash(machine));
     }
+  });
+
+  it('should be a pinned function of those five, so that adding the host name fails here', () => {
+    expect(hostHash(fixture().results[0].machine)).toBe('f13d1636');
   });
 });
 
@@ -131,6 +137,12 @@ describe('validateRun', () => {
   it('should refuse a field a run does not have', () => {
     expect(validateRun({ ...fixture(), hostname: 'x' })).toStrictEqual([
       'hostname is not a field of a run',
+    ]);
+  });
+
+  it('should refuse a host that is a hash of some other machine', () => {
+    expect(validateRun({ ...fixture(), host: '00000000' })).toStrictEqual([
+      'host is not the hash of results[0].machine',
     ]);
   });
 
@@ -149,7 +161,7 @@ describe('validateRun', () => {
 
   it('should refuse results from two machines, or two commits, under one run', () => {
     const machine = fixture();
-    machine.results[1].machine.cores = 64;
+    machine.results[1].machine.arch = 'riscv64';
     const commit = fixture();
     commit.results[2].revision.commit = 'f'.repeat(40);
 
@@ -185,6 +197,7 @@ describe('writing a run', () => {
     expect(readRun(file)).toStrictEqual(run);
     expect(listRuns(join(dir, 'nested'))).toStrictEqual([file]);
     expect(listRuns(join(dir, 'missing'))).toStrictEqual([]);
+    expect(listRuns(file)).toStrictEqual([]);
   });
 
   it('should refuse to write the home directory, which a note could carry', () => {
@@ -192,7 +205,7 @@ describe('writing a run', () => {
     run.results[0].notes = ['measured in /home/alice/project'];
 
     expect(() => writeRun(run, join(tmp(), 'run.json'), { home: '/home/alice' })).toThrow(
-      /contains this machine's home directory/
+      /holds this machine's home directory/
     );
     expect(() => writeRun(run, join(tmp(), 'run.json'), { home: '/home/bob' })).not.toThrow();
   });
@@ -214,11 +227,28 @@ describe('writing a run', () => {
     expect(findHomeDirectory({ notes: ['/anything'] }, '/')).toBeUndefined();
   });
 
-  it('should not refuse a run for what the machine is called', () => {
-    // the host name is never written, and `linux` is in the machine block of a run on one
-    expect(() =>
-      writeRun(fixture(), join(tmp(), 'run.json'), { home: '/home/alice' })
-    ).not.toThrow();
+  it('should not take a short or one-segment home for a path in a note', () => {
+    // `/app` is in a footprint note about a route, and `/sigil` is inside `@ttylabs/sigil`
+    const run = { notes: ['`/app` (`runApp()`)', '@ttylabs/sigil', 'C:'] };
+
+    for (const home of ['/app', '/sigil', 'C:', '/', '']) {
+      expect(findHomeDirectory(run, home)).toBeUndefined();
+    }
+  });
+
+  it('should match a home at a path boundary only, and with or without a trailing slash', () => {
+    expect(findHomeDirectory({ notes: ['in /home/circleci/x'] }, '/home/ci')).toBeUndefined();
+    expect(findHomeDirectory({ notes: ['in /home/ci/x'] }, '/home/ci')).toBe('in /home/ci/x');
+    expect(findHomeDirectory({ notes: ['ran in /home/alice'] }, '/home/alice/')).toBe(
+      'ran in /home/alice'
+    );
+    expect(findHomeDirectory({ notes: ['/Users/a.b/x'] }, '/Users/a.b')).toBe('/Users/a.b/x');
+  });
+
+  it('should say which string held the home directory', () => {
+    expect(() => refuseHomeDirectory({ notes: ['ran in /home/alice/x'] }, '/home/alice')).toThrow(
+      /home directory: "ran in \/home\/alice\/x"/
+    );
   });
 
   it('should name the file when it is not JSON, or not a run', () => {

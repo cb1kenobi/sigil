@@ -23,11 +23,13 @@ const OWN = '@ttylabs/';
  * @returns {string}
  */
 function digits(value) {
-  return value >= 100
-    ? String(Math.round(value))
-    : value >= 10
-      ? value.toFixed(1)
-      : value.toFixed(2);
+  // rounded to three digits first, so that 99.96 is 100 and not 100.0, and 9.996 is 10.0
+  const rounded = Number(value.toPrecision(3));
+  return rounded >= 100
+    ? String(Math.round(rounded))
+    : rounded >= 10
+      ? rounded.toFixed(1)
+      : rounded.toFixed(2);
 }
 
 /**
@@ -69,6 +71,9 @@ export function formatMs(ms) {
  * @returns {string} `512 B`, `1.50 KiB`, `12.3 MiB`, `1.50 GiB`.
  */
 export function formatBytes(bytes) {
+  if (bytes < 1000) {
+    return `${Math.round(bytes)} B`;
+  }
   return scaled(bytes, [
     ['B', 1],
     ['KiB', 1024],

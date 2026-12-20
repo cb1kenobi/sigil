@@ -8,7 +8,7 @@
  */
 import { hostHash } from './machine.mjs';
 import { validateResult } from './results.mjs';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 
@@ -115,7 +115,7 @@ export function validateRun(run) {
   }
   for (const key of ['startedAt', 'finishedAt']) {
     const stamp = value[key];
-    if (typeof stamp !== 'string' || !/^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(stamp)) {
+    if (typeof stamp !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(stamp)) {
       errors.push(`${key} must be an ISO 8601 UTC date`);
     }
   }
@@ -133,6 +133,15 @@ export function validateRun(run) {
     errors.push('results must list at least one scenario');
     return errors;
   }
+  const hardware = value.results[0]?.machine;
+  if (
+    typeof value.host === 'string' &&
+    /^[0-9a-f]{8}$/.test(value.host) &&
+    validateResult(value.results[0]).length === 0 &&
+    value.host !== hostHash(hardware)
+  ) {
+    errors.push('host is not the hash of results[0].machine');
+  }
   /** @type {Result | undefined} */
   let first;
   value.results.forEach((result, index) => {
@@ -145,13 +154,9 @@ export function validateRun(run) {
     }
     first ??= result;
     // one run is one machine at one commit; a file that mixes two is two claims under one name
-    const a = JSON.stringify([first.machine.cpu, first.machine.cores, first.machine.memoryBytes]);
-    const b = JSON.stringify([
-      result.machine.cpu,
-      result.machine.cores,
-      result.machine.memoryBytes,
-    ]);
-    if (a !== b || first.machine.node !== result.machine.node) {
+    const same = (/** @type {Result['machine']} */ m) =>
+      JSON.stringify([m.os, m.arch, m.cpu, m.cores, m.memoryBytes, m.node]);
+    if (same(first.machine) !== same(result.machine)) {
       errors.push(`results[${index}] ran on a different machine from results[0]`);
     }
     if (first.revision.commit !== result.revision.commit) {
@@ -259,11 +264,34 @@ function spelled(path) {
  * @returns {string | undefined} The first string that holds it, or nothing.
  */
 export function findHomeDirectory(value, home = homedir()) {
-  // a home of `/` or `C:` would match everything; only a path worth hiding is hidden
-  const needle = spelled(home);
-  return needle.length < 4
-    ? undefined
-    : strings(value).find((text) => spelled(text).includes(needle));
+  const needle = spelled(home).replace(/\/+$/, '');
+  // A home of one segment (`/root`, `/app`, `C:`) names nobody, and as a substring it would match
+  // `/app` in a note about a route, or `/sigil` in `@ttylabs/sigil`. A home with a user in it has
+  // two. The match also has to start and stop at a path boundary, so that `/home/ci` is not
+  // `/home/circleci`.
+  if (needle.split('/').filter(Boolean).length < 2) {
+    return undefined;
+  }
+  const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const at = new RegExp(`(?<![\\w.~-])${escaped}(?![\\w.~-])`);
+  return strings(value).find((text) => at.test(spelled(text)));
+}
+
+/**
+ * Refuses a result that holds the home directory, saying which string. Asked of each result as it
+ * arrives, so that a run stops at the first and not after the last.
+ *
+ * @param {unknown} result
+ * @param {string} [home]
+ * @throws {Error} Naming the string.
+ */
+export function refuseHomeDirectory(result, home = homedir()) {
+  const found = findHomeDirectory(result, home);
+  if (found !== undefined) {
+    throw new Error(
+      `it holds this machine's home directory: ${JSON.stringify(found.slice(0, 120))}`
+    );
+  }
 }
 
 /**
@@ -277,9 +305,11 @@ export function findHomeDirectory(value, home = homedir()) {
  */
 export function writeRun(run, file, { home = homedir() } = {}) {
   assertRun(run);
-  if (findHomeDirectory(run, home) !== undefined) {
+  try {
+    refuseHomeDirectory(run, home);
+  } catch (error) {
     throw new Error(
-      `Refusing to write ${basename(file)}: it contains this machine's home directory.`
+      `Refusing to write ${basename(file)}: ${error instanceof Error ? error.message : error}`
     );
   }
   mkdirSync(dirname(file), { recursive: true });
@@ -314,7 +344,7 @@ export function readRun(file) {
  * @returns {string[]} Paths; empty when the directory is not there.
  */
 export function listRuns(dir) {
-  return existsSync(dir)
+  return existsSync(dir) && statSync(dir).isDirectory()
     ? readdirSync(dir)
         .filter((name) => name.endsWith('.json'))
         .sort()

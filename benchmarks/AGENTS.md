@@ -892,6 +892,14 @@ order a reader meets it.
   the file or the report. `findHomeDirectory()` asks each result as it arrives, and `writeRun()`
   asks the run, whether the home directory is in any string, with slashes and case folded, because
   a Windows path is `C:\\Users\\x` in JSON text and `C:/Users/x` in half the tools that print one.
+  A home of one segment (`/root`, `/app`) is not asked either, since it names nobody and as a substring
+  it matched `/app` in a footprint note and `/sigil` inside `@ttylabs/sigil`; the match starts and stops at a
+  path boundary, so `/home/ci` is not `/home/circleci`. What it does not catch: a Windows 8.3 short path
+  (`C:\Users\RUNNER~1`), a symlinked home spelled by its target, and a result whose strings the call in
+  `scripts/run.mjs` never reaches (the call itself is three lines of glue with no test of its own; the
+  function it calls is tested). A run is also checked whole by `writeRun()`, and `validateRun()` holds
+  `host` to `hostHash()` of the first result's machine and every result to one OS, architecture,
+  CPU, core count, memory and node.
   The host name is deliberately not asked: nothing writes it, and a name as short as `linux`
   or `node` matched the machine block of an ordinary run and refused it after twenty minutes of
   work. A `--quick` run is `-quick` and a run of some suites names them

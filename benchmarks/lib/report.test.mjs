@@ -35,6 +35,12 @@ describe('formatMs', () => {
     expect(formatMs(0.0009)).toBe('900 ns');
   });
 
+  it('should write three digits and not four, at the edge of a power of ten', () => {
+    expect(formatMs(99.96)).toBe('100 ms');
+    expect(formatMs(9.996)).toBe('10.0 ms');
+    expect(formatMs(0.09996)).toBe('100 µs');
+  });
+
   it('should never write an exponent, and should move up a unit when rounding reaches 1000', () => {
     expect(formatMs(999.5)).toBe('1.00 s');
     expect(formatMs(0.9996)).toBe('1.00 ms');
@@ -59,6 +65,8 @@ describe('formatBytes and formatRatio', () => {
   it('should never write an exponent, and has a unit above MiB', () => {
     expect(formatBytes(1000 * 1024)).toBe('0.98 MiB');
     expect(formatBytes(1023.6)).toBe('1.00 KiB');
+    expect(formatBytes(7)).toBe('7 B');
+    expect(formatBytes(999)).toBe('999 B');
     expect(formatBytes(1500 * 1024 * 1024)).toBe('1.46 GiB');
     expect(formatBytes(1023.9 * 1024 * 1024)).toBe('1.00 GiB');
   });
@@ -105,6 +113,17 @@ describe('renderReport', () => {
   it("should say which row the ratios are to, and when none is sigil's", () => {
     expect(report).toContain('Ratios are of the times, to sigil (build)');
     expect(report).toContain("to commander, the first row: no row is sigil's.");
+  });
+
+  it('should show the written and allocated bytes, and the footprint, as sizes and counts', () => {
+    const smoke = rowsOf(report, 'smoke / three-flags');
+    const footprint = rowsOf(report, 'footprint / install');
+
+    expect(smoke[0].slice(-2)).toStrictEqual(['Written', 'Allocated']);
+    expect(smoke[1].slice(-2)).toStrictEqual(['512 B', '3.00 MiB']);
+    expect(smoke[2].slice(-2)).toStrictEqual(['-', '-']);
+    expect(footprint[0].slice(-3)).toStrictEqual(['packedBytes', 'packages', 'installScripts']);
+    expect(footprint[2].slice(-3)).toStrictEqual(['879 KiB', '14', '0']);
   });
 
   it('should show a column only for a scenario that has the field', () => {

@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "host": "abcd1234",
+  "host": "f13d1636",
   "startedAt": "2026-01-02T03:04:05.000Z",
   "finishedAt": "2026-01-02T03:10:00.000Z",
   "quick": false,
@@ -62,7 +62,23 @@
             "max": 0.6000000000000001
           },
           "rounds": [0.1, 0.1],
-          "notes": "Also dispatches | a command."
+          "notes": "Also dispatches | a command.",
+          "bytes": {
+            "n": 1000,
+            "min": 409.6,
+            "median": 512,
+            "mean": 563.2,
+            "p95": 600,
+            "max": 1800
+          },
+          "allocated": {
+            "n": 1000,
+            "min": 2516582.4000000004,
+            "median": 3145728,
+            "mean": 3460300.8000000003,
+            "p95": 4194304,
+            "max": 12582912
+          }
         }
       ],
       "notes": ["A note on the scenario."]

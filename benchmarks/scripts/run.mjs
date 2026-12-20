@@ -15,7 +15,7 @@
 import { assertBuildsCurrent } from '../lib/build-check.mjs';
 import { describeMachine, hostHash } from '../lib/machine.mjs';
 import { formatResult, resultsDir } from '../lib/results.mjs';
-import { createRun, findHomeDirectory, orderSuites, runPath, writeRun } from '../lib/run.mjs';
+import { createRun, refuseHomeDirectory, orderSuites, runPath, writeRun } from '../lib/run.mjs';
 import { existsSync, readdirSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -82,9 +82,11 @@ const results = [];
 for (const name of suites) {
   const suite = await import(pathToFileURL(join(suitesDir, name, 'index.mjs')).href);
   for (const result of await suite.run({ quick })) {
-    if (findHomeDirectory(result) !== undefined) {
+    try {
+      refuseHomeDirectory(result);
+    } catch (error) {
       throw new Error(
-        `${result.suite} / ${result.scenario} holds this machine's home directory. Nothing was written.`
+        `${result.suite} / ${result.scenario}: ${error instanceof Error ? error.message : error}. Nothing was written.`
       );
     }
     results.push(result);
