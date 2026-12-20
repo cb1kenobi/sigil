@@ -123,10 +123,39 @@ function whole(
   return value;
 }
 
+/** The formats of a screen as text, which every tool that returns one takes. */
+const TEXT_FORMATS = ['text', 'styled'] as const;
+
+/** What `app_screen` takes: the text formats, and a picture. */
+const SCREEN_FORMATS = [...TEXT_FORMATS, 'png'] as const;
+
 /** How a call asked for the screen it gets back. */
 interface ScreenOptions {
-  format: 'styled' | 'text';
+  format: (typeof TEXT_FORMATS)[number];
   scrollback: number | undefined;
+}
+
+/**
+ * Reads `format` off a call, and is the one place that says which are accepted:
+ * the error lists exactly `accepted`, so each tool's refusal names that tool's
+ * formats and not another's. A tool reads it **first**, before it does anything
+ * -- see `screenOptions()`.
+ *
+ * @param args - The call's arguments.
+ * @param accepted - The formats this tool takes, the first of which is the default.
+ * @returns The format.
+ * @throws Where it is not one of `accepted`.
+ */
+function formatOf<F extends string>(args: Record<string, unknown>, accepted: readonly F[]): F {
+  const format = args.format ?? accepted[0];
+  const found = accepted.find((one) => one === format);
+  if (found === undefined) {
+    const quoted = accepted.map((one) => JSON.stringify(one));
+    throw new TypeError(
+      `Expected format to be ${quoted.slice(0, -1).join(', ')} or ${quoted.at(-1)}`
+    );
+  }
+  return found;
 }
 
 /**
@@ -139,10 +168,7 @@ interface ScreenOptions {
  * @returns The options `screenResult()` takes.
  */
 function screenOptions(args: Record<string, unknown>): ScreenOptions {
-  const format = args.format ?? 'text';
-  if (format !== 'text' && format !== 'styled') {
-    throw new TypeError('Expected format to be "text" or "styled"');
-  }
+  const format = formatOf(args, TEXT_FORMATS);
   return { format, scrollback: whole(args, 'scrollback', 0, 100_000) };
 }
 
@@ -449,8 +475,9 @@ export function driveTools(sessions: Sessions): ProtocolTool[] {
       name: 'app_screen',
       run: async (args) => {
         const session = sessions.get(args.session);
-        if (args.format !== 'png') {
-          return screenResult(session, screenOptions(args));
+        const format = formatOf(args, SCREEN_FORMATS);
+        if (format !== 'png') {
+          return screenResult(session, screenOptions({ ...args, format }));
         }
         if (args.scrollback !== undefined && args.scrollback !== 0) {
           throw new TypeError(
@@ -576,7 +603,11 @@ export function driveTools(sessions: Sessions): ProtocolTool[] {
       inputSchema: {
         additionalProperties: false,
         properties: {
-          force: { default: false, description: 'Kill at once (SIGKILL).', type: 'boolean' },
+          force: {
+            default: false,
+            description: 'Kill at once (SIGKILL on POSIX).',
+            type: 'boolean',
+          },
           scrollback: SCROLLBACK,
           session: SESSION,
         },
