@@ -2272,14 +2272,14 @@ that suspicion, and **it is real, on macOS, and it is a loss and not a delay.**
   entry): a restart slower than it and the debounce together reopens the loss
   with nothing to say so, and nothing here can say so (the entry after that).
 
-- **`REARM_SETTLE` holds on the macOS runner, at a load of four to seven per CPU
+- **`REARM_SETTLE` holds on the macOS runner, at a load of four to eight per CPU
   (SIG-1318).** One throwaway CI run (run 50530475817 on PR #1281, the probe a
   test file in the ordinary suite and reverted in the next commit, no workflow
   edit; `darwin` only, and a probe that logged and could not fail) on the
   self-hosted runner `yojimbo`, 10 CPUs. The one-minute load average the probe
   saw was **41.6 and 50.3 at the start of the two jobs and 54.9 and 76.1 at the
-  end** -- the suite's other jobs and other pull requests' were running beside it,
-  which is the load a config test meets there. Two of the three macOS jobs ran:
+  end**, which is 4.2 to 7.6 per CPU -- the suite's other jobs and other pull
+  requests' were running beside it, which is the load a config test meets there. Two of the three macOS jobs ran:
   node 26.15.0 (job 155918352497, `yojimbo`) and node 22.24.0 (job 155918352513,
   `yojimbo-2`). The third, node 24, sat queued behind other pull requests' jobs
   for about fifty minutes and was abandoned; node 24.18 and 26.15 are both libuv
@@ -2370,7 +2370,8 @@ that suspicion, and **it is real, on macOS, and it is a loss and not a delay.**
   latch, the handler sets and every refusal run against a function that fires on
   demand, with vitest's fake timers for the debounce -- which is the repository's
   own idiom rather than a new seam. That is `watch.test.ts` (73 tests as of
-  SIG-1319, about a tenth of a second in a one-file run).
+  SIG-1319, under a tenth of a second in a one-file run: 71 to 86 ms, re-measured
+  for SIG-1318).
   Its `fakeSource()` follows what `WatchSource` documents -- `onEvent()` and
   `onEvent(true)`, never another argument -- and `fireRaw()` is the one way a
   test breaks that on purpose; `watch-source-types.test.ts` is the compiler's
@@ -2387,9 +2388,10 @@ that suspicion, and **it is real, on macOS, and it is a loss and not a delay.**
   established by an external write afterwards whose own publish arrives, by which
   time the save's event has certainly been handled. Seven of
   them as of SIG-1319, about 2.3 s in a one-file run (about 800 ms when
-  the first was written), against tens of milliseconds for the files above them
-  and `watch-debug.test.ts`, which is what says the injectable source is worth
-  having. A count here is anchored to the change that took it and is no claim
+  the first was written), against under a tenth of a second each, in the same kind of run,
+  for the files above them and `watch-debug.test.ts` (57 to 86 ms, re-measured
+  for SIG-1318), which is what says the injectable source is worth having. A
+  count here is anchored to the change that took it and is no claim
   about the tree today: re-derive it with `pnpm vitest run <file>` rather than
   trusting it.
 - **And the first change in each of them is re-applied until it lands**, which is
