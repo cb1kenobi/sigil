@@ -1,7 +1,7 @@
 import type { Backend, Launch } from './spawn.js';
 import type { PtyExit } from './types.js';
 import { processIsGone } from '@ttylabs/sigil/which';
-import { closeSync, constants as fsConstants, openSync } from 'node:fs';
+import { closeSync, constants as fsConstants, openSync, readSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { constants } from 'node:os';
 
@@ -152,6 +152,90 @@ function holdSlave(child: NodePtyChild): (() => void) | undefined {
   };
 }
 
+/**
+ * What the child has already written, taken off the terminal's master side before
+ * anything else can reach it.
+ *
+ * Opening the terminal's other end (`holdSlave()`) after the child has ended throws the
+ * unread output away on macOS: a host that was not running between `spawn()` and the
+ * open, for as long as a quick child takes to write and exit, found nothing, and node-pty
+ * then reported the exit as though there had been none (SIG-1309). So the master is read
+ * first, which is a synchronous read of a descriptor node-pty has made non-blocking, and
+ * what it holds is what the open can no longer take. A read that would wait, a hangup and
+ * anything else that fails all end it: what is still to come is read as it always was.
+ *
+ * The descriptor is node-pty's `fd`, which is not in its types. It is read here before
+ * node-pty's stream has been asked for anything, so nothing is taken from under it.
+ */
+function drainMaster(child: NodePtyChild): Uint8Array[] {
+  const fd = (child as { fd?: unknown }).fd;
+  const chunks: Uint8Array[] = [];
+  if (typeof fd !== 'number') {
+    return chunks;
+  }
+  // a macOS terminal holds about a kilobyte, so one read is nearly always the lot
+  const buffer = Buffer.alloc(4096);
+  let total = 0;
+  while (total < DRAIN_LIMIT) {
+    let read: number;
+    try {
+      read = readSync(fd, buffer);
+    } catch {
+      break;
+    }
+    if (read === 0) {
+      break;
+    }
+    chunks.push(Uint8Array.from(buffer.subarray(0, read)));
+    total += read;
+  }
+  return chunks;
+}
+
+/** The most `drainMaster()` takes: a bound on a loop that a child writing as fast as it is read could keep going. */
+const DRAIN_LIMIT = 1 << 20;
+
+/**
+ * How long a pid is waited for where node-pty names it after the spawn, which is Windows.
+ * It arrives with ConPTY's connection, 22 to 64 ms after the spawn on CI; the bound is node-pty's
+ * own for a connection that never completes, which it reports as an exit of its own.
+ */
+const PID_WAIT_MS = 5000;
+
+/** How often the pid is asked for, while it is waited for. */
+const PID_POLL_MS = 5;
+
+/**
+ * Resolves with the child's pid once node-pty has it, or `undefined` if the child ends
+ * first or the bound passes.
+ *
+ * node-pty on Windows learns it when ConPTY's output pipe connects, which is after
+ * `spawn()` has returned, and says so through nothing public: its `pid` is a plain
+ * property that is `0` until then. So it is asked for until it is named.
+ */
+export function pidOf(
+  child: Pick<NodePtyChild, 'pid'>,
+  exited: Promise<unknown>
+): Promise<number | undefined> {
+  if (child.pid !== 0) {
+    return Promise.resolve(child.pid);
+  }
+  return new Promise((resolve) => {
+    const settle = (): void => {
+      clearInterval(poll);
+      clearTimeout(bound);
+      resolve(child.pid || undefined);
+    };
+    const poll = setInterval(() => {
+      if (child.pid !== 0) {
+        settle();
+      }
+    }, PID_POLL_MS);
+    const bound = setTimeout(settle, PID_WAIT_MS);
+    void exited.then(settle);
+  });
+}
+
 /** A signal's name from its number, as `ChildProcess` reports one. */
 function signalName(signal: number): NodeJS.Signals | null {
   for (const [name, value] of Object.entries(constants.signals)) {
@@ -175,8 +259,20 @@ export function nodeExit(exit: { exitCode: number; signal?: number }): PtyExit {
   return { code: exit.exitCode, signal: null };
 }
 
-/** Starts a child under node-pty. */
-export function spawnNode(launch: Launch, deliver: (data: Uint8Array) => void): Backend {
+/**
+ * Starts a child under node-pty.
+ *
+ * @param launch - What to run, and where and at what size.
+ * @param deliver - Called with everything the child writes.
+ * @param afterSpawn - Called with the child's pid (which Windows learns later, so 0 there) once it has been started and before this has done
+ * anything about its terminal. It is a seam for a test, which blocks in it as a host the
+ * scheduler took away at the one moment that matters would have been blocked.
+ */
+export function spawnNode(
+  launch: Launch,
+  deliver: (data: Uint8Array) => void,
+  afterSpawn?: (pid: number) => void
+): Backend {
   const windows = process.platform === 'win32';
   const child = nodePty().spawn(
     launch.command,
@@ -204,8 +300,30 @@ export function spawnNode(launch: Launch, deliver: (data: Uint8Array) => void): 
       ?.inSocket;
     input?.on('error', () => {});
   }
+  afterSpawn?.(child.pid);
+  // read before the terminal is held, for what a late hold would throw away: see
+  // `drainMaster()`. It is delivered in front of the first thing the event loop reports, a
+  // chunk or the exit, or at the end of the loop's first turn if that comes sooner: never
+  // before the loop turns, which is when output was always first delivered, so a listener
+  // added at any point before then still sees all of it, in order. The turn is the half that
+  // is easy to leave out. A child that writes once and then waits -- a prompt, `ready` and
+  // nothing more until it is spoken to -- has nothing more for node-pty to report, so the
+  // output the drain took was held for an event that never came and the screen stayed
+  // empty: `drive.test.ts` waited 30 s on a macOS runner for a line the child had written
+  let early = discardsUnreadOutput(process.platform) ? drainMaster(child) : [];
+  const flushEarly = (): void => {
+    const chunks = early;
+    early = [];
+    for (const chunk of chunks) {
+      deliver(chunk);
+    }
+  };
+  if (early.length > 0) {
+    setImmediate(flushEarly);
+  }
   // opened before anything is read, which is before the hangup of a child that has already
-  // ended can be seen: the kernel asks whether the terminal is hung up when it is polled
+  // ended can be seen on Linux: the kernel asks whether the terminal is hung up when it is
+  // polled
   const release =
     endsReadAtHangup(process.versions.uv, process.platform) ||
     discardsUnreadOutput(process.platform)
@@ -213,12 +331,14 @@ export function spawnNode(launch: Launch, deliver: (data: Uint8Array) => void): 
       : undefined;
   const encoder = new TextEncoder();
   child.onData((data) => {
+    flushEarly();
     deliver(typeof data === 'string' ? encoder.encode(data) : data);
   });
   const exited = new Promise<PtyExit>((resolve) => {
     // node-pty reports the exit once the terminal's output has been read to its end,
     // so nothing the child wrote is still on its way
     child.onExit((exit) => {
+      flushEarly();
       release?.();
       resolve(nodeExit(exit));
       if (windows) {
@@ -249,6 +369,7 @@ export function spawnNode(launch: Launch, deliver: (data: Uint8Array) => void): 
     get pid() {
       return child.pid;
     },
+    started: windows ? pidOf(child, exited) : Promise.resolve(child.pid),
     resize(cols, rows) {
       try {
         child.resize(cols, rows);

@@ -158,6 +158,32 @@
           "env": [],
           "hidden": false,
           "long": [
+            "--format"
+          ],
+          "multiple": false,
+          "required": false,
+          "short": [],
+          "takesValue": true,
+          "type": "string"
+        },
+        {
+          "choices": [],
+          "env": [],
+          "hidden": false,
+          "long": [
+            "--json"
+          ],
+          "multiple": false,
+          "required": false,
+          "short": [],
+          "takesValue": false,
+          "type": "bool"
+        },
+        {
+          "choices": [],
+          "env": [],
+          "hidden": false,
+          "long": [
             "--name"
           ],
           "multiple": false,
@@ -321,7 +347,34 @@
       "args": [],
       "default": false,
       "hidden": false,
-      "options": [],
+      "options": [
+        {
+          "choices": [],
+          "env": [],
+          "hidden": false,
+          "long": [
+            "--allow"
+          ],
+          "multiple": true,
+          "required": false,
+          "short": [],
+          "takesValue": true,
+          "type": "string"
+        },
+        {
+          "choices": [],
+          "env": [],
+          "hidden": false,
+          "long": [
+            "--cwd"
+          ],
+          "multiple": false,
+          "required": false,
+          "short": [],
+          "takesValue": true,
+          "type": "string"
+        }
+      ],
       "path": [
         "mcp"
       ],
@@ -597,6 +650,32 @@
           "short": [],
           "takesValue": true,
           "type": "string"
+        },
+        {
+          "choices": [],
+          "env": [],
+          "hidden": false,
+          "long": [
+            "--format"
+          ],
+          "multiple": false,
+          "required": false,
+          "short": [],
+          "takesValue": true,
+          "type": "string"
+        },
+        {
+          "choices": [],
+          "env": [],
+          "hidden": false,
+          "long": [
+            "--json"
+          ],
+          "multiple": false,
+          "required": false,
+          "short": [],
+          "takesValue": false,
+          "type": "bool"
         },
         {
           "choices": [],

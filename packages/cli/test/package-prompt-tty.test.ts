@@ -2,7 +2,15 @@ import { binaryName, hostTarget } from '../src/build/compile.ts';
 import { TTY_PRELOAD, typeKeys } from './tty-child.ts';
 import { whichSync } from '@ttylabs/sigil/which';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -29,6 +37,13 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
  * published bin, and running from source means an edit is asserted rather than
  * the last build. `bun` has to be installed, since answering the prompt builds
  * a real binary -- the point is that the answer is *used*, not merely collected.
+ *
+ * Nothing here touches the developer's runtime cache, and nothing is downloaded (SIG-1298).
+ * `test/setup.ts` gives every file a cache of its own, which `run()` passes on by spreading
+ * `process.env`; and the prompt's list is the registries' newest releases plus what is local, so
+ * with an empty temporary cache it offered Bun's newest and fetched it -- 138 MB, over the network,
+ * on every run. `seedListings()` writes the one thing that makes the list local: a fresh, empty
+ * listing, which is how `latest()` already says "nothing newer is known".
  */
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -96,6 +111,29 @@ function run(
   });
 }
 
+/**
+ * Writes a fresh, empty release listing for each runtime into this test's cache, so the picker
+ * offers what is installed and asks no registry.
+ *
+ * The file is the product's own cache of what a registry said -- `remember()` in `runtimes.ts` is
+ * what writes it -- and a fresh one is reused rather than fetched again, so this is a seam the code
+ * already has, not one added for the test. An empty list is the honest one: the first row is then
+ * the newest Bun that is already on the machine, and the answer is built with it.
+ */
+function seedListings(): void {
+  const dir = join(process.env.XDG_CACHE_HOME ?? '', 'sigil', 'runtimes');
+
+  mkdirSync(dir, { recursive: true });
+
+  for (const runtime of ['bun', 'node']) {
+    writeFileSync(
+      join(dir, `${runtime}-versions.json`),
+      `${JSON.stringify({ releases: [], ts: Date.now() })}\n`,
+      'utf-8'
+    );
+  }
+}
+
 describe('sigil package with no runtime named', () => {
   let out: string;
 
@@ -120,6 +158,34 @@ describe('sigil package with no runtime named', () => {
     expect(ran.stderr).toContain('sigil.json');
   }, 200_000);
 
+  it.each([
+    ['on a terminal', true],
+    ['where there is nobody to ask', false],
+  ])(
+    'should refuse with --json and no runtime, as an error on stderr, %s',
+    async (_where, tty) => {
+      // SIG-1294: a format is a request for one document on stdout, so a picker drawn over
+      // it is the wrong answer even where somebody could answer it. `--json` refuses
+      // exactly as it does with no terminal at all. `Enter` is typed anyway, so a prompt
+      // that fired would be answered and the run would build -- the assertions below fail
+      // on that, where a run that merely hung would fail on the watchdog.
+      const ran = await run(out, ['--json'], { keys: ['\r'], tty });
+
+      expect(ran.code).toBe(1);
+      expect(ran.stdout).toBe('');
+      expect(ran.stdout + ran.stderr).not.toContain('Which runtime');
+
+      const { error } = JSON.parse(ran.stderr) as { error: { message: string; name: string } };
+
+      expect(error.name).toBe('CLIError');
+      expect(error.message).toContain('--runtime is required');
+      // and it says how to get the question back, which is to leave the format off
+      expect(error.message).toContain('without --json or --format');
+      expect(readdirSync(out)).toEqual([]);
+    },
+    200_000
+  );
+
   it.skipIf(!hasBun)(
     'should ask on a terminal, and build what was answered',
     async () => {
@@ -127,6 +193,8 @@ describe('sigil package with no runtime named', () => {
       // *binary* rather than only the question is the point: a prompt whose
       // answer is collected and dropped would satisfy any assertion about what
       // appeared on screen.
+      seedListings();
+
       const ran = await run(out, [], { keys: ['\r'] });
 
       expect(ran.stdout + ran.stderr).toContain('Which runtime');
@@ -140,6 +208,19 @@ describe('sigil package with no runtime named', () => {
       // and the output holds the binary alone -- no bundle, no chunks, which is
       // what `release/` being separate from `dist/` is for
       expect(readdirSync(out)).toEqual([BINARY]);
+
+      // SIG-1298: built with the Bun that is installed, so nothing was fetched into the cache
+      // this run was given. A listing that named a newer Bun would have put it there
+      const runtimes = join(process.env.XDG_CACHE_HOME ?? '', 'sigil', 'runtimes');
+
+      expect(existsSync(join(runtimes, 'bun'))).toBe(false);
+
+      // and no registry was asked, which would have rewritten the listing: a fetch that found
+      // the installed Bun already the newest release would fetch nothing into `bun/` either
+      expect(
+        (JSON.parse(readFileSync(join(runtimes, 'bun-versions.json'), 'utf-8')) as { releases: [] })
+          .releases
+      ).toEqual([]);
     },
     200_000
   );
