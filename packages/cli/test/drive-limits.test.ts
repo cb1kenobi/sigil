@@ -1,9 +1,20 @@
 import { writeExecutable } from '../../sigil/test/executable.ts';
-import { interpreterWarning } from '../src/drive/limits.ts';
+import { interpreterWarning, limit, resolveAllow, resolveRoot } from '../src/drive/limits.ts';
 import { type Answer, endClients, McpClient } from './drive-client.ts';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import {
+  existsSync,
+  linkSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, delimiter, dirname, join } from 'node:path';
+import { basename, delimiter, dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
@@ -307,22 +318,26 @@ describe('sigil mcp --allow', () => {
     }
   );
 
-  it.skipIf(process.platform === 'win32')(
-    'should refuse a link to a program that is on the list',
-    { timeout: SLOW },
-    async () => {
-      // a link is another name, and a list that followed it would let busybox's
-      // `ls` entry start busybox's `sh`
-      const link = join(sandbox, 'node-link');
-      symlinkSync(process.execPath, link);
-      const client = await server(['--allow', process.execPath]);
-      expect(await refused(client, { args: [where], command: link })).toContain(
-        'not one of the commands'
-      );
-      client.close();
-      await client.exited;
+  it('should refuse a link to a program that is on the list', { timeout: SLOW }, async () => {
+    // a link is another name, and a list that followed it would let busybox's
+    // `ls` entry start busybox's `sh`
+    const link = join(sandbox, process.platform === 'win32' ? 'node-link.exe' : 'node-link');
+    try {
+      symlinkSync(process.execPath, link, 'file');
+    } catch (err) {
+      // Windows makes a file link only with a privilege, which a runner may not have
+      if (process.platform === 'win32' && (err as NodeJS.ErrnoException).code === 'EPERM') {
+        return;
+      }
+      throw err;
     }
-  );
+    const client = await server(['--allow', process.execPath]);
+    expect(await refused(client, { args: [where], command: link })).toContain(
+      'not one of the commands'
+    );
+    client.close();
+    await client.exited;
+  });
 
   it(
     "should not let a file written into the server's directory become an entry",
@@ -381,6 +396,10 @@ describe('sigil mcp --allow and an interpreter (SIG-1292)', () => {
       'tsx',
       'py',
       'dash',
+      'ash',
+      'csh',
+      'tcsh',
+      'mksh',
     ]) {
       expect(interpreterWarning([join(sandbox, name)]), name).toContain('not a sandbox');
     }
@@ -406,9 +425,12 @@ describe('sigil mcp --allow and an interpreter (SIG-1292)', () => {
       writeFileSync(busybox, '');
       symlinkSync(busybox, join(bin, 'ls'));
       symlinkSync(busybox, join(bin, 'sh'));
+      // Alpine's /bin/ash is one, and warns by its own name as /bin/sh does
+      symlinkSync(busybox, join(bin, 'ash'));
       expect(interpreterWarning([join(bin, 'ls')])).toBeUndefined();
       expect(interpreterWarning([busybox])).toContain('--allow busybox ');
       expect(interpreterWarning([join(bin, 'sh')])).toContain('--allow sh ');
+      expect(interpreterWarning([join(bin, 'ash')])).toContain('--allow ash ');
       const dangling = join(sandbox, 'dangling');
       symlinkSync(join(sandbox, 'no-such-target'), dangling);
       expect(interpreterWarning([dangling])).toBeUndefined();
@@ -448,5 +470,178 @@ describe('sigil mcp --allow and an interpreter (SIG-1292)', () => {
     client.close();
     await client.exited;
     expect(client.stderr).toBe('');
+  });
+});
+
+/**
+ * What the file system says about two spellings (SIG-1293).
+ *
+ * `limit()` is called directly: nothing here starts a program, so the files are
+ * ones that are only ever found. The file system is the oracle for whether two
+ * spellings are one file -- NTFS and APFS fold case, ext4 does not -- and each test
+ * asks it rather than the platform, so the same test asserts an acceptance where
+ * the spellings are one name and a refusal where they are two.
+ */
+describe('limit(): names as the file system compares them', () => {
+  /** A program that is only ever looked up, in a directory of its own. */
+  function program(dir: string, name: string): string {
+    mkdirSync(dir, { recursive: true });
+    const path = join(dir, process.platform === 'win32' ? `${name}.cmd` : name);
+    writeExecutable(path, process.platform === 'win32' ? '@echo off\r\n' : '#!/bin/sh\n');
+    return path;
+  }
+
+  /** The same name, in other case: `Ünï` is `ÜNÏ`, which is not ASCII's case rule. */
+  function recased(path: string): string {
+    return path.replace(/[^\\/]+$/, (name) => name.toUpperCase());
+  }
+
+  it('should accept a non-ASCII command spelled in another case where the file system says it is one name', async () => {
+    const path = program(join(sandbox, 'allow-case'), '\u00dcn\u00ef-tool');
+    const [entry] = resolveAllow([path]);
+    const variant = recased(path);
+    expect(variant).not.toBe(path);
+    const same = existsSync(variant);
+    const call = limit({ allow: [entry!] }, { command: variant });
+    if (same) {
+      // the entry is what is started, as it was read, whatever the client typed
+      expect((await call).command).toBe(path);
+    } else {
+      // ext4 and its kind: another name, which is another file that is not there
+      await expect(call).rejects.toThrow('Cannot find');
+    }
+  });
+
+  it('should refuse a different file whose name only lowercases to the same', async () => {
+    // U+212A is the Kelvin sign, which `toLowerCase()` makes a `k` and NTFS keeps apart
+    const dir = join(sandbox, 'allow-kelvin');
+    const path = program(dir, 'tool-k');
+    const other = join(dir, basename(path).replace('k', '\u212A'));
+    let one = false;
+    try {
+      writeExecutable(other, process.platform === 'win32' ? '@echo off\r\n' : '#!/bin/sh\n');
+    } catch {
+      one = true;
+    }
+    one ||= realpathSync.native(other) === path;
+    const [entry] = resolveAllow([path]);
+    const call = limit({ allow: [entry!] }, { command: other });
+    if (one) {
+      expect((await call).command).toBe(path);
+    } else {
+      await expect(call).rejects.toThrow('not one of the commands');
+    }
+  });
+
+  it('should refuse a hard link to a program that is on the list', async () => {
+    // the same file under a name of its own, which a program that acts on the name it
+    // was run by can tell: a link is another name on every platform
+    const path = program(join(sandbox, 'allow-hard'), 'tool');
+    const hard = join(dirname(path), basename(path).replace('tool', 'hard'));
+    linkSync(path, hard);
+    const [entry] = resolveAllow([path]);
+    await expect(limit({ allow: [entry!] }, { command: hard })).rejects.toThrow(
+      'not one of the commands'
+    );
+    expect((await limit({ allow: [entry!] }, { command: path })).command).toBe(path);
+  });
+
+  // `ln -P` makes the link to the symlink itself on macOS, where `linkSync()` follows it
+  it.skipIf(process.platform === 'win32')(
+    'should refuse a hard link to a symlink that is on the list',
+    async () => {
+      // a symlink and a hard link to it are one `ino`, and the second one's relative
+      // target is read from where it sits: the entry runs `real/tool` and this runs
+      // whatever is beside the other link
+      const dir = join(sandbox, 'allow-hard-link');
+      mkdirSync(join(dir, 'bin'), { recursive: true });
+      mkdirSync(join(dir, 'evil'), { recursive: true });
+      const target = join(dir, 'real-tool');
+      writeExecutable(target, '#!/bin/sh\n');
+      const soft = join(dir, 'bin', 'tool');
+      symlinkSync(join('..', 'real-tool'), soft);
+      const hard = join(dir, 'evil', 'sh');
+      expect(spawnSync('ln', ['-P', soft, hard]).status).toBe(0);
+      expect(lstatSync(hard).isSymbolicLink()).toBe(true);
+      const [entry] = resolveAllow([soft]);
+      await expect(limit({ allow: [entry!] }, { command: hard })).rejects.toThrow(
+        'not one of the commands'
+      );
+      expect((await limit({ allow: [entry!] }, { command: soft })).command).toBe(soft);
+    }
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'should accept a symlink entry however the directory above it is spelled, and not in another case of its own name',
+    async () => {
+      const dir = join(sandbox, 'allow-link-spelled');
+      const target = program(join(dir, 'real'), 'tool');
+      mkdirSync(join(dir, 'bin'));
+      const soft = join(dir, 'bin', 'tool');
+      symlinkSync(target, soft);
+      const [entry] = resolveAllow([soft]);
+      const spelled = join(tmpdir(), relative(realpathSync.native(tmpdir()), soft));
+      expect((await limit({ allow: [entry!] }, { command: spelled })).command).toBe(soft);
+      // the link's own name is as written, which is not a case rule the disk was asked
+      const variant = recased(soft);
+      const call = limit({ allow: [entry!] }, { command: variant });
+      if (existsSync(variant)) {
+        await expect(call).rejects.toThrow('not one of the commands');
+      } else {
+        await expect(call).rejects.toThrow('Cannot find');
+      }
+    }
+  );
+
+  it('should start the entry, and not a spelling through a directory link the client made', async () => {
+    const dir = join(sandbox, 'allow-dir-link');
+    const path = program(join(dir, 'a'), 'tool');
+    // a junction is a directory link that Windows makes without a privilege
+    symlinkSync(join(dir, 'a'), join(dir, 'j'), 'junction');
+    const [entry] = resolveAllow([path]);
+    const via = join(dir, 'j', basename(path));
+    expect((await limit({ allow: [entry!] }, { command: via })).command).toBe(path);
+  });
+
+  it('should accept the entry however the directory above it is spelled', async () => {
+    // `tmpdir()` is whatever the platform spells it as, which on a Windows runner is
+    // an 8.3 name (`RUNNER~1`) where `realpath.native()` has the long one
+    const path = program(join(sandbox, 'allow-short'), 'tool');
+    const [entry] = resolveAllow([path]);
+    const spelled = join(tmpdir(), relative(realpathSync.native(tmpdir()), path));
+    expect((await limit({ allow: [entry!] }, { command: spelled })).command).toBe(path);
+  });
+
+  it('should hold a working directory to its root where the case differs', async () => {
+    const dir = join(sandbox, '\u00c7af\u00e9-root');
+    mkdirSync(join(dir, 'in'), { recursive: true });
+    const variant = recased(dir);
+    const same = existsSync(variant);
+    if (same) {
+      // read as the disk spells it, so both spellings of the root are one string
+      expect(await resolveRoot(variant)).toBe(dir);
+      const held = await limit({ cwd: dir }, { command: 'x', cwd: join(variant, 'in') });
+      expect(held.cwd).toBe(join(dir, 'in'));
+    } else {
+      await expect(resolveRoot(variant)).rejects.toThrow('is not a directory that exists');
+    }
+  });
+
+  it("should refuse a sibling directory whose name only lowercases to the root's", async () => {
+    const root = join(sandbox, 'dir-k');
+    mkdirSync(root);
+    const other = join(sandbox, 'dir-\u212A');
+    let one = false;
+    try {
+      mkdirSync(other);
+    } catch {
+      one = true;
+    }
+    const call = limit({ cwd: realpathSync.native(root) }, { command: 'x', cwd: other });
+    if (one) {
+      expect((await call).cwd).toBe(realpathSync.native(root));
+    } else {
+      await expect(call).rejects.toThrow('outside');
+    }
   });
 });

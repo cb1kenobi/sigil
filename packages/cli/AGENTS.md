@@ -11543,6 +11543,101 @@ listing spells `'9.9.9'` and never names them. A read seam written `afterRead?.(
 with it. A file that names none of the helpers is not required to import the fixture, and a
 digest field (`sha256:`) is not a name.
 
+#### The suite never reaches the developer's runtime cache (SIG-1298)
+
+`package-prompt-tty.test.ts` spawns `sigil package` with `{ ...process.env }` and answers the runtime
+prompt with Enter, so it builds a real Bun binary. The child reads the cache from `@ttylabs/sigil/paths`:
+`XDG_CACHE_HOME`, or on a machine that does not set it the platform's own directory -- `~/Library/Caches`
+on macOS. So a local `pnpm test` used the developer's real runtime cache: during the 2026-12-18 batch it
+moved the mtime of `.sigil-used` in a cached Bun, which is the last-use marker the dormant-entry sweep
+reads, and a Bun the machine did not have would have been fetched into it. CI never saw it, because a
+runner has no cache worth protecting. The rule that no test, probe or reviewer writes there was already
+written down; this was the suite breaking it.
+
+- **Every test file gets a cache of its own, set in `test/setup.ts` before the file loads.**
+  `process.env.XDG_CACHE_HOME` is a fresh path under `os.tmpdir()`, unconditionally -- a developer who has
+  the variable set has it pointing at the real cache -- and `setup.ts` removes it in its own `afterAll`.
+  It is a path and not a `tempDir()`: that makes the directory at once, and vitest runs no hook of a file
+  whose tests are all skipped, so each of the files skipped where Bun is missing left an empty
+  `sigil-xdg-cache-*` behind, which `pnpm test:leaks` reported and CI failed on. Whatever writes there
+  makes it, and a file that runs nothing never does.
+  It is the setup file and not each spawn because the spawns are the thing that was forgotten: nearly
+  every test here passes `...process.env` to its child, and fixing call sites one by one would leave the
+  next one to be written without it. A test that wants a cache of its own still stubs the variable
+  (`package-command.test.ts`, `package-addon.test.ts`), and `vi.unstubAllEnvs()` hands back this one,
+  not the developer's.
+- **A spawn that could resolve a runtime is refused at the spawn (SIG-1301).** `setup.ts` wraps
+  `node:child_process` with `guardSpawns()` (`test/cache-guard.ts`): `spawn`, `spawnSync`, `execFile`,
+  `execFileSync` and `fork` ask `unsafeCache()` about the environment the child is **given** -- `options.env`,
+  or this process's own when there is none, which is what a child inherits -- and throw before it exists,
+  naming `XDG_CACHE_HOME`. SIG-1298's guard checked the test's environment once per test, which left two
+  gaps open: a child whose environment was built from nothing (`env: { PATH }`), and a test that stubs the
+  variable somewhere real, spawns, and puts it back, which no check made between tests can see. Both
+  are one gap -- the wrong moment, on the wrong environment -- and the spawn is the place that sees both.
+  What is checked is a call whose program is `process.execPath`, or is named `node` or `bun` (with an
+  `.exe`, `.cmd` or `.bat`), and every `fork`, because those are what run the toolchain's `package` and
+  `build`, the only things that read `<cache>/sigil/runtimes`. A built app has its runtime inside it,
+  and `git`, `tar`, `sh`, `codesign` and `npm` do not know what a runtime is, so refusing them would be
+  noise that gets the check switched off. Read from what the tests and `src/` spawn today: node by
+  `process.execPath` nearly everywhere and `bun` by name in a few, and the rest are neither. Not
+  checked: a call with `shell` set, whose program is a line of shell and not a file, and `exec` and
+  `execSync`, which always go through one -- `pnpm exec sigil package` is a hole nothing here spawns, and so is a launcher in front of node
+  (`env`, `npx`, `bunx`, `npm run`) or a `sigil` bin spawned by its path, which are not named `node` or
+  `bun`. The variable is read by its exact name, so another case in an explicit `env` is refused on
+  Windows, where the child would have seen it, which fails safe. The
+  promisified `execFile` rejects rather than throwing, as the real one does.
+  The first time the check ran it refused one thing in the whole suite: `demos.test.ts` runs a pinned
+  demo in an environment built from nothing, and a demo has no use for a cache, so that call passes
+  `XDG_CACHE_HOME` on top of `pinnedEnvironment()`. It is the call site and not the function's `KEPT` list,
+  because the website's capture scripts use that function outside any setup file and would be handed a
+  developer's real cache variable.
+  It is `vi.mock('node:child_process')` in the setup file and not a spawn helper, because a mock in a
+  setup file reaches every test file **and** the toolchain's `src/` that a test imports (measured: both
+  saw the wrapper), so no call site opts in and the sixty files that spawn are not edited. What it does
+  not reach is code vite does not process: `dist/` and `node_modules` import the real module, so a
+  spawn made by `@ttylabs/sigil/testing`'s helpers is not seen, and neither is a module taken with
+  `createRequire()` or `process.getBuiltinModule()`. Those start the app under test, which
+  resolves no runtime. `execFile` is wrapped on its `util.promisify.custom` too, since that is a function
+  of its own that calls the original and would be a way past. The wrapper hands back the same module as
+  `default`, so a default import is guarded.
+- **`beforeEach` in `setup.ts` is kept, for what a spawn cannot see.** It asks `unsafeCache()` about
+  `process.env` and throws when `XDG_CACHE_HOME` is unset, relative or outside `os.tmpdir()`. Code in this
+  process that reads the variable itself -- an in-process `sigil package` -- never spawns, so the spawn check
+  does not apply to it, and a test that left the variable somewhere real is still caught before the next one
+  runs. That is a narrower job than it had: it is no longer what stops a child, and the last test of a
+  file is still not covered by it. The temporary directory is read once, as `TEMP`, when
+  `cache-guard.ts` loads, because `package-addon.test.ts` points `TMPDIR` at a directory of its own for a
+  while. Both are lexical: a `realpath` of the temporary directory is reported as outside it.
+  `cache-isolation.test.ts` pins the two things the ticket names against the real module -- an
+  environment of `{ PATH }` and a cache stubbed somewhere real and put back are each refused, and the
+  child never ran, proved by a marker file it would have written -- and `guardSpawns()` itself over a
+  `child_process` that records calls: where the options sit in each signature, `promisify`, `fork`, the
+  names, `shell` and `default`. Sabotaged by taking `guardSpawns()` out of the mock (the three tests
+  against the real module fail), by reading `process.env` instead of `options.env` (five fail) and by
+  dropping the `promisify.custom` wrapper (one fails).
+- **The prompt test fetches nothing, and that took one seeded file.** An empty temporary cache made the
+  picker's first row the newest release the registries listed -- Bun 1.5.0 that day -- so the test downloaded
+  138 MB from the network into the cache it was now given, on every run, and what it built depended on
+  what had been published. `seedListings()` writes a fresh, empty `bun-versions.json` and
+  `node-versions.json` into that cache, which is the file `remember()` writes and `latest()` reuses for a
+  day: the same seam the product has, so the picker offers what is installed and the test builds with the
+  Bun it already has. The two other options the ticket names were refused. Pinning with `--runtime bun`
+  would stop the test exercising the prompt, which is its subject. Seeding the temporary cache from the
+  installed binary (a copy or a symlink under `bun/<version>`) needs the record `sigil-verified.json` to
+  pass `distrust()`, which is the check that a cached runtime is the bytes a registry published -- a
+  forged one in a test is a second implementation of what that check is for, and a copy of the real one
+  reads the developer's cache. The test asserts that `<cache>/sigil/runtimes/bun` was never created.
+- **Measured.** The whole `packages/cli` suite was run with `HOME` pointing into a scratch directory and
+  no `XDG_CACHE_HOME`, which is where the platform default lands, before and after: before, it wrote
+  `runtimes/bun/1.5.0` and both listings, from this one file; after, nothing at all under `Library/Caches/sigil`.
+  A full `pnpm test` with the developer's own `HOME` was **not** run, because a run that could
+  write to the real cache is what this change exists to prevent: the scratch `HOME` stands for it,
+  since the platform default is `$HOME/Library/Caches`, and the real cache was only read, with a
+  `find ~/Library/Caches/sigil -newer` against a marker made before the work.
+- **Not changed.** Nothing under `packages/cli/src/`: the variable a child reads is the one the paths
+  module already honors. The shared listing is the product's cache and the picker's behavior with it is
+  unchanged. Other packages' suites run no `sigil package`.
+
 ### `sigil check` returns its report as data (SIG-1267)
 
 `check` is the command an agent runs most often after an edit, and it declared `readOnly` and
@@ -11635,9 +11730,9 @@ serializer's and the text report is **not also drawn**; and a fatal result is re
   error is. Everything the text form throws that is about the request -- not an app, an `--out` that
   would empty the source, `--runtime` missing where nobody can be asked, a target Bun cannot build,
   a runtime that cannot be fetched -- is still thrown, so under a format it is the serialized error
-  on stderr with stdout empty, which `check` does for `--bin`. A package at a terminal with no
-  runtime named is still asked: a prompt is the one thing a format does not silence, because the
-  alternative is a refusal for someone who can answer.
+  on stderr with stdout empty, which `check` does for `--bin`. A package with no runtime named is
+  refused under a format at a terminal as anywhere else, which the next entry records (it was asked
+  here at first, and SIG-1294 reversed that).
 - **What the text form draws on stderr is a note, and a note is kept.** `createNotes()` in
   `_inspect.ts` is where a build or a package `say()`s one: it draws it, which `writeNote()` does
   not do under a format because a format implies quiet, and keeps its words for `notes`. Drawing and
@@ -11665,6 +11760,62 @@ is one document and stderr is empty, the exit code is the text form's, and the c
 only note is the download line. Sabotaged: drawing the read's diagnostics under a format, dropping
 `process.exitCode`, dropping what a refused bundle returns, dropping `notes` and passing `checkReport()`
 no `more` each fail a test in `build-command.test.ts` or `package-command.test.ts`.
+
+#### A format means nobody is asked (SIG-1294)
+
+`sigil package --json` with no runtime from a flag or `sigil.json` asked which runtime to embed
+when stdin was a terminal, over the one document the format promises. The rule is now one sentence:
+**a command that takes a format never prompts**, at a terminal or without one. `--json` with no
+runtime refuses exactly as a run with no terminal does -- `--runtime is required where there is
+nobody to ask`, thrown, so under a format it is the serialized error on stderr, stdout empty, exit 1.
+A person at a terminal who wants the question leaves the format off, and the message says so
+(`run this at a terminal without --json or --format and it will ask`).
+
+- **A format is a request for data, and a prompt is not data.** A script or an agent that selects one
+  is the caller least able to answer, and a picker drawn on a terminal it holds through a pty is
+  output nobody asked for. The alternative -- ask, since somebody might be there -- is the "refusal
+  for someone who can answer" that SIG-1286 argued for, and it made `--json` mean two things
+  depending on a fact about the stream. One behavior everywhere is what makes the flag safe to put
+  in a script written at a terminal.
+- **Where it is asked.** `chooseRuntime()` in `commands/package.ts` takes the `data` flag `run()`
+  already computes (`format !== undefined`, the one question `build.ts` records that `run()` asks)
+  and throws `required(true)` before `askRuntime()` is reached, so the registries are not asked
+  for their release lists either. `askRuntime()` and its `canReadKeys()` check are unchanged,
+  because the text form still asks at a terminal.
+- **The other commands that prompt take no format, so the rule has nothing to do there.** Of the
+  toolchain's commands, `check`, `build` and `package` are the only ones with `format: true`. `sigil new`
+  (`select`, `text` and `confirm` for each unanswered option, `--yes` takes the defaults) and
+  `sigil add` (`confirm`, `--yes` writes) prompt and have no `--json`; `sigil completion` asks
+  before editing a startup file and has none either. They are out of scope, and a format added to one
+  of them later takes this rule with it. `check` and `build` never prompted.
+- **Not changed here, and changed by SIG-1300:** the note `Using bun from sigil.json. ... remove
+  "package.runtime" to be asked` was left as the text form's sentence, and it reached a report's
+  `notes` still promising a question. See the entry below.
+
+Covered by `package-prompt-tty.test.ts`, which spawns on a faked terminal and without one and types
+Enter either way, so a prompt that fired would be answered and the run would build. Sabotaged by
+skipping the `data` check: both cases fail, the terminal one on the picker.
+
+#### The note that `sigil.json` chose the runtime promises no question under a format (SIG-1300)
+
+`sigil package` says `Using bun from sigil.json.` when the file, and not a flag, decided the runtime,
+and ended it with `Pass --runtime to override, or remove "package.runtime" to be asked.` Since SIG-1286
+that note is also in a `--json` report's `notes`, and since SIG-1294 a run with a format is never
+asked -- so a caller was told to remove the key to be asked, and the run it was in would then refuse.
+
+- **Under a format the sentence stops at `Pass --runtime to override.`** The second half is dropped
+  rather than reworded to "needs `--runtime`, or asks only without `--json`": the note says who
+  decided and how to decide otherwise, and what removing the key does is already the refusal's own
+  message, which names `--runtime` and the terminal. The text form's sentence is unchanged.
+- **One definition.** `runtimeNote()` in `commands/package.ts` builds both, from the `data` flag
+  `run()` already computes and `chooseRuntime()` and `required()` already take. Two spellings of one
+  note is how the two forms would come apart on the next edit.
+
+Covered by the `the note that sigil.json chose the runtime` block at the end of
+`package-command.test.ts`, which pins the text form's full sentence and both format spellings
+(`--json`, `--format json`) with the clause absent, through the stubbed runtime server. Sabotaged by
+ignoring `data` (the format test fails, and so does the older `--json` note test) and by dropping the
+clause from the text form (the text test fails).
 
 ### `sigil mcp`: an agent runs a full-screen app and reads its screen (SIG-1268)
 
@@ -11858,16 +12009,15 @@ is the whole of it; `Sessions.start()` applies it, so no path to a spawn skips i
   The directory is `realpath()`ed once as the server starts (and the server refuses to start
   on one that is not a directory, an empty `--cwd=` included). Every start resolves `cwd` against it -- so a relative `cwd` is
   relative to the root and the default is the root, not wherever the host started the server --
-  takes `realpath()` of that, and refuses what `relative()` says is not inside. What is
+  takes the real path of that (SIG-1293) and refuses what is not inside. What is
   started is the real path that was checked, not the spelling, so a link changed between the
   check and the spawn is not followed; the window left is the directory itself being swapped,
   which a program that already runs as the user can do anyway. `..foo` is a name and `..` is
-  not, and a path on another drive is not inside, which is `relative()` answering with an
-  absolute path.
+  not, and a path on another drive is not inside.
 - **`--allow <command>` is repeatable and matches paths, not names, and an entry is read
   once.** The client's command and each entry are resolved the way a shell would, with
   `whichSync()` against the **server's** `PATH` (a path-like command against the session's
-  directory), and the two resolved paths are compared exactly, case-insensitively on Windows.
+  directory), and the two resolved paths are compared as the disk spells them (SIG-1293, below).
   The entries are resolved **as the server starts** and the absolute paths are what is kept
   and what a refusal lists: looked up again at every start, an entry means whatever file wins
   the lookup then, and a `PATH` with an empty or relative entry -- or Windows, which searches
@@ -11915,13 +12065,104 @@ is the whole of it; `Sessions.start()` applies it, so no path to a spawn skips i
   sessions that report one), the command started as written rather than as resolved (the
   `PATH` test), links followed in `--allow` (the link test), an entry looked up again at every
   start (the planted-`node` test and the missing-command one), `shown()` taken out (the listing
-  test) and the directory check taken out (the `--cwd` start test). The link test is skipped on
-  Windows, where making a file link needs a privilege a runner may not have.
-- **Known and left.** `canonical()` is `toLowerCase()`, which is not NTFS's fold (the Kelvin
-  sign lowercases to `k` and NTFS keeps them distinct), so a look-alike spelling of an allowed
-  path could compare equal; it needs write access beside the allowed program, which is
-  already past what the flag promises. The message "There are already 16 sessions running"
-  counts ended ones, as `MAX_SESSIONS` always has.
+  test) and the directory check taken out (the `--cwd` start test). The link test returns early on
+  Windows where the runner may not make a file link (`EPERM`).
+- **Known and left.** The message "There are already 16 sessions running" counts ended ones,
+  as `MAX_SESSIONS` always has. (`canonical()`'s `toLowerCase()` was recorded here and is
+  gone: SIG-1293, below.)
+
+#### `--allow` and `--cwd` compare names the way the disk spells them (SIG-1293)
+
+`canonical()` made a Windows path comparable with `toLowerCase()`, and `inside()` used
+`relative()`, which on win32 lowercases both sides the same way. Neither is NTFS's rule: the
+Kelvin sign (U+212A) lowercases to `k` and NTFS keeps the two names apart (measured, below),
+so a look-alike directory beside the root was inside it, and a look-alike file was the allowed
+program, in the one place that is an access check. There is no case rule left in
+`src/drive/limits.ts`, and that is the decision: the question "are these one name" is the
+file system's, and `realpathSync.native()` is how to ask it.
+
+- **Both flags read a path through `onDisk()`, which is `realpathSync.native()`.** Node's own
+  `realpath()` is a walk that hands back each name as it was typed; the native one asks the OS,
+  and what it returns is **the name as stored**: every link resolved, an 8.3 name
+  (`RUNNER~1`) made long, and every component in the case it is stored in. Two spellings of
+  one file are then one string, with no table of ours to be wrong about. It is the same call
+  on every platform, so macOS (APFS folds case and folds `ß` to `SS`, measured) is held to
+  the same rule as Windows and a test written for one runs on all three. `resolveRoot()` and
+  `limit()` use it for `--cwd`; the real path is still what is started.
+- **`inside()` is an exact prefix that stops at a separator.** Both paths are on-disk
+  spellings, so a case-sensitive compare is the right one -- `relative()` was the thing that
+  lowercased. `rootbeer` is not inside `root`, `root` itself is, and a drive root already
+  ends in a separator. There is no `..` to read, since a real path has none.
+- **`--allow` compares `onDisk()` spellings, and not a file's identity -- which is not what
+  the ticket preferred.** `statSync(path, { bigint: true })`'s `dev` and `ino` do work on
+  Windows (the file index; one file under three spellings of its case was one `dev`/`ino`,
+  and a different file differed), and the first design used them. They were refused for files
+  because **a hard link has the same `ino` as its target** (measured: `nlink` 2 and one
+  `ino`), and the rule this flag already had is that a link is another name, so a
+  name that is not on the list is refused. (Since the review, what is started is always the
+  entry, so the refusal no longer decides _which program_ runs -- busybox's `ls` entry cannot
+  be made to start its `sh` either way -- but it is still the answer to "was this name on
+  the list", which a host reads from the refusal.) Identity would have called the two names
+  one program; the on-disk path calls them two, which is also what the string compare did
+  before. A hard link to an allowed program is refused, on every platform, and
+  `should refuse a hard link to a program that is on the list` is the guard.
+- **A symlink is named by where it is, and never by its identity.** `onDisk()` sees
+  through a link, which would make a link its target and undo the rule above, so `nameOf()`
+  takes `lstat()` first: a symbolic link (a Windows junction reads as one) is named by the
+  directory it is in as the disk spells it and by its own name **as written**. An earlier
+  draft named it by `dev:ino` and **the review broke it**: a hard link to a symlink is
+  another name for the same inode (`ln -P`; on Linux `link(2)` never follows a symlink, and
+  `CreateHardLink` links the reparse point), so `evil/sh` was the allowed `bin/tool`, and
+  because the target is relative it ran whatever sat beside `evil/sh`. The cost of naming a
+  link by its spelling is that a link written in another case than the entry is refused,
+  which is the safe direction and rare -- a Windows file link needs a privilege. The entry
+  keeps the spelling `whichSync()` gave it at startup, `PATHEXT`'s upper case included, so
+  `--allow tool` for a link stored as `tool.exe` matches the bare name and refuses the
+  absolute path typed in the stored case; name the link in the case it is stored in. `ino` is not
+  used at all now, so the guard against a file system that reports 0 went with it.
+  `should refuse a hard link to a symlink that is on the list` is the guard (POSIX only:
+  Windows has no `ln -P`).
+- **What is started is the matching entry, and not the client's spelling.** A spelling can go
+  through a directory link the client made (`j/tool` for a `j` that points at the entry's
+  directory), which `onDisk()` sees through, so it matches -- and starting it would start
+  whatever `j` points at when the spawn happens. The entry is the path the host named and
+  resolved at startup, so it is the one thing that is not the client's to change, and it is
+  also what `app_list` shows. Before this change an accepted string was the entry itself,
+  so that was true by construction; the on-disk compare made it a thing to hold on purpose.
+  `should start the entry, and not a spelling through a directory link the client made`.
+- **Measured on GitHub's Windows runners** (run 50414746615, node 22 job 155550483893, a
+  probe that was removed again): `tmpdir()` is `C:\Users\RUNNER~1\AppData\Local\Temp`,
+  `realpathSync.native()` of it is `...\runneradmin\...` and `realpathSync()` of it is the
+  8.3 spelling again. `realpathSync.native('...\ÇAFÉ\TOOL.TXT')` is `...\Çafé\Tool.txt`, the
+  stored case, where `realpathSync()` returned the spelling it was given. `k` and U+212A,
+  `ß` and `SS`, and `İ` and `i` were each **distinct** directories on NTFS, so
+  `toLowerCase()` was wrong in the permissive direction for the first. A hard link had the
+  same `dev` and `ino` as its target and `nlink` 2. A junction and a file symlink both
+  read as symbolic links under `lstat()`, with an `ino` of their own, and `native()` of
+  each is its target. On macOS (APFS, measured locally) the Kelvin sign and `ß` are **one**
+  name with `k` and `SS`, and `native()` returns the stored case there too.
+- **The tests ask the file system rather than the platform.** A non-ASCII name in another
+  case (`Çafé` and `ÇAFÉ`) is accepted where the file system says it is one name and refused
+  (`Cannot find`, `does not exist`) where it says it is two; the Kelvin look-alike is
+  accepted where `mkdir` says `EEXIST` and refused as `outside` or as not on the list where
+  it made a second one. So the one test asserts an acceptance on APFS and a refusal on NTFS
+  and ext4, and nothing is skipped. The Windows run is what proves the refusal half, and
+  it was run: with `toLowerCase()` and `relative()` put back, on a throwaway branch (run
+  50417641737, job 155559817988) exactly the two Kelvin tests failed (`promise resolved ...
+  instead of rejecting`), where macOS cannot fail them; the real change passed all three
+  Windows jobs (run 50418729869, node 22 job 155563542556, node 24 job 155563542869). Locally the `realpathSync()` sabotage (node's own walk) fails all four case tests
+  and the identity-for-files one fails the hard link test, identity for links the
+  hard-link-to-a-symlink one, and starting what the client typed the entry ones.
+  `limit()` is called directly: nothing there starts a program.
+- **Known and left.** `realpathSync.native()` is `GetFinalPathNameByHandle` on Windows, which
+  is known to fail on a few volumes (a RAM disk, some `subst` and network drives) where node's
+  own `realpath()` works: `--cwd` there refuses to start as "not a directory that exists",
+  and `--allow` falls back to the exact string, which is refusal. An app execution alias
+  (`python.exe` under `WindowsApps`) is the same. The prefix and the string compare are exact, so a file system whose
+  `realpath` does not return the stored case (a case-insensitive Linux directory with
+  `casefold`, or a network share) would compare two spellings of one name as two -- refused,
+  which is the safe direction. Between the check and the spawn a path can still be swapped,
+  as the SIG-1288 entry says.
 
 #### What `--allow` does about `env` and interpreters: say so, once, and refuse nothing (SIG-1292)
 
@@ -11945,7 +12186,7 @@ allowed interpreter runs whatever it is handed (`node -e`, `sh -c`, `npx <packag
   decision SIG-1288 took stands.
 - **A warning for an interpreter, on stderr, as the server starts.** `interpreterWarning()`
   in `src/drive/limits.ts` names each `--allow` entry whose program is `node`, `nodejs`,
-  `bun`, `deno`, `env`, the shells, the package runners (`npm`, `npx`, `pnpm`, `pnpx`, `yarn`,
+  `bun`, `deno`, `env`, the shells (`ash`, Alpine's own, among them, since a link to busybox is read by its own name), the package runners (`npm`, `npx`, `pnpm`, `pnpx`, `yarn`,
   `bunx`, `corepack`, `tsx`, `ts-node`), `ruby`, `perl`, `php`, `py` and `python` in its spellings,
   by the name the file is called and by the name a link resolves to (`--allow` asks for a
   link by its own path, so `runner -> node` is read as `node`, except a link to `busybox`, which acts

@@ -232,7 +232,8 @@ const pkg: AnyCommand = command({
     const spec = await chooseRuntime(
       argv.runtime as string | undefined,
       config.runtime,
-      targets[0] as Target
+      targets[0] as Target,
+      data
     );
     const runtime = spec.runtime;
 
@@ -242,10 +243,7 @@ const pkg: AnyCommand = command({
     // silently -- asked twice as "why doesn't it prompt me?", which is the
     // question a line of output answers once and a doc page never does.
     if (argv.runtime === undefined && config.runtime !== undefined) {
-      notes.say([
-        `Using ${config.runtime} from ${CONFIG_FILE}.`,
-        'Pass --runtime to override, or remove "package.runtime" to be asked.',
-      ]);
+      notes.say(runtimeNote(config.runtime, data));
     }
     const external = (argv.external as string[] | undefined) ?? build.external ?? [];
     const out = resolveOut(
@@ -859,18 +857,30 @@ function assertInlinable(inlined: readonly InlinedPackage[], runtime: Runtime): 
  *
  * @param flag - What `--runtime` said.
  * @param declared - What `sigil.json` said.
+ * @param target - What is being built, for naming Bun's cached runtimes.
+ * @param data - Whether a format was selected, which is never asked.
  * @returns The runtime.
- * @throws If neither named one.
+ * @throws If neither named one, and nobody is to be asked: a format was selected, or
+ *   there is no terminal.
  */
 async function chooseRuntime(
   flag: string | undefined,
   declared: string | undefined,
-  target: Target
+  target: Target,
+  data: boolean
 ): Promise<Spec> {
   const named = flag ?? declared;
 
   if (named) {
     return parseSpec(named);
+  }
+
+  // a format means nobody is asked, at a terminal as anywhere else (SIG-1294): a format is
+  // a request for one document on stdout, which a picker drawn over it is not, and the
+  // caller that chooses one is a script or an agent that cannot answer. The question is
+  // left to the person who left the format off
+  if (data) {
+    throw required(true);
   }
 
   return askRuntime(target);
@@ -1052,11 +1062,30 @@ async function fetchIfAbsent(
 }
 
 /**
+ * The note that `sigil.json` chose the runtime: what chose it, and how to choose another.
+ *
+ * One sentence for both forms, because the text form is the only one that can end it with
+ * "to be asked" -- a run with a format is never asked, so under one that clause would promise a
+ * question the format refuses (SIG-1300).
+ *
+ * @param runtime - What `package.runtime` says.
+ * @param data - Whether a format was selected, which is never asked.
+ * @returns The note's lines.
+ */
+function runtimeNote(runtime: string, data: boolean): string[] {
+  return [
+    `Using ${runtime} from ${CONFIG_FILE}.`,
+    `Pass --runtime to override${data ? '.' : ', or remove "package.runtime" to be asked.'}`,
+  ];
+}
+
+/**
  * The message for a caller that cannot be asked.
  *
+ * @param data - Whether a format was selected, which is a caller that is not asked either.
  * @returns The error.
  */
-function required(): Error {
+function required(data = false): Error {
   // the version floor is read from the constant rather than spelled, because
   // this is the message somebody reads while *deciding* and the one they would
   // check it against is `assertBuildSea()`'s. And "almost every target" rather
@@ -1066,7 +1095,7 @@ function required(): Error {
   const [major, minor] = NODE_BUILD_SEA;
 
   return new CLIError(
-    `--runtime is required where there is nobody to ask: a packaged binary embeds a runtime, and which one decides what the app runs on.\n  --runtime bun starts faster, is a smaller binary, cross-compiles to almost every target from one machine, and runs the app on Bun.\n  --runtime node runs the app on what its "engines" already names, builds only for the machine it runs on, and needs Node ${major}.${minor} or newer.\n  A version can be pinned -- bun@1.3.14, node@${major}.${minor}.0 -- and is fetched if this machine has not got it.\n  Declare it once as "package": { "runtime": ... } in sigil.json, or run this at a terminal and it will ask.`
+    `--runtime is required where there is nobody to ask: a packaged binary embeds a runtime, and which one decides what the app runs on.\n  --runtime bun starts faster, is a smaller binary, cross-compiles to almost every target from one machine, and runs the app on Bun.\n  --runtime node runs the app on what its "engines" already names, builds only for the machine it runs on, and needs Node ${major}.${minor} or newer.\n  A version can be pinned -- bun@1.3.14, node@${major}.${minor}.0 -- and is fetched if this machine has not got it.\n  Declare it once as "package": { "runtime": ... } in sigil.json, or run this at a terminal${data ? ' without --json or --format' : ''} and it will ask.`
   );
 }
 
