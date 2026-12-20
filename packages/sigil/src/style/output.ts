@@ -240,6 +240,24 @@ function asked(value: unknown, where: string): boolean | undefined {
 }
 
 /**
+ * Whether nothing may draw: the first half of `resolveOutput()`, and the whole of
+ * what a facade asks on every update.
+ *
+ * Quiet is the top of the chain and decides before the terminal or the motion
+ * preference are read, so a caller that only needs to know whether to draw at all
+ * asks this and skips the environment read the motion half makes -- which was a
+ * fifth of what an update that changed nothing cost (SIG-1338). One function
+ * for both, so the two cannot come to disagree about what quiet is.
+ *
+ * @param quietOpt - This mount's own statement.
+ * @returns Whether it is quiet.
+ * @throws A `TypeError` where the statement is not a boolean.
+ */
+export function isQuiet(quietOpt: boolean | undefined): boolean {
+  return Boolean(asked(quietOpt, 'quiet') ?? quiet.requested);
+}
+
+/**
  * What `setQuiet()` last recorded.
  *
  * @returns Whether quiet was asked for, or `undefined` where nobody said.
@@ -285,7 +303,7 @@ export function resolveOutput(input: {
   // boolean, so what reaches this is `true`, `false` or nothing. A `=== true`
   // beside it was written and deleted again for being unable to change an
   // answer, which is the call this repository makes on a guard that cannot
-  if (asked(input.quiet, 'quiet') ?? quiet.requested) {
+  if (isQuiet(input.quiet)) {
     return 'quiet';
   }
 

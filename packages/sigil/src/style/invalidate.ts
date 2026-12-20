@@ -36,6 +36,7 @@
  */
 
 import type { ColorLevel } from '../ansi/color-support.js';
+import { SealedSet } from '../util/sealed-set.js';
 import { applyProps, type Cascade, type CascadeResult, type PropValues } from './cascade.js';
 import { LAYOUT_PROPERTIES, type PropertyName, PROPERTY_NAMES, type Style } from './properties.js';
 import type { StyleNode, StyleState } from './selector.js';
@@ -91,6 +92,14 @@ export interface Update {
    */
   readonly settled: ReadonlySet<StyleTarget>;
 }
+
+/** What an update of a restyler with nothing marked answers: nothing, and the same each time. */
+const NO_UPDATE: Update = Object.freeze({
+  layout: new SealedSet<StyleTarget>(),
+  paint: new SealedSet<StyleTarget>(),
+  restyled: 0,
+  settled: new SealedSet<StyleTarget>(),
+});
 
 /**
  * Holds each element's resolved style, and works out what a change implies.
@@ -269,6 +278,22 @@ export class Restyler {
    * @returns What needs laying out and what needs painting.
    */
   update(root: StyleTarget): Update {
+    // nothing marked, and the walk below would visit nothing and say nothing: an
+    // incremental restyler goes only where something is marked, and the root has a
+    // style already. What it would build to say so -- three sets, a route and a
+    // stack, and three sets over the ones it emptied -- was most of what a frame
+    // with nothing dirty cost (SIG-1338)
+    if (
+      this.#incremental &&
+      !this.#all &&
+      this.#style.size === 0 &&
+      this.#props.size === 0 &&
+      this.#alone.size === 0 &&
+      this.#styles.has(root)
+    ) {
+      return NO_UPDATE;
+    }
+
     const layout = new Set<StyleTarget>();
     const paint = new Set<StyleTarget>();
     const settled = new Set<StyleTarget>();

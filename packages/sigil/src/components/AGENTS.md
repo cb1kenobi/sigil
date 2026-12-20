@@ -21028,3 +21028,100 @@ worth a code, or whether they stay as they are. **They stay, with one exception.
   plain: the ones a registry component raises are in a file that is copied.
   `owned-hooks.ts` is published as a subpath of its own, so a registry entry
   imports it from there and the helper stays inside the package.
+
+### What a spinner or a progress update costs, and what it stopped costing (SIG-1338)
+
+The four component scenarios in `benchmarks/` put a spinner `text` write at 8.22 ms
+per thousand on a terminal and 6.05 ms piped, and a bar `current` write at 6.42 ms
+and 934 µs, against `ora` at 1.89 ms and 8.79 µs and `cli-progress` at 86.2 µs and
+1.04 µs. Every update was a whole frame -- effects, restyle, layout, paint, a diff --
+for a change that usually moved nothing a reader could see. None of it was throttled
+and none of it was a different byte: the work was the part nobody was looking at.
+
+**Measured with an interleaved A/B in one process, the base build against this one,
+bytes checked equal on every run** (`uptime` 16:38, load 8.4, 23.8, 33.5 before and 7.0
+after; 8 rounds). A thousand updates and a finish, in the scenarios' own rigs:
+
+| scenario       | base    | now     | ratio |
+| -------------- | ------- | ------- | ----- |
+| spinner, tty   | 8.41 ms | 1.96 ms | 4.3x  |
+| spinner, pipe  | 5.88 ms | 1.62 ms | 3.6x  |
+| progress, tty  | 6.98 ms | 1.55 ms | 4.5x  |
+| progress, pipe | 959 µs  | 141 µs  | 6.8x  |
+
+The bytes were 6,247 / 8,926 / 1,833 / 143 and the writes 1,009 / 1,002 / 126 / 11
+on both sides. The ticket's aims were spinner tty at or below ora (1.89 ms), spinner
+pipe and progress tty under 1.5 ms, progress pipe under 150 µs: the last is met and
+the other three are within 4 to 8 percent. What was asked as required -- 3x on every
+row -- is met on all four.
+
+**Where a frame went, from a CPU profile of the base build.** A spinner frame was
+layout 52 percent -- the measure a third of the frame, and `wrap()` inside it 29
+percent, on a text that is one word -- paint 16, effects 6. Layout was that large
+because `mountLive()` mounts at `width: 'auto'`, which `layoutInto` answers with two
+`measureSubtree` passes and a whole `arrange`, and incremental layout is not available
+there. Every text was being asked about three widths a frame (the box's, then the
+widest content, then the one it settled at) and wrapped each time. A bar spent a third
+of every update in `stringWidth`, from `renderBar()` measuring the two characters it
+fills with.
+
+What changed, each with the invariant that makes it the same frame:
+
+- **A text that fits is not wrapped.** `solveText()` in `element/index.ts` answers
+  `[content]` without calling `wrap()` when `wrapsAsItself()` -- non-empty, no newline,
+  no trailing space -- and `stringWidth(content) <= width`. `wrap()` would have returned
+  the same one line. The longest word is cached per content for the same reason.
+- **A one-line answer is reused for every wider width.** `sameLine()`: once a text is
+  one line at width `w`, it is that line at any width at least as wide as the line.
+- **An edit that measures the same is a paint.** See "A text edit that every width
+  measures the same is a paint (SIG-1338)" in `src/element/AGENTS.md`. This was the
+  largest single step: a spinner's frame text and a bar's percentage are the same size
+  for most of their life, and a layout that is not asked for is the frame's biggest cost.
+- **A progress update that draws what is drawn is not a frame.** `appearance()` in
+  `progress.ts` is what `progressView()` reads -- the label, the filled cells, the
+  percentage and the rate and time left -- each worked out the way the view works it
+  out, and `draw()` asks for a frame only when it differs from the last one it asked
+  for. A thousand updates of a forty-cell bar are about a hundred and forty different
+  frames. The effects stay stale until the next real frame, which is what they would
+  have been told anyway. The `reportProgress()` call is unconditional and stays first:
+  a report is not output. The quiet question is asked **after** the cheap one, because
+  it reads the terminal and the environment and most updates never reach it.
+- **`renderBar()` remembers the last pair of characters it measured.** `columnsPer()`
+  keeps one pair, which is what a bar and a group of bars with the defaults hold. A pair
+  that holds a control character is refused before it is kept, so the refusal comes every
+  time.
+- **A clean frame costs almost nothing.** `Tree.take()` and `Restyler.update()` hand
+  back one shared empty answer when nothing was marked, which was 0.57 µs and is 0.22 µs.
+  Both are sealed sets that throw on a write -- see `src/util/sealed-set.ts`.
+- **`mountQuiet()` is `mountLevel() === 'quiet'` without the half that reads the
+  terminal.** `isQuiet()` is `resolveOutput()`'s first two steps and shares them with it.
+  It is `mount.ts`'s and the progress bar does **not** import it: a registry component is
+  copied into an app and can import only what the package publishes, and a subpath for one
+  predicate would have to argue for itself under "A helper has one definition". The first
+  version of this change imported it from `progress.ts` and failed
+  `registry-typecheck.test.ts` with `no exported member 'mountQuiet'`, which is that
+  test doing its job; the bar asks `mountLevel()` and orders the question after the cheap
+  one instead.
+
+**What the remaining cost is.** After this, a spinner frame is paint about 40 percent
+(`buffer.text` into `put`, `cellWidth`, `graphemeWidth` and the width module's `isEmoji`
+test, which is SIG-1335's), the effect flush about 23, and the frame timer's `request()`
+-- a `setTimeout` armed by every invalidation and cancelled by the frame that follows --
+about 9 percent, with `settle` itself about 6. A bar is the same shape at a tenth of the
+frames. None of that was touched, for these reasons:
+
+- **The frame timer is shared with the prompts (SIG-1339)** and its arm-and-cancel is what
+  a fake-timer test sees; skipping the arm when a frame is about to be taken changes what
+  `vi.advanceTimersByTime()` does to a caller that never calls `frame()` itself. That is a
+  change to `renderer/frame-timer.ts` for its own ticket, with its own tests.
+- **The width module's `isEmoji`** is an ASCII fast path away from a visible share of a
+  spinner frame, and is SIG-1335's.
+
+**What this does not do, and what pins it.** No frame was dropped from a spinner: a
+spinner draws every update as it did and writes the same bytes. A progress bar drew a frame
+per update and wrote nothing for most of them -- the canvas diff of an unchanged frame is
+empty -- so what is skipped is the work and not a byte, and `frame-skip.test.ts` is the
+pin: a seeded differential against a reference bar that asks for a frame after every update,
+comparing bytes on a terminal and on a pipe over six option sets, wide characters and an
+injected clock for the rate included. Every part of `sameAppearance()` has its own sabotage
+(the label, the percentage, the cells, the rate) and each fails the differential.

@@ -1,5 +1,5 @@
 import { resolveMotion } from '../../src/style/motion.js';
-import { getQuiet, setQuiet, resolveOutput } from '../../src/style/output.js';
+import { getQuiet, isQuiet, setQuiet, resolveOutput } from '../../src/style/output.js';
 import { describe, expect, it, afterEach } from 'vitest';
 
 afterEach(() => {
@@ -139,5 +139,29 @@ describe('resolveOutput', () => {
     expect(resolveOutput({ env: { SIGIL_REDUCED_MOTION: '1' }, live: true })).toBe('reduce');
     setQuiet(true);
     expect(resolveOutput({ env: {}, live: true })).toBe('quiet');
+  });
+});
+
+describe('isQuiet() (SIG-1338)', () => {
+  afterEach(() => {
+    setQuiet(undefined);
+  });
+
+  it('should be the first half of resolveOutput(), for every statement and every request', () => {
+    for (const request of [undefined, true, false] as const) {
+      setQuiet(request);
+      for (const asked of [undefined, true, false] as const) {
+        for (const live of [true, false]) {
+          expect(isQuiet(asked), `asked ${asked}, requested ${request}`).toBe(
+            resolveOutput({ live, quiet: asked }) === 'quiet'
+          );
+        }
+      }
+    }
+  });
+
+  it('should refuse what is not a boolean, as resolveOutput() does', () => {
+    expect(() => isQuiet('false' as unknown as boolean)).toThrow('Expected quiet to be a boolean');
+    expect(() => isQuiet(1 as unknown as boolean)).toThrow(TypeError);
   });
 });

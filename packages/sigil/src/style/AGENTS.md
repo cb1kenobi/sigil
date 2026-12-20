@@ -2928,3 +2928,23 @@ layers" says what each layer is and how they stack; this is how a name was sorte
   are collectors the renderer passes, and they are in a public signature. They are not
   documented beyond one sentence saying a caller drawing once leaves them out; changing
   the signature is SIG-1225's kind of ticket, and is a follow-up.
+
+### An idle restyler answers without a walk, and quiet is asked without the terminal (SIG-1338)
+
+- **`Restyler.update()` returns one shared empty `Update` when nothing is marked.** An
+  incremental restyler that is not restyling everything, with no marked style, prop or
+  `alone` set and a style already held for the root, would visit nothing and say nothing --
+  and building three sets, a route, a stack and three more sets to say so was most of what
+  a frame with nothing dirty cost. Every condition is one the walk reads, and each has a
+  sabotage in `invalidate.test.ts`: dropping the `#styles.has(root)` one leaves a second
+  root unresolved, and a restyler that is not incremental still walks, because it finds elements
+  nobody reported. The three sets are `SealedSet`s (`src/util/sealed-set.ts`) that throw
+  on a write, so the one answer cannot be added to.
+- **`isQuiet()` is the quiet half of `resolveOutput()`, and `resolveOutput()` calls it.**
+  The question a progress bar asks on every `write()` and a lazy facade's `writeLine()`
+  asks is only whether anything draws, and the fold's other half reads the terminal and the
+  motion variable. It is exported from `style/output.ts` and **not** from the barrel or
+  from any published subpath, so there is one definition and no new public name; a registry
+  component cannot import it, which is why `progress.ts` still asks `mountLevel()`.
+  `output.test.ts` checks it against `resolveOutput()` for every combination of statement
+  and request, so the two cannot come to disagree.

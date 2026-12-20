@@ -52,11 +52,12 @@ import { raise } from '../signals/raise.js';
 import type { PropValues, Style, StyleState } from '../style/index.js';
 import { declare } from '../style/index.js';
 import { diagnostic } from '../util/diagnostic.js';
+import { SealedSet } from '../util/sealed-set.js';
 import { graphemes, maxOf, stringWidth } from '../width/index.js';
 import { words as wordsOf } from '../wrap/breaks.js';
 import { wrap } from '../wrap/index.js';
 import { announceFocus, checkFocusWrite } from './focus.js';
-import { handlersMoved } from './handler-epoch.js';
+import { handlerEpoch, handlersMoved } from './handler-epoch.js';
 
 /** The host types. Everything above resolves to these three. */
 export type ElementType = 'box' | 'raw' | 'text';
@@ -209,6 +210,35 @@ function emptyMarks(): Marks {
     scrolled: new Set(),
     within: new Set(),
   };
+}
+
+/**
+ * What a `take()` of a tree nothing was recorded against hands back.
+ *
+ * One object for every such answer, with sets that refuse a write.
+ */
+const NO_MARKS: Marks = {
+  children: new SealedSet(),
+  classes: new SealedSet(),
+  layout: new SealedSet(),
+  paint: new SealedSet(),
+  props: new SealedSet(),
+  removed: new SealedSet(),
+  scrolled: new SealedSet(),
+  within: new SealedSet(),
+};
+
+function isEmpty(marks: Marks): boolean {
+  return (
+    marks.children.size === 0 &&
+    marks.classes.size === 0 &&
+    marks.layout.size === 0 &&
+    marks.paint.size === 0 &&
+    marks.props.size === 0 &&
+    marks.removed.size === 0 &&
+    marks.scrolled.size === 0 &&
+    marks.within.size === 0
+  );
 }
 
 /** An element tree: its root, and the marks of what has changed since a frame last drained them. */
@@ -421,6 +451,158 @@ export interface WrappedText {
  */
 const UNWRAPPED = -1;
 
+/**
+ * The most widths a text's answers are worked out again for when it is edited.
+ *
+ * A layout asks a text about a handful of widths, and a text in a pane being
+ * dragged accumulates one for every width it has been offered, which is not
+ * something to work out again on every edit: past this the edit is a layout, and
+ * the cache starts over with it. It is also what stops the answers kept across
+ * edits from growing without bound.
+ */
+const MOST_WIDTHS = 8;
+
+/**
+ * What a text's measurements were taken from, and what holds at every width.
+ *
+ * Kept with the key rather than beside it so that whatever changes the key drops
+ * these too, and nothing here can outlive the text or the style it was worked out
+ * for.
+ */
+interface MeasuredFor {
+  /**
+   * `handlerEpoch()` when this was started: a layout hook put on an element that was
+   * already placed since is owed a call by the next layout, which an edit that
+   * lays nothing out would not give it.
+   */
+  readonly epoch: number;
+  /** The longest word, which does not depend on the width asked about. */
+  longest?: number;
+  /**
+   * A wrapped answer of one line, and the narrowest width it is known to hold at.
+   *
+   * A text that wrapped to one line at some width has no break in it that a wider
+   * room could remove, and none that a narrower room, down to the line's own
+   * width, adds -- a break is made only where a word does not fit, and the words
+   * of a line that did fit fit in a room as wide as the line. So the answer is
+   * the answer at every width from there up, and layout asking about a text at
+   * three widths in one frame wrapped it once (SIG-1338).
+   */
+  one?: { from: number; result: WrappedText };
+  readonly style: Style;
+  readonly text: string;
+}
+
+/**
+ * The text with `text-transform` applied, before the control characters go.
+ *
+ * @param text - What the element was given.
+ * @param style - The style whose `text-transform` applies.
+ * @returns The transformed text.
+ */
+function transformed(text: string, style: Style): string {
+  switch (style.textTransform) {
+    case 'uppercase': {
+      return text.toUpperCase();
+    }
+    case 'lowercase': {
+      return text.toLowerCase();
+    }
+    case 'capitalize': {
+      return text.replace(/(^|\s)(\S)/g, (_, lead: string, first: string) => {
+        return lead + first.toUpperCase();
+      });
+    }
+    default: {
+      return text;
+    }
+  }
+}
+
+/**
+ * The answer already worked out for a narrower width, when it is also this one's.
+ *
+ * @param current - What the text has been measured for.
+ * @param key - The width asked about, as the cache keys it.
+ * @returns The wrapped text, or `undefined` where it has to be worked out.
+ */
+function sameLine(current: MeasuredFor, key: number): WrappedText | undefined {
+  const one = current.one;
+  return one && key !== UNWRAPPED && key >= one.from && key > 0 ? one.result : undefined;
+}
+
+/**
+ * Wraps a text's content at a width and measures it.
+ *
+ * @param current - What the text has been measured for: where the longest word is
+ *   kept, and where a one-line answer is.
+ * @param content - What `displayText` came to.
+ * @param key - The width, or `UNWRAPPED` for a text that does not wrap.
+ * @returns The lines, their widths and the measurement.
+ */
+function solveText(current: MeasuredFor, content: string, key: number): WrappedText {
+  const unwrapped = key === UNWRAPPED;
+  const wraps = !unwrapped && key > 0;
+
+  // the same branch paint used to take for itself, taken once
+  let lines: string[];
+  let widths: number[];
+  const whole = wraps && wrapsAsItself(content) ? stringWidth(content) : Number.NaN;
+  if (whole <= key) {
+    // fits and has nothing to break: `wrap()` would tokenize it, walk the
+    // tokens and join them back into the string it was given
+    lines = [content];
+    widths = [whole];
+  } else {
+    lines = unwrapped || key <= 0 ? content.split('\n') : wrap(content, { width: key }).split('\n');
+    widths = lines.map((line) => stringWidth(line));
+  }
+  const widest = maxOf(widths, 0);
+
+  const result: WrappedText = {
+    lines,
+    measurement: {
+      height: lines.length,
+      // as short as it can be at the width it was given: wrapping it
+      // narrower makes it taller, not shorter
+      minHeight: lines.length,
+      // the widest *line* rather than the whole string: `stringWidth()` reads
+      // a newline as nothing, so a two-line label reported the two lines
+      // added together as the narrowest it could be -- and a row placed it
+      // twice as wide as it draws, with everything after it pushed along.
+      // The longest word is what a wrapping text can be squeezed to, and it
+      // is worked out only there: a `pre` or `nowrap` text cannot be squeezed
+      // at all, so scanning its words was work whose answer was thrown away
+      minWidth: unwrapped ? widest : (current.longest ??= longestWord(content)),
+      width: widest,
+    },
+    widths,
+  };
+
+  if (wraps && lines.length === 1) {
+    current.one = { from: Math.min(widest, key), result };
+  }
+  return result;
+}
+
+/**
+ * Whether a text of one line, already stripped of control characters, comes back
+ * from `wrap()` as itself when its width fits.
+ *
+ * A control character is what starts a sequence, and a newline starts another
+ * line; with neither in it, a text that fits has nothing to break and nothing to
+ * reopen, so what `wrap()` returns is the text -- except that it drops the blanks
+ * at the end of a line, so one that ends in a space is not this.
+ *
+ * @param content - What `displayText` came to.
+ * @returns Whether the text is its own wrap, at any width it fits.
+ */
+function wrapsAsItself(content: string): boolean {
+  return (
+    content !== '' && content.charCodeAt(content.length - 1) !== 0x20 && !content.includes('\n')
+  );
+}
+
 /** The narrowest a wrapping text can be squeezed to: its longest word. */
 function longestWord(content: string): number {
   let longest = 0;
@@ -591,7 +773,7 @@ export class Element implements LayoutNode {
    * properties to keep in agreement with `LAYOUT_PROPERTIES`.
    */
   #measured = new Map<number, WrappedText>();
-  #measuredFor: { style: Style; text: string } | undefined;
+  #measuredFor: MeasuredFor | undefined;
 
   constructor(type: ElementType, props: ElementProps = {}) {
     this.type = type;
@@ -930,10 +1112,13 @@ export class Element implements LayoutNode {
       return this;
     }
 
-    this.#text = value;
     // a text's size is its content, so this is a layout change rather than a
-    // paint one -- everything after it on the line moves
-    this.#mark('layout');
+    // paint one -- everything after it on the line moves -- unless the content
+    // came to the same size at every width a layout asked about, which leaves
+    // the cells to be redrawn and nothing to be moved
+    const same = this.#measuresTheSame(value);
+    this.#text = value;
+    this.#mark(same ? 'paint' : 'layout');
     return this;
   }
 
@@ -1372,27 +1557,7 @@ export class Element implements LayoutNode {
    * `LAYOUT_PROPERTIES` carries `textTransform` at all.
    */
   get displayText(): string {
-    return sanitize(this.#transformed);
-  }
-
-  /** The text with `text-transform` applied, before the control characters go. */
-  get #transformed(): string {
-    switch (this.style.textTransform) {
-      case 'uppercase': {
-        return this.#text.toUpperCase();
-      }
-      case 'lowercase': {
-        return this.#text.toLowerCase();
-      }
-      case 'capitalize': {
-        return this.#text.replace(/(^|\s)(\S)/g, (_, lead: string, first: string) => {
-          return lead + first.toUpperCase();
-        });
-      }
-      default: {
-        return this.#text;
-      }
-    }
+    return sanitize(transformed(this.#text, this.style));
   }
 
   // -- internals -----------------------------------------------------------
@@ -1559,10 +1724,14 @@ export class Element implements LayoutNode {
    * this already worked out while taking the widest.
    */
   #wrap(availableWidth: number): WrappedText {
-    const current = this.#measuredFor;
+    let current = this.#measuredFor;
     if (!current || current.style !== this.style || current.text !== this.#text) {
       this.#measured.clear();
-      this.#measuredFor = { style: this.style, text: this.#text };
+      current = this.#measuredFor = {
+        epoch: handlerEpoch(),
+        style: this.style,
+        text: this.#text,
+      };
     }
 
     // only `normal` wraps. `pre` and `nowrap` both keep every space and break
@@ -1581,40 +1750,73 @@ export class Element implements LayoutNode {
       return hit;
     }
 
+    // a line that fit at a narrower width fits at this one, and is the same line
+    const reused = sameLine(current, key);
+    if (reused) {
+      this.#measured.set(key, reused);
+      return reused;
+    }
+
     // read after the cache, not before: `displayText` transforms and scans the
     // string every time it is asked, and a hit is the common case
-    const content = this.displayText;
-
-    // the same branch paint used to take for itself, taken once
-    const lines =
-      unwrapped || availableWidth <= 0
-        ? content.split('\n')
-        : wrap(content, { width: availableWidth }).split('\n');
-    const widths = lines.map((line) => stringWidth(line));
-    const widest = maxOf(widths, 0);
-
-    const result: WrappedText = {
-      lines,
-      measurement: {
-        height: lines.length,
-        // as short as it can be at the width it was given: wrapping it
-        // narrower makes it taller, not shorter
-        minHeight: lines.length,
-        // the widest *line* rather than the whole string: `stringWidth()` reads
-        // a newline as nothing, so a two-line label reported the two lines
-        // added together as the narrowest it could be -- and a row placed it
-        // twice as wide as it draws, with everything after it pushed along.
-        // The longest word is what a wrapping text can be squeezed to, and it
-        // is worked out only there: a `pre` or `nowrap` text cannot be squeezed
-        // at all, so scanning its words was work whose answer was thrown away
-        minWidth: unwrapped ? widest : longestWord(content),
-        width: widest,
-      },
-      widths,
-    };
-
+    const result = solveText(current, this.displayText, key);
     this.#measured.set(key, result);
     return result;
+  }
+
+  /**
+   * Whether replacing the text leaves every measurement a layout has taken of it as it was.
+   *
+   * What layout reads of a text is what `measure()` says at the widths it asked
+   * about, and nothing else, so a layout that asked the same questions and got the
+   * same answers is the layout it already did. The questions are the ones this
+   * text has been asked since it was last laid out, which is what the cache
+   * holds; the answers are what the new text gives at those widths. A counter that
+   * goes from `Step 123` to `Step 124` is the common case, and a spinner's frame is
+   * the commonest: the box is what it was, and only the cells in it differ (SIG-1338).
+   *
+   * Conservative where it cannot be sure: a text nothing has measured, one whose
+   * style has moved on since, one measured before a layout hook was put on an
+   * element already placed, and any width whose answer differs, are all a layout. What it does on the way to saying yes is keep the new answers, which
+   * is what the next frame would have worked out.
+   *
+   * @param next - The text it is about to be given.
+   * @returns Whether no width that was asked about changes its answer.
+   */
+  #measuresTheSame(next: string): boolean {
+    const held = this.#measuredFor;
+    if (
+      !held ||
+      held.style !== this.style ||
+      held.text !== this.#text ||
+      held.epoch !== handlerEpoch() ||
+      this.#measured.size === 0 ||
+      this.#measured.size > MOST_WIDTHS
+    ) {
+      return false;
+    }
+
+    const content = sanitize(transformed(next, this.style));
+    const fresh: MeasuredFor = { epoch: held.epoch, style: held.style, text: next };
+    const answers = new Map<number, WrappedText>();
+    for (const [key, before] of this.#measured) {
+      const result = sameLine(fresh, key) ?? solveText(fresh, content, key);
+      const was = before.measurement;
+      const now = result.measurement;
+      if (
+        now.height !== was.height ||
+        now.width !== was.width ||
+        now.minHeight !== was.minHeight ||
+        now.minWidth !== was.minWidth
+      ) {
+        return false;
+      }
+      answers.set(key, result);
+    }
+
+    this.#measured = answers;
+    this.#measuredFor = fresh;
+    return true;
   }
 
   /**
@@ -1688,6 +1890,14 @@ class TreeImpl implements Tree {
 
   take(): Marks {
     const taken = this.marks;
+    // nothing recorded is nothing to hand over, and a frame with nothing dirty is
+    // most of what a bar's update asks for: eight sets built and thrown away to
+    // say so were a tenth of it (SIG-1338). What is handed back is shared and
+    // never written to -- the tree writes to its own, which is the one that
+    // would have been swapped
+    if (isEmpty(taken)) {
+      return NO_MARKS;
+    }
     this.marks = emptyMarks();
     return taken;
   }

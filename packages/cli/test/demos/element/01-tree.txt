@@ -12,4 +12,4 @@
 │ ✓ layout                       │
 │ ✓ renderer (just landed)       │
 ╰────────────────────────────────╯
-marked: classes=1 layout=2
+marked: classes=1 layout=1 paint=1
