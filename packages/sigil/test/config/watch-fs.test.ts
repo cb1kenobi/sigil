@@ -701,11 +701,11 @@ describe('the re-read after the source changed what it watches', () => {
   function counted(
     name: string,
     source = createSource({})
-  ): { dir: string; last: () => boolean | undefined; told: () => number; stop: () => void } {
+  ): { dir: string; last: () => unknown; told: () => number; stop: () => void } {
     const dir = join(root, name);
     mkdirSync(dir, { recursive: true });
     let told = 0;
-    let last: boolean | undefined;
+    let last: unknown;
     const stop = source(join(dir, 'config.json'), (recheck) => {
       told++;
       last = recheck;

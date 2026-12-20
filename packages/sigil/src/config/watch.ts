@@ -719,7 +719,7 @@ function fsSource(interval: number): WatchSource {
     /** The directory actually being watched, which may be an ancestor. */
     at?: string;
     /** Whoever asked about a file in this directory. */
-    listeners: Set<(recheck?: boolean) => void>;
+    listeners: Set<(recheck?: unknown) => void>;
     /** Set while `at` is not the directory wanted, because an event can be lost. */
     probe?: ReturnType<typeof setInterval>;
     /** The watcher, where there is one. */
