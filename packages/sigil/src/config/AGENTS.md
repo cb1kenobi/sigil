@@ -2299,17 +2299,20 @@ that suspicion, and **it is real, on macOS, and it is a loss and not a delay.**
   last write lost after the call was at most 9 ms later on an add (node 26; 4 ms
   on node 22; p90 1 ms), and on a close it was under half a millisecond in every
   trial** (the figures are printed to the whole millisecond, so `0` is below
-  0.5). So the stream was deaf for **about ten milliseconds or less** where the
-  setting is a hundred -- in every trial but one. That one is the figure that
-  reads otherwise: the first write heard _after_ the last lost one is an upper
+  0.5). Those are maxima, so they hold for every one of the 240 trials: by the
+  last write lost, the stream was deaf for **about ten milliseconds or less** where
+  the setting is a hundred. One figure reads otherwise: the first write heard _after_ the last lost one is an upper
   bound on the deaf period (it is wherever the probe happened to write next), and
   its maximum was **120 ms** in node 26's add run, against at most 16 ms in the
   other three runs. The run's last-lost-write maximum is 9 ms, so a trial with 120
   there had no write observed in between -- most likely the call itself and its
   first write taking that long under the load, since the probe's clock starts
   before `fs.watch()` -- but the logged figures are quantiles and not trials, and
-  **the data cannot separate that from a stream that was down for 120 ms.** It is
-  one trial of 120 raw ones, and it is a bracket by write times in any case: a
+  **the data cannot separate that from a stream that was down for 120 ms.** How
+  many trials it was cannot be read off them either: at least one, and at most six
+  of that run's 60, since its p90 was 5 ms and so no more than a tenth were above
+  that -- the per-trial values were not logged (with 60 trials the p99 is the
+  maximum, so it adds nothing). It is a bracket by write times in any case: a
   restart shorter than the gap between two writes is seen as the gap.
 
   What carries the decision to keep 100 is the real watcher, as the 300-trial loop
