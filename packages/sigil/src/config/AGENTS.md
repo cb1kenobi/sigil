@@ -2454,3 +2454,313 @@ the cap.
   tests named for it would have passed with the logging deleted.
 
 > Moved: _What the sabotage pass found, and the two it declared_, _What review round 1 found, and it could run nothing at all_, _What review round 2 found, and the save it could silently undo_ — see [docs/history/a-config-watcher-that-survives-our-own-atomic-write.md](../../../../docs/history/a-config-watcher-that-survives-our-own-atomic-write.md).
+
+### A config watcher on a machine that is not delivering events (SIG-1302)
+
+**The watcher was not the thing missing the replace: `fs.watch` itself delivered the
+event late, or not at all, and the watcher publishes about 50 ms after every event
+it is given.** `demos/config/04-watch.js` and `watch-real.test.ts` failed on most macOS
+CI jobs from 2026-12-18, `main` included, on a **later** atomic replace as a rule,
+with the earlier ones published correctly. The ticket named two causes -- a race
+in the re-arm, or load -- and the first is not available to this source: there is
+no re-arm. `fsSource()` watches the **directory**, whose inode a rename-over does
+not change, so after the first event it holds one `fs.watch` it never reopens
+(`retarget()` returns at once when `deepest()` is the directory already watched).
+That is what the SIG-153 design is for, and there is no window between a watch
+dying and another being armed for a replace to fall into. Reading the code said so;
+what settled it is the measurement.
+
+- **Measured on the runner, with a control.** A throwaway diagnostic ran on a
+  failing macOS job -- `yojimbo-2`, node 22, 10 CPUs, load average 45 to 62 (three
+  jobs share the machine) -- with a bare `fs.watch(dir)` **beside** the config
+  watcher, on the same directory, and replaced a file atomically 60 times, 100 ms apart
+  for two writes in three and back to back for the third. The bare watcher saw a write a median of 225 ms later,
+  1.3 s or less for 49 of the 55 it did report, the slowest 5.5 s, and **5 of 60 not at all within 6 s**. The
+  config watcher published for exactly the writes the bare one reported, 50 ms
+  later (the debounce; the spread was -31 to +60 ms), and for **none** of the five
+  it did not -- never a publish the platform had not announced, never an announced
+  write left unpublished. A second run replayed `watch-real`'s second-replace test
+  with fresh watchers 25 times: it failed 6 times, and in each the bare watcher saw
+  nothing either, for 15 s past the failing wait; in three of them one later write
+  woke it, 1.1 to 1.7 s afterwards. The same code on this Mac, at a load average above
+  70 from 24 spinning processes and 48 runs of the demo, failed 0 times, and a bare
+  `fs.watch` under six processes creating and deleting small files saw 180 of 180
+  writes within 55 ms. So it is not CPU load and it is not this module: what is left
+  is the platform's event delivery on a machine with several jobs on it. That was a
+  conclusion by elimination when it was written, and the next bullet is what was
+  measured on the runner afterwards (SIG-1306).
+- **Measured on the machine afterwards (SIG-1306): the cause is not settled, and what
+  is settled is narrower than "the machine's own file traffic".** Only a CI job can
+  look, since the runner is not reachable, so a throwaway diagnostic (three pushes to
+  PR #1270, removed before it was ready) ran a bare `fs.watch` beside an atomic-replace
+  loop in three directories -- `TMPDIR`, the checkout and `RUNNER_TEMP` -- every
+  0.3 s for the whole of `pnpm coverage`, with a sampler beside it (load, `fseventsd`'s CPU,
+  the other runners' processes by working directory, free space, and a recursive
+  `fs.watch` counting file events), all written under `RUNNER_TEMP`. What it found:
+  - **The failures were a period, and it ended.** The 100 most recent `test.yml` runs,
+    listed at 15:58Z on 2026-12-19, held 285 macOS jobs, the first started at
+    2026-12-18T21:59:28Z. **130 started before 02:46:39Z and none of them failed**: 87 passed
+    and 43 were cancelled. Of the 155 after it, **66 failed and 19 passed**, 23 were
+    cancelled, and 47 were still queued or running when the list was taken.
+    The first failure is job 155608821437. 61 of the 66 name `04-watch.js`, 6 of those also `watch-real`, and
+    the other five are one `ENOSPC` job and four others (an `ENOSPC` first shows in a log at
+    07:19:43Z, job 155642599183). They fell on all three runners, and on jobs between 09:00Z
+    and 10:45Z that ran on two of them and took 5.2 minutes, so it was not three jobs at once. They stopped when the machine was fixed: the runner had run out of disk, and
+    it was rebooted at about 15:40Z (`uptime` reported 15 minutes at 15:55Z). Nothing in
+    a log says the disk was nearly full at 02:46Z, when the first watch failure happened and
+    four hours before the first `ENOSPC`; the SIG-1302 job (155638731395) holds no
+    disk signal at all.
+  - **On the machine as it is now, nothing reproduces it.** Run 50507711325 (jobs
+    155844936264, 155844936280 and 155844936281: node 22, 24 and 26 on `yojimbo-2`,
+    `yojimbo` and `yojimbo-3`, three jobs at once, load average up to 122, 10 CPUs,
+    `TMPDIR` taking 1,160 file events a second under the suite) and the two after it
+    (jobs 155850985578 and 155873093248) made **about 35,000 probes and lost none**:
+    p99 61 ms, and the slowest 774 ms. The slow ones are the probe's own process not
+    being run -- its event loop lagged up to about 700 ms in those windows -- and not the platform
+    being late. Churning 107,000 create-and-remove pairs in 40 s from a fourth process
+    (about 7,200 events a second under the runners' directory, load 72) lost none either.
+    So load, three jobs, file traffic at several times what the suite makes, and the `fseventsd` CPU
+    (up to 317% in a window) do not reproduce it. No watch test has failed since the fix
+    either: 44 macOS jobs of 16 PRs were rerun after it, 42 finished green, and the two
+    that failed (both in run 50442174199) failed other tests, with every watch test in
+    them passing. Counted from each run's rerun attempts, once per job, for jobs that
+    started after 15:40Z.
+  - **Disk pressure is neither shown nor ruled out.** A 256 MiB APFS image under
+    `RUNNER_TEMP`, which `df` reports as a volume of 262,104 KiB, was filled step by step
+    with a probe on it. With 26,000 KiB available, which is 90.1% used and which `df`'s
+    capacity column shows as 91% because it rounds up, 249 probes lost none. Filled
+    further, the volume stopped at 5,700 KiB available (98%): APFS refuses the writes
+    themselves with `ENOSPC` there, so a probe has no event to wait for, and no steady state with
+    writes working and less than 26,000 KiB available was observed -- on a small image and not on
+    the Data volume `fseventsd` keeps its log on. Free space on that volume fell from 105.6 to 103.4 GB over the
+    two hours the reruns used it, which is a rate to watch and no more.
+  - **Which of the reboot and the disk mattered is not known**, and nothing since can
+    separate them: both changed together before the first measurement. `fseventsd`'s own
+    log cannot be read by the runner's user (`log show` fails with "Operation not
+    permitted" and `log stream` with "Must be admin"), and `fs_usage` needs root, which was
+    not asked for. A longer-lived `fseventsd` is the other candidate, and so is the
+    shared FSEvents stream libuv restarts when a watcher is added or closed in a process
+    (SIG-1307): the probes held their watchers fixed, so they cannot tell, while a vitest
+    worker arms and closes many. A freshly armed watcher does report the directory's
+    own name and an earlier write about 30 ms after arming (`change <dir>` and `rename
+    probe.json`, jobs 155844936264 and 155844936280), which is the cold-start report a second watcher
+    can mistake for the platform delivering.
+  - **If it comes back,** read `df` and `uptime` on the runner before anything else, and
+    count the skips (SIG-1305) -- a skip is this in a test's own words. The count a
+    healthy machine gives is zero, as it was for every one of the 35,000 probes, so a
+    threshold on it is answerable now, and a nonzero count says to look at the machine
+    before the code. It is still reported and does not fail a job.
+- **Nothing in the watcher is the answer, and a longer wait is not either.** A
+  platform that delivers nothing for 15 s cannot be waited out by a test whose
+  budget is a few seconds, and re-applying the write (what `changed()` already does
+  for the cold first change) only wakes it sometimes. A stat per interval beside the
+  event source would hide it from an app, and is `poll`: the entry above names it as
+  the answer for anybody who cannot accept a dropped event, and **this is not
+  reopened** -- a library that polls forever beside a watch it already trusts has
+  made the cost of the rare case everyone's. What was wrong is what the two checks
+  concluded: that **no publish means the watcher is dead**, which holds only if the
+  platform said something.
+- **So each check asks the platform too, and fails only when it did.** The test
+  and the demo each hold a second `fs.watch` on the directory the config watches.
+  If it saw an event after the write and the config watcher published nothing, the
+  watcher is dead and the check fails exactly as before. If it saw nothing either,
+  the config watcher cannot have: it is the same `fs.watch` on the same directory,
+  so there is no input it could have acted on. The test is then **skipped** with
+  the reason, and the demo prints that the platform delivered nothing and goes on
+  -- not a pass and not a failure, because a skip is the honest answer to
+  "was the claim tested". A skip is only ever that case: with the watcher's own
+  notification removed, six of the seven tests fail and the demo throws on its first
+  step, and with the second watcher pointed at a directory that says nothing the
+  same removal skips five, passes the poll test and fails the one test that holds no
+  second watcher (the one that creates the directory), while the demo reports three
+  steps as undelivered. The poll test is not skippable, since polling reads no
+  event, and the directory test writes through no helper that holds a second
+  watcher.
+- **The waits for a change are one figure, 4 s, in both places.** The demo waited
+  2 s and the test 4 s, so a wait that was long enough for one was not for the other. Neither
+  was the cause -- a platform that goes quiet for 15 s outlasts both -- but two
+  numbers for one question is how they come to disagree again. The demo cannot
+  import from a package's `test/`, so each names the other. The demo's wait for
+  **silence** stays 2 s, a fixed wait for what must not happen, so that a run on a
+  machine that delivers nothing -- the warm-up, three 4 s change steps and two
+  2 s ones, about 20 s -- ends inside the 30 s `demos.test.ts` allows a demo;
+  a step with no file in it (`apply()`) waits for nothing and has no platform to
+  blame, so it still throws. `watch-real.test.ts` gives its tests **21 s**
+  rather than the 10 s default: the longest makes three waits, 12 s when each
+  is waited out, and that would fail the test for the same stall by another route.
+  When the platform reported something at the very end of a wait, the watcher is
+  owed one more debounce before it is called dead.
+- **What is not guarded, and is not a defect:** a real watcher on a machine whose
+  event stream stalls is late, or silent (a further write woke it in some of the
+  replays and not in others), for as long as the platform is. It is the cold-start residual above at a larger size, and `poll` is
+  its answer. A CI job that skips here has said the platform did not deliver an
+  event, and reports it; a **dead** watcher on a healthy platform is still a
+  failure, which is the property the tests are for.
+
+#### The second watcher counts what it was asked about, not what the platform said (SIG-1307)
+
+**"An event since the write began" counted the platform's late news about things that
+happened before it.** The second `fs.watch` in `watch-real.test.ts` and `04-watch.js`
+was a counter of every event on the directory after a mark, and a bare watcher is
+told things nobody asked about. Measured on this Mac (load average 3 to 7), a
+watcher armed on a fresh `mkdtempSync()` directory with **nothing written** was told
+`change`, `filename` = the directory's own name, 12 ms after it was armed; one armed
+after a `writeFileSync()` was told `rename` for that file about 15 ms after, and
+one armed beside a `mkdir` was told that name too. Every test here writes its config
+file and then arms the second watcher, so each had an event of its own waiting. With the
+config watcher made deaf and the second watcher on an empty, fresh directory -- the
+sabotage SIG-1305 expected to skip everything -- the old test failed 3, 4 and 4 of
+its 5 event-driven tests with a plain `Timed out`, in three runs, and skipped the rest.
+
+- **An event counts only if it names a temp file this test wrote, or names nothing.**
+  The test and the demo each write a temp file and rename it, and write the temp
+  **name** down on the second watcher before the write (`expected`). A temp name is
+  the one thing the platform cannot have reported earlier: it did not exist, and
+  it is never reused (the demo's was `<path>.tmp` every time, so an earlier step's
+  late event could be mistaken for a later step's, and it counts up now). The
+  directory's name, the config file's own name and any other file are not the
+  platform delivering **this** write. A `null`, `undefined` or empty `filename`
+  counts: a platform that does not say what moved has still moved something, and
+  that errs toward failing, which is the direction a verdict should be wrong in.
+  `isAboutTheWrite()` is the decision, a function of `(expected, filename)` that a test
+  calls directly, so the claim is proved by handing it names and not by waiting for
+  a platform.
+- **The config file's name does not count, though the ticket said it should.** The
+  measurement above is the reason: a `rename` for `config.json` arrived after the
+  watcher was armed for the `writeFileSync()` that **made** the file, and the first
+  atomic replace follows microseconds after arming, so the late event for the first
+  write would sit after the mark and be counted as the second. Only the
+  temp name tells the two writes apart. The cost is a platform that reports the
+  rename's destination and never its source, which would skip where a dead watcher
+  should fail. Measured on this Mac it does not: 100 of 100 trials, five at a time, each re-applying the
+  write with a fresh temp name as `changed()` does, were told about at least one
+  of the temp names; inotify and Windows are expected to name the temp file too (a create and a
+  moved-from name; an added and a renamed one) but **were not measured**, and nothing
+  would report a platform that names only the destination: the config watcher reads
+  no filename, so it publishes and every test passes, and only a dead watcher there
+  would skip rather than fail. **Revisit it if a platform is found to report only the
+  destination.**
+- **The mark forgets what came before.** `mark()` empties the expected names and the
+  count together when a write starts, so a late event for the previous write's temp
+  file is a stranger by the time the next one is waited on. `changed()` marks once
+  before its re-applies, so an event for any of the twenty temp files counts.
+- **No warm-up, and nothing armed early.** The ticket offered arming the second
+  watcher when the directory is made, to give a pre-write event time to arrive.
+  It would not be enough -- the config file's own creation can arrive after any
+  such delay on a runner that delivers seconds late -- and a delay is the shape
+  the file's header rules out. Filtering by name needs neither.
+- **Both directions, by hand.** With the config watcher's own callback made to return
+  at once: against a live platform 5 of the 5 event-driven tests fail (three runs), with
+  `Timed out waiting for ...`; with the second watcher moved onto an empty fresh
+  directory as well, all 5 skip (three runs) and the demo prints the undelivered
+  line for its steps, where with the live platform it throws on its first. The
+  skip and the failure are each also pinned without a platform, by handing a canary
+  with no watcher in it names and asking `ranOut()` for the verdict.
+
+#### A check that was excused is counted, and a count is reported rather than failed on (SIG-1305)
+
+**A skip is the right verdict for one run and says nothing about a hundred of them.**
+The entry above turns a run where the platform delivered no file event into a skip
+(`watch-real.test.ts`) or a printed line and exit 0 (`04-watch.js`), and neither
+turns anything red. A runner that excused them on most runs would leave the
+watcher untested on macOS with every job green -- the "a check that is skipped is a
+check that rots" shape. So every `Test on ...` job now says how many checks it
+excused, in its summary: `### Platform-silent checks (macOS, yojimbo-2): 2`, then
+the checks by name and what each said, or `unknown` when the job has no durations file to
+count from, which is never printed as `0`.
+
+- **The count is read from the durations file, not from the log and not from a
+  second reporter.** `scripts/test-durations-reporter.mjs` already writes every
+  test's state, so it now also writes what a test said about itself: a skipped test's
+  reason and the strings in `task.meta.notes`, as a fifth element on the cases that
+  have any (see "The durations file keeps what a test said about itself" in
+  `packages/sigil/src/testing/AGENTS.md`). A test skips with `ctx.skip(reason)`; the demo's
+  steps arrive by `demos.test.ts`, which has the demo's stdout, and puts each
+  excused step in `task.meta.notes` of its own test. That test **passes**, which is why the
+  demo cannot be counted from states alone. `scripts/platform-skips.mjs` reads the file
+  after the tests, `if: always()`, and appends to `GITHUB_STEP_SUMMARY`. A grep in YAML
+  was refused: it is a second parser of a format a file already holds, and a
+  workflow line is the one place a later edit drops a check without anything failing.
+- **One phrase, `the platform delivered no event`, and a test that fails when the
+  spellings part.** The demo cannot import from `test/` or `scripts/`, so its line is a
+  literal, as is the test's reason, and `PLATFORM_SILENT` in the script is the third
+  spelling. `packages/cli/test/platform-skips.test.ts` reads the test and the demo and
+  fails when either stops containing it -- a reworded reason would otherwise be a skip
+  that counted as nothing, with the count at `0` and every job green, which is
+  the failure this exists to catch. A skip with some other reason is not counted, which is
+  the point of matching rather than counting every skip.
+- **It reports and does not fail, at any count.** A threshold -- every watch test
+  skipped on one job, the same test on every macOS job of a run -- would turn a job red
+  over the platform's bad hour on a runner that is not the change's, on a PR that touches
+  nothing here, which is the cost SIG-1302 measured (five unrelated PRs, then `main`).
+  The entry above already says the skip is the right verdict **per run**. What a
+  threshold needs is a rate that means something, and today it cannot have one: the
+  rate on `yojimbo` is a property of the machine's load and of what else it runs,
+  which is what SIG-1306 measures. Until that says what a normal rate is there is no
+  number to put in a workflow that would not be a guess, and a red job on a guess is
+  how a check gets turned off. A count in the summary is what makes the question
+  answerable at all: read it over the jobs of a few runs (the summaries are kept with
+  the run) and the threshold follows from what normal turned out to be. **Revisit it
+  when SIG-1306 has a figure.**
+- **What turns the summary on for a skip is not the sabotage the ticket named.**
+  Pointing only the second watcher at an empty directory skips nothing on a healthy
+  platform, because a wait that the config watcher satisfies never reaches the
+  question the second watcher answers (measured: nine watch tests passed). A throwaway
+  commit made the config watcher's `fs.watch` callback pass nothing on **and** put the
+  second watcher on an empty directory, which is "the platform delivered nothing" as
+  far as both checks can tell, and was reverted in the commit after it. Run 50507777967:
+  every `Test on ...` job that finished printed `8` -- five skipped watch tests and
+  the demo's three steps -- in the step's log and so in its job summary, macOS
+  (`yojimbo-2`, node 22, job 155845115058) as well as Linux and Windows. Those jobs
+  were red as well, which is the sabotage and not the count: the two watch tests that
+  hold no second watcher, and any test that really needs an event, fail on a platform
+  that is told nothing, as they should. The reverted tree prints `0` on a platform
+  that delivers.
+
+#### The count over runs: `test-durations.mjs --platform-silent` (SIG-1308)
+
+**The summary above is one job's count, and this is the same count over a range of runs.**
+`node scripts/test-durations.mjs --platform-silent --runs 40` (or `--since 2026-12-19`)
+downloads the `test-durations-*` artifacts the way the durations table does and prints one
+row per OS, node and runner: the jobs seen, how many had **no data**, how many of the rest
+excused a check, the checks excused in all, and each job's count newest run first. It
+is the first step of the ticket only. The baseline and the threshold need what SIG-1306
+says a normal rate on the runner is, so neither is here and the entry above still says
+**Revisit it when SIG-1306 has a figure.** What this is for until then is that the
+question has a command: a runner that has begun to excuse the watch tests on most runs
+is a column of non-zero numbers in `per job`, which a summary read one job at a time
+never is.
+
+- **One definition of the count.** It imports `count()` and `hasCount()` from
+  `scripts/platform-skips.mjs` and spells no phrase of its own, so a reworded reason
+  is the failure `packages/cli/test/platform-skips.test.ts` already raises and not a
+  second reader quietly counting nothing.
+- **A file from before the notes is "no data", shown as `-` and never as `0`.** The
+  durations file has no fifth element on a test with nothing to say, so an old file and a
+  new one that excused nothing look the same from their tests, and reading the first as
+  `0` would say a job tested everything it never reported on. The reporter now writes
+  `notes: true` at the top of the file, and `hasCount()` is true for a file with that
+  marker. A file from before the marker that has a note anywhere is read as having them
+  (the runs of #1271 itself), and a run whose `reason` is `interrupted` -- a stall's end,
+  a cancel -- is "no data" too, since it may not have reached what it would have
+  excused. A run that **failed** is data: its tests ran. The cost of the marker is one
+  key in a file and no bump of `format`, which the entry on the file records as unbumped
+  for the notes themselves.
+- **The runner's name comes from `gh api`, not from the artifact.** Neither the artifact's
+  name nor the file holds it; the job summary's heading does and is not reachable. So
+  with `--platform-silent` each run's jobs are asked for once and kept as
+  `<dir>/<run>/.jobs.json`, and an artifact is matched to its job by node, OS and attempt
+  (`Test on node 22 and macos-latest` and `test-durations-node22-macOS-a1`). A hosted job
+  is `github-hosted`, because its runner is a VM named for that one job and would make a
+  row of every run; a job with no match is `?`. A re-run of a job is its own job and may
+  be on another runner, which is the reason runner is a grouping and not a note.
+- **`--since` goes to `gh run list --created`, and an offline directory is read whole.**
+  A range by date has to be asked of GitHub, so `--since` is refused with run ids or
+  `--offline`, which name their own range. `--offline` reads the runs in `--dir` newest
+  first by id.
+- **Tested** by `test-durations.test.ts` over files it writes, with a `.jobs.json` beside
+  them and no `gh`: a skip and a step counted, a re-run on another runner, a file with
+  no notes, a file with a note and no marker, an interrupted run and a run with no jobs
+  file. Sabotaged: the matcher made exact (three tests fail, one of them the existing
+  summary's), `hasCount()` made always true (the two row tests fail), the attempt dropped
+  from the runner join (the same two) and the reporter's marker removed (the reporter test fails).

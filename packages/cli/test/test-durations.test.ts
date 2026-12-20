@@ -22,6 +22,11 @@ const root = resolve(here, '../../..');
 const fixtures = join(here, 'fixtures', 'test-durations');
 const reader = join(root, 'scripts', 'test-durations.mjs');
 
+const platformSkips = join(root, 'scripts', 'platform-skips.mjs');
+const { PLATFORM_SILENT } = (await import(pathToFileURL(platformSkips).href)) as {
+  PLATFORM_SILENT: string;
+};
+
 const require = createRequire(import.meta.url);
 const vitestPackage = require.resolve('vitest/package.json');
 const vitest = join(
@@ -38,6 +43,7 @@ const RUNS_TIMEOUT = 120_000;
 
 interface Artifact {
   format: number;
+  notes?: boolean;
   node: string;
   platform: string;
   vitest: string;
@@ -47,7 +53,7 @@ interface Artifact {
     project: string;
     file: string;
     ms: number;
-    tests: [string, string, number, number][];
+    tests: ([string, string, number, number] | [string, string, number, number, string[]])[];
   }[];
 }
 
@@ -126,6 +132,8 @@ describe('the reporter that keeps every test duration', () => {
 
   it('should write each case with its state, its duration and its retries', () => {
     expect(artifact.format).toBe(1);
+    // the marker that makes a count read from a file a count, and not a file from before notes
+    expect(artifact.notes).toBe(true);
     expect(artifact.platform).toBe(process.platform);
     expect(artifact.node).toBe(process.versions.node);
     expect(artifact.vitest).toMatch(/^\d+\.\d+\.\d+/);
@@ -144,12 +152,28 @@ describe('the reporter that keeps every test duration', () => {
       'should be skipped',
       'should be written',
       'should pass on its second attempt',
+      'should be skipped with a reason',
+      'should keep a note it passed with',
     ]);
     expect(cases['a group > should pass']![0]).toBe('p');
     expect(cases['should fail']![0]).toBe('f');
     expect(cases['should be skipped']![0]).toBe('s');
     expect(cases['should be written']![0]).toBe('s');
     expect(cases['should pass on its second attempt']).toEqual(['p', expect.any(Number), 1]);
+    // a test that said something about itself has a fifth element, and one that did not has none
+    expect(cases['should be skipped with a reason']).toEqual([
+      's',
+      expect.any(Number),
+      0,
+      ['a reason it gave'],
+    ]);
+    expect(cases['should keep a note it passed with']).toEqual([
+      'p',
+      expect.any(Number),
+      0,
+      ['a note', 'and another'],
+    ]);
+    expect(cases['should be skipped']).toEqual(['s', expect.any(Number), 0]);
     // a body that waits 60 ms cannot have taken less, whatever the machine was doing
     expect(
       cases['a group > and a nested one > should take a little while']![1]
@@ -386,5 +410,242 @@ describe('the script that reads them', () => {
     );
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('--sort is one of');
+  });
+});
+
+/**
+ * The count of what the platform excused, over a range of runs (SIG-1308). It reads the same
+ * files and asks `scripts/platform-skips.mjs` for the count, so the phrase is that script's
+ * and not a second spelling here. A runner's name is not in a durations file, so each run
+ * has a `.jobs.json` beside its artifacts, as `gh api` fills it in; no test here runs `gh`.
+ */
+describe('the script that counts what the platform excused', () => {
+  let dir: string;
+
+  /** A job's artifact with the cases given, each `[state, notes]`, as the reporter writes it. */
+  function job(
+    platform: string,
+    node: string,
+    cases: ['p' | 's', string[]?][],
+    extra: Partial<Artifact> = {}
+  ): Artifact {
+    return {
+      ...artifactOf(platform, node, []),
+      notes: true,
+      modules: [
+        {
+          project: '@ttylabs/sigil',
+          file: 'test/config/watch-real.test.ts',
+          ms: 1,
+          tests: cases.map(([state, notes], index) =>
+            notes ? [`case ${index}`, state, 0, 0, notes] : [`case ${index}`, state, 1, 0]
+          ),
+        },
+      ],
+      ...extra,
+    };
+  }
+
+  /** What a skipped watch test and a demo step that passed say when the platform was silent. */
+  const SKIP: ['s', string[]] = ['s', [`Nothing to publish: ${PLATFORM_SILENT} within 4000 ms`]];
+  const STEP: ['p', string[]] = ['p', [`the step -- (${PLATFORM_SILENT})`]];
+  const OTHER: ['s', string[]] = ['s', ['no bun on this machine']];
+
+  function put(run: string, name: string, artifact: Artifact): void {
+    const where = join(dir, run, name);
+    mkdirSync(where, { recursive: true });
+    writeFileSync(join(where, 'test-durations.json'), JSON.stringify(artifact));
+  }
+
+  /** What `gh api` is asked for, reduced to what `fetchJobs()` keeps. */
+  function jobs(run: string, list: [string, number, string, boolean][]): void {
+    mkdirSync(join(dir, run), { recursive: true });
+    writeFileSync(
+      join(dir, run, '.jobs.json'),
+      JSON.stringify(
+        list.map(([name, attempt, runner, hosted]) => ({ name, attempt, runner, hosted }))
+      )
+    );
+  }
+
+  function read(...args: string[]): { rows: Record<string, unknown>[]; text: string } {
+    const result = spawnSync(
+      process.execPath,
+      [reader, '--offline', '--dir', dir, '--platform-silent', ...args],
+      { encoding: 'utf-8' }
+    );
+    expect(result.stderr).toBe('');
+    expect(result.status).toBe(0);
+    return {
+      text: result.stdout,
+      rows: args.includes('--json') ? (JSON.parse(result.stdout) as Record<string, unknown>[]) : [],
+    };
+  }
+
+  beforeAll(() => {
+    dir = tempDir('sigil-test-durations-silent-');
+    const mac22 = 'Test on node 22 and macos-latest';
+    // the newest run: a skipped test and a demo step excused on macOS 22, none on 24
+    jobs('3003', [
+      [mac22, 1, 'yojimbo-2', false],
+      ['Test on node 24 and macos-latest', 1, 'yojimbo', false],
+    ]);
+    put('3003', 'test-durations-node22-macOS-a1', job('darwin', '22.19.0', [SKIP, STEP, ['p']]));
+    put('3003', 'test-durations-node24-macOS-a1', job('darwin', '24.11.0', [['p'], OTHER]));
+    // one excused check, then a re-run of the same job on another runner: its own job
+    jobs('3002', [
+      [mac22, 1, 'yojimbo-2', false],
+      [mac22, 2, 'yojimbo-3', false],
+      ['Test on node 22 and ubuntu-latest', 1, 'GitHub Actions 1000058407', true],
+    ]);
+    put('3002', 'test-durations-node22-macOS-a1', job('darwin', '22.19.0', [SKIP, ['p']]));
+    put('3002', 'test-durations-node22-macOS-a2', job('darwin', '22.19.0', [SKIP, SKIP, STEP]));
+    put('3002', 'test-durations-node22-Linux-a1', job('linux', '22.19.0', [['p']]));
+    // before SIG-1305: no marker and no note, so a 0 it would read is not one; the same job
+    // on the same runner, so it shares a row with the two above and shows as `-`
+    jobs('3001', [[mac22, 1, 'yojimbo-2', false]]);
+    put(
+      '3001',
+      'test-durations-node22-macOS-a1',
+      job('darwin', '22.19.0', [['p']], { notes: undefined })
+    );
+    // before the marker, but a note says the file keeps them: that is data, and a 0
+    jobs('3000', [[mac22, 1, 'yojimbo-2', false]]);
+    put(
+      '3000',
+      'test-durations-node22-macOS-a1',
+      job('darwin', '22.19.0', [OTHER], { notes: undefined })
+    );
+    // a run that was ended before it reached its checks counts nothing, and is not a 0
+    jobs('2999', [[mac22, 1, 'yojimbo-2', false]]);
+    put(
+      '2999',
+      'test-durations-node22-macOS-a1',
+      job('darwin', '22.19.0', [SKIP], { reason: 'interrupted' })
+    );
+    // a run with no `.jobs.json`, so no runner to name
+    put('2998', 'test-durations-node22-macOS-a1', job('darwin', '22.19.0', [['p']]));
+    // a run that uploaded nothing
+    mkdirSync(join(dir, '2997'), { recursive: true });
+  });
+
+  it('should count a skipped test and a demo step by OS, node and runner, newest run first', () => {
+    expect(read('--json').rows).toEqual([
+      {
+        os: 'Linux',
+        node: '22',
+        runner: 'github-hosted',
+        jobs: 1,
+        noData: 0,
+        excusedJobs: 0,
+        checks: 0,
+        counts: [0],
+      },
+      {
+        os: 'macOS',
+        node: '24',
+        runner: 'yojimbo',
+        jobs: 1,
+        noData: 0,
+        excusedJobs: 0,
+        checks: 0,
+        counts: [0],
+      },
+      {
+        os: 'macOS',
+        node: '22',
+        runner: '?',
+        jobs: 1,
+        noData: 0,
+        excusedJobs: 0,
+        checks: 0,
+        counts: [0],
+      },
+      {
+        os: 'macOS',
+        node: '22',
+        runner: 'yojimbo-2',
+        jobs: 5,
+        noData: 2,
+        excusedJobs: 2,
+        checks: 3,
+        // 3003 (a skip and a step), 3002, 3001 (no notes: no data), 3000 (a note: 0), 2999 (interrupted)
+        counts: [2, 1, null, 0, null],
+      },
+      {
+        os: 'macOS',
+        node: '22',
+        runner: 'yojimbo-3',
+        jobs: 1,
+        noData: 0,
+        excusedJobs: 1,
+        checks: 3,
+        counts: [3],
+      },
+    ]);
+  });
+
+  it('should leave out a job a filter does not name', () => {
+    expect(
+      read('--json', '--os', 'Linux').rows.map((row) => [row.os, row.node, row.runner])
+    ).toEqual([['Linux', '22', 'github-hosted']]);
+    expect(read('--json', '--node', '24').rows.map((row) => row.runner)).toEqual(['yojimbo']);
+  });
+
+  it('should print a table that says no data and not zero, and what it read', () => {
+    const [summary, head, ...body] = read().text.trim().split('\n');
+    expect(summary).toMatch(/^7 runs, 1 with no artifacts, 9 jobs, 2 with no data /);
+    expect(head!.split(/\s+/)).toEqual([
+      'OS',
+      'node',
+      'runner',
+      'jobs',
+      'no',
+      'data',
+      'excused',
+      'checks',
+      'per',
+      'job',
+    ]);
+    expect(body).toHaveLength(5);
+    expect(body.find((line) => line.includes('yojimbo-2'))).toMatch(
+      /^macOS\s+22\s+yojimbo-2\s+5\s+2\s+2\/3\s+3\s+2 1 - 0 -$/
+    );
+  });
+
+  it('should count in its summary line only the jobs a filter kept, as the table does', () => {
+    const jobs = read('--json', '--os', 'Linux').rows.reduce(
+      (sum, row) => sum + (row.jobs as number),
+      0
+    );
+    expect(jobs).toBeLessThan(9);
+    expect(read('--os', 'Linux').text.split('\n')[0]).toMatch(
+      new RegExp(`^7 runs, 1 with no artifacts, ${jobs} jobs, `)
+    );
+  });
+
+  it('should refuse a date it cannot read, and a range that is not one it can ask for', () => {
+    for (const [args, message] of [
+      [['--since', 'last week'], 'YYYY-MM-DD'],
+      [['--since', '2026-12-19'], 'cannot go with run ids or --offline'],
+    ] as const) {
+      const result = spawnSync(
+        process.execPath,
+        [reader, '--offline', '--dir', dir, '--platform-silent', ...args],
+        { encoding: 'utf-8' }
+      );
+      expect(result.status, args.join(' ')).toBe(1);
+      expect(result.stderr).toContain(message);
+    }
+  });
+
+  it('should leave the durations table alone when it is not asked for', () => {
+    // `.jobs.json` is the script's own file and is not a durations file
+    const result = spawnSync(process.execPath, [reader, '--offline', '--dir', dir, '--json'], {
+      encoding: 'utf-8',
+    });
+    expect(result.stderr).toBe('');
+    expect(result.status).toBe(0);
+    expect(JSON.parse(result.stdout)).toBeInstanceOf(Array);
   });
 });

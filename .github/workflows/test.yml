@@ -301,6 +301,37 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+      # What the platform excused, in the job's summary (SIG-1305). A watch test whose
+      # platform delivered no file event skips itself, and the config demo prints that
+      # it did and exits 0: nothing turns red, so a macOS runner that excuses them on
+      # most runs would quietly stop testing the watcher. This reads the file the step
+      # above keeps and writes how many checks each job did not make. It reports and
+      # never fails, and a missing file is a line saying the count is unknown, which is
+      # why it runs whatever the tests came to. `packages/sigil/src/config/AGENTS.md`
+      # has "A check that was excused is counted".
+      - name: Count the checks the platform excused
+        if: always()
+        run: node scripts/platform-skips.mjs
+        env:
+          SIGIL_TEST_DURATIONS: ${{ runner.temp }}/test-durations.json
+
+      # The free space on the volumes this job worked in, printed, put in the job
+      # summary, and warned about below 20 GiB (SIG-1313). The Mac mini's disk
+      # filled on 2026-12-19, and the first anyone knew was a job failing with
+      # `ENOSPC` in the middle of a test; this is the line that is there before
+      # that. Self-hosted only, because a hosted runner is a fresh VM and its
+      # free space says nothing. It reports and never cleans: a step that deleted
+      # from `_work` would be a job deleting what another of the machine's three
+      # runners is using. `if: always()` so that a failed or cancelled job, which
+      # is the one that filled the disk, still says how full it is; `continue-on-error`
+      # and a script that exits 0 whatever `df` says, so that a report cannot
+      # turn a job red. What grows, and the cleanup to schedule on the machine, is
+      # under "A self-hosted runner's disk" in `packages/sigil/src/testing/AGENTS.md`.
+      - name: Report free disk space
+        if: always() && runner.environment == 'self-hosted'
+        continue-on-error: true
+        run: node scripts/runner-disk.mjs "$GITHUB_WORKSPACE" "$RUNNER_TEMP"
+
   # `pnpm test:leaks` (SIG-1164): runs each package's tests against a temp
   # directory of its own and fails when one leaves anything in it
   # (`scripts/temp-leaks.mjs`, and "The suite removes every directory it makes"
