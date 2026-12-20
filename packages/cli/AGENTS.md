@@ -11583,8 +11583,7 @@ written down; this was the suite breaking it.
   checked: a call with `shell` set, whose program is a line of shell and not a file, and `exec` and
   `execSync`, which always go through one -- `pnpm exec sigil package` is a hole nothing here spawns, and so is a launcher in front of node
   (`env`, `npx`, `bunx`, `npm run`) or a `sigil` bin spawned by its path, which are not named `node` or
-  `bun`. The variable is read by its exact name, so another case in an explicit `env` is refused on
-  Windows, where the child would have seen it, which fails safe. The
+  `bun`. Those are decided in SIG-1303, in the entry below. The
   promisified `execFile` rejects rather than throwing, as the real one does.
   The first time the check ran it refused one thing in the whole suite: `demos.test.ts` runs a pinned
   demo in an environment built from nothing, and a demo has no use for a cache, so that call passes
@@ -11600,6 +11599,36 @@ written down; this was the suite breaking it.
   resolves no runtime. `execFile` is wrapped on its `util.promisify.custom` too, since that is a function
   of its own that calls the original and would be a way past. The wrapper hands back the same module as
   `default`, so a default import is guarded.
+- **What the spawn check does not look at stays uncovered, each shape for its own reason (SIG-1303).**
+  No test spawns node or Bun through any of them, so none was written for a case that exists, and a rule
+  that has to guess what a call runs would refuse something it should not and be switched off.
+  - `exec`, `execSync` and a call with `shell` set take a line of shell, and the line is the only
+    thing to read. Scanning it for the word `node`, `bun` or `sigil` is a guess: `--runtime node`
+    and a path with `node` in it match, `$NODE`, a script, an alias and a quoted `pnpm exec` do not.
+    The suite's two shell-form spawns, both Windows-only, are `pnpm pack` (`pack-list.ts`) and the
+    package manager's `dev` script in `new-tui.test.ts`, which a scan would have to read to decide.
+    `guardSpawns()`'s test "should leave alone a call that goes through a shell" pins that a shell
+    line is left alone, so adding the scan is a decision that test has to be changed for.
+  - A launcher (`env`, `npx`, `bunx`, `pnpm exec`, `npm run`) is a program that is not `node`, and
+    which program it starts is an argument of its own that has no fixed position -- `env` takes
+    assignments first, `pnpm` takes flags first. `pnpm` and `npm` are also spawned for installs and
+    packs all over the suite and resolve no runtime, so refusing the launcher is exactly the noise the
+    check was written not to make.
+  - A `sigil` bin by its path is a node script, and a compiled app is a binary with a runtime inside
+    it: a name check cannot tell the toolchain's bin from a built app that is called `sigil`, which
+    `sigil package` of a test app may well produce.
+  - A module taken with `createRequire()` or `process.getBuiltinModule()` is not one `vi.mock` is
+    asked about, so no wrapper could see it. A lint rule against those two on `node:child_process`
+    would be the way, and nothing in `test/` writes either today.
+  - The variable's **name** is read in any case on Windows and exactly everywhere else: a Windows
+    environment's names are case-insensitive, so a child given `{ xdg_cache_home }` sees the variable,
+    and refusing it was a false refusal with the wrong message. Everywhere else `xdg_cache_home` is a
+    variable nothing reads, so accepting it would pass a child that resolves the real cache, and that is
+    why the rule is not "always". An environment that spells it twice gets node's own answer, which is
+    the first name in sorted order that matches ignoring case. `unsafeCache()` takes the platform as a
+    third parameter, read per call, so a test says `'win32'` without replacing `process.platform`;
+    `cache-isolation.test.ts` pins both halves and the double spelling, and each was sabotaged (always
+    exact, never exact, and the first name in insertion order).
 - **`beforeEach` in `setup.ts` is kept, for what a spawn cannot see.** It asks `unsafeCache()` about
   `process.env` and throws when `XDG_CACHE_HOME` is unset, relative or outside `os.tmpdir()`. Code in this
   process that reads the variable itself -- an in-process `sigil package` -- never spawns, so the spawn check
