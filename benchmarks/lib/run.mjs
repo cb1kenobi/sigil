@@ -1,0 +1,282 @@
+/**
+ * One run of the suites, as data: `results/<date>-<host-hash>.json`.
+ *
+ * A result is one scenario. A run is every scenario that one `pnpm bench` produced, on one
+ * machine, at one commit, so a report can say where all of it came from once. The scenarios
+ * inside it are ordinary results and are held to `validateResult()`; this file adds only what
+ * a run is, and no second description of a result.
+ */
+import { hostHash } from './machine.mjs';
+import { validateResult } from './results.mjs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir, hostname } from 'node:os';
+import { basename, dirname, join } from 'node:path';
+
+/** The version of the shape of a run. A change to a field's meaning moves it. */
+export const RUN_SCHEMA_VERSION = 1;
+
+/**
+ * The order the suites run in, which is the order a report lists them: the cheap ones first, and
+ * the one that takes minutes and draws frames last, so a run that is stopped early has lost
+ * the least. A suite directory that is not here is refused rather than run last, so an order is
+ * a decision somebody made.
+ */
+export const SUITE_ORDER = [
+  'smoke',
+  'primitives',
+  'parse',
+  'startup',
+  'footprint',
+  'components',
+  'tui',
+];
+
+/**
+ * @typedef {import('./results.mjs').Result} Result
+ *
+ * @typedef {object} Run
+ * @property {1} schema - `RUN_SCHEMA_VERSION`.
+ * @property {string} host - `hostHash()`: which machine, without its name.
+ * @property {string} startedAt - ISO 8601, UTC, before the first suite.
+ * @property {string} finishedAt - ISO 8601, UTC, after the last.
+ * @property {boolean} quick - A short run, which is not one to quote.
+ * @property {string[]} suites - The suites that ran, in the order they ran.
+ * @property {Result[]} results - Every scenario they produced, in the order they were produced.
+ */
+
+/**
+ * The suites a run covers, in the fixed order, whatever order they were asked for in.
+ *
+ * @param {string[]} available - The directories under `suites/` that hold an `index.mjs`.
+ * @param {string[]} asked - What the command line named; none means all of them.
+ * @returns {string[]} The suites to run.
+ * @throws {Error} When a suite is not there, or there is one `SUITE_ORDER` does not place.
+ */
+export function orderSuites(available, asked) {
+  const unplaced = available.filter((name) => !SUITE_ORDER.includes(name));
+  if (unplaced.length > 0) {
+    throw new Error(
+      `${unplaced.join(', ')} ${unplaced.length === 1 ? 'is a suite' : 'are suites'} that SUITE_ORDER in lib/run.mjs does not place.`
+    );
+  }
+  const known = SUITE_ORDER.filter((name) => available.includes(name));
+  const unknown = asked.filter((name) => !known.includes(name));
+  if (unknown.length > 0) {
+    throw new Error(`No such suite: ${unknown.join(', ')}. The suites are ${known.join(', ')}.`);
+  }
+  return asked.length > 0 ? known.filter((name) => asked.includes(name)) : known;
+}
+
+/**
+ * The file name for a run: `<yyyy-mm-dd>-<host hash>.json` for a whole run, and the same with
+ * `-quick` and the suites named when it is not, so that a short run does not take the name of
+ * the one worth keeping.
+ *
+ * @param {Pick<Run, 'host' | 'startedAt' | 'quick' | 'suites'>} run
+ * @param {string[]} all - Every suite there is, to tell a whole run from part of one.
+ * @returns {string} A file name, without a directory.
+ */
+export function runFileName(run, all) {
+  const whole = all.every((name) => run.suites.includes(name));
+  const parts = [run.startedAt.slice(0, 10), run.host];
+  if (run.quick) {
+    parts.push('quick');
+  }
+  if (!whole) {
+    parts.push(run.suites.join('+'));
+  }
+  return `${parts.join('-')}.json`;
+}
+
+/**
+ * What is wrong with a run, or nothing if it is one.
+ *
+ * @param {unknown} run - A parsed JSON value.
+ * @returns {string[]} One message per problem; empty when valid.
+ */
+export function validateRun(run) {
+  if (typeof run !== 'object' || run === null || Array.isArray(run)) {
+    return ['a run must be an object'];
+  }
+  const value = /** @type {Record<string, unknown>} */ (run);
+  /** @type {string[]} */
+  const errors = [];
+  const allowed = ['schema', 'host', 'startedAt', 'finishedAt', 'quick', 'suites', 'results'];
+  for (const key of Object.keys(value)) {
+    if (!allowed.includes(key)) {
+      errors.push(`${key} is not a field of a run`);
+    }
+  }
+  if (value.schema !== RUN_SCHEMA_VERSION) {
+    errors.push(`schema must be ${RUN_SCHEMA_VERSION}`);
+  }
+  if (typeof value.host !== 'string' || !/^[0-9a-f]{8}$/.test(value.host)) {
+    errors.push('host must be eight lower case hex digits');
+  }
+  for (const key of ['startedAt', 'finishedAt']) {
+    const stamp = value[key];
+    if (typeof stamp !== 'string' || !/^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(stamp)) {
+      errors.push(`${key} must be an ISO 8601 UTC date`);
+    }
+  }
+  if (typeof value.quick !== 'boolean') {
+    errors.push('quick must be a boolean');
+  }
+  if (
+    !Array.isArray(value.suites) ||
+    value.suites.length === 0 ||
+    !value.suites.every((name) => typeof name === 'string')
+  ) {
+    errors.push('suites must list the suites that ran');
+  }
+  if (!Array.isArray(value.results) || value.results.length === 0) {
+    errors.push('results must list at least one scenario');
+    return errors;
+  }
+  /** @type {Result | undefined} */
+  let first;
+  value.results.forEach((result, index) => {
+    const problems = validateResult(result);
+    for (const problem of problems) {
+      errors.push(`results[${index}]: ${problem}`);
+    }
+    if (problems.length > 0) {
+      return;
+    }
+    first ??= result;
+    // one run is one machine at one commit; a file that mixes two is two claims under one name
+    const a = JSON.stringify([first.machine.cpu, first.machine.cores, first.machine.memoryBytes]);
+    const b = JSON.stringify([
+      result.machine.cpu,
+      result.machine.cores,
+      result.machine.memoryBytes,
+    ]);
+    if (a !== b || first.machine.node !== result.machine.node) {
+      errors.push(`results[${index}] ran on a different machine from results[0]`);
+    }
+    if (first.revision.commit !== result.revision.commit) {
+      errors.push(`results[${index}] measured a different commit from results[0]`);
+    }
+    if (!Array.isArray(value.suites) || !value.suites.includes(result.suite)) {
+      errors.push(`results[${index}] is from ${result.suite}, which the run does not list`);
+    }
+  });
+  return errors;
+}
+
+/**
+ * @param {unknown} run
+ * @returns {asserts run is Run}
+ */
+export function assertRun(run) {
+  const errors = validateRun(run);
+  if (errors.length > 0) {
+    throw new Error(`Not a valid benchmark run:\n  ${errors.join('\n  ')}`);
+  }
+}
+
+/**
+ * Builds a run from the results of the suites, valid or it throws.
+ *
+ * @param {object} fields
+ * @param {string} fields.startedAt - From `new Date().toISOString()` before the first suite.
+ * @param {boolean} fields.quick
+ * @param {string[]} fields.suites
+ * @param {Result[]} fields.results
+ * @param {string} [fields.host] - Overrides the host name that `hostHash()` reads, for a test.
+ * @returns {Run}
+ */
+export function createRun({ startedAt, quick, suites, results, host }) {
+  const machine = results[0]?.machine;
+  if (machine === undefined) {
+    throw new Error('A run needs at least one result.');
+  }
+  /** @type {Run} */
+  const run = {
+    schema: RUN_SCHEMA_VERSION,
+    host: hostHash(machine, host),
+    startedAt,
+    finishedAt: new Date().toISOString(),
+    quick,
+    suites,
+    results,
+  };
+  assertRun(run);
+  return run;
+}
+
+/**
+ * Where a run would be written, and nothing written.
+ *
+ * @param {string} dir
+ * @param {Parameters<typeof runFileName>[0]} run
+ * @param {string[]} all
+ * @returns {string}
+ */
+export function runPath(dir, run, all) {
+  return join(dir, runFileName(run, all));
+}
+
+/**
+ * Writes a run. The host name and the home directory are looked for in what is written and
+ * refuse it when they are there: a run is meant to be committed and quoted, and a suite whose
+ * notes carry an absolute path would otherwise put the user's name in a repository.
+ *
+ * @param {Run} run - A valid run.
+ * @param {string} file - Where to write it.
+ * @param {object} [names] - What must not appear; this machine's, unless a test gives them.
+ * @param {string} [names.host]
+ * @param {string} [names.home]
+ * @returns {string} The path it wrote.
+ */
+export function writeRun(run, file, { host = hostname(), home = homedir() } = {}) {
+  assertRun(run);
+  const text = `${JSON.stringify(run, null, 2)}\n`;
+  for (const [what, name] of [
+    ['host name', host],
+    ['home directory', home],
+  ]) {
+    // a home of `/` or a host of `a` would match everything; only a name worth hiding is hidden
+    if (name.length >= 4 && text.includes(name)) {
+      throw new Error(`Refusing to write ${basename(file)}: it contains this machine's ${what}.`);
+    }
+  }
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, text);
+  return file;
+}
+
+/**
+ * @param {string} file
+ * @returns {Run} A valid run.
+ * @throws {Error} Naming the file, when it is not JSON or not a run.
+ */
+export function readRun(file) {
+  let parsed;
+  try {
+    parsed = JSON.parse(readFileSync(file, 'utf8'));
+  } catch (error) {
+    throw new Error(`${file} is not JSON: ${error instanceof Error ? error.message : error}`);
+  }
+  const errors = validateRun(parsed);
+  if (errors.length > 0) {
+    throw new Error(`${file} is not a benchmark run:\n  ${errors.join('\n  ')}`);
+  }
+  return parsed;
+}
+
+/**
+ * The run files in a directory, oldest name first. The date leads the name, so this is
+ * oldest first within a host.
+ *
+ * @param {string} dir
+ * @returns {string[]} Paths; empty when the directory is not there.
+ */
+export function listRuns(dir) {
+  return existsSync(dir)
+    ? readdirSync(dir)
+        .filter((name) => name.endsWith('.json'))
+        .sort()
+        .map((name) => join(dir, name))
+    : [];
+}

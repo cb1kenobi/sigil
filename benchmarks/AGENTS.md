@@ -176,7 +176,9 @@ change to a field's meaning moves `SCHEMA_VERSION`.
   and `createResult()` reads the installed `package.json` (`lib/versions.mjs`, which
   walks up from where the package's entry resolves, because most packages do not
   export `./package.json`). A `node:` builtin is the node that ran it.
-- **The file is `<suite>_<scenario>_<yyyymmddThhmmss.mmmZ>.json` in `results/`,** which is
+- **`writeResult()` writes `<suite>_<scenario>_<yyyymmddThhmmss.mmmZ>.json`,** which
+  `pnpm bench` no longer uses -- it writes one run file, see "One command runs every suite"
+  below -- and a suite's own test may. The file is in `results/`, which is
   ignored: a result is a claim about one machine on one day. The stamp has no colon,
   which Windows refuses in a name, and carries milliseconds so that two runs in one
   second do not share a file; the separator is an underscore because a suite or
@@ -861,3 +863,78 @@ order a reader meets it.
   copied (one definition per function). A change to that directory moves this
   scenario, and `examples/system-monitor/test/stress.test.js` is the budget on the same
   frame.
+
+### One command runs every suite, and one file says where it ran (SIG-1283)
+
+`pnpm bench` is `scripts/run.mjs`, extended and not replaced. It runs the suites in
+`SUITE_ORDER` (`lib/run.mjs`), writes **one** file, `results/<yyyy-mm-dd>-<host-hash>.json`, and
+`pnpm bench:report` and `pnpm bench:summary` read it. Why each part is shaped as it is:
+
+- **A run is a file of results, not a new kind of result.** `validateRun()` holds each entry
+  to `validateResult()` and adds only what a run is: one host hash, one pair of dates, which
+  suites, whether it was `--quick`, and that every result ran on one machine at one commit. It
+  does not copy the machine block up, so a run has no second spelling of the hardware to
+  disagree with the first. The report reads the machine from the first result and the load
+  from all of them, as a range, because a run is minutes long and a load average read once
+  would be a claim about the first second.
+- **The order is written down and a suite that is not in it is refused.** The directory listing
+  is alphabetical, which put the five-minute `tui` suite in the middle and `smoke` last. The
+  order is cheap suites first and `tui` last, so a run that is stopped early has lost the least.
+  A new suite directory fails `orderSuites()` until somebody places it, and a test holds
+  `SUITE_ORDER` to the directories there are.
+- **The file name is the date and a host hash, and a part of a run does not take the whole
+  run's name.** `hostHash()` is the first eight hex digits of a SHA-256 over the host name and the
+  hardware (OS, architecture, CPU, cores, memory): the host name is in it so that two identical
+  machines do not collide, and a hash is not the name. No host name or user name is written to
+  the file or the report, and `writeRun()` refuses a run whose text contains this machine's host
+  name or home directory, because a note that quotes an absolute path is how a user name gets into a
+  repository. A `--quick` run is `-quick` and a run of some suites names them
+  (`-smoke+tui`), so that a ten-second check does not stand in the way of the twenty-minute run
+  that follows it. A name that is taken is refused **before the first suite**, not after the
+  last, and `--force` replaces it.
+- **The stale-build guard compares modification times, and that is the whole of it.** For each
+  package `package.json` links (`cli`, `pty`, `sigil`; a test holds the list to the manifest)
+  the newest file under `src/` must not be newer than the newest file under `dist/`, and `dist/` must
+  exist. It runs after the suite names are checked and before anything is timed, and its message
+  is one instruction: run `pnpm build` at the repository root. Chosen over a content hash
+  because it needs no stamp written by a build that the build does not write, and over asking
+  turbo (`turbo run build --dry=json`) because that is a second tool with its own cache
+  semantics inside a directory that is a pnpm root of its own. What it catches is the case that
+  matters: a branch switch rewrites the `src/` files that differ, and `dist/` is ignored by git
+  and stays as the other branch built it; an edit after the last build is the same. The trap
+  recorded for `dist.test.ts` is the other way round and does not defeat it. A turbo cache hit
+  skips the `rimraf`, so `dist/` can hold orphaned chunks of a branch built earlier, and that is
+  why the check is the newest file and not the oldest. Measured, and not assumed, since a cache hit
+  that restored files with their old modification times would make a correct build look stale: with
+  `packages/pty/dist` deleted and `turbo run build` answering `FULL TURBO`, the restored files
+  were stamped with the time of the restore. What it does not catch is a `src/` file
+  `touch`ed with no change (a false refusal, cured by `pnpm build`, which is a cache hit
+  and instant) and a build that is newer than its source but was made from a different
+  tree, which the `revision` in the run records (`dirty`, and the commit) and nothing here
+  checks. `dist/` of a package nothing links is not looked at.
+- **The report puts sigil first and states what the ratios are to.** A row is sigil's when its
+  package is under `@ttylabs/`, and the first such row in a scenario is the reference, so
+  `startup`, which has three sigil rows, is compared to the first of them and the table says so
+  under it. A scenario with none (the footprint of competitors, say) is compared to its first row
+  and says that no row is sigil's. A ratio above `1.00x` is slower or larger and below is
+  faster or smaller, in the same words for every column. A column appears only when a row has
+  the field (`rss`, `bytes`, `allocated`, each `footprint` key), so a scenario with none of
+  them has no empty columns.
+- **The README's table is written, never typed, between two markers.** `pnpm bench:summary`
+  replaces what is between `<!-- bench:summary:start -->` and `<!-- bench:summary:end -->`
+  from the one run in `baseline/`, and `--check` is how a reader or a test finds it out of date.
+  It refuses a `--quick` run, and it prints the machine, the date, the commit and the suites
+  above the table, so a quoted number says where it is from. The baseline directory is committed
+  and `results/` is not, and what is in the README is the one baseline the project quotes.
+- **No baseline is committed by the ticket that added the command.** A baseline is recorded on a
+  quiet machine with the command in the README, which was not available while other work was
+  running on the one that wrote the code; a number from a loaded machine is worse than none,
+  and the README says so where the table will be. The unit test uses
+  `lib/fixtures/run.json`, whose hardware is `Fixture CPU 9000` and whose numbers are made up.
+- **There is no benchmarks page on the website, and no scheduled CI job records numbers.** A
+  public comparison is outward-facing and its wording needs the maintainer, so a page waits for the
+  numbers to be reviewed; a shared runner's noise is larger than the differences being measured,
+  and a number a scheduled job wrote would be quoted without anybody having looked at it. Both are
+  decisions and not omissions. Whether the correctness tests (`pnpm test` in `benchmarks/`) run in
+  normal CI is not settled here: no workflow runs them, and adding that is a follow-up that edits
+  `.github/workflows/`.

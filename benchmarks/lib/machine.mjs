@@ -7,7 +7,17 @@
  * report can say a result was taken on a busy machine rather than hide it.
  */
 import { spawnSync } from 'node:child_process';
-import { arch, availableParallelism, cpus, loadavg, platform, release, totalmem } from 'node:os';
+import { createHash } from 'node:crypto';
+import {
+  arch,
+  availableParallelism,
+  cpus,
+  hostname,
+  loadavg,
+  platform,
+  release,
+  totalmem,
+} from 'node:os';
 import { fileURLToPath } from 'node:url';
 
 /**
@@ -102,4 +112,22 @@ export function describeMachine() {
  */
 export function finishMachine(machine) {
   return { ...machine, load: { before: machine.load.before, after: loadAverage() } };
+}
+
+/**
+ * Eight hex digits that say which machine a run came from without saying what it is
+ * called. The host name goes in so that two identical machines do not share a name,
+ * and a hash is one-way enough that it is not in the file name, the file or the report;
+ * the hardware goes in so that the same machine after a RAM upgrade is a new one.
+ *
+ * @param {Machine} machine - The block a result carries.
+ * @param {string} [host] - The host name; `os.hostname()` unless a test gives one.
+ * @returns {string} Eight lower case hex digits.
+ */
+export function hostHash(machine, host = hostname()) {
+  const { os, arch, cpu, cores, memoryBytes } = machine;
+  return createHash('sha256')
+    .update([host, os, arch, cpu, cores, memoryBytes].join('\0'))
+    .digest('hex')
+    .slice(0, 8);
 }
