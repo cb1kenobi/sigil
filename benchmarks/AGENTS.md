@@ -882,6 +882,18 @@ order a reader meets it.
   order is cheap suites first and `tui` last, so a run that is stopped early has lost the least.
   A new suite directory fails `orderSuites()` until somebody places it, and a test holds
   `SUITE_ORDER` to the directories there are.
+- **A run is saved after every suite, so a run stopped early keeps what finished.** The first
+  version held every result in memory and wrote once, after the last suite, so a failure or a
+  Ctrl-C in `tui` lost every suite before it, `footprint`'s npm installs included -- the opposite
+  of what the order above is for, and a step back from the file per scenario it replaced (review
+  of #1291). `runSuites()` writes the suites finished so far to `<name>.partial.json` after each
+  one and the whole run to `<name>.json` after the last, then removes the partial file. A partial
+  file is a valid run whose `suites` lists what finished, so `bench:report` reads it as it reads
+  any run; `bench:summary` refuses it, as it refuses a `--quick` run, because an interrupted
+  `bench:baseline` leaves one in `baseline/` and the README must not quote it. `pnpm bench`
+  refuses to start when either name is taken, for the reason it refuses the first. The
+  `.partial` name and not the name of a run of just those suites, because that name can be a
+  separate run somebody kept, and removing it at the end would delete their file.
 - **The file name is the date and a hardware hash, and a part of a run does not take the whole
   run's name.** `hostHash()` is the first eight hex digits of a SHA-256 over the OS, the
   architecture, the CPU, the cores and the memory, which are the fields the file prints anyway. The

@@ -1,3 +1,4 @@
+import { SUITE_ORDER } from '../lib/run.mjs';
 import { spawnSync } from 'node:child_process';
 import {
   copyFileSync,
@@ -89,6 +90,16 @@ describe('report.mjs', () => {
 });
 
 describe('summary.mjs', () => {
+  /** The fixture holds three suites; a summary is of a whole run, so this one lists them all. */
+  function whole() {
+    const file = join(tmp(), 'whole.json');
+    writeFileSync(
+      file,
+      JSON.stringify({ ...JSON.parse(readFileSync(fixture, 'utf8')), suites: SUITE_ORDER })
+    );
+    return file;
+  }
+
   function readme() {
     const file = join(tmp(), 'README.md');
     writeFileSync(
@@ -101,7 +112,7 @@ describe('summary.mjs', () => {
   it('should write the table between the markers and leave the rest', () => {
     const file = readme();
 
-    const { status } = node('summary.mjs', `--readme=${file}`, fixture);
+    const { status } = node('summary.mjs', `--readme=${file}`, whole());
     const text = readFileSync(file, 'utf8');
 
     expect(status).toBe(0);
@@ -115,9 +126,9 @@ describe('summary.mjs', () => {
   it('should pass --check when the README says what the run says, and fail when it does not', () => {
     const file = readme();
 
-    expect(node('summary.mjs', '--check', `--readme=${file}`, fixture).status).toBe(1);
-    expect(node('summary.mjs', `--readme=${file}`, fixture).status).toBe(0);
-    expect(node('summary.mjs', '--check', `--readme=${file}`, fixture).status).toBe(0);
+    expect(node('summary.mjs', '--check', `--readme=${file}`, whole()).status).toBe(1);
+    expect(node('summary.mjs', `--readme=${file}`, whole()).status).toBe(0);
+    expect(node('summary.mjs', '--check', `--readme=${file}`, whole()).status).toBe(0);
   });
 
   it('should refuse a quick run, which is not one to quote', () => {
@@ -132,6 +143,13 @@ describe('summary.mjs', () => {
 
     expect(status).not.toBe(0);
     expect(stderr).toContain('is a quick run');
+  });
+
+  it('should refuse part of a run, which is what a run stopped early leaves', () => {
+    const { stderr, status } = node('summary.mjs', `--readme=${readme()}`, fixture);
+
+    expect(status).not.toBe(0);
+    expect(stderr).toContain('is part of a run, without primitives, parse, components, tui');
   });
 });
 

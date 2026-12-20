@@ -7,14 +7,16 @@ import {
   newestRun,
   refuseHomeDirectory,
   orderSuites,
+  progressPath,
   readRun,
   runFileName,
+  runSuites,
   SUITE_ORDER,
   validateRun,
   writeRun,
 } from './run.mjs';
 import { summarize } from './stats.mjs';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -276,5 +278,90 @@ describe('newestRun', () => {
 
     expect(newestRun(dir)).toBe(join(dir, 'a-newer-run.json'));
     expect(newestRun(join(dir, 'missing'))).toBeUndefined();
+  });
+});
+
+describe('runSuites', () => {
+  const home = join(tmpdir(), 'bench-no-home-here', 'nobody');
+
+  /**
+   * Suites that each produce one result, and one that throws when its name is `failing`.
+   *
+   * @param {string} [failing]
+   * @param {(name: string) => void} [before] - Called as each suite starts.
+   */
+  function loader(failing, before) {
+    return async (/** @type {string} */ name) => ({
+      run: async () => {
+        before?.(name);
+        if (name === failing) {
+          throw new Error(`${name} broke`);
+        }
+        return [result(name)];
+      },
+    });
+  }
+
+  it('should write the whole run and leave no progress file', async () => {
+    const file = join(tmp(), 'run.json');
+
+    const written = await runSuites({
+      suites: ['smoke', 'parse'],
+      load: loader(),
+      quick: true,
+      startedAt: new Date().toISOString(),
+      file,
+      home,
+    });
+
+    expect(written).toBe(file);
+    expect(readRun(file).suites).toStrictEqual(['smoke', 'parse']);
+    expect(existsSync(progressPath(file))).toBe(false);
+  });
+
+  it('should keep the suites that finished when a later one throws', async () => {
+    const file = join(tmp(), 'run.json');
+    /** @type {string[][]} */
+    const seen = [];
+
+    const failed = runSuites({
+      suites: ['smoke', 'parse', 'tui'],
+      load: loader('tui', () => {
+        seen.push(existsSync(progressPath(file)) ? readRun(progressPath(file)).suites : []);
+      }),
+      quick: true,
+      startedAt: new Date().toISOString(),
+      file,
+      home,
+    });
+
+    await expect(failed).rejects.toThrow(
+      `tui broke The suites that finished (smoke, parse) are in ${progressPath(file)}.`
+    );
+    expect(seen).toStrictEqual([[], ['smoke'], ['smoke', 'parse']]);
+    expect(readRun(progressPath(file)).suites).toStrictEqual(['smoke', 'parse']);
+    expect(existsSync(file)).toBe(false);
+  });
+
+  it('should say that nothing was written when the first suite throws', async () => {
+    const dir = tmp();
+
+    const failed = runSuites({
+      suites: ['smoke', 'parse'],
+      load: loader('smoke'),
+      quick: true,
+      startedAt: new Date().toISOString(),
+      file: join(dir, 'run.json'),
+      home,
+    });
+
+    await expect(failed).rejects.toThrow('smoke broke No suite had finished');
+    expect(readdirSync(dir)).toStrictEqual([]);
+  });
+
+  it('should name the progress file after the run', () => {
+    expect(progressPath(join('results', '2026-01-02-abcd1234.json'))).toBe(
+      join('results', '2026-01-02-abcd1234.partial.json')
+    );
   });
 });

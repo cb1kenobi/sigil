@@ -6,10 +6,10 @@
  *
  * With no file it reads the one run in `baseline/`, and refuses when there are none or several.
  * `--check` writes nothing and exits 1 when the README is not what this would write. `--readme=` writes a
- * different file, which is how the test does not touch the real one. A `--quick` run is refused: it is not one to quote.
+ * different file, which is how the test does not touch the real one. A `--quick` run, or part of a run (one stopped early leaves a `.partial.json`), is refused: neither is one to quote.
  */
 import { renderSummary, replaceBlock } from '../lib/report.mjs';
-import { listRuns, readRun } from '../lib/run.mjs';
+import { listRuns, readRun, SUITE_ORDER } from '../lib/run.mjs';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -49,6 +49,12 @@ if (files.length === 0) {
 const run = readRun(files[0]);
 if (run.quick) {
   throw new Error(`${files[0]} is a quick run, which is not one to quote.`);
+}
+const missing = SUITE_ORDER.filter((name) => !run.suites.includes(name));
+if (missing.length > 0) {
+  throw new Error(
+    `${files[0]} is part of a run, without ${missing.join(', ')}, which is not one to quote.`
+  );
 }
 const before = readFileSync(readme, 'utf8');
 const after = replaceBlock(before, renderSummary(run));

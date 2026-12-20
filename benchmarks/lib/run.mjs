@@ -8,7 +8,15 @@
  */
 import { hostHash } from './machine.mjs';
 import { validateResult } from './results.mjs';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 
@@ -219,6 +227,84 @@ export function createRun({ startedAt, quick, suites, results }) {
  */
 export function runPath(dir, run, all) {
   return join(dir, runFileName(run, all));
+}
+
+/**
+ * Where a run in progress is kept: the run's own name with `.partial` before the extension. It
+ * holds the suites that have finished so far, and is replaced after each one, so a run that fails
+ * or is interrupted keeps everything but the suite it was in.
+ *
+ * @param {string} file - The run's own path, from `runPath()`.
+ * @returns {string}
+ */
+export function progressPath(file) {
+  return file.replace(/\.json$/, '.partial.json');
+}
+
+/**
+ * @typedef {object} Suite
+ * @property {(options: { quick: boolean }) => Promise<Result[]>} run
+ */
+
+/**
+ * Runs the suites in order and writes the run. After each suite the suites finished so far are
+ * written to `progressPath(file)`; after the last the whole run is written to `file` and the
+ * progress file removed. A suite that throws leaves the progress file as it was after the suite
+ * before it, and the error is rethrown with the progress file's path on it.
+ *
+ * @param {object} options
+ * @param {string[]} options.suites - In the order to run them.
+ * @param {(name: string) => Promise<Suite>} options.load
+ * @param {boolean} options.quick
+ * @param {string} options.startedAt
+ * @param {string} options.file - Where the whole run goes.
+ * @param {(result: Result) => void} [options.onResult] - Called as each result arrives.
+ * @param {string} [options.home] - The home directory to refuse; this machine's by default.
+ * @returns {Promise<string>} The path of the whole run.
+ */
+export async function runSuites({
+  suites,
+  load,
+  quick,
+  startedAt,
+  file,
+  onResult,
+  home = homedir(),
+}) {
+  const partial = progressPath(file);
+  /** @type {Result[]} */
+  const results = [];
+  /** @type {string[]} */
+  const finished = [];
+  for (const name of suites) {
+    try {
+      const suite = await load(name);
+      for (const result of await suite.run({ quick })) {
+        try {
+          refuseHomeDirectory(result, home);
+        } catch (error) {
+          throw new Error(
+            `${result.suite} / ${result.scenario}: ${error instanceof Error ? error.message : error}.`
+          );
+        }
+        results.push(result);
+        onResult?.(result);
+      }
+    } catch (error) {
+      const kept =
+        finished.length > 0
+          ? ` The suites that finished (${finished.join(', ')}) are in ${partial}.`
+          : ' No suite had finished, so nothing was written.';
+      throw new Error(`${error instanceof Error ? error.message : error}${kept}`, { cause: error });
+    }
+    finished.push(name);
+    if (finished.length < suites.length) {
+      writeRun(createRun({ startedAt, quick, suites: [...finished], results }), partial, { home });
+    }
+  }
+  writeRun(createRun({ startedAt, quick, suites, results }), file, { home });
+  rmSync(partial, { force: true });
+  return file;
 }
 
 /**

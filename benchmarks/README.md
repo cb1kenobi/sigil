@@ -32,7 +32,8 @@ node scripts/run.mjs --out /tmp/results smoke    # results somewhere else
 `pnpm bench` checks that `dist/` is current before it starts, for the three packages this
 directory links (`@ttylabs/sigil`, `@ttylabs/cli` and `@ttylabs/pty`): a `dist/` that is missing, or
 older than the `src/` beside it, is refused with a message that says to run `pnpm build` at the
-repository root. It also refuses to overwrite a run that is already there (`--force` replaces
+repository root. It saves the suites finished so far to `<name>.partial.json` after each one, so a run that fails or is
+stopped keeps them, and replaces that file with the whole run at the end. It also refuses to overwrite a run that is already there (`--force` replaces
 it), and a run of some suites, or a `--quick` one, gets a name of its own so that it never takes
 the whole run's. The file name carries a hash of the hardware (CPU, cores, memory, OS), which the file states in full, and no host
 name or user name is written to the file or to a report. When it refuses a stale build and `pnpm build` changes
