@@ -4105,9 +4105,8 @@ written into the name), and each completion rule dropped (the walk, the spec).
   what a call costs.** There is no entry that parses against a schema built once
   (see below), so `main({ argv, schema })` runs `initCommand()` over the whole
   tree, adds the parser's own `--help`, `--quiet`, `help` (and `completion` and
-  `schema` unless they are off), parses, dispatches and resolves. The parsing
-  benchmark's baseline (`benchmarks/baseline/2026-12-20-24bedbe5.json`, on
-  PR #1294) had that at 18.8 µs for three flags and 822 µs for fifty commands of
+  `schema` unless they are off), parses, dispatches and resolves. The
+  SIG-1275 benchmark baseline (PR #1294) had that at 18.8 µs for three flags and 822 µs for fifty commands of
   ten options, against Commander's 4 µs and 169 µs for building and parsing the
   same program.
 - **Where the time went, profiled before anything was changed.** `node
@@ -4170,6 +4169,13 @@ written into the name), and each completion rule dropped (the walk, the spec).
   relying on an accident. Registration order is unchanged and is still what
   routing reads. Pinned by `should fire the init hooks of sibling commands in
   declaration order`.
+- **So does the error, when two siblings are both invalid.** `Promise.all()`
+  rejects with whichever sibling fails first, which was the one with the least to
+  build and is now the first declared: with `a` holding a bad third option and
+  `b` a bad first one, the message named `b`'s before and names `a`'s now, and
+  where one sibling's fault is a bad `hooks` and the other's a bad option the
+  code changes with it. A schema with one fault reports it exactly as before.
+  Pinned by `should report the first declared sibling that is invalid`.
 - **Measured, A/B in one process** (the same program built per call, `main()`
   from the base's `dist/` and from this one, interleaved, `tinybench`, seven
   rounds; the ratio is after over before, and the load was 50 to 77 so the
@@ -4181,7 +4187,7 @@ written into the name), and each completion rule dropped (the walk, the spec).
   | flags             | 0.77  |
   | typed             | 0.76  |
   | variadic          | 0.84  |
-  | subcommands       | 0.69  |
+  | subcommands       | 0.80  |
   | inherited         | 0.79  |
   | errors            | 0.85  |
   | wide-tree         | 0.88  |

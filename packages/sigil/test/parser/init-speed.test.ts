@@ -285,7 +285,7 @@ describe('a registry that is built without awaiting (SIG-1337)', () => {
     expect(sync.find('--cheese')?.[Internal].negatedTwin?.name).toBe('cheese');
   });
 
-  it('should still hand a hook a registry whose add() is awaitable', async () => {
+  it('should still let a hook await options.add() and see the option', async () => {
     const schema: Schema = {
       commands: {
         go: {
@@ -315,10 +315,25 @@ describe('a registry that is built without awaiting (SIG-1337)', () => {
         a: { hooks: hook('a'), options: { '--a1': 'x', '--a2': 'x', '--a3': 'x' }, run() {} },
         b: { hooks: hook('b'), run() {} },
         c: { hooks: hook('c'), options: { '--c1': 'x' }, run() {} },
+        d: { commands: { e: { hooks: hook('e'), run() {} } }, hooks: hook('d') },
       },
       name: 'x',
     });
-    expect(order).toEqual(['a', 'b', 'c']);
+    expect(order).toEqual(['a', 'b', 'c', 'e', 'd']);
+  });
+
+  it('should report the first declared sibling that is invalid, not the one with the fewest options', async () => {
+    // `Promise.all()` rejects with whichever sibling fails first, which used to be the one
+    // with the least to build and is now the first declared: `---worse` before, `---bad` now
+    await expect(
+      initCommand({
+        commands: {
+          a: { options: { '--a1': 'x', '--a2': 'x', '---bad': 'x' }, run() {} },
+          b: { options: { '---worse': 'x' }, run() {} },
+        },
+        name: 'x',
+      })
+    ).rejects.toThrow('Invalid option format: ---bad');
   });
 });
 

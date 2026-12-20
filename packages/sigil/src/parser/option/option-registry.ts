@@ -40,6 +40,10 @@ export class OptionRegistry extends Map<string, InternalOption> {
    * (SIG-1337). It is `add()`'s own body, so what it refuses and the order it registers in
    * are the same; only a refusal is thrown here where `add()` rejects.
    *
+   * Internal: not in the declarations, because `owned` builds from the object it is handed
+   * instead of copying it, which is right only for a copy the library made itself.
+   *
+   * @internal
    * @param it - A declaration, or an option that was already built.
    * @param owned - Whether `it` is a declaration copy nobody else holds, as
    * `optionDeclarations()` yields, so it need not be copied again.
