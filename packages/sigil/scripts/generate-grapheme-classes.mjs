@@ -27,7 +27,7 @@
  * code point the runtime does not know yet is not in a category this reads. The
  * committed table was written on Node 26.15.1 (Unicode 17). A runtime with an
  * older version knows fewer code points, which makes the table a superset of
- * what that runtime would write, and `test/width/grapheme-classes.test.ts` holds
+ * what that runtime would write, and `the cluster table` in `test/width/cluster.test.ts` holds
  * the committed table to the segmenter of whichever runtime it runs on.
  */
 

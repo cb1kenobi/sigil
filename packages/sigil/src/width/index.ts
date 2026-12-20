@@ -368,6 +368,10 @@ const codePointWidths = new Map<number, number>();
  * @returns Its width as `clusterWidth()` says it.
  */
 function unitWidth(unit: number): number {
+  // printable ASCII is one column, and all-ASCII help asks for it without needing the memory
+  if (isPlain(unit)) {
+    return 1;
+  }
   unitWidths ??= new Uint8Array(0x10000);
   const known = unitWidths[unit]!;
   if (known !== 0) {
