@@ -46,16 +46,44 @@ export function installedPackage(name) {
 }
 
 /**
+ * The version of a package installed in a directory of its own, read off its
+ * `node_modules/<name>/package.json`. A suite that installs what it measures
+ * into a scratch directory (the footprint suite does) has no copy under
+ * `benchmarks/node_modules` for `installedPackage()` to find, and the one
+ * there, if any, is a different install.
+ *
+ * @param {string} name - A package name.
+ * @param {string} from - The directory that has the `node_modules`.
+ * @returns {{ name: string, version: string }} The manifest's name and version.
+ * @throws {Error} When the package is not installed there, or its manifest names another.
+ */
+export function installedPackageAt(name, from) {
+  const manifest = join(from, 'node_modules', ...name.split('/'), 'package.json');
+  let json;
+  try {
+    json = JSON.parse(readFileSync(manifest, 'utf8'));
+  } catch (err) {
+    throw new Error(`${name} is not installed in ${from}: cannot read ${manifest}`, { cause: err });
+  }
+  if (json.name !== name) {
+    throw new Error(`${manifest} is ${json.name}, not ${name}`);
+  }
+  return { name: json.name, version: json.version };
+}
+
+/**
  * The name and version a result records for what was measured. A `node:`
  * builtin has no manifest, and its version is the node that ran it.
  *
  * @param {string} name - A package name, or a `node:` builtin.
+ * @param {string} [from] - A directory with its own `node_modules` to read the version
+ *   from, instead of this one's.
  * @returns {{ package: string, version: string }} What to record.
  */
-export function versionOf(name) {
+export function versionOf(name, from) {
   if (name.startsWith('node:')) {
     return { package: name, version: process.version };
   }
-  const { version } = installedPackage(name);
+  const { version } = from === undefined ? installedPackage(name) : installedPackageAt(name, from);
   return { package: name, version };
 }

@@ -3,18 +3,44 @@
  * outlives it (SIG-1268).
  */
 
+import { type Limits, limit } from './limits.ts';
 import { type Exit, Session, type StartOptions } from './session.ts';
 
 /** How many programs one server runs at once, ended ones included until they are stopped. */
 export const MAX_SESSIONS = 16;
 
+/** What `list()` says of a session. */
+export interface SessionInfo {
+  readonly args: readonly string[];
+  readonly cols: number;
+  readonly command: string;
+  readonly cwd: string;
+  /** How it ended, or `undefined` while it runs. */
+  readonly exit: Exit | undefined;
+  readonly id: string;
+  /** `undefined` until the platform names it, as `Session.pid` is. */
+  readonly pid: number | undefined;
+  readonly rows: number;
+}
+
 /** The table of sessions. */
 export class Sessions {
   readonly #all = new Map<string, Session>();
+  /** What a session was started with that the session does not keep: its arguments and where it runs. */
+  readonly #started = new Map<string, { args: readonly string[]; cwd: string }>();
+  /** What this server refuses to start. */
+  readonly limits: Limits;
   /** Slots taken by a start that has not finished, so a burst of starts cannot pass the limit. */
   #starting = 0;
   #closing = false;
   #count = 0;
+
+  /**
+   * @param limits - What `app_start` may run. Nothing is refused by default.
+   */
+  constructor(limits: Limits = {}) {
+    this.limits = limits;
+  }
 
   /** How many sessions there are. */
   get size(): number {
@@ -26,7 +52,8 @@ export class Sessions {
    *
    * @param opts - What to run.
    * @returns The session.
-   * @throws Where there are already `MAX_SESSIONS`, or the program cannot start.
+   * @throws Where there are already `MAX_SESSIONS`, the limits refuse it, or the program
+   *   cannot start.
    */
   async start(opts: StartOptions): Promise<Session> {
     if (this.#closing) {
@@ -39,17 +66,37 @@ export class Sessions {
     }
     this.#starting++;
     try {
-      const session = await Session.start(`s${++this.#count}`, opts);
+      const held = await limit(this.limits, opts);
+      const session = await Session.start(`s${++this.#count}`, held);
       if (this.#closing) {
         // `closeAll()` has taken its list and will forget what is not on it
         session.kill();
         throw new Error('The server is ending, and starts nothing more');
       }
       this.#all.set(session.id, session);
+      this.#started.set(session.id, { args: held.args ?? [], cwd: held.cwd! });
       return session;
     } finally {
       this.#starting--;
     }
+  }
+
+  /**
+   * Every session, running or ended, until `stop()` forgets it, in the order they started.
+   *
+   * @returns One entry for each.
+   */
+  list(): SessionInfo[] {
+    return [...this.#all.values()].map((session) => ({
+      args: this.#started.get(session.id)?.args ?? [],
+      cols: session.emulator.cols,
+      command: session.command,
+      cwd: this.#started.get(session.id)?.cwd ?? '',
+      exit: session.exit,
+      id: session.id,
+      pid: session.pid,
+      rows: session.emulator.rows,
+    }));
   }
 
   /**
@@ -79,6 +126,7 @@ export class Sessions {
     const session = this.get(id);
     const exit = await session.stop(force);
     this.#all.delete(session.id);
+    this.#started.delete(session.id);
     return { exit, session };
   }
 
@@ -87,6 +135,7 @@ export class Sessions {
     this.#closing = true;
     await Promise.allSettled([...this.#all.values()].map((session) => session.stop()));
     this.#all.clear();
+    this.#started.clear();
   }
 
   /**

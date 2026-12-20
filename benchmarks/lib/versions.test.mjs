@@ -1,6 +1,8 @@
-import { installedPackage, versionOf } from './versions.mjs';
-import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { installedPackage, installedPackageAt, versionOf } from './versions.mjs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
 
 const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 
@@ -30,5 +32,48 @@ describe('versionOf', () => {
     expect(() => versionOf('a-package-nobody-installed')).toThrow(
       /Cannot resolve a-package-nobody-installed/
     );
+  });
+});
+
+describe('versionOf from another install', () => {
+  const dirs = [];
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  /** An install with one scoped and one plain package. */
+  function install() {
+    const dir = mkdtempSync(join(tmpdir(), 'sigil-bench-versions-'));
+    dirs.push(dir);
+    for (const [where, name, version] of [
+      ['@s/scoped', '@s/scoped', '4.5.6'],
+      ['plain', 'plain', '1.2.3'],
+      ['liar', 'somebody-else', '9.9.9'],
+    ]) {
+      mkdirSync(join(dir, 'node_modules', ...where.split('/')), { recursive: true });
+      writeFileSync(
+        join(dir, 'node_modules', ...where.split('/'), 'package.json'),
+        JSON.stringify({ name, version })
+      );
+    }
+    return dir;
+  }
+
+  it('should read the version out of that install and not out of this one', () => {
+    const dir = install();
+
+    expect(versionOf('plain', dir)).toStrictEqual({ package: 'plain', version: '1.2.3' });
+    expect(installedPackageAt('@s/scoped', dir)).toStrictEqual({
+      name: '@s/scoped',
+      version: '4.5.6',
+    });
+    // tinybench is installed here and not there, and the answer has to say so
+    expect(() => versionOf('tinybench', dir)).toThrow(/tinybench is not installed in/);
+  });
+
+  it('should refuse a manifest that names another package', () => {
+    expect(() => installedPackageAt('liar', install())).toThrow(/is somebody-else, not liar/);
   });
 });

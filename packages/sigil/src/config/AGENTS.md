@@ -2224,8 +2224,70 @@ what settled it is the measurement.
   70 from 24 spinning processes and 48 runs of the demo, failed 0 times, and a bare
   `fs.watch` under six processes creating and deleting small files saw 180 of 180
   writes within 55 ms. So it is not CPU load and it is not this module: what is left
-  is the platform's event delivery on a machine with several jobs on it, which is a
-  conclusion by elimination: nothing on the runner measured its file traffic.
+  is the platform's event delivery on a machine with several jobs on it. That was a
+  conclusion by elimination when it was written, and the next bullet is what was
+  measured on the runner afterwards (SIG-1306).
+- **Measured on the machine afterwards (SIG-1306): the cause is not settled, and what
+  is settled is narrower than "the machine's own file traffic".** Only a CI job can
+  look, since the runner is not reachable, so a throwaway diagnostic (three pushes to
+  PR #1270, removed before it was ready) ran a bare `fs.watch` beside an atomic-replace
+  loop in three directories -- `TMPDIR`, the checkout and `RUNNER_TEMP` -- every
+  0.3 s for the whole of `pnpm coverage`, with a sampler beside it (load, `fseventsd`'s CPU,
+  the other runners' processes by working directory, free space, and a recursive
+  `fs.watch` counting file events), all written under `RUNNER_TEMP`. What it found:
+  - **The failures were a period, and it ended.** The 100 most recent `test.yml` runs,
+    listed at 15:58Z on 2026-12-19, held 285 macOS jobs, the first started at
+    2026-12-18T21:59:28Z. **130 started before 02:46:39Z and none of them failed**: 87 passed
+    and 43 were cancelled. Of the 155 after it, **66 failed and 19 passed**, 23 were
+    cancelled, and 47 were still queued or running when the list was taken.
+    The first failure is job 155608821437. 61 of the 66 name `04-watch.js`, 6 of those also `watch-real`, and
+    the other five are one `ENOSPC` job and four others (an `ENOSPC` first shows in a log at
+    07:19:43Z, job 155642599183). They fell on all three runners, and on jobs between 09:00Z
+    and 10:45Z that ran on two of them and took 5.2 minutes, so it was not three jobs at once. They stopped when the machine was fixed: the runner had run out of disk, and
+    it was rebooted at about 15:40Z (`uptime` reported 15 minutes at 15:55Z). Nothing in
+    a log says the disk was nearly full at 02:46Z, when the first watch failure happened and
+    four hours before the first `ENOSPC`; the SIG-1302 job (155638731395) holds no
+    disk signal at all.
+  - **On the machine as it is now, nothing reproduces it.** Run 50507711325 (jobs
+    155844936264, 155844936280 and 155844936281: node 22, 24 and 26 on `yojimbo-2`,
+    `yojimbo` and `yojimbo-3`, three jobs at once, load average up to 122, 10 CPUs,
+    `TMPDIR` taking 1,160 file events a second under the suite) and the two after it
+    (jobs 155850985578 and 155873093248) made **about 35,000 probes and lost none**:
+    p99 61 ms, and the slowest 774 ms. The slow ones are the probe's own process not
+    being run -- its event loop lagged up to about 700 ms in those windows -- and not the platform
+    being late. Churning 107,000 create-and-remove pairs in 40 s from a fourth process
+    (about 7,200 events a second under the runners' directory, load 72) lost none either.
+    So load, three jobs, file traffic at several times what the suite makes, and the `fseventsd` CPU
+    (up to 317% in a window) do not reproduce it. No watch test has failed since the fix
+    either: 44 macOS jobs of 16 PRs were rerun after it, 42 finished green, and the two
+    that failed (both in run 50442174199) failed other tests, with every watch test in
+    them passing. Counted from each run's rerun attempts, once per job, for jobs that
+    started after 15:40Z.
+  - **Disk pressure is neither shown nor ruled out.** A 256 MiB APFS image under
+    `RUNNER_TEMP`, which `df` reports as a volume of 262,104 KiB, was filled step by step
+    with a probe on it. With 26,000 KiB available, which is 90.1% used and which `df`'s
+    capacity column shows as 91% because it rounds up, 249 probes lost none. Filled
+    further, the volume stopped at 5,700 KiB available (98%): APFS refuses the writes
+    themselves with `ENOSPC` there, so a probe has no event to wait for, and no steady state with
+    writes working and less than 26,000 KiB available was observed -- on a small image and not on
+    the Data volume `fseventsd` keeps its log on. Free space on that volume fell from 105.6 to 103.4 GB over the
+    two hours the reruns used it, which is a rate to watch and no more.
+  - **Which of the reboot and the disk mattered is not known**, and nothing since can
+    separate them: both changed together before the first measurement. `fseventsd`'s own
+    log cannot be read by the runner's user (`log show` fails with "Operation not
+    permitted" and `log stream` with "Must be admin"), and `fs_usage` needs root, which was
+    not asked for. A longer-lived `fseventsd` is the other candidate, and so is the
+    shared FSEvents stream libuv restarts when a watcher is added or closed in a process
+    (SIG-1307): the probes held their watchers fixed, so they cannot tell, while a vitest
+    worker arms and closes many. A freshly armed watcher does report the directory's
+    own name and an earlier write about 30 ms after arming (`change <dir>` and `rename
+    probe.json`, jobs 155844936264 and 155844936280), which is the cold-start report a second watcher
+    can mistake for the platform delivering.
+  - **If it comes back,** read `df` and `uptime` on the runner before anything else, and
+    count the skips (SIG-1305) -- a skip is this in a test's own words. The count a
+    healthy machine gives is zero, as it was for every one of the 35,000 probes, so a
+    threshold on it is answerable now, and a nonzero count says to look at the machine
+    before the code. It is still reported and does not fail a job.
 - **Nothing in the watcher is the answer, and a longer wait is not either.** A
   platform that delivers nothing for 15 s cannot be waited out by a test whose
   budget is a few seconds, and re-applying the write (what `changed()` already does
@@ -2516,3 +2578,51 @@ count from, which is never printed as `0`.
   hold no second watcher, and any test that really needs an event, fail on a platform
   that is told nothing, as they should. The reverted tree prints `0` on a platform
   that delivers.
+
+#### The count over runs: `test-durations.mjs --platform-silent` (SIG-1308)
+
+**The summary above is one job's count, and this is the same count over a range of runs.**
+`node scripts/test-durations.mjs --platform-silent --runs 40` (or `--since 2026-12-19`)
+downloads the `test-durations-*` artifacts the way the durations table does and prints one
+row per OS, node and runner: the jobs seen, how many had **no data**, how many of the rest
+excused a check, the checks excused in all, and each job's count newest run first. It
+is the first step of the ticket only. The baseline and the threshold need what SIG-1306
+says a normal rate on the runner is, so neither is here and the entry above still says
+**Revisit it when SIG-1306 has a figure.** What this is for until then is that the
+question has a command: a runner that has begun to excuse the watch tests on most runs
+is a column of non-zero numbers in `per job`, which a summary read one job at a time
+never is.
+
+- **One definition of the count.** It imports `count()` and `hasCount()` from
+  `scripts/platform-skips.mjs` and spells no phrase of its own, so a reworded reason
+  is the failure `packages/cli/test/platform-skips.test.ts` already raises and not a
+  second reader quietly counting nothing.
+- **A file from before the notes is "no data", shown as `-` and never as `0`.** The
+  durations file has no fifth element on a test with nothing to say, so an old file and a
+  new one that excused nothing look the same from their tests, and reading the first as
+  `0` would say a job tested everything it never reported on. The reporter now writes
+  `notes: true` at the top of the file, and `hasCount()` is true for a file with that
+  marker. A file from before the marker that has a note anywhere is read as having them
+  (the runs of #1271 itself), and a run whose `reason` is `interrupted` -- a stall's end,
+  a cancel -- is "no data" too, since it may not have reached what it would have
+  excused. A run that **failed** is data: its tests ran. The cost of the marker is one
+  key in a file and no bump of `format`, which the entry on the file records as unbumped
+  for the notes themselves.
+- **The runner's name comes from `gh api`, not from the artifact.** Neither the artifact's
+  name nor the file holds it; the job summary's heading does and is not reachable. So
+  with `--platform-silent` each run's jobs are asked for once and kept as
+  `<dir>/<run>/.jobs.json`, and an artifact is matched to its job by node, OS and attempt
+  (`Test on node 22 and macos-latest` and `test-durations-node22-macOS-a1`). A hosted job
+  is `github-hosted`, because its runner is a VM named for that one job and would make a
+  row of every run; a job with no match is `?`. A re-run of a job is its own job and may
+  be on another runner, which is the reason runner is a grouping and not a note.
+- **`--since` goes to `gh run list --created`, and an offline directory is read whole.**
+  A range by date has to be asked of GitHub, so `--since` is refused with run ids or
+  `--offline`, which name their own range. `--offline` reads the runs in `--dir` newest
+  first by id.
+- **Tested** by `test-durations.test.ts` over files it writes, with a `.jobs.json` beside
+  them and no `gh`: a skip and a step counted, a re-run on another runner, a file with
+  no notes, a file with a note and no marker, an interrupted run and a run with no jobs
+  file. Sabotaged: the matcher made exact (three tests fail, one of them the existing
+  summary's), `hasCount()` made always true (the two row tests fail), the attempt dropped
+  from the runner join (the same two) and the reporter's marker removed (the reporter test fails).
