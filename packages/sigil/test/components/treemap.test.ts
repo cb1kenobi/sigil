@@ -863,10 +863,25 @@ afterEach(() => {
   }
 });
 
+/**
+ * A `frameMs` that no test outlives: the frame the renderer asks for after a change
+ * is a `setTimeout` of that long, so with this one the only frames are the ones the
+ * test forces with `frame()`. A test about the window between a change and its
+ * frame has to hold that window open, because a timer of 33 ms fires inside it on a
+ * machine that stalls for 33 ms -- which is what a loaded one does.
+ */
+const HELD = 1_000_000;
+
 /** Mounts a treemap over a test terminal of its own, and nothing else. */
 async function mount<T, K>(
   props: TreemapProps<T, K>,
-  opts: { colorLevel?: 0 | 1 | 2 | 3; columns?: number; motion?: boolean; rows?: number } = {}
+  opts: {
+    colorLevel?: 0 | 1 | 2 | 3;
+    columns?: number;
+    frameMs?: number;
+    motion?: boolean;
+    rows?: number;
+  } = {}
 ) {
   const term = createTestTerminal({
     colorLevel: opts.colorLevel ?? 0,
@@ -879,7 +894,12 @@ async function mount<T, K>(
         ...props,
         props: { 'flex-grow': 1, ...props.props },
       }),
-    { detect: false, mouse: opts.motion ? { motion: true } : true, terminal: term.terminal }
+    {
+      detect: false,
+      frameMs: opts.frameMs,
+      mouse: opts.motion ? { motion: true } : true,
+      terminal: term.terminal,
+    }
   );
   apps.push(app);
   await frame(app);
@@ -1287,10 +1307,12 @@ describe('Treemap keys', () => {
     // Enter that zooms and an arrow in the same read: the arrow is on the new root
     const root = new State<Node | undefined>(PAIR);
     const current = new State<string | undefined>(undefined);
-    const m = await mount({ ...PAIR_PROPS, current, root });
+    const m = await mount({ ...PAIR_PROPS, current, root }, { frameMs: HELD });
     await press(m, KEYS.tab);
     root.set(branch(ROOT, [leaf(ROOT, 'x', 500), leaf(ROOT, 'y', 500)]));
     await m.term.press(KEYS.right);
+    // the window is open: the frame that draws the new root has not come
+    expect(m.screen()).not.toContain('x');
     expect(current.get()).toBe(`${ROOT}/x`);
     // and a root gone takes the keys back at once
     root.set(undefined);
@@ -1303,10 +1325,14 @@ describe('Treemap keys', () => {
     // must not change what a click on `a` means
     const root = new State<Node | undefined>(PAIR);
     const current = new State<string | undefined>(undefined);
-    const m = await mount({ ...PAIR_PROPS, current, root });
+    const m = await mount({ ...PAIR_PROPS, current, root }, { frameMs: HELD });
     await press(m, KEYS.tab);
     root.set(branch(ROOT, [leaf(ROOT, 'x', 500), leaf(ROOT, 'y', 500)]));
     await m.term.press('z');
+    // the window is open: the new root's frame has not come, so `a` is still what
+    // is on screen, which is what the click below is read against
+    expect(m.screen()).toMatch(/^a/);
+    expect(m.screen()).not.toContain('x');
     await m.click(2, 2);
     expect(current.get()).toBe(`${ROOT}/a`);
   });

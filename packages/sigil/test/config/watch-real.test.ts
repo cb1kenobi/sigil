@@ -45,7 +45,7 @@ import {
   type FSWatcher,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 let root: string;
@@ -71,16 +71,29 @@ afterEach(() => {
 const WAIT = 4000;
 
 /**
- * A second `fs.watch` on a directory that counts what the platform delivered.
+ * A second `fs.watch` on a directory that counts what the platform delivered
+ * **about the write in hand**.
  *
- * `events` is the whole count and `mark` is the count when the last write to a
- * file in that directory began, so `events > mark` is "the platform said
- * something since". It is the control for the one question a missing publish
- * cannot answer alone -- see `Stalled`.
+ * `expected` is the names of the temp files this test has written since the last
+ * `mark()`, and `heard` is how many events were about one of them. It is the
+ * control for the one question a missing publish cannot answer alone -- see
+ * `Stalled`.
+ *
+ * It is not "any event since the write began", and the difference is the defect
+ * SIG-1307 is named for. The platform reports things late and unasked: a bare
+ * `fs.watch` armed on a fresh `mkdtempSync()` directory, with nothing written,
+ * was told `change` for **the directory's own name** a few milliseconds
+ * later, and one armed after a `writeFileSync()` was told `rename` for that file --
+ * which is every test here, whose config file is written before the first
+ * atomic replace. Counting those called a silent platform a live one and turned
+ * a skip back into a failure. A temp name is the one thing that cannot have
+ * been reported before the write that made it: it did not exist, and it is
+ * never reused. See "The second watcher counts what it was asked about" in
+ * `packages/sigil/src/config/AGENTS.md`.
  */
 interface Canary {
-  events: number;
-  mark: number;
+  expected: Set<string>;
+  heard: number;
   watcher: FSWatcher;
 }
 
@@ -89,16 +102,50 @@ const canaries = new Map<string, Canary>();
 /** Whether the test in hand is waiting on events, which `poll` is not. */
 let byEvents = true;
 
+/**
+ * Whether an event is about a write this test made, which is what the canary counts.
+ *
+ * A `null` or empty `filename` counts: a platform may not say what moved, and
+ * "something happened" errs toward failing, which is the direction a verdict
+ * should be wrong in. Everything else counts only if it is a temp name the test
+ * wrote, so the directory's own name, an earlier write's temp file and the config
+ * file itself -- which the platform may report late for the write that created
+ * it -- are all not the platform delivering this write.
+ *
+ * @param expected - The temp file names written since the last mark.
+ * @param filename - What `fs.watch` handed its listener.
+ */
+function isAboutTheWrite(
+  expected: ReadonlySet<string>,
+  filename: string | Buffer | null | undefined
+): boolean {
+  if (filename === null || filename === undefined || filename.length === 0) {
+    return true;
+  }
+  return expected.has(filename.toString());
+}
+
+/** What the canary's listener does with one event. */
+function hear(canary: Canary, filename: string | Buffer | null | undefined): void {
+  if (isAboutTheWrite(canary.expected, filename)) {
+    canary.heard++;
+  }
+}
+
+/** Forgets what the canary has heard and expected: the next write is a new question. */
+function mark(canary: Canary): void {
+  canary.expected.clear();
+  canary.heard = 0;
+}
+
 /** The canary on a directory, made on the first write that needs one. */
 function canaryOn(dir: string): Canary {
   let canary = canaries.get(dir);
   if (!canary) {
     const made: Canary = {
-      events: 0,
-      mark: 0,
-      watcher: watch(dir, { persistent: false }, () => {
-        made.events++;
-      }),
+      expected: new Set(),
+      heard: 0,
+      watcher: watch(dir, { persistent: false }, (_type, filename) => hear(made, filename)),
     };
     canary = made;
     canaries.set(dir, made);
@@ -119,10 +166,10 @@ function canaryOn(dir: string): Canary {
  * events" in `packages/sigil/src/config/AGENTS.md`.
  *
  * So a wait that runs out is told apart by asking the second watcher: if it saw
- * an event after the write and the config watcher still published nothing, the
- * watcher is dead and the test fails; if it saw nothing either, the config
- * watcher cannot have, because it is the same `fs.watch` on the same directory,
- * and the test is skipped for saying nothing, with a reason that holds the words
+ * an event **about the write** and the config watcher still published nothing, the
+ * watcher is dead and the test fails; if it saw nothing about it either, the config
+ * watcher almost certainly was not told, because it is the same `fs.watch` on the
+ * same directory (SIG-1307 records what "about the write" costs), and the test is skipped for saying nothing, with a reason that holds the words
  * `scripts/platform-skips.mjs` counts it by. A skip is only ever the second
  * case, so a dead watcher on a healthy platform still fails -- which is the
  * claim these tests exist for.
@@ -147,7 +194,7 @@ async function ranOut(what: string, ok: () => boolean): Promise<Error | undefine
   if (!byEvents || all.length === 0) {
     return new Error(`Timed out waiting for ${what}`);
   }
-  if (all.every((it) => it.events === it.mark)) {
+  if (all.every((it) => it.heard === 0)) {
     return new Stalled(
       `Nothing to publish: the platform delivered no event within ${WAIT} ms of the write (waiting for ${what})`
     );
@@ -202,13 +249,19 @@ async function until(what: string, ok: () => boolean): Promise<void> {
   }
 }
 
-/** Replaces a file the way `writeAtomic()` does: a temp file and a rename. */
-function atomically(path: string, text: string, mark = true): void {
+/**
+ * Replaces a file the way `writeAtomic()` does: a temp file and a rename.
+ *
+ * The temp name is written down on the canary before the write, which is what
+ * makes an event for it unmistakably about this write.
+ */
+function atomically(path: string, text: string, fresh = true): void {
   const canary = canaryOn(dirname(path));
-  if (mark) {
-    canary.mark = canary.events;
+  if (fresh) {
+    mark(canary);
   }
   const temp = `${path}.${Math.random().toString(36).slice(2)}.tmp`;
+  canary.expected.add(basename(temp));
   writeFileSync(temp, text);
   renameSync(temp, path);
 }
@@ -229,12 +282,11 @@ function atomically(path: string, text: string, mark = true): void {
  * rather than about this code is written down under `fsSource()`'s own header.
  */
 async function changed(path: string, text: string, ok: () => boolean): Promise<void> {
-  // marked once, before the first write, so that an event from **any** of the
-  // writes counts: a mark that moved with each re-apply would say "nothing since
-  // the last one", about the last 200 ms and not the four seconds the message
-  // claims
-  const canary = canaryOn(dirname(path));
-  canary.mark = canary.events;
+  // marked once, before the first write, so that an event for **any** of the
+  // temp files counts: a mark that moved with each re-apply would say "nothing
+  // about the last one", about the last 200 ms and not the four seconds the
+  // message claims
+  mark(canaryOn(dirname(path)));
   // one deadline for every re-apply, read from the clock for the reason `until()`
   // gives, with the change written again every 200 ms of it
   const end = Date.now() + WAIT;
@@ -457,5 +509,94 @@ describe('a real watch over a real atomic write', () => {
     } finally {
       again();
     }
+  });
+});
+
+describe('what the second watcher counts as the platform having delivered', () => {
+  /** A canary that holds no real watcher, so that nothing arrives but what a test hands it. */
+  function silent(): Canary {
+    const canary: Canary = {
+      expected: new Set(),
+      heard: 0,
+      watcher: { close() {} } as unknown as FSWatcher,
+    };
+    canaries.set(join(root, 'silent'), canary);
+    return canary;
+  }
+
+  beforeEach(() => {
+    byEvents = true;
+  });
+
+  it('should not count the directory the write is in, a file written before it, or a stranger', () => {
+    // what a bare `fs.watch` was measured to be told, late and unasked, about a
+    // directory it was armed on: its own name as a `change`, and the config file
+    // as a `rename` for the `writeFileSync()` that made it
+    const expected = new Set(['config.json.abc.tmp']);
+    expect(isAboutTheWrite(expected, basename(root))).toBe(false);
+    expect(isAboutTheWrite(expected, 'config.json')).toBe(false);
+    expect(isAboutTheWrite(expected, 'config.json.zzz.tmp')).toBe(false);
+    expect(isAboutTheWrite(expected, 'unrelated.txt')).toBe(false);
+  });
+
+  it('should write down the temp name of every write, and forget them at the next mark', () => {
+    // the wiring that makes a dead watcher fail: a canary that is never told which
+    // temp file to expect hears nothing, and every wait that runs out would skip
+    const path = join(root, 'config.json');
+    atomically(path, '{}');
+    const canary = canaries.get(root);
+    expect(canary?.expected.size).toBe(1);
+    const [name] = [...(canary?.expected ?? [])];
+    expect(name?.startsWith(`${basename(path)}.`)).toBe(true);
+    expect(name?.endsWith('.tmp')).toBe(true);
+
+    // a re-apply adds a name and keeps the one before it, since an event for any of
+    // them is about the write the re-applying helper is waiting on
+    atomically(path, '{}', false);
+    expect(canary?.expected.size).toBe(2);
+    atomically(path, '{}');
+    expect(canary?.expected.size).toBe(1);
+  });
+
+  it('should count the temp file the write made, and an event that names nothing', () => {
+    const expected = new Set(['config.json.abc.tmp']);
+    expect(isAboutTheWrite(expected, 'config.json.abc.tmp')).toBe(true);
+    expect(isAboutTheWrite(expected, Buffer.from('config.json.abc.tmp'))).toBe(true);
+    expect(isAboutTheWrite(expected, null)).toBe(true);
+    expect(isAboutTheWrite(expected, undefined)).toBe(true);
+    expect(isAboutTheWrite(expected, '')).toBe(true);
+  });
+
+  it('should call a wait that only heard about other things a stall, which skips', async () => {
+    const canary = silent();
+    canary.expected.add('config.json.abc.tmp');
+    hear(canary, basename(root));
+    hear(canary, 'config.json');
+    hear(canary, 'unrelated.txt');
+
+    const verdict = await ranOut('a replace', () => false);
+    expect(verdict).toBeInstanceOf(Stalled);
+  });
+
+  it('should call a wait that heard about the write and published nothing a dead watcher, which fails', async () => {
+    const canary = silent();
+    canary.expected.add('config.json.abc.tmp');
+    hear(canary, 'config.json.abc.tmp');
+
+    const verdict = await ranOut('a replace', () => false);
+    expect(verdict).toBeInstanceOf(Error);
+    expect(verdict).not.toBeInstanceOf(Stalled);
+  });
+
+  it('should forget an earlier write when the next one starts', async () => {
+    const canary = silent();
+    canary.expected.add('config.json.first.tmp');
+    hear(canary, 'config.json.first.tmp');
+    mark(canary);
+    canary.expected.add('config.json.second.tmp');
+    // a late event for the first write is now an event about a stranger
+    hear(canary, 'config.json.first.tmp');
+
+    expect(await ranOut('a replace', () => false)).toBeInstanceOf(Stalled);
   });
 });
