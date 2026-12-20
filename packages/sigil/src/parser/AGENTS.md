@@ -4099,6 +4099,130 @@ written into the name), and each completion rule dropped (the walk, the spec).
   value; `return (await main(...)).value` is what an app that meant to forward the
   value writes, and `demos/parser/11-dispatch.js` does.
 
+### The cost of one `main()` call: building the schema, and what was taken out of it (SIG-1337)
+
+- **`main()` builds the schema it is handed on every call, and that is most of
+  what a call costs.** There is no entry that parses against a schema built once
+  (see below), so `main({ argv, schema })` runs `initCommand()` over the whole
+  tree, adds the parser's own `--help`, `--quiet`, `help` (and `completion` and
+  `schema` unless they are off), parses, dispatches and resolves. The parsing
+  benchmark's baseline (`benchmarks/baseline/2026-12-20-24bedbe5.json`, on
+  PR #1294) had that at 18.8 µs for three flags and 822 µs for fifty commands of
+  ten options, against Commander's 4 µs and 169 µs for building and parsing the
+  same program.
+- **Where the time went, profiled before anything was changed.** `node
+  --cpu-prof` over 60,000 calls of the three-flag program, on an unminified
+  build of the base: garbage collection 14.6 % of self time, `lockDerived()`
+  14.1 %, `initOption()` 7.5 %, `OptionRegistry.add()` 4.1 %,
+  `copyDeclaration()` 3.2 %, `escapeControls()` 2.6 %, and the rest spread thin.
+  Inclusive, the debug logger's `log()` -- a `Console` formatting a line,
+  encoding it into a `Buffer` and pushing it through two streams to be dropped
+  by `StdioStream._write()` -- was about 5 %, and `await import('./parser/
+  parse.js')` of a module that was already loaded 5.6 %. The fifty-command tree
+  was 22 % `lockDerived()` and 21 % collection, so that is where it lives.
+- **What was taken out, each held to its old answer by `test/parser/
+  init-speed.test.ts`:**
+  - **A command's options are built without waiting.** `initOption()` and
+    `OptionRegistry.add()` were `async` and awaited nothing, so every option
+    cost two promises and a turn of the microtask queue. `initOptionSync()` and
+    `OptionRegistry.addSync()` are the same bodies; `initOption()` and `add()`
+    are one-line wrappers over them, so a hook's `await options.add(...)` and a
+    test's `await initOption(...)` are unchanged and a refusal is still a
+    rejection there. `addFreeFlag()`, `registerFormats()`, `registerQuiet()` and
+    `registerVersion()` lost their `async` for the same reason.
+  - **`optionDeclarations()` yields a copy that is already owned, and
+    `initOptionSync(it, true)` builds from it without copying again.** The option
+    map spread a declaration to fill in its `format` and `initOption()` then
+    spread that, so every option was copied twice. The first copy now copies its
+    arrays (`copyArrays()`, which `copyDeclaration()` is the other half of) and
+    the second is skipped when the caller says it is looking at the first.
+    `copyArrays()` walks `Object.keys()` rather than `Object.entries()`, which
+    allocated a pair per property to read one value.
+  - **A disabled logger writes nothing.** `debug(ns)` returns a `Console` whose
+    five writing methods are replaced by an empty function when `DEBUG` does not
+    name the namespace, which is decided once, at load, so it cannot change under
+    a logger that was built. The object is still a `Console` -- the reason
+    `src/debug/AGENTS.md` gives for not returning something lighter -- and a
+    namespace `DEBUG` names formats, encodes and writes exactly as before.
+  - **`main()` imports the parser once and keeps the promise.** A failed import
+    is not kept. It is on the allow-list in `packages/cli/test/latch-across-
+    await.test.ts` beside the other cached imports, which read the shape as a
+    latch and are right that it is one that refuses nothing.
+  - **The messages an error would carry are not built unless there is an
+    error.** `resolveDesc()` takes `what` as a string or a function, and the
+    three `init*()` callers pass a function, so `escapeControls()` runs for the
+    description of an option that has none to refuse. `initOption()` asks
+    `test()` and slices where it asked `match()` and read a capture, and asks for
+    the `no-` negation only of a name that starts with `no-`; `camelCase()`
+    returns a name with no separator in it as it is. The format reading is held
+    to the old one over a list of formats, the invalid ones included.
+  - **One descriptor for every property `lockDerived()` defines**, mutated
+    between calls, since `defineProperty()` keeps nothing of it.
+- **Sibling commands' `init` hooks now fire in declaration order, and they did
+  not before.** Each option a command declared used to cost its build several
+  turns of the queue, and siblings are built in parallel, so a hook fired when
+  its command _finished_: `a` (three options), `b` (none), `c` (one), `d` (a
+  child, `e`) fired as `b e c a d`. They fire as `a b c e d` now -- siblings
+  that do the same kind of work in declaration order, a command with a child
+  after them. Nothing documented the old order, and it depended on how many
+  options a command had, which is the kind of order "Siblings register in
+  declaration order" refuses for the registry; a hook that relied on it was
+  relying on an accident. Registration order is unchanged and is still what
+  routing reads. Pinned by `should fire the init hooks of sibling commands in
+  declaration order`.
+- **Measured, A/B in one process** (the same program built per call, `main()`
+  from the base's `dist/` and from this one, interleaved, `tinybench`, seven
+  rounds; the ratio is after over before, and the load was 50 to 77 so the
+  absolute figures mean nothing):
+
+  | scenario          | ratio |
+  | ----------------- | ----- |
+  | smoke three-flags | 0.74  |
+  | flags             | 0.77  |
+  | typed             | 0.76  |
+  | variadic          | 0.84  |
+  | subcommands       | 0.69  |
+  | inherited         | 0.79  |
+  | errors            | 0.85  |
+  | wide-tree         | 0.88  |
+
+  After, the profile is `lockDerived()` at 19 % of self time and collection at
+  16 % for the three-flag program, and `log()`, the dynamic import and the
+  eager message are gone from it.
+
+- **What is left, and why it was not taken.** `lockDerived()` is one
+  `Object.defineProperty()` per locked property -- five on an option, three on a
+  command -- and it is about 100 ns each however it is called. Measured
+  alternatives, none kept: `Object.defineProperties()` was slower (625 ns against
+  460 ns for an option's five); accessors shared across every object, with the
+  value held in the object's `Internal` state, moved the median not at all and
+  read about two thirds slower; and a lock that is not an own accessor -- a prototype
+  carrying the setters, a non-writable data property, a non-extensible object --
+  is a different message, a different `Object.getPrototypeOf()` or a different
+  error, and each is something the "Assigning, deleting, or adding to one of
+  those three throws" entry in the root `AGENTS.md` ("A command is fixed once it
+  is initialized") and `test/parser/schema.test.ts` pin. That is the floor this
+  sets: about a microsecond an option, and the parser's own `--help`, `--quiet`
+  and `help` are built on every call whatever the app declares.
+- **Not done, and what each would buy.** _Building only the part of the tree
+  argv names_ -- `commands: { cmd00..cmd49 }` with ten options each is 500
+  options of which 10 are read -- is allowed by the ticket only where a bad
+  declaration anywhere still throws on every run, and the throw is the
+  validation, which is most of the work (`initOption()`'s format reading and
+  checks, the registry's spelling check); what could be deferred is
+  `lockDerived()`, the `Internal` state and the registry entry, and a hook is
+  handed the whole tree, so it is a lazily materialized registry and not a
+  local change. By the profile that is up to about a third of `wide-tree`. _An
+  entry that parses against a schema built once_, which is the public API the
+  ticket says is Chris's decision, would remove the build from every call after
+  the first for a host that loops (the REPL, completion, `sigil mcp`): by the
+  profile of the three-flag program, `initCommand()` and the parser-owned
+  registrations are about half of a call, inclusive. It is a decision about
+  what `@ttylabs/sigil` exports, so it is listed here and not taken. The
+  parser's own `help`, `completion` and `schema` commands are built per call
+  and never differ between apps, which is the other thing a prebuilt root would
+  hold.
+
 ### Type inference
 
 - **`src/infer.ts` is `initOption()` and `initArg()` written again in the type

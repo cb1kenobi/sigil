@@ -389,7 +389,7 @@ export async function initCommand(
   // options
   if (decl.options !== undefined) {
     for (const opt of optionDeclarations(decl.options)) {
-      await options.add(opt);
+      options.addSync(opt, true);
     }
   }
 
@@ -402,7 +402,7 @@ export async function initCommand(
   // which tokens select a format and the command says what they may name -- and
   // an explicit `false` has no option to be recorded on at all, which is what
   // makes it an opt-out rather than a spelling of absence
-  const formats = await registerFormats(options, decl.format, parsed.name);
+  const formats = registerFormats(options, decl.format, parsed.name);
 
   const cmd = Object.defineProperty(cloneDeclaration(decl, parsed, argDecls), Internal, {
     configurable: true,
@@ -540,7 +540,7 @@ function cloneDeclaration(decl: Command, parsed: ParsedName, argDecls: Command['
   // key the declaration never carried, which is what the line above is the one
   // declared exception to
   if (decl.desc !== undefined) {
-    cmd.desc = resolveDesc(decl.desc, `the "${escapeControls(parsed.name)}" command`);
+    cmd.desc = resolveDesc(decl.desc, () => `the "${escapeControls(parsed.name)}" command`);
   }
 
   if (argDecls !== undefined) {
