@@ -422,7 +422,16 @@ const IDENTIFIER = /[A-Za-z_$][\w$]*/g;
 
 /** A fenced block, or one prose block: a paragraph, a list item, a heading, a table row. */
 type Block =
-  | { kind: 'fence'; lines: string[]; /** What follows the opening marker: `ts`. */ info: string }
+  | {
+      kind: 'fence';
+      /** The marker's character, a backtick or a `~`, which only the same one closes. */
+      char: string;
+      /** What follows the opening marker: `ts`. */
+      info: string;
+      /** How many of `char` opened it, which only as many or more close. */
+      length: number;
+      lines: string[];
+    }
   | { kind: 'prose'; text: string };
 
 /**
@@ -632,7 +641,7 @@ function markdownBlocks(markdown: string): Block[] {
         marker[1]!.length >= fence.length &&
         /^\s*[`~]+\s*$/.test(line)
       ) {
-        blocks.push({ kind: 'fence', lines: fence.lines, info: fence.info });
+        blocks.push({ kind: 'fence', ...fence });
         fence = undefined;
       } else {
         fence.lines.push(line);
@@ -1124,9 +1133,12 @@ function sectionText(section: Section): string {
       previous = block;
       continue;
     }
+    // a fence is written back with the marker it was opened with, since a `~~~` block or a
+    // four-backtick one holding a three-backtick one would close early on three backticks
+    const marker = block.kind === 'fence' ? block.char.repeat(block.length) : '';
     const text =
       block.kind === 'fence'
-        ? `\`\`\`${block.info}\n${block.lines.join('\n')}\n\`\`\``
+        ? `${marker}${block.info}\n${block.lines.join('\n')}\n${marker}`
         : block.text;
     const tight =
       previous?.kind === 'prose' && block.kind === 'prose' && isRow(previous.text) && isRow(text);

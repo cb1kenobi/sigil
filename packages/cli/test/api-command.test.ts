@@ -350,6 +350,30 @@ describe('sigil api', () => {
       }
     });
 
+    it('should write a fence back with the marker it was opened with', () => {
+      // a `~~~` block, and a four-backtick one showing Markdown, which on three backticks
+      // would close at the inner fence and leave the rest as prose and a fence open
+      const dir = temp();
+      const body = [
+        '````md',
+        '```ts',
+        "import { createResource } from '@ttylabs/sigil/renderer';",
+        '```',
+        '````',
+        '',
+        '~~~ts',
+        'createResource();',
+        '~~~',
+      ].join('\n');
+      writeFileSync(join(dir, 'README.md'), `## Showing Markdown\n\n${body}\n`, 'utf-8');
+      const texts = [...surface.documentedSections(dir).values()].flat().map((one) => one.text);
+
+      expect(texts.length).toBeGreaterThan(0);
+      for (const text of texts) {
+        expect(text).toBe(body);
+      }
+    });
+
     it('should answer the workspace in process as the command does', () => {
       const [found] = lookup(pkg, 'createResource');
 
