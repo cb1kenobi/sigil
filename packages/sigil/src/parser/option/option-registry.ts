@@ -3,7 +3,7 @@ import { diagnostic } from '../../util/diagnostic.js';
 import { escapeControls } from '../../util/escape-controls.js';
 import { assertOwnCopy } from '../../util/foreign-internal.js';
 import { assertRegistryEntry } from '../../util/registry-entry.js';
-import { initOptionSync } from './init-option.js';
+import { initOptionSync, lockOption } from './init-option.js';
 
 /**
  * Computes the key an option is stored under.
@@ -30,6 +30,8 @@ export class OptionRegistry extends Map<string, InternalOption> {
   // truthy and is not a key
   #chars: Record<string, string> = Object.create(null);
   #lookup: Record<string, string> = Object.create(null);
+  /** The options `addSync()` was asked to build without locking, until `lockPending()`. */
+  #unlocked: InternalOption[] | undefined;
 
   async add(it: Option | InternalOption): Promise<void> {
     this.addSync(it);
@@ -47,8 +49,10 @@ export class OptionRegistry extends Map<string, InternalOption> {
    * @param it - A declaration, or an option that was already built.
    * @param owned - Whether `it` is a declaration copy nobody else holds, as
    * `optionDeclarations()` yields, so it need not be copied again.
+   * @param defer - Whether to leave the option's derived properties unlocked until
+   * `lockPending()`, which is for a registry nobody else holds yet (SIG-1345).
    */
-  addSync(it: Option | InternalOption, owned = false): void {
+  addSync(it: Option | InternalOption, owned = false, defer = false): void {
     // `null` has no `name` to read, and is refused before anything is
     assertRegistryEntry(it, 'option');
 
@@ -56,7 +60,8 @@ export class OptionRegistry extends Map<string, InternalOption> {
     // mostly works and is the wrong answer: what it carried is gone, and nothing says so
     assertOwnCopy(it, 'option', it.name);
 
-    const opt = (Internal in it ? it : initOptionSync(it, owned)) as InternalOption;
+    const built = Internal in it;
+    const opt = (built ? it : initOptionSync(it, owned, defer)) as InternalOption;
     const { name } = opt;
 
     if (!name || typeof name !== 'string') {
@@ -77,6 +82,10 @@ export class OptionRegistry extends Map<string, InternalOption> {
     this.#assertFree(opt, key);
 
     this.set(key, opt);
+
+    if (defer && !built) {
+      (this.#unlocked ??= []).push(opt);
+    }
 
     if (twin) {
       // the two share a destination, and the positive twin owns it: it is
@@ -108,6 +117,22 @@ export class OptionRegistry extends Map<string, InternalOption> {
         this.#lookup[alias] ??= key;
       } else {
         this.#lookup[alias] = key;
+      }
+    }
+  }
+
+  /**
+   * Locks every option `addSync()` built with `defer`, once. A registry that was built that
+   * way is handed to nobody until this has run.
+   *
+   * @internal
+   */
+  lockPending(): void {
+    const pending = this.#unlocked;
+    if (pending !== undefined) {
+      this.#unlocked = undefined;
+      for (const opt of pending) {
+        lockOption(opt);
       }
     }
   }

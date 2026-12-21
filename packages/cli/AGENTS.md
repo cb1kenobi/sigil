@@ -12558,6 +12558,49 @@ passed by `sigil build` only, and acted on by `bundleOnce()`.
   launched one unwinds the bundle and leaves the old launcher pointing at it. With cleaning on,
   the default, neither arises. Not worked around.
 
+### The task guides are demos, and a guide quotes them (SIG-1273)
+
+Eight short guides sit beside the long ones in `packages/sigil/docs/` -- a list with a detail
+pane, a form that validates and saves, loading data, a command that prompts and shows progress,
+settings in a config file, a confirm before a destructive command, testing a screen and an update
+check -- and each one's code is a demo under `demos/guides/`, so a guide cannot go stale the way the
+skill's async section did while `createResource()` was already published. Three checks keep the
+two one thing, none of them in `guides.test.ts`: that file replays a scaffolded app, `$` line by
+`$` line, and a task guide is not one. `demos/guides/` is the one directory organized by the guide
+a demo serves rather than by the subsystem it is about, because the guide is what the demo is for and
+the set is checked as a set.
+
+- `demos.test.ts` runs every demo. `01` to `03` are `runApp()` screens, so each is on the list of
+  demos that refuse without a terminal with the runner's own line and exit `1`; `04` to `06` walk a
+  tour with the failure the guide is about in it, so each names that one stderr line.
+- `task-guides.test.ts` reads each guide's blocks as excerpts. A non-`console` block is headed
+  `// demos/guides/<file>` and has to appear in that file line for line, indentation aside, the rule
+  `EXCERPTED` in `guides.test.ts` already holds `full-screen-apps.md` to. A `console` block is a
+  transcript of `$ node demos/guides/...` lines and is replayed, stdout then stderr, as `guides.test.ts`
+  reads one. A demo with no guide, or a guide with no demo, fails.
+- The same file drives the demos. The three screens are mounted on a test terminal -- which is what
+  `@ttylabs/sigil/testing` is for, and the only way the guide's own claim ("this is what runs") is
+  true of a screen -- and the commands are run as processes, because each starts its own tour when it
+  is imported. That is also why a screen exports `App` and starts itself only when node was told to
+  run the file: `import.meta.main`. Node added it in 24.2.0 and 22.18.0, so `engines` (`>=22.19.0`)
+  does **not** cover it: on 23.x and 24.0 to 24.1 it is `undefined` and a screen demo draws nothing
+  and exits `0`. CI runs the newest 22, 24 and 26 and cannot see that, so `test-a-screen.md` says
+  which versions the check needs, and points at the `sigil new` split, which works on all of them.
+  `engines` was left alone: tightening it to `^22.19.0 || >=24.2.0` would refuse an install over a
+  demo. The `process.argv[1]` against `import.meta.url` it replaced did nothing through a symlink,
+  which is any `/tmp` path on macOS, and printed nothing at all.
+
+Two choices worth keeping. A **text field takes the letter `q`**, so the form's test leaves with
+Ctrl-C and `130` where the list and the table leave with `q` and `0`; it is the test that said so,
+by hanging on a `q` the field swallowed. And the update check's demo shows the declaration, the
+quiet piped run and the message, and not a notice: a notice needs a release to find, and a test
+that fetches is the failure `packages/sigil/src/updates/AGENTS.md` records not making. What it
+checks instead is the thing that makes the check safe to leave on, that a piped run fetches nothing
+and writes no cache file.
+
+They are flat files in `docs/` and in `GUIDE_SLUGS`, not a `docs/recipes/` directory: the website
+builds `llms.txt` and the sidebar from `GUIDE_SLUGS`, and a file outside it is a page nobody links.
+
 ### The `sigil.json` guide is the one copy of the settings reference, and a test holds it to the reader (SIG-1359)
 
 Every key `readSigilConfig()` accepts is documented on one page, `packages/sigil/docs/sigil-json.md`,

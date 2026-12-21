@@ -112,6 +112,26 @@ export function blocks(markdown: string): Block[] {
   return found;
 }
 
+/** Text with each line's indentation taken off, which is what an excerpt is compared as. */
+function unindented(text: string): string {
+  return text
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((line) => line.trim())
+    .join('\n');
+}
+
+/**
+ * Whether a guide's code block quotes a file line for line, indentation aside.
+ *
+ * Both sides start and end at a line boundary: a plain substring match let the
+ * excerpt's first line be only the end of a line in the file, so a guide that
+ * dropped `export` from `export const MODULES = [` still passed.
+ */
+export function quotesLines(source: string, excerpt: string): boolean {
+  return `\n${unindented(source)}\n`.includes(`\n${unindented(excerpt).replace(/\n*$/, '')}\n`);
+}
+
 export type Step =
   | { readonly kind: 'write'; readonly body: string; readonly path: string }
   | {

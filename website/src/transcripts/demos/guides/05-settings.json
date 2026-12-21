@@ -1,0 +1,5 @@
+{
+  "code": 0,
+  "screen": "\n--- tool settings list\n    nothing configured: the schema defaults\n{\n  \"editor\": {\n    \"tabWidth\": 2,\n    \"theme\": \"light\"\n  }\n}\n\n--- tool settings set editor.theme dark\n    a write goes to the user file\neditor.theme = dark\n\n--- tool settings get editor.theme --json\n    and the next run reads it back, as data\n{\n  \"key\": \"editor.theme\",\n  \"value\": \"dark\"\n}\n\n--- tool settings set editor.theme mauve\n    a value outside `choices` is refused, unwritten\n    (exit code 1)",
+  "stderr": "Error: Invalid value for \"editor.theme\" in user: Invalid value \"mauve\" for setti\nng \"editor.theme\""
+}

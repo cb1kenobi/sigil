@@ -4236,7 +4236,7 @@ written into the name), and each completion rule dropped (the walk, the spec).
   is initialized") and `test/parser/schema.test.ts` pin. That is the floor this
   sets: about a microsecond an option, and the parser's own `--help`, `--quiet`
   and `help` are built on every call whatever the app declares.
-- **Not done, and what each would buy.** _Building only the part of the tree
+- **Not done here, and what each would buy.** The first of the two was done in SIG-1345, below, and the second was declined there. _Building only the part of the tree
   argv names_ -- `commands: { cmd00..cmd49 }` with ten options each is 500
   options of which 10 are read -- is allowed by the ticket only where a bad
   declaration anywhere still throws on every run, and the throw is the
@@ -4312,6 +4312,94 @@ written into the name), and each completion rule dropped (the walk, the spec).
   unchanged at 4.4 ms, since the saving is in the parser the first `main()` loads.
   Whole-process wall time was 0.94 to 0.96. That is more than the 0.5 to 0.8 ms
   SIG-1340 estimated, which was taken from the help screen alone.
+
+### A declared child is locked when something asks for it, not when it is built (SIG-1345)
+
+- **What was decided.** `main()` builds the tree lazily and no entry parses against a schema built once: no
+  `createParser()`, no new export. SIG-1337 left `lockDerived()` as the floor of a build --
+  30.1 % of self time on the fifty-command tree, profiled on the SIG-1349 build before
+  this change -- and the ticket's other half, a registry that builds its entries
+  lazily, is what moved it. `createParser()` was declined: it would not move the parse
+  benchmark, which times build plus parse for every framework, a shell completion starts a new
+  process per tab, and a REPL runs at typing speed. Reopen it if an in-process caller, most
+  likely `sigil mcp`, measures a real cost.
+- **Only the locking is deferred; everything that can refuse is not.** A command declared
+  as a child of another (an inline declaration in a `commands` object or list, which
+  `resolveCommand()` builds; a string path to a module or a directory is a placeholder and is built as ever; an inline object with `path` or `load` is built lazily like any inline child, and loads and replaces as one) is built by `initCommand(it, undefined, baseDir, undefined,
+  true)`. It reads and refuses exactly what it did -- the name, `run` beside `path`, the
+  arguments, every option's format, spelling and type, the hooks -- so a bad
+  declaration anywhere still throws from every run, including one that names a different
+  command, and in the same order with the same message. What waits is `lockDerived()`
+  over the command's `args`, `commands` and `options` and over each option's five
+  properties (`lockCommand()` in `command/lock-command.ts`, `lockOption()` in
+  `init-option.ts`), and `lockDerived()` cannot throw: it defines properties on an object
+  the library made a moment ago. So moving it moves nothing a caller can see, provided
+  nobody can hold the object first.
+- **That proviso is the registry.** A command is reachable through the registry that holds
+  it, by the methods of a `Map` that return one, so `CommandRegistry` locks a command on the way out: `get()`,
+  `find()` and the `default` getter lock the one they return, and `values()`, `entries()`,
+  `forEach()` and iteration lock every one before they begin. `keys()`, `has()` and `size`
+  hand out no command and lock nothing. A hook is handed `{ cmd, ...cmd[Internal] }` and
+  `commands` is the registry, so it reads the whole tree through the same methods and sees
+  locked commands and locked options. Inside the class a member is read through `super`,
+  which asks for nothing to be locked, because the registry's own reading of a name or a
+  set of aliases -- `assertReachable()`, `replace()` -- is not what locking is for; had it
+  gone through `this`, a single load would have locked every sibling. A `set()` of an
+  unlocked command raises a flag that saves `#lockAll()` a scan, and is only a hint.
+  The options of a deferred command wait in its `OptionRegistry` (`addSync(it, owned,
+  defer)`, `lockPending()`), which only that command's `lockCommand()` reaches.
+- **A command with an `init` hook is never deferred**, because the hook is handed the command
+  the moment it is built, and neither is a root, a placeholder a route walk makes, a mounted
+  extension, a loaded module's merge or what a hook adds with `commands.add(declaration)`:
+  `lazy` is passed from one place. They are the commands whose subtrees are small or
+  whose callers hold the result at once, and each could be moved the same way if it
+  measured. **A deferred command's arguments are locked eagerly** (`initArg()`'s two
+  properties), which is a handful of properties on a command that has any and none on the
+  fifty-command tree; it was left rather than given a second pending list.
+- **No Proxy, and no change to the shapes.** The registry is the same `Map` subclass with
+  its readers overridden. Whether a command is still waiting is a `WeakSet` in
+  `lock-command.ts` and **not** a key on `Internal`: that object is spread into the data of
+  the `init` and `parse` hooks and is a published type, and the first version of this wrote
+  `unlocked` there, which a `parse` hook on a deferred child then saw and one on a
+  child with an `init` hook did not (found in review). A command's locked-property
+  message names it as it was called when the lock was made, as it always did, rather than as
+  it is called when somebody assigns.
+- **Two things the first version missed, found in review.** `Map.prototype.getOrInsert()`
+  and `getOrInsertComputed()`, which exist on node 26 and return the stored value without
+  calling `get()`, are written out on the registry so that they lock what they hand out;
+  `values()`, `entries()`, `forEach()` and the iterator are the others, and the test asks
+  of the override, which exists on every runtime. And an
+  `init` hook that arrived on a declaration while the command's own children were being built
+  -- the list form builds from the caller's object, so a grandchild's hook can write one --
+  was read after `defer` had been decided without it: the command is locked just before the
+  hook is read again, so a hook is always handed a locked command.
+- **Held by `test/parser/lazy-lock.test.ts`**, which counts `lockDerived()` calls by the name
+  of what they were made on -- a run naming `cmd7` of ten locks `cmd7` and its three options and no other
+  command -- and reads a command as the registry holds it, through `Map.prototype.get`, to say
+  it is unlocked until asked for. Every way a registry hands commands out is asked to have locked what it
+  handed, a hook reaching the tree through `init` is asked the same, and a bad declaration of six kinds
+  in a command argv did not name is asked to still throw, from `main()` and from `parse()`.
+  Sabotaged four ways, each failing what it should: `lockCommand()` doing nothing (five tests),
+  every child built eagerly (the count and the flag), `values()` not locking (the iteration and
+  the hook), and skipping a deferred command's options when it is built (the two refusals that
+  declare an option, and the count).
+- **Measured** (`main()`, `tinybench`, seven interleaved rounds each, medians, `uptime` load 4.4 to 4.9;
+  ratios are after over the base of this branch, which is `main` plus SIG-1349, and over
+  `main` itself where they differ by under 1 %):
+
+  | scenario    | before   | after    | ratio |
+  | ----------- | -------- | -------- | ----- |
+  | wide-tree   | 617.8 us | 328.1 us | 0.53  |
+  | subcommands | 25.1 us  | 24.2 us  | 0.97  |
+  | flags       | 20.5 us  | 20.9 us  | 1.02  |
+
+  `lockDerived()` was 30.1 % of self time on `wide-tree` and is 1.8 % after, with
+  garbage collection at 20.5 % (from 22.7 %) and `initOptionSync()` the largest
+  of what is left. The ceiling, measured by making `lockDerived()` return at once, was 0.44. The flags
+  scenario has no child to defer and is within the noise of the run-to-run spread;
+  `subcommands` has fifteen options in a tree of seven commands, and gains what that is worth. The gain is
+  therefore the shape SIG-1337 predicted -- up to about a third of `wide-tree`, and more than that
+  in the event -- and is nothing for an app of a few commands, which is nearly every app.
 
 ### Type inference
 

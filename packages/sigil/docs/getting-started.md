@@ -489,6 +489,13 @@ here with this version's number filled in.
 
 ## Where next
 
+- **Task guides**, one short page for each thing people build, each over code the test suite
+  runs: [a list with a detail pane](list-and-detail.md), [a form that validates and
+  saves](form-that-saves.md), [loading data with a spinner and an error](load-data.md), [a command
+  that prompts, shows progress and prints a summary or `--json`](prompt-and-progress.md),
+  [settings in a config file](settings-file.md), [a confirm before a destructive
+  command](confirm-destructive.md), [testing a full-screen screen](test-a-screen.md) and [an update
+  check](update-check.md).
 - [Output formats](../README.md#output-formats): a command returns data, and
   `--json` serializes it.
 - [`sigil/components`](../README.md#sigilcomponents): spinners, progress bars,

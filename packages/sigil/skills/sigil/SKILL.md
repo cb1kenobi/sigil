@@ -32,6 +32,15 @@ ship beside it, and every section below links to them:
   wait, a generated skill, and an MCP server.
 - [docs/agents.md](../../docs/agents.md): the short block an app's `AGENTS.md`
   carries. This skill agrees with it and goes further.
+- The task guides, one short page per task, each over code that is run by the test suite:
+  [a list with a detail pane](../../docs/list-and-detail.md),
+  [a form that validates and saves](../../docs/form-that-saves.md),
+  [loading data in a full-screen app](../../docs/load-data.md),
+  [a command that prompts, shows progress and prints a summary or `--json`](../../docs/prompt-and-progress.md),
+  [settings in a config file](../../docs/settings-file.md),
+  [a confirm before a destructive command](../../docs/confirm-destructive.md),
+  [testing a full-screen screen](../../docs/test-a-screen.md) and
+  [an update check](../../docs/update-check.md).
 
 Those docs are written for the repository, so their links into `src/`,
 `examples/`, `demos/` and the other packages lead nowhere inside
@@ -40,26 +49,34 @@ examples on GitHub (`cb1kenobi/sigil`).
 
 ## Task map
 
-| To do this                       | Import from                                           | Read                                                                                                                        |
-| -------------------------------- | ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| Add a command                    | `@ttylabs/sigil` (`command()`)                        | [Add a command](../../docs/getting-started.md#add-a-command), [Commands and routing](#commands-and-routing)                 |
-| Add subcommands                  | a directory under `src/commands/`                     | [Add subcommands](../../docs/getting-started.md#add-subcommands), [Routes](../../docs/parser.md#routes)                     |
-| Add an option or an argument     | `@ttylabs/sigil`                                      | [Options and arguments](#options-and-arguments), [Declaring options](../../README.md#declaring-options)                     |
-| Share options between commands   | `@ttylabs/sigil` (`options()`)                        | [Sharing options](../../docs/parser.md#sharing-options-between-commands)                                                    |
-| Fail with a message and a code   | `@ttylabs/sigil` (`CLIError`)                         | [Errors and exit codes](#errors-and-exit-codes), [Errors](../../docs/parser.md#errors)                                      |
-| Print JSON for scripts           | nothing: `format: true` and return data               | [Output for people and for scripts](#output-for-people-and-for-scripts), [Output formats](../../README.md#output-formats)   |
-| Color and text layout            | `@ttylabs/sigil/ansi`, `/wrap`, `/width`              | [`sigil/ansi`](../../README.md#sigilansi), [`sigil/wrap`](../../README.md#sigilwrap)                                        |
-| Ask a question                   | `@ttylabs/sigil/components/prompt`                    | [Prompts and progress](#prompts-and-progress), [Prompts](../../README.md#prompts)                                           |
-| Show a spinner, a bar or a table | `@ttylabs/sigil/components/spinner`, `/progress`, ... | [`sigil/components`](../../README.md#sigilcomponents)                                                                       |
-| Build a full-screen app          | `@ttylabs/sigil/app`, `/element`, `/renderer`         | [Full-screen apps](#full-screen-apps), [docs/full-screen-apps.md](../../docs/full-screen-apps.md)                           |
-| State and effects                | `@ttylabs/sigil/signals`, `/renderer`                 | [State and effects](#state-and-effects), [`sigil/signals`](../../README.md#sigilsignals)                                    |
-| Build and validate a form        | `@ttylabs/sigil/form`                                 | [`sigil/form`](../../README.md#sigilform)                                                                                   |
-| Styling and themes               | a stylesheet string, `@ttylabs/sigil/theme/presets`   | [The stylesheet](../../docs/full-screen-apps.md#the-stylesheet), [`sigil/theme/presets`](../../README.md#sigilthemepresets) |
-| Read and write config files      | `@ttylabs/sigil/config`, `@ttylabs/sigil/paths`       | [Config files](#config-files), [Config files](../../README.md#config-files)                                                 |
-| Translate messages               | `@ttylabs/sigil/i18n`                                 | [Translating](../../README.md#translating)                                                                                  |
-| Tell users about a new version   | `updateCheck` on the schema, `@ttylabs/sigil/updates` | [`sigil/updates`](../../README.md#sigilupdates)                                                                             |
-| Record usage telemetry           | `afterRun` and `beforeError` on the schema            | [Telemetry](../../docs/telemetry.md), [Hooks](../../README.md#hooks)                                                        |
-| Test it                          | `@ttylabs/sigil/testing`                              | [Testing](#testing), [docs/testing.md](../../docs/testing.md)                                                               |
+| To do this                                         | Import from                                             | Read                                                                                                                        |
+| -------------------------------------------------- | ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Add a command                                      | `@ttylabs/sigil` (`command()`)                          | [Add a command](../../docs/getting-started.md#add-a-command), [Commands and routing](#commands-and-routing)                 |
+| Add subcommands                                    | a directory under `src/commands/`                       | [Add subcommands](../../docs/getting-started.md#add-subcommands), [Routes](../../docs/parser.md#routes)                     |
+| Add an option or an argument                       | `@ttylabs/sigil`                                        | [Options and arguments](#options-and-arguments), [Declaring options](../../README.md#declaring-options)                     |
+| Share options between commands                     | `@ttylabs/sigil` (`options()`)                          | [Sharing options](../../docs/parser.md#sharing-options-between-commands)                                                    |
+| Fail with a message and a code                     | `@ttylabs/sigil` (`CLIError`)                           | [Errors and exit codes](#errors-and-exit-codes), [Errors](../../docs/parser.md#errors)                                      |
+| Print JSON for scripts                             | nothing: `format: true` and return data                 | [Output for people and for scripts](#output-for-people-and-for-scripts), [Output formats](../../README.md#output-formats)   |
+| Color and text layout                              | `@ttylabs/sigil/ansi`, `/wrap`, `/width`                | [`sigil/ansi`](../../README.md#sigilansi), [`sigil/wrap`](../../README.md#sigilwrap)                                        |
+| Ask a question                                     | `@ttylabs/sigil/components/prompt`                      | [Prompts and progress](#prompts-and-progress), [Prompts](../../README.md#prompts)                                           |
+| Show a spinner, a bar or a table                   | `@ttylabs/sigil/components/spinner`, `/progress`, ...   | [`sigil/components`](../../README.md#sigilcomponents)                                                                       |
+| Build a full-screen app                            | `@ttylabs/sigil/app`, `/element`, `/renderer`           | [Full-screen apps](#full-screen-apps), [docs/full-screen-apps.md](../../docs/full-screen-apps.md)                           |
+| State and effects                                  | `@ttylabs/sigil/signals`, `/renderer`                   | [State and effects](#state-and-effects), [`sigil/signals`](../../README.md#sigilsignals)                                    |
+| Build and validate a form                          | `@ttylabs/sigil/form`                                   | [`sigil/form`](../../README.md#sigilform)                                                                                   |
+| Styling and themes                                 | a stylesheet string, `@ttylabs/sigil/theme/presets`     | [The stylesheet](../../docs/full-screen-apps.md#the-stylesheet), [`sigil/theme/presets`](../../README.md#sigilthemepresets) |
+| Read and write config files                        | `@ttylabs/sigil/config`, `@ttylabs/sigil/paths`         | [Config files](#config-files), [Config files](../../README.md#config-files)                                                 |
+| Translate messages                                 | `@ttylabs/sigil/i18n`                                   | [Translating](../../README.md#translating)                                                                                  |
+| Tell users about a new version                     | `updateCheck` on the schema, `@ttylabs/sigil/updates`   | [`sigil/updates`](../../README.md#sigilupdates)                                                                             |
+| Record usage telemetry                             | `afterRun` and `beforeError` on the schema              | [Telemetry](../../docs/telemetry.md), [Hooks](../../README.md#hooks)                                                        |
+| Test it                                            | `@ttylabs/sigil/testing`                                | [Testing](#testing), [docs/testing.md](../../docs/testing.md)                                                               |
+| Show a list with a detail pane                     | `@ttylabs/sigil/components/list-view`                   | [List and detail](../../docs/list-and-detail.md)                                                                            |
+| Validate and save a form (full-screen)             | `@ttylabs/sigil/form`, `/components/text-field`         | [Form that saves](../../docs/form-that-saves.md)                                                                            |
+| Load data with a spinner and an error              | `createResource()` and `Loading` from `/renderer`       | [Load data](../../docs/load-data.md)                                                                                        |
+| Prompt, show progress, print a summary or `--json` | `/components/prompt`, `/components/progress`            | [Prompt and progress](../../docs/prompt-and-progress.md)                                                                    |
+| Keep settings in a config file                     | `@ttylabs/sigil/config`, `/paths`                       | [Settings file](../../docs/settings-file.md)                                                                                |
+| Confirm before a destructive command               | `confirm()` with `option: '--yes'`, `destructive: true` | [Confirm destructive](../../docs/confirm-destructive.md)                                                                    |
+| Test a full-screen screen                          | `@ttylabs/sigil/testing`                                | [Test a screen](../../docs/test-a-screen.md)                                                                                |
+| Check for a newer version                          | `updateCheck` on the schema                             | [Update check](../../docs/update-check.md)                                                                                  |
 
 ## Use sigil instead of adding a package
 
