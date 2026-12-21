@@ -168,10 +168,11 @@ holds them.
   `0.10000000000000002`, above the maximum. A figure that is the same every round
   (a byte count, a memory reading) is exactly this case. The mean is clamped to the
   range of the sorted samples, which is exact when every sample is equal because
-  `min === max` is the sample, and which costs one comparison each way. Neumaier
+  `min === max` is the sample, and which costs one comparison each way. It also hides a sum that overflowed to
+  `Infinity`, which only samples near `1e308 / n` reach and no time or byte count does. Neumaier
   summation was the other answer and was not taken: it narrows the error but does
   not guarantee the range, so the clamp would still be needed, and then it is the
-  whole of the fix. `validateResult()` already refused `min <= mean <= max`
+  whole of the fix. `validateResult()` already refused a mean outside that range
   (in `results.mjs`); that was untested and has a test now, so
   the two halves are pinned separately. The recorded baseline holds 587 summaries
   and none has a mean outside its range, so it does not need re-recording on this
