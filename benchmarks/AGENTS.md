@@ -161,6 +161,21 @@ holds them.
 - **Benchmarks are not a CI gate.** SIG-1275's rule. Regressions stay guarded by the
   ceilings in the suite. The rule is about timings: the correctness tests are gated,
   by the `benchmarks` job (SIG-1330), and no number a benchmark measures is.
+- **A mean is held inside `[min, max]`, and the validator already said it must be
+  (SIG-1332).** `summarize()` added the samples in order and divided, and a sum
+  rounds: ten samples of `0.1` are `0.9999999999999999` before the division, so the
+  mean was `0.09999999999999999` -- below the minimum -- and three of them
+  `0.10000000000000002`, above the maximum. A figure that is the same every round
+  (a byte count, a memory reading) is exactly this case. The mean is clamped to the
+  range of the sorted samples, which is exact when every sample is equal because
+  `min === max` is the sample, and which costs one comparison each way. Neumaier
+  summation was the other answer and was not taken: it narrows the error but does
+  not guarantee the range, so the clamp would still be needed, and then it is the
+  whole of the fix. `validateResult()` already refused `min <= mean <= max`
+  (in `results.mjs`); that was untested and has a test now, so
+  the two halves are pinned separately. The recorded baseline holds 587 summaries
+  and none has a mean outside its range, so it does not need re-recording on this
+  account.
 
 ### The spawn harness reads memory from runs that are not timed
 
