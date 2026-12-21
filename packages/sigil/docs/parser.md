@@ -551,6 +551,8 @@ spellings are, because stripping types does not rewrite module syntax — so a
 A subdirectory is a command whose subcommands are the routes inside it, as deep
 as the tree goes. An `index` module beside them is that command itself — its
 `desc`, its `options`, its `run` — and is never a command called `index`. A
+directory called `index` is refused, since the name is already taken by the
+directory itself and anything inside it would be unreachable. A
 directory with no `index` is a namespace: it matches, it lists what is under it,
 and it has no `run`. A subdirectory holding a `package.json` is a package: its
 `exports` says which module is the command, its manifest names and describes it,

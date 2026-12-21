@@ -1315,6 +1315,33 @@ describe('filesystem routing', () => {
         );
       });
 
+      it('should refuse a directory called index rather than dropping its subtree (SIG-1284)', async () => {
+        // `db index create` was three commands that registered nowhere, with no
+        // word from the walk: `index` is the directory's own command, so a
+        // directory of that name has none to be
+        const dir = app({
+          'db/index/create.mjs': mod,
+          'db/index/list.mjs': mod,
+          'db/list.mjs': mod,
+        });
+        const root = await parse({ argv: [], schema: { commands: dir } });
+        expect(root.contexts[0][Internal].commands.has('db')).to.equal(true);
+
+        const refused = parse({ argv: ['db'], schema: { commands: dir } });
+        await expect(refused).rejects.toThrow(/Cannot route the directory ".*db.index"/);
+        await expect(refused).rejects.toThrow(/SIGIL_COMMAND_NAME_INVALID/);
+        expect(() => readRoutes(path.join(dir, 'db'))).toThrow(/Cannot route the directory/);
+      });
+
+      it('should still take an index module, and a directory that only holds one', async () => {
+        const dir = app({ 'db/index.mjs': mod, 'db/list.mjs': mod, 'ix/_index/x.mjs': mod });
+        const result = await parse({ argv: ['db', 'list'], schema: { commands: dir } });
+        expect(result.cmd?.name).to.equal('list');
+        expect(readRoutes(path.join(dir, 'db'))?.routes.map((route) => route.name)).to.deep.equal([
+          'list',
+        ]);
+      });
+
       it('should refuse a file that a path names on its own, by the same rule', async () => {
         const dir = app({ 'my cmd.mjs': mod });
         await expect(
