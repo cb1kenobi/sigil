@@ -104,7 +104,7 @@ export function initArg(it: string | Argument | InternalArgument): InternalArgum
   // a description may have been written as a thunk; see `DescThunk`. Guarded
   // for the reason `initOption()` guards it: normalizing adds no key
   if (arg.desc !== undefined) {
-    arg.desc = resolveDesc(arg.desc, `the "${escapeControls(arg.name)}" argument`);
+    arg.desc = resolveDesc(arg.desc, () => `the "${escapeControls(arg.name)}" argument`);
   }
 
   arg.multiple ||= !!(m[2] || m[4] || m[6]);
