@@ -27,6 +27,9 @@ export function lockDerived(
   message: (prop: string) => string
 ): void {
   const target = it as Record<string, unknown>;
+  // one descriptor for every property: `defineProperty()` reads it before it returns and keeps
+  // nothing of it, so a fresh one per property was an allocation for each (SIG-1337)
+  const descriptor: PropertyDescriptor = { configurable: false, enumerable: false };
 
   for (const prop of props) {
     const value = target[prop];
@@ -38,13 +41,11 @@ export function lockDerived(
       Object.freeze(value);
     }
 
-    Object.defineProperty(target, prop, {
-      configurable: false,
-      enumerable,
-      get: () => value,
-      set() {
-        throw diagnostic(Error, 'SIGIL_DECLARATION_LOCKED', message(prop));
-      },
-    });
+    descriptor.enumerable = enumerable;
+    descriptor.get = () => value;
+    descriptor.set = () => {
+      throw diagnostic(Error, 'SIGIL_DECLARATION_LOCKED', message(prop));
+    };
+    Object.defineProperty(target, prop, descriptor);
   }
 }

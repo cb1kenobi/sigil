@@ -69,6 +69,12 @@ const ALLOWED = new Map<string, string>([
       'tries again. Nothing is refused (SIG-380).',
   ],
   [
+    'packages/sigil/src/index.ts::parserModule::parserImport',
+    'the promise of importing the parser, kept so a second `main()` in the process shares the ' +
+      'first load instead of asking the loader again (SIG-1337), and cleared when it fails so ' +
+      'the next call tries again. Nothing is refused.',
+  ],
+  [
     'website/src/components/search/site-search.tsx::loadPagefind::runtime',
     'the promise of a dynamic import, kept so a second open shares the first load and ' +
       'cleared when it fails so the next open tries again. Nothing is refused.',
