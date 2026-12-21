@@ -6,6 +6,7 @@
  * inside it are ordinary results and are held to `validateResult()`; this file adds only what
  * a run is, and no second description of a result.
  */
+import { formatValue } from './format.mjs';
 import { hostHash } from './machine.mjs';
 import { validateResult } from './results.mjs';
 import {
@@ -381,15 +382,19 @@ export function refuseHomeDirectory(result, home = homedir()) {
 }
 
 /**
- * Writes a run, refusing one that holds the home directory (see `findHomeDirectory()`).
+ * Writes a run, refusing one that holds the home directory (see `findHomeDirectory()`). The file
+ * is what the repository's formatter would leave (`formatValue()`), so a baseline can be committed
+ * as it was written. A formatter that fails now, after minutes of suites, does not lose them: the
+ * run is written as `JSON.stringify` has it, with a warning that `pnpm fmt` will fix it.
  *
  * @param {Run} run - A valid run.
  * @param {string} file - Where to write it.
  * @param {object} [names] - What must not appear; this machine's, unless a test gives them.
  * @param {string} [names.home]
+ * @param {(value: unknown) => string} [names.format] - The formatter; a test replaces it.
  * @returns {string} The path it wrote.
  */
-export function writeRun(run, file, { home = homedir() } = {}) {
+export function writeRun(run, file, { home = homedir(), format = formatValue } = {}) {
   assertRun(run);
   try {
     refuseHomeDirectory(run, home);
@@ -399,7 +404,17 @@ export function writeRun(run, file, { home = homedir() } = {}) {
     );
   }
   mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, `${JSON.stringify(run, null, 2)}\n`);
+  /** @type {string} */
+  let text;
+  try {
+    text = format(run);
+  } catch (error) {
+    text = `${JSON.stringify(run, null, 2)}\n`;
+    console.warn(
+      `${basename(file)} is not formatted, because ${error instanceof Error ? error.message : error}. Run pnpm fmt at the repository root.`
+    );
+  }
+  writeFileSync(file, text);
   return file;
 }
 

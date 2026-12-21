@@ -161,6 +161,22 @@ holds them.
 - **Benchmarks are not a CI gate.** SIG-1275's rule. Regressions stay guarded by the
   ceilings in the suite. The rule is about timings: the correctness tests are gated,
   by the `benchmarks` job (SIG-1330), and no number a benchmark measures is.
+- **A mean is held inside `[min, max]`, and the validator already said it must be
+  (SIG-1332).** `summarize()` added the samples in order and divided, and a sum
+  rounds: ten samples of `0.1` are `0.9999999999999999` before the division, so the
+  mean was `0.09999999999999999` -- below the minimum -- and three of them
+  `0.10000000000000002`, above the maximum. A figure that is the same every round
+  (a byte count, a memory reading) is exactly this case. The mean is clamped to the
+  range of the sorted samples, which is exact when every sample is equal because
+  `min === max` is the sample, and which costs one comparison each way. It also hides a sum that overflowed to
+  `Infinity`, which only samples near `1e308 / n` reach and no time or byte count does. Neumaier
+  summation was the other answer and was not taken: it narrows the error but does
+  not guarantee the range, so the clamp would still be needed, and then it is the
+  whole of the fix. `validateResult()` already refused a mean outside that range
+  (in `results.mjs`); that was untested and has a test now, so
+  the two halves are pinned separately. The recorded baseline holds 587 summaries
+  and none has a mean outside its range, so it does not need re-recording on this
+  account.
 
 ### The spawn harness reads memory from runs that are not timed
 
@@ -737,6 +753,26 @@ work, so what differs has to be said.
   refuses an empty `multiselect`, so the teardown picks one before Enter. Each
   library draws different things and the figures include that: they are the cost of the
   prompt, not of an agreed picture, and the first-frame bytes are not compared.
+- **A note is a claim about how sigil works, and it was read against `main` after SIG-1338
+  and SIG-1339 (SIG-1343).** Those two builders were told not to edit `benchmarks/`, so the
+  notes were left as they were. Read one by one: the progress note said sigil `paints a frame
+  on every update`, and since SIG-1338 an update that would draw what is drawn is not a frame
+  (`appearance()` in `progress.ts`), so it, `progress.mjs`'s header and the README's "what the
+  suite has found" bullet say what is true now -- a frame when what it would draw (the label, the cells, the percentage, the
+  rate and time left, which this scenario does not show) differs, 120 updates of a thousand wrote anything for a forty-cell bar, measured
+  by counting writes after each `current` assignment (121 frames with the one the constructor
+  draws, which is fewer than the "about a hundred and forty" `progress.ts` and the runtime's
+  SIG-1338 entry say -- not touched here, outside `benchmarks/`). The bytes and the writes the notes
+  quote (1,833 in 126) are the same on both sides of that change, which SIG-1338 checked, so no
+  figure moved. The spinner notes stay: a spinner still draws every update, and the ticket's
+  paint-only `setText` is about layout, which no note mentions. No note in this suite says a
+  `select()` draws hidden rows -- the prompt notes describe the keys and the choices, and the
+  only sentence near it, `past a page of any library's list`, is still right -- so SIG-1339
+  changed nothing a note says. The baseline holds the old progress note, and `bench:report` prints it; it is not
+  re-recorded in this ticket, because a note is a claim and not a measurement and the
+  README's table quotes figures and not notes. The table's timings for the spinner, the bar and
+  `select` are from before SIG-1338 and SIG-1339 and are stale until the next recording;
+  the bytes and the writes it quotes are not.
 - **Import cost is the entry a README names, from an ES module.** sigil is imported by
   the component's subpath, which is how `sigil add` copies and how an app imports one,
   and not through the root. `@inquirer/prompts` is the umbrella package its README leads
@@ -928,6 +964,28 @@ order a reader meets it.
   so for 89 of its 90 results and was recorded again. Ignoring it rather than teaching the dirty
   check to skip the run's own file keeps that check one `git status`, and keeps an interrupted
   run's partial file from being committed by accident.
+- **A run is written as the formatter leaves it, so recording a baseline and committing it is
+  one step (SIG-1342).** `writeRun()` wrote `JSON.stringify(run, null, 2)`, and oxfmt puts a
+  short array on one line (an object stays as laid out, `objectWrap: preserve`), so a fresh `baseline/*.json` failed `pnpm check`'s format
+  step and #1294 needed a second commit that only ran the formatter. `writeRun()` now passes the
+  text through the repository's own oxfmt (`lib/format.mjs`), by standard input with
+  `--stdin-filepath` and the root `.oxfmtrc.json` named explicitly -- no file is written twice,
+  nothing depends on the working directory, and an `--out` outside the repository is formatted by
+  the same rules as one inside it. The other option, putting `baseline/` on the formatter's ignore
+  list, was refused: it leaves a 430 kB committed file that the rules every other JSON file is held
+  to do not cover, and its diffs would be whatever `JSON.stringify` makes of the next run.
+  oxfmt is a devDependency of the root and `benchmarks/` is a pnpm root of its own, but it cannot
+  run without the repository around it (it times the repository's `dist/`), so the formatter is
+  resolved from the repository root and `scripts/run.mjs` calls it once before the first suite:
+  a run is minutes of work and a missing formatter is found out then and not at the end. A
+  formatter that fails after that point (a `pnpm install` in the checkout mid-run) does not
+  throw away the suites: `writeRun()` writes the `JSON.stringify` text with a warning, because an
+  unformatted file costs one `pnpm fmt` and a lost run costs the run. The
+  partial files are formatted too, which costs about 40 ms each and keeps one writer. Pinned
+  two ways in `run.test.mjs`: a written run passes `oxfmt --check`, and every file in
+  `baseline/` read and written back is byte-identical, which is the committed baseline
+  agreeing with `writeRun()` and not only with itself. `writeResult()`'s per-scenario files
+  are still `JSON.stringify`, because `results/` is git-ignored and nothing checks them.
 - **The file name is the date and a hardware hash, and a part of a run does not take the whole
   run's name.** `hostHash()` is the first eight hex digits of a SHA-256 over the OS, the
   architecture, the CPU, the cores and the memory, which are the fields the file prints anyway. The

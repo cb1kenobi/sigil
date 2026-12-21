@@ -185,6 +185,27 @@ describe('sigil build', () => {
     expect(existsSync(join(out, 'route-names.mjs'))).toBe(false);
   }, 60_000);
 
+  it('should refuse a directory called index, which the runtime refuses, and say which path (SIG-1284)', async () => {
+    // `commands/db/index/create.js` used to register nothing and say nothing: a
+    // build that dropped the subtree is an app that lacks commands its source has
+    const app = linkedFixture(
+      join(fixtures, 'discover', 'route-names'),
+      'sigil-build-route-index-'
+    );
+    mkdirSync(join(app, 'src', 'commands', 'db', 'index'), { recursive: true });
+    writeFileSync(
+      join(app, 'src', 'commands', 'db', 'index', 'create.js'),
+      'export default { run() {} };\n'
+    );
+
+    const { err } = await sigil('build', app, '--out', out);
+
+    expect(err).toContain('[SIGIL_COMMAND_NAME_INVALID] Cannot route the directory');
+    expect(err).toContain(join('db', 'index'));
+    expect(process.exitCode).toBe(1);
+    expect(existsSync(join(out, 'route-names.mjs'))).toBe(false);
+  }, 60_000);
+
   // a control character in a file name cannot be created on Windows
   it.skipIf(process.platform === 'win32')(
     'should print no control character from a diagnostic located at a name that holds one (SIG-443)',

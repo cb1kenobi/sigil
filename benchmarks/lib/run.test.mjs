@@ -21,9 +21,10 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const benchmarks = fileURLToPath(new URL('..', import.meta.url));
+const repository = fileURLToPath(new URL('../..', import.meta.url));
 
 const dirs = [];
 afterEach(() => {
@@ -204,6 +205,55 @@ describe('writing a run', () => {
     expect(listRuns(join(dir, 'nested'))).toStrictEqual([file]);
     expect(listRuns(join(dir, 'missing'))).toStrictEqual([]);
     expect(listRuns(file)).toStrictEqual([]);
+  });
+
+  it('should write a file the repository formatter would not change, so a baseline commits as written', () => {
+    const file = writeRun(fixture(), join(tmp(), 'run.json'));
+    const check = spawnSync(
+      process.execPath,
+      [
+        join(repository, 'node_modules', 'oxfmt', 'bin', 'oxfmt'),
+        '--config',
+        join(repository, '.oxfmtrc.json'),
+        '--check',
+        file,
+      ],
+      { encoding: 'utf8' }
+    );
+
+    expect(check.status).toBe(0);
+    // what JSON.stringify wrote before, which is the defect: short arrays on lines of their own
+    expect(readFileSync(file, 'utf8')).not.toBe(`${JSON.stringify(readRun(file), null, 2)}\n`);
+  });
+
+  it('should write the recorded baseline back as the bytes it holds', () => {
+    const baseline = join(benchmarks, 'baseline');
+    const files = readdirSync(baseline).filter((name) => name.endsWith('.json'));
+
+    expect(files.length).toBeGreaterThan(0);
+    for (const name of files) {
+      const written = writeRun(readRun(join(baseline, name)), join(tmp(), name));
+
+      expect(readFileSync(written, 'utf8')).toBe(readFileSync(join(baseline, name), 'utf8'));
+    }
+  });
+
+  it('should keep a run whose formatter failed, unformatted and with a warning', () => {
+    const warnings = [];
+    const warn = vi.spyOn(console, 'warn').mockImplementation((line) => warnings.push(line));
+    try {
+      const run = fixture();
+      const file = writeRun(run, join(tmp(), 'run.json'), {
+        format: () => {
+          throw new Error('oxfmt is gone');
+        },
+      });
+
+      expect(readRun(file)).toStrictEqual(run);
+      expect(warnings.join('\n')).toMatch(/is not formatted, because oxfmt is gone/);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('should refuse to write the home directory, which a note could carry', () => {
