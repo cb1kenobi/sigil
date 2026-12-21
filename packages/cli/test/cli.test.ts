@@ -2616,11 +2616,20 @@ describe('@ttylabs/cli', () => {
       // backticks as well as quotes: rolldown's minifier writes a dynamic
       // import's specifier as a template literal -- ``import(`rolldown`)`` is in
       // this very build -- so a lazy import of it would be invisible to a quote
-      // pattern. The inlined warning's `rich-harris/magic-string` URL has a `/`
+      // pattern. The inlined warning ends in the project's URL, which has a `/`
       // in front of the name, so it is not mistaken for one
       expect(chunks.some((chunk) => /[`"']magic-string[`"']/.test(chunk))).toBe(false);
-      // its own warning text, which survives minification where a name does not
-      expect(chunks.some((chunk) => chunk.includes('rich-harris/magic-string'))).toBe(true);
+      // its own warning text, which survives minification where a name does not.
+      // The words and not the URL after them: 1.5.1 moved the project from
+      // `rich-harris/magic-string` to `made-in-common/magic-string`, and a URL
+      // is the part of a message most likely to change
+      expect(
+        chunks.some((chunk) =>
+          chunk.includes(
+            'The final argument to magicString.overwrite(...) should be an options object'
+          )
+        )
+      ).toBe(true);
     });
 
     it('should answer --version when run as a real process', () => {
