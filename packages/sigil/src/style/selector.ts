@@ -585,6 +585,28 @@ export function statesBeyondSubject(selector: Selector): Set<StyleState> {
   return out;
 }
 
+/**
+ * Whether a selector asks where an element sits among its siblings.
+ *
+ * `:first-child`, `:last-child` and `:nth-child()`, in any compound of it and inside
+ * a `:not()`. The sibling combinators are not counted here: they are a property of
+ * the steps, which `Cascade.readsSiblings()` reads on its own.
+ *
+ * @param selector - The selector.
+ * @returns Whether a position decides what it matches.
+ */
+export function readsPosition(selector: Selector): boolean {
+  const reads = (compound: Compound): boolean =>
+    compound.simples.some(
+      (simple) =>
+        simple.kind === 'first-child' ||
+        simple.kind === 'last-child' ||
+        simple.kind === 'nth-child' ||
+        (simple.kind === 'not' && simple.selectors.some(reads))
+    );
+  return selector.steps.some((step) => reads(step.compound));
+}
+
 /** The children of a node's parent, which is the list it is positioned within. */
 function siblings(node: StyleNode): readonly StyleNode[] {
   return node.parent?.children ?? [];

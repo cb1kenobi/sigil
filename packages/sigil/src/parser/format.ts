@@ -118,11 +118,11 @@ import type { OptionRegistry } from './option/option-registry.js';
  *   `undefined` where it declared nothing.
  * @throws If `format` is neither a boolean nor a non-empty list of strings.
  */
-export async function registerFormats(
+export function registerFormats(
   options: OptionRegistry,
   accepts: unknown,
   name: string
-): Promise<true | readonly string[] | false | undefined> {
+): true | readonly string[] | false | undefined {
   // absence and `false` add the same nothing here and are two different answers
   // one layer along: absence inherits an ancestor's declaration, and `false`
   // stops the walk. Which is why the second is returned rather than folded into
@@ -161,7 +161,7 @@ export async function registerFormats(
     // `[name]` rather than `<name>`, because `<value>` makes the **option**
     // required here rather than its value -- which would make every run of an
     // opted-in command fail for not having asked for a format
-    await options.add({ desc: __`Present the result in this format`, format: '--format [name]' });
+    options.addSync({ desc: __`Present the result in this format`, format: '--format [name]' });
     added = mark(options.find('--format'));
   }
 
@@ -172,7 +172,7 @@ export async function registerFormats(
   const takesJson = list === true || list.includes('json');
 
   if (takesJson && !options.find('--json') && !options.has('json')) {
-    await options.add({ desc: __`Present the result as JSON`, format: '--json' });
+    options.addSync({ desc: __`Present the result as JSON`, format: '--json' });
     added = mark(options.find('--json')) || added;
   }
 

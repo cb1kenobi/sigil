@@ -32,6 +32,7 @@ import {
   type StyleNode,
   type StyleState,
   statesBeyondSubject,
+  readsPosition,
   UNIVERSAL_KEY,
 } from './selector.js';
 import {
@@ -314,6 +315,7 @@ export class Cascade {
   #keyframes: Map<string, Keyframes> | undefined;
   #reaching: Set<StyleState> | undefined;
   #sibling: boolean | undefined;
+  #positional: boolean | undefined;
   #importants: Set<PropertyName> | undefined;
   readonly #listeners = new Set<() => void>();
   readonly #sheets: Stylesheet[] = [];
@@ -437,6 +439,7 @@ export class Cascade {
     this.#keyframes = undefined;
     this.#reaching = undefined;
     this.#sibling = undefined;
+    this.#positional = undefined;
     this.#importants = undefined;
     // a copy, so that one subscribing or leaving mid-dispatch cannot change who is called
     const listeners = [...this.#listeners];
@@ -551,6 +554,31 @@ export class Cascade {
       this.#sibling = found;
     }
     return this.#sibling;
+  }
+
+  /**
+   * Whether any rule reads where an element sits among its siblings (SIG-1339).
+   *
+   * What a restyler asks to decide whether a child added to or removed from an
+   * element can change what any *other* child matches: `:first-child`,
+   * `:last-child` and `:nth-child()` count the position, and `+` and `~` read the
+   * neighbours. Without one, an insertion changes nothing but the child it put
+   * there, and the element's other children keep the style they have. A `:not()`
+   * is read through, as `statesBeyondSubject()` reads it. Every sheet is read, a
+   * rule inside a media query that does not apply included, and the answer is
+   * thrown away with the bucket index, for the reason `readsSiblings()` says.
+   *
+   * @returns Whether a rule is positional or relates siblings.
+   */
+  readsPosition(): boolean {
+    if (this.#positional === undefined) {
+      this.#positional =
+        this.readsSiblings() ||
+        this.#sheets.some((sheet) =>
+          sheet.rules.some((rule) => rule.selectors.some((selector) => readsPosition(selector)))
+        );
+    }
+    return this.#positional;
   }
 
   /**

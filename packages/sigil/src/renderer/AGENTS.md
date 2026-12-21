@@ -2561,7 +2561,8 @@ Run it with `pnpm build && node examples/system-monitor/stress/benchmark.js`.
   row's cells in place and keeping the scroll box's rows keyed changed 44 elements
   instead of 627, halved the GC and left the frame at 4.05 ms, because the re-sort
   still moved the slots and a moved child restyles every row in the window
-  (`touchChildren()` marks the parent's subtree). Sorted by pid, where nothing moves,
+  (`touchChildren()` marked the parent's subtree, and still does where a sheet reads
+  position -- SIG-1339 narrowed it to the children it had not resolved). Sorted by pid, where nothing moves,
   the same hook made the frame half as long. Which is the finding: **the cost of a
   re-sorted live list is moving rows, and the cost of a replaced one is building
   them**, and only doing neither is fast. See the list view's entry in

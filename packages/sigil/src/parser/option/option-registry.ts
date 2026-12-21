@@ -3,7 +3,7 @@ import { diagnostic } from '../../util/diagnostic.js';
 import { escapeControls } from '../../util/escape-controls.js';
 import { assertOwnCopy } from '../../util/foreign-internal.js';
 import { assertRegistryEntry } from '../../util/registry-entry.js';
-import { initOption } from './init-option.js';
+import { initOptionSync } from './init-option.js';
 
 /**
  * Computes the key an option is stored under.
@@ -32,6 +32,23 @@ export class OptionRegistry extends Map<string, InternalOption> {
   #lookup: Record<string, string> = Object.create(null);
 
   async add(it: Option | InternalOption): Promise<void> {
+    this.addSync(it);
+  }
+
+  /**
+   * `add()` without the promise, for the callers that build a whole registry at once
+   * (SIG-1337). It is `add()`'s own body, so what it refuses and the order it registers in
+   * are the same; only a refusal is thrown here where `add()` rejects.
+   *
+   * Internal: not in the declarations, because `owned` builds from the object it is handed
+   * instead of copying it, which is right only for a copy the library made itself.
+   *
+   * @internal
+   * @param it - A declaration, or an option that was already built.
+   * @param owned - Whether `it` is a declaration copy nobody else holds, as
+   * `optionDeclarations()` yields, so it need not be copied again.
+   */
+  addSync(it: Option | InternalOption, owned = false): void {
     // `null` has no `name` to read, and is refused before anything is
     assertRegistryEntry(it, 'option');
 
@@ -39,7 +56,7 @@ export class OptionRegistry extends Map<string, InternalOption> {
     // mostly works and is the wrong answer: what it carried is gone, and nothing says so
     assertOwnCopy(it, 'option', it.name);
 
-    const opt = (Internal in it ? it : await initOption(it)) as InternalOption;
+    const opt = (Internal in it ? it : initOptionSync(it, owned)) as InternalOption;
     const { name } = opt;
 
     if (!name || typeof name !== 'string') {

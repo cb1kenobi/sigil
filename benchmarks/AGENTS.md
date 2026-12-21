@@ -922,6 +922,12 @@ order a reader meets it.
   refuses to start when either name is taken, for the reason it refuses the first. The
   `.partial` name and not the name of a run of just those suites, because that name can be a
   separate run somebody kept, and removing it at the end would delete their file.
+  The partial file is git-ignored, because `bench:baseline` writes it into `baseline/`, which is
+  tracked: as an untracked file there it made `git status` non-empty, so `describeRevision()`
+  recorded `dirty: true` on every result after the first suite. The first baseline (#1294) said
+  so for 89 of its 90 results and was recorded again. Ignoring it rather than teaching the dirty
+  check to skip the run's own file keeps that check one `git status`, and keeps an interrupted
+  run's partial file from being committed by accident.
 - **The file name is the date and a hardware hash, and a part of a run does not take the whole
   run's name.** `hostHash()` is the first eight hex digits of a SHA-256 over the OS, the
   architecture, the CPU, the cores and the memory, which are the fields the file prints anyway. The
