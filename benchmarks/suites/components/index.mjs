@@ -236,7 +236,7 @@ const STREAM_DIFFERENCES = {
   progress: {
     'cli-progress': {
       tty: 'cli-progress records a value and paints from a timer at ten frames a second at most, which in a loop that never yields is the first frame and the last: nothing in its options paints on every update.',
-      pipe: 'cli-progress writes nothing where there is no terminal unless noTTYOutput is on, which is its default.',
+      pipe: 'cli-progress writes nothing where there is no terminal unless noTTYOutput is on, and it is off by default.',
     },
     'sigil createProgress()': {
       tty: 'sigil asks for a frame only when what the bar would draw differs from the last frame it asked for, so an update that moves nothing a reader could see is not one, and it draws its bar in colour. The bytes and the writes are the same as when every update was a frame.',

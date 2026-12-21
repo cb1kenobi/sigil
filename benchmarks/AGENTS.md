@@ -758,17 +758,21 @@ work, so what differs has to be said.
   notes were left as they were. Read one by one: the progress note said sigil `paints a frame
   on every update`, and since SIG-1338 an update that would draw what is drawn is not a frame
   (`appearance()` in `progress.ts`), so it, `progress.mjs`'s header and the README's "what the
-  suite has found" bullet say what is true now -- a frame when the label, the cells or the
-  percentage differ, 121 updates of a thousand wrote anything for a forty-cell bar, measured
-  by counting writes after each `current` assignment. The bytes and the writes the notes
+  suite has found" bullet say what is true now -- a frame when what it would draw (the label, the cells, the percentage, the
+  rate and time left, which this scenario does not show) differs, 120 updates of a thousand wrote anything for a forty-cell bar, measured
+  by counting writes after each `current` assignment (121 frames with the one the constructor
+  draws, which is fewer than the "about a hundred and forty" `progress.ts` and the runtime's
+  SIG-1338 entry say -- not touched here, outside `benchmarks/`). The bytes and the writes the notes
   quote (1,833 in 126) are the same on both sides of that change, which SIG-1338 checked, so no
   figure moved. The spinner notes stay: a spinner still draws every update, and the ticket's
   paint-only `setText` is about layout, which no note mentions. No note in this suite says a
   `select()` draws hidden rows -- the prompt notes describe the keys and the choices, and the
   only sentence near it, `past a page of any library's list`, is still right -- so SIG-1339
-  changed nothing a note says. The baseline holds the old progress note; it is not re-recorded,
-  because the README's table quotes figures and not notes, and a note is a claim and not a
-  measurement.
+  changed nothing a note says. The baseline holds the old progress note, and `bench:report` prints it; it is not
+  re-recorded in this ticket, because a note is a claim and not a measurement and the
+  README's table quotes figures and not notes. The table's timings for the spinner, the bar and
+  `select` are from before SIG-1338 and SIG-1339 and are stale until the next recording;
+  the bytes and the writes it quotes are not.
 - **Import cost is the entry a README names, from an ES module.** sigil is imported by
   the component's subpath, which is how `sigil add` copies and how an app imports one,
   and not through the root. `@inquirer/prompts` is the umbrella package its README leads
