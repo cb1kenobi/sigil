@@ -59,7 +59,7 @@ A flag's implied `false` does not answer the prompt, because nobody said it, so 
 terminal asks and does not read "no `--yes`" as "no". The answer to a refused question is `deleted: []`
 and not an error, because declining is the user's choice rather than a failure.
 
-A caller can only say no with `--no-yes` if the command declares it: add `'--no-yes': { desc: 'Decline' }`
+`clean --yes=false` already says no, with nothing more declared. A caller can only say no with `--no-yes` if the command declares it: add `'--no-yes': { desc: 'Decline' }`
 beside `'--yes'` and `clean --no-yes` is the user's no, answered without asking. This demo declares
 only `--yes`, where `--no-yes` is an undeclared option, and an undeclared `no-` is not read as negation
 (see [Undeclared options](parser.md#undeclared-options)), so `clean --no-yes` is the same refusal as

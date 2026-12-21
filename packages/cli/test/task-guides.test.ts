@@ -452,6 +452,12 @@ describe('the confirm before a destructive command', () => {
     expect(ran.stderr).toContain('without a terminal; pass --yes');
   });
 
+  it('should decline on --yes=false, with no --no-yes declared, as the guide says (SIG-1357)', async () => {
+    const ran = await run(demo, root, ['clean', '--yes=false', '--json']);
+    expect(ran.code).toBe(0);
+    expect(JSON.parse(ran.stdout)).toEqual({ deleted: [] });
+  });
+
   it('should tell an agent that it is destructive, through the schema command', async () => {
     const ran = await run(demo, root, ['schema', 'clean']);
     expect(ran.code).toBe(0);
