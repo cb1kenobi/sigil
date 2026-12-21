@@ -1,6 +1,6 @@
 import debug from '../../debug/index.js';
-import { mountChains } from '../../extensions/extension.js';
-import { ExtensionError } from '../../extensions/manifest.js';
+import { mountChains } from '../../extensions/chain.js';
+import { ExtensionError } from '../../extensions/error.js';
 import { Command, Internal, InternalCommand } from '../../types.js';
 import { isCLIError } from '../../util/cli-error.js';
 import { diagnostic, splitDiagnostic } from '../../util/diagnostic.js';

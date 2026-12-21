@@ -1,4 +1,4 @@
-import { unusableExtension } from '../extensions/manifest.js';
+import { unusableExtension } from '../extensions/error.js';
 import { __ } from '../i18n/index.js';
 import {
   type HelpRequest,

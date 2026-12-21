@@ -1,6 +1,7 @@
 import { escapeControls } from '../util/escape-controls.js';
 import { whichSync } from '../which.js';
-import { ExtensionError, type ExtensionInfo } from './manifest.js';
+import { ExtensionError } from './error.js';
+import type { ExtensionInfo } from './manifest.js';
 import type { ChildProcess } from 'node:child_process';
 
 /**
