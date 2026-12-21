@@ -1,5 +1,5 @@
 import { demos, root } from './demos.ts';
-import { blocks, readGuide } from './guides.ts';
+import { blocks, quotesLines, readGuide } from './guides.ts';
 import { run } from './spawned.ts';
 import { tempDir } from './temp.ts';
 import { runApp } from '@ttylabs/sigil/app';
@@ -48,16 +48,17 @@ const GUIDES: readonly { demo: string; file: string }[] = [
 
 const GUIDES_DIR = join(demos, 'guides');
 
-/** Text with each line's indentation taken off, which is what an excerpt is compared as. */
-function unindented(text: string): string {
-  return text
-    .replace(/\r\n/g, '\n')
-    .split('\n')
-    .map((line) => line.trim())
-    .join('\n');
-}
-
 describe('the task guides', () => {
+  it('should read an excerpt as whole lines, not as the end of one', () => {
+    const source = 'export const MODULES = [\n  { name: "a" },\n];\n';
+
+    expect(quotesLines(source, 'export const MODULES = [\n{ name: "a" },\n')).toBe(true);
+    // the line the guide dropped `export` from is only the end of the demo's line
+    expect(quotesLines(source, 'const MODULES = [\n  { name: "a" },\n')).toBe(false);
+    // and the last line has to end where the demo's does
+    expect(quotesLines(source, 'export const MODULES = [\n  { name: "a')).toBe(false);
+  });
+
   it('should be one for every demo under demos/guides, and nothing else', () => {
     expect(
       readdirSync(GUIDES_DIR)
@@ -98,7 +99,7 @@ describe('the task guides', () => {
             ''
           );
           expect(
-            unindented(readFileSync(source, 'utf-8')).includes(unindented(excerpt)),
+            quotesLines(readFileSync(source, 'utf-8'), excerpt),
             `${file}:${line} quotes ${path} as it no longer is`
           ).toBe(true);
           checked++;

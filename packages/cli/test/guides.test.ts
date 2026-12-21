@@ -5,6 +5,7 @@ import {
   mismatch,
   misplaced,
   prepare,
+  quotesLines,
   readGuide,
   root,
   run,
@@ -431,15 +432,6 @@ const EXCERPTED: readonly { example: string; file: string }[] = [
   { example: 'hello', file: 'full-screen-apps.md' },
 ];
 
-/** Text with each line's indentation taken off, which is what an excerpt is compared as. */
-function unindented(text: string): string {
-  return text
-    .replace(/\r\n/g, '\n')
-    .split('\n')
-    .map((line) => line.trim())
-    .join('\n');
-}
-
 /**
  * Whether `excerpt` quotes `source` whole but for top-level keys left out: a
  * non-empty object every key of which holds exactly the file's value.
@@ -473,10 +465,9 @@ describe('the guides that excerpt an example', () => {
         const source = readFileSync(join(root, 'examples', example, path!), 'utf-8');
         const excerpt = body.slice(body.indexOf('\n') + 1);
         if (info === 'ts' || info === 'tsx') {
-          expect(
-            unindented(source).includes(unindented(excerpt)),
-            `${file} quotes ${path} as it no longer is`
-          ).toBe(true);
+          expect(quotesLines(source, excerpt), `${file} quotes ${path} as it no longer is`).toBe(
+            true
+          );
         } else if (info === 'json') {
           expect(
             quotes(JSON.parse(excerpt), JSON.parse(source)),
