@@ -1,6 +1,7 @@
+import { unusableExtension } from '../../src/extensions/error.js';
 import { mountExtension } from '../../src/extensions/extension.js';
 import { installedExtensions } from '../../src/extensions/index.js';
-import { readExtension, unusableExtension } from '../../src/extensions/manifest.js';
+import { readExtension } from '../../src/extensions/manifest.js';
 import { runProgram } from '../../src/extensions/spawn.js';
 import { runCommand } from '../../src/testing/command.js';
 import { Internal, type InternalCommand, type Schema } from '../../src/types.js';

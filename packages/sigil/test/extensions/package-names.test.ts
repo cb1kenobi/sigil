@@ -1,9 +1,10 @@
+import { ExtensionError } from '../../src/extensions/error.js';
 import {
   extensionPackageName,
   inspectExtension,
   installedExtensions,
 } from '../../src/extensions/index.js';
-import { ExtensionError, readExtension } from '../../src/extensions/manifest.js';
+import { readExtension } from '../../src/extensions/manifest.js';
 import { main } from '../../src/index.js';
 import { recorded, sigilPackage, tree } from './fixtures.js';
 import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
