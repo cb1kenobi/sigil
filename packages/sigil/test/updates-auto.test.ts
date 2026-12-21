@@ -4,7 +4,7 @@ import { beginUpdateCheck, skipReason, updateCheckOptions } from '../src/updates
 import { githubChecker, isChecker, isNewer, npmChecker } from '../src/updates/checker.js';
 import { cacheFileName } from '../src/updates/registry.js';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -381,6 +381,36 @@ describe('beginUpdateCheck', () => {
     });
 
     expect(text).toBe('\nmycli: brew upgrade (1.0.0 -> 2.0.0)\n');
+  });
+
+  it('should print the line the update-check guide shows, for the schema the guide declares', async () => {
+    // the guide's demo is quiet where it runs (piped, so nothing is fetched) and prints the
+    // message by calling it, so this is the half it cannot show: the same declaration, a
+    // seeded cache for the repository it names, and the notice `main()` writes from them
+    const checker = githubChecker({ repo: 'acme/tool' });
+    // a release, in the shape a repository answers with: the cache holds the body as it came
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, cacheFileName('tool', 'latest')),
+      JSON.stringify({ body: { tag_name: 'v1.3.0' }, ts: Date.now() })
+    );
+    const text = await notice({
+      name: 'tool',
+      updateCheck: {
+        cacheDir: dir,
+        checker,
+        message: ({ name, current, latest }) =>
+          `${name} ${latest} is out (you have ${current}). Run: brew upgrade ${name}`,
+      },
+      version: '1.2.3',
+    });
+    const line = 'tool 1.3.0 is out (you have 1.2.3). Run: brew upgrade tool';
+
+    expect(text).toBe(`\n${line}\n`);
+    // and it is the line the guide says a user reads
+    expect(readFileSync(join(import.meta.dirname, '../docs/update-check.md'), 'utf-8')).toContain(
+      line
+    );
   });
 
   it('should print nothing when the app’s message is empty', async () => {

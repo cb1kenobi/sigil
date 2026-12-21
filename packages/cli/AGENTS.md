@@ -6108,8 +6108,10 @@ people's software and will move.
   two files.** `sigil build` _parses_ the entry rather than importing it, because
   importing would run the app -- so the entry can only be a module whose default
   export is the schema. That leaves nothing to start it, which is what `dev.ts`
-  is. A single module doing both would need `import.meta.main`, which is node 24
-  where the floor here is 22.19. The dev runner is deliberately not `src/cli.ts`:
+  is. A single module doing both would need `import.meta.main`, which node added
+  in 22.18.0 and 24.2.0 and which is absent on 23 and on 24.0 to 24.1, so the
+  floor here (`>=22.19.0`) does not cover it -- the reason is the versions
+  `engines` admits that lack it, and not that it is a node 24 feature. The dev runner is deliberately not `src/cli.ts`:
   `cli` is one of the names discovery looks for, and a second entry candidate
   beside the real one is an ambiguity waiting for somebody to delete the wrong
   file.
@@ -12600,6 +12602,19 @@ and writes no cache file.
 
 They are flat files in `docs/` and in `GUIDE_SLUGS`, not a `docs/recipes/` directory: the website
 builds `llms.txt` and the sidebar from `GUIDE_SLUGS`, and a file outside it is a page nobody links.
+Which group of the sidebar a guide is in is `START_SLUGS` and `REFERENCE_SLUGS` in
+`website/src/lib/nav.ts` -- **Start here**, **Guides** and **Reference** (SIG-1358) -- and a guide in
+neither is a Guide, so a new one needs no edit there to appear.
+
+**They get no replay of their own (SIG-1358).** `guides.test.ts` replays a scaffolded app, and a
+task guide is not one: each guide's code is already a demo that `demos.test.ts` runs, and
+`task-guides.test.ts` holds every excerpt to the demo line for line, so a second run of the same
+code would test the replay and not the guide. The update check's notice is the one claim a demo
+cannot show, because a piped run fetches nothing, so `updates-auto.test.ts` seeds the cache of the
+guide's own declaration (a `githubChecker()` and the brew `message`) and asserts the line `main()`
+writes is the line `update-check.md` prints. It sits in `packages/sigil/test/` because the helper
+that names the cache file, `cacheFileName()`, is internal and the test imports it from `src/`; it
+is not exported for the sake of one test.
 
 ### The `sigil.json` guide is the one copy of the settings reference, and a test holds it to the reader (SIG-1359)
 

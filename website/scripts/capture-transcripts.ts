@@ -9,9 +9,11 @@ import {
 } from '../../packages/cli/test/guides.ts';
 import { captureComponents } from './lib/component-capture.ts';
 import { capturedJson, captureDemosAlone, recordSessions } from './lib/demo-capture.ts';
+import { said } from './lib/demo-session.ts';
+import { SESSIONS } from './lib/demo-sessions.ts';
 import { captureHome } from './lib/home-capture.ts';
 import { strip } from '@ttylabs/sigil/ansi';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 
@@ -144,6 +146,26 @@ const demosDir = join(OUT, 'demos');
 const sessionsDir = join(import.meta.dirname, '../public/demo-sessions');
 const demos = await captureDemosAlone();
 const sessions = await recordSessions();
+// what is committed, read before it is emptied: a recording of a demo that measures itself is a
+// different file on every run (`03-animation` counts the frames it painted, and says a different
+// number each time), and a run that changed nothing should leave the files as they are. `said()`
+// is the comparison `test/demo-sessions.test.ts` already makes, so "the same" means what the test
+// means by it
+const kept = new Map<string, { cast: string; poster: string | undefined }>();
+for (const session of SESSIONS) {
+  const path = session.demo.replace(/^demos\//u, '').replace(/\.js$/u, '');
+  const cast = join(sessionsDir, `${path}.cast`);
+  const json = join(demosDir, `${path}.json`);
+  const now = sessions[session.demo];
+  if (!now || !existsSync(cast) || !existsSync(json)) {
+    continue;
+  }
+  const was = readFileSync(cast, 'utf-8');
+  if (said(was, session) === said(now.cast, session)) {
+    const committed = JSON.parse(readFileSync(json, 'utf-8')) as { poster?: string };
+    kept.set(session.demo, { cast: was, poster: committed.poster });
+  }
+}
 // both emptied, so that a demo that has gone leaves nothing behind -- and only once both captures
 // are made, so that one that throws leaves what was committed rather than no page with a capture
 rmSync(demosDir, { force: true, recursive: true });
@@ -154,11 +176,12 @@ for (const [name, capture] of Object.entries(demos)) {
   mkdirSync(dirname(file), { recursive: true });
   const session = sessions[name];
   // the screen its recording is posted on is what its card draws, in place of the line it prints to say it cannot run
-  const kept = session ? { ...capture, poster: session.poster } : capture;
-  writeFileSync(file, `${capturedJson(kept)}\n`);
+  const same = kept.get(name);
+  const card = session ? { ...capture, poster: same?.poster ?? session.poster } : capture;
+  writeFileSync(file, `${capturedJson(card)}\n`);
   if (session) {
     mkdirSync(join(sessionsDir, dirname(path)), { recursive: true });
-    writeFileSync(join(sessionsDir, `${path}.cast`), session.cast);
+    writeFileSync(join(sessionsDir, `${path}.cast`), same?.cast ?? session.cast);
   }
 }
 console.log(

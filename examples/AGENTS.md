@@ -1931,6 +1931,21 @@ below with the measurements.
   the race. `selection.test.ts` has a third `until()` that asserts at the end and fails with
   the screen already.
 
+  **The audit of the other examples' tree tests found no second race, and
+  `selection.test.ts` took the deadline (SIG-1358).** The file manager and the disk usage
+  visualizer do not wait for a glyph at all. Their `mount()` and `press()` end in a
+  `settle()` that counts every call to the file system (`Files`, `Disk`) in flight and waits
+  for three quiet frames in a row, so what they wait for is the read and not the row that
+  announces it: a `readdir` slower than two frames keeps `running` above zero, and the
+  `Loading...` row is on the screen only while it is. The `├` and `└` in `disk-usage`'s
+  assertions are read **after** a `settle()`, never waited for. The three `settled: false`
+  mounts in `disk-usage/test/app.test.ts` hold the scan on purpose and wait for the
+  `scanning N files` text the held scan writes, which is the thing each of them is about.
+  The one loop left that gave up by count and not by clock was `selection.test.ts`'s
+  `until()`, two hundred frames however long a frame took, and its own `for` after the Right
+  arrow. Both are one `until()` now, which counts to `startedAt + 4000` from the start of the
+  test as the editor's and `go-to-line.test.ts`'s do, and says the screen when it gives up.
+
 - **Not done:** undo, which the area does not have; a new file, a rename and a
   delete from the tree; a search; and reading a file changed on disk again.
 

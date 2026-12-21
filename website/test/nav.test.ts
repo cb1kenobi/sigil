@@ -1,8 +1,10 @@
 import { componentFamilies } from '../src/lib/docs-sidebar.ts';
 import {
+  GUIDE_SLUGS,
   NAV_ITEMS,
   activeSection,
   componentSidebar,
+  guideHref,
   isCurrentLink,
   isDocsPath,
   pagerAround,
@@ -79,19 +81,45 @@ describe('the header width', () => {
 describe('the sidebar', () => {
   const sections = sidebarSections({
     commands: [{ label: 'sigil add', href: '/reference/add' }],
-    guides: [{ label: 'Getting started', href: '/docs/getting-started' }],
+    guides: [
+      { label: 'Getting started', href: '/docs/getting-started' },
+      { label: 'Building a full-screen app', href: '/docs/full-screen-apps' },
+      { label: 'Show a list with a detail pane', href: '/docs/list-and-detail' },
+      { label: 'Testing', href: '/docs/testing' },
+      { label: 'Errors', href: '/docs/errors' },
+      { label: 'sigil.json', href: '/docs/sigil-json' },
+      { label: 'Parser', href: '/docs/parser' },
+    ],
     parser: [{ label: 'Commands', href: '/docs/parser#commands' }],
   });
 
-  it('should be Docs, Parser, CLI, Components, Modules and About, in that order', () => {
+  it('should be Start here, Guides, Reference, Parser, CLI, Components, Modules and About, in that order', () => {
     assert.deepEqual(
       sections.map((section) => section.id),
-      ['docs', 'parser', 'cli', 'components', 'modules', 'about']
+      ['start', 'guides', 'reference', 'parser', 'cli', 'components', 'modules', 'about']
     );
     assert.deepEqual(
       sections.map((section) => section.label),
-      ['Docs', 'Parser', 'CLI', 'Components', 'Modules', 'About']
+      ['Start here', 'Guides', 'Reference', 'Parser', 'CLI', 'Components', 'Modules', 'About']
     );
+  });
+
+  it('should put the first two guides under Start here, the errors, sigil.json and the parser under Reference, and the rest under Guides', () => {
+    const hrefs = (id: string) =>
+      sections.find((section) => section.id === id)!.links.map((link) => link.href);
+
+    assert.deepEqual(hrefs('start'), ['/docs/getting-started', '/docs/full-screen-apps']);
+    assert.deepEqual(hrefs('guides'), ['/docs/list-and-detail', '/docs/testing']);
+    assert.deepEqual(hrefs('reference'), ['/docs/errors', '/docs/sigil-json', '/docs/parser']);
+  });
+
+  it('should place every guide in exactly one group, in the real guide list', () => {
+    const everyGuide = GUIDE_SLUGS.map((slug) => ({ label: slug, href: guideHref(slug) }));
+    const placed = sidebarSections({ commands: [], guides: everyGuide, parser: [] })
+      .filter((section) => ['start', 'guides', 'reference'].includes(section.id))
+      .flatMap((section) => section.links.map((link) => link.href));
+
+    assert.deepEqual(placed.toSorted(), everyGuide.map((link) => link.href).toSorted());
   });
 
   it('should set the commands in mono and nothing else', () => {
@@ -120,7 +148,7 @@ describe('the sidebar', () => {
 
   it('should mark a page as the current one and a place on a page as never', () => {
     const [guide] = sections[0]!.links;
-    const [part] = sections[1]!.links;
+    const [part] = sections.find((section) => section.id === 'parser')!.links;
 
     assert.equal(isCurrentLink(guide!, '/docs/getting-started'), true);
     assert.equal(isCurrentLink(guide!, '/docs/getting-started/'), true);

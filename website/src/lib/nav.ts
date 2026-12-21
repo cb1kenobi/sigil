@@ -111,6 +111,19 @@ export const GUIDE_SLUGS = [
   'parser',
 ] as const;
 
+/**
+ * The guides a newcomer reads first, which is the sidebar's "Start here": the
+ * first command-line app and the first full-screen one.
+ */
+export const START_SLUGS: readonly string[] = ['getting-started', 'full-screen-apps'];
+
+/**
+ * The guides that are looked up rather than read through, which is the
+ * sidebar's "Reference" with the pages that follow it: the errors, the
+ * `sigil.json` settings and the parser. Every other guide is in "Guides".
+ */
+export const REFERENCE_SLUGS: readonly string[] = ['errors', 'sigil-json', 'parser'];
+
 /** The route of a guide, or of About. */
 export function guideHref(slug: string): string {
   return `/docs/${slug}`;
@@ -138,7 +151,9 @@ export interface SidebarLink {
 export interface SidebarSection {
   /** What the section is, for a key and for a test; not shown. */
   id:
-    | 'docs'
+    | 'start'
+    | 'guides'
+    | 'reference'
     | 'parser'
     | 'cli'
     | 'components'
@@ -163,6 +178,11 @@ export interface SidebarSource {
   parser: readonly SidebarLink[];
 }
 
+/** Whether a guide's link is to one of `slugs`. */
+function inSlugs(link: SidebarLink, slugs: readonly string[]): boolean {
+  return slugs.some((slug) => link.href === guideHref(slug));
+}
+
 /**
  * The docs sidebar: the one definition of what is in it and in what order.
  *
@@ -176,7 +196,23 @@ export interface SidebarSource {
  */
 export function sidebarSections(source: SidebarSource): SidebarSection[] {
   return [
-    { id: 'docs', label: 'Docs', links: [...source.guides] },
+    {
+      id: 'start',
+      label: 'Start here',
+      links: source.guides.filter((link) => inSlugs(link, START_SLUGS)),
+    },
+    {
+      id: 'guides',
+      label: 'Guides',
+      links: source.guides.filter(
+        (link) => !inSlugs(link, START_SLUGS) && !inSlugs(link, REFERENCE_SLUGS)
+      ),
+    },
+    {
+      id: 'reference',
+      label: 'Reference',
+      links: source.guides.filter((link) => inSlugs(link, REFERENCE_SLUGS)),
+    },
     { id: 'parser', label: 'Parser', links: [...source.parser] },
     { id: 'cli', label: 'CLI', links: source.commands.map((link) => ({ ...link, mono: true })) },
     {
