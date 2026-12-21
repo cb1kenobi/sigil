@@ -86,6 +86,86 @@ devDependency, and not by way of the workspace either.
   bug in -- and they run on Linux only, which is a decision to revisit if one turns
   out to be platform-specific.
 
+  **A test is within half of its timeout, or it is given more, and a wall-clock assertion
+  is a ratio or a floor and not a number of milliseconds (SIG-1331).** The job runs on
+  every pull request that touches a package and has no retry, so a flaky test in it costs
+  every open pull request a rerun. Measured from the logs of the 44 finished runs of the
+  job between #1293 merging (2026-12-20 21:29Z) and 2026-12-21 07:30Z, read through the
+  API with nothing pushed for it (cancelled runs have no test output and were left out):
+  the test step was 152 s to 289 s, median 209 s, against a job timeout of 15 minutes.
+  Vitest prints the duration of every test over 300 ms, so each figure below is the
+  slowest of 44:
+
+  | test                                                       | timeout          | median  | slowest | slowest / timeout |
+  | ---------------------------------------------------------- | ---------------- | ------- | ------- | ----------------- |
+  | tui, a valid result for every scenario                     | 180 s, now 450 s | 107.6 s | 150.7 s | 84%, now 33%      |
+  | startup, a valid result for each scenario                  | 240 s, now 400 s | 94.3 s  | 130.4 s | 54%, now 33%      |
+  | startup, all sixty commands in every app                   | 180 s            | 52.1 s  | 76.7 s  | 43%               |
+  | components, eighteen valid results                         | 300 s            | 75.1 s  | 96.7 s  | 32%               |
+  | footprint, every stack installed                           | 600 s            | 56.9 s  | 81.3 s  | 14%               |
+  | the rest with a timeout of their own (startup, parse, tui) | 120 s            |         | 18.0 s  | 15%               |
+  | every test with the default 60 s                           | 60 s             |         | 11.3 s  | 19%               |
+
+  The ticket's own figure for the tui test was 116 s, and a later run of it took 150.7 s.
+  Two tests were past half of their timeout and are the two that were raised, to **three
+  times the slowest** and not to a round number: a timeout is what ends a hung run, so
+  it is the longest wait a failure costs, and 450 s plus the rest of the step is still
+  inside the job's 900. **The tui test was not made smaller**, which the ticket offered
+  as the other option. It runs the whole suite at `quick`, which is 2 rounds of 40
+  frames per child process, so what it costs is the processes it starts and not the
+  frames: timed by section on a laptop, 8.3 s of `verify()`, 7.5 s of the static render,
+  38.4 s of the stress frame, 12.6 s of the update, 6.9 s of the scroll and 7.2 s of the
+  first frame, and fewer frames in a child that has already started saves almost
+  nothing. Taking a scenario or a round out would stop it saying that every scenario
+  produces a valid result. The workflow is unchanged.
+
+  The four assertions, each decided on what it needs to say:
+
+  - **`stress frame's timer`, "outside the timer" (`tui.test.mjs`): was `median < 4`
+    ms, is a ratio.** It says the effects a write runs are not in the frame's timer when
+    `timeWrites` is off, and a number of milliseconds says it only while a frame is
+    cheap. The effect is 25 ms now and not 5, and the test takes the median of the same
+    workload with the effect inside the timer, a moment later and under the same load,
+    and asks for less than half of it. The test above it, which says the effect is
+    inside, asks for `>= 0.8 * 25` and is a floor: a loaded machine can only raise it, so
+    it needed no more room and was only moved with the constant. Measured on this
+    machine, outside over inside was 0.006 to 0.016 in 20 runs, against the limit of
+    0.5. Sabotaged both ways -- `timeWrites` forced on fails the ratio at 25.2 ms
+    against a limit of 12.6, and forced off fails the floor at 0.22 ms against 20.
+  - **`lib/spawn.test.mjs`, a grandchild that holds the pipes: was `elapsed < 3000`
+    ms, is no clock.** What it asks is whether `runOnce()` came back while the
+    grandchild was still holding the pipes, and 3000 against a grandchild that lives 4000
+    was a gap of one second on a loaded runner. The grandchild lives for as long as a
+    file exists, which the test removes when it ends, and the call is raced against a
+    20 s deadline whose only job is to turn the old behaviour, which hangs, into a failure
+    that says "still waiting for the pipes". A pass takes 0.3 s: the child's own 300 ms
+    timeout, measured at 302 to 305 ms in 20 runs under load. Sabotaged by taking
+    the two `destroy()` calls out of `runOnce()`: it fails after the 20 s with the symbol
+    and nothing is left running.
+  - **`lib/bench.test.mjs`, `slow.median > fast.median * 5`: kept, and no more room was
+    needed.** It says the harness tells a function that takes 50 us from one that takes
+    nothing. The slow one spins until 50 us have passed, so its median is at least 0.05
+    ms whatever the load, and the fast one's was 0.000041 ms with a 95th percentile of
+    0.000042 in 20 runs under load, a ratio of about 1,200 against 5. The threshold would
+    break only if the empty function's median reached 10 us, which a median over a round's
+    samples does not do on a busy machine, since a descheduled sample is one sample.
+  - **`lib/bench.test.mjs`, `slow.timing.n < 20`: kept, and a load cannot break it.**
+    It says a function slower than the budget is given the budget's time and not 64
+    iterations (the defect it names). The function spins for at least 10 ms and the
+    budget is 100 ms, so the count is at most 11 and a slow machine only lowers it: it
+    was 10 in all 20 runs. An upper bound on a count of something that takes at least a
+    fixed time is not a wall-clock assertion that load can move.
+
+  **Run under load, as the ticket asked.** Six node busy loops started for the purpose
+  (`timeout 900 node -e 'while(true){}'`, killed by pid afterwards) on an 18-core machine
+  that other jobs were also using, `uptime` load averages of 13.6 to 22.8 over the runs:
+  `lib/spawn.test.mjs` and `lib/bench.test.mjs` together 20 times, 20 passes (89 s);
+  `suites/tui/tui.test.mjs -t "stress frame's timer"` 20 times, 20 passes (35 s). The
+  tui test over the whole suite twice, at load averages of 18 and then 52 to 66 as the
+  other work on the machine rose: 60.1 s and 59.1 s, which is 13% of the new timeout and
+  below the 107.6 s median of a four-core hosted runner, so a laptop is no evidence of the
+  runner's duration and the CI figures above are the evidence.
+
 ### The runner is tinybench driven by hand, and not `vitest bench`
 
 The epic proposed `vitest bench` and said to measure first. Measured on the smoke
