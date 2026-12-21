@@ -36,6 +36,7 @@
  */
 
 import type { ColorLevel } from '../ansi/color-support.js';
+import { attachCount } from '../util/attach-count.js';
 import { SealedSet } from '../util/sealed-set.js';
 import { applyProps, type Cascade, type CascadeResult, type PropValues } from './cascade.js';
 import { LAYOUT_PROPERTIES, type PropertyName, PROPERTY_NAMES, type Style } from './properties.js';
@@ -109,6 +110,14 @@ export class Restyler {
   /** The sheet-resolved result per element, which is what the prop fast path reuses. */
   readonly #results = new Map<StyleTarget, CascadeResult>();
   readonly #styles = new Map<StyleTarget, Style>();
+  /**
+   * The parent each element was last resolved under, which is what says a child is
+   * where its style was worked out. An element moved to another parent keeps its
+   * entry in `#styles`, and that entry is for the ancestors it had.
+   */
+  readonly #under = new Map<StyleTarget, StyleTarget | undefined>();
+  /** How many times each element had been put into a parent when it was last resolved. */
+  readonly #attached = new Map<StyleTarget, number | undefined>();
   /** Elements whose resolved style has to be recomputed. */
   #style = new Set<StyleTarget>();
   /** Elements whose props changed, which is re-applied without re-matching. */
@@ -237,10 +246,27 @@ export class Restyler {
    * mean inserting a child changes what its siblings match, and none of those
    * siblings changed in any way an element-level check would see.
    *
+   * Only when a sheet says so (SIG-1339). `Cascade.readsPosition()` is false for
+   * every sheet the framework ships, and then a child going in or out changes
+   * what no sibling matches: the children that have to be resolved are the ones
+   * this restyler has not resolved under this parent -- a new one, or one moved
+   * from another -- or one put into a parent again since, which is what an element
+   * written to while it was out of every tree needs. The rest keep their styles. Scrolling a list one row
+   * restyled every row of it before, which was the larger half of what a key cost
+   * a prompt with a window of rows.
+   *
    * @param parent - The element whose children changed.
    */
   touchChildren(parent: StyleTarget): void {
-    this.#markSubtree(parent);
+    if (this.#cascade.readsPosition()) {
+      this.#markSubtree(parent);
+      return;
+    }
+    for (const child of parent.children ?? []) {
+      if (this.#under.get(child) !== parent || this.#attached.get(child) !== attachCount(child)) {
+        this.#markSubtree(child);
+      }
+    }
   }
 
   /** The stylesheets changed. Everything is stale. */
@@ -329,6 +355,9 @@ export class Restyler {
         style = this.#resolve(node, parent);
         restyled++;
         changed = before === undefined ? ALL : difference(before, style);
+        if (before !== undefined && changed.length === 0) {
+          style = this.#kept(node, before, style);
+        }
         settled.add(node);
       } else if (this.#props.has(node)) {
         // the fast path: the kept result answers again, with no selector
@@ -336,6 +365,9 @@ export class Restyler {
         style = applyProps(this.#results.get(node) as CascadeResult, node.props ?? {}, parent);
         this.#styles.set(node, style);
         changed = difference(before as Style, style);
+        if (changed.length === 0) {
+          style = this.#kept(node, before as Style, style);
+        }
         settled.add(node);
       }
 
@@ -462,6 +494,8 @@ export class Restyler {
     for (let at = stack.pop(); at !== undefined; at = stack.pop()) {
       this.#results.delete(at);
       this.#styles.delete(at);
+      this.#under.delete(at);
+      this.#attached.delete(at);
       this.#style.delete(at);
       this.#props.delete(at);
       this.#alone.delete(at);
@@ -471,10 +505,43 @@ export class Restyler {
     }
   }
 
+  /**
+   * Settles which `Style` an element holds after it was resolved again: the one
+   * it had when the new one says the same thing, and the new one when it does not
+   * (SIG-1339).
+   *
+   * A style's identity is what "nothing changed" is read from -- an element's
+   * wrapped text is kept while its `style` is the same object -- and a resolve
+   * builds a new object whether or not anything in it moved. So a class change
+   * that restyled a subtree, or a child added to a list that restyled every row of
+   * it, threw away the measurement of every text in it, though not one of them
+   * came out different. `difference()` is the wrong question to ask here: it reads
+   * an easing, a transition list and anything else that is not a length as equal
+   * when it is only the same shape, which is right for deciding what to repaint
+   * and wrong for deciding that a style may be discarded. `same()` compares every
+   * property to the end.
+   *
+   * Called only where `difference()` found nothing, which is the cheap half of the question.
+   *
+   * @param node - The element.
+   * @param before - What it held.
+   * @param style - What it resolved to, already stored.
+   * @returns The style the element holds, which is also what `styleOf()` answers.
+   */
+  #kept(node: StyleTarget, before: Style, style: Style): Style {
+    if (before !== style && same(before, style)) {
+      this.#styles.set(node, before);
+      return before;
+    }
+    return style;
+  }
+
   /** Resolves one element and keeps both halves of the answer. */
   #resolve(node: StyleTarget, parent: Style | undefined): Style {
     const result = this.#cascade.resolveSheets(node, parent);
     this.#results.set(node, result);
+    this.#under.set(node, node.parent);
+    this.#attached.set(node, attachCount(node));
     const style = node.props ? applyProps(result, node.props, parent) : result.style;
     this.#styles.set(node, style);
     return style;
@@ -499,6 +566,51 @@ export class Restyler {
       }
     }
   }
+}
+
+/**
+ * Whether two styles hold the same value for every property, to the end.
+ *
+ * `difference()` stops at one level for an object with a `type` and a `value`,
+ * which is a length and is all it was written for; an easing is `{ kind, points }`
+ * and a transition list is an array, and both read as equal to it whatever they
+ * hold. This is the strict one, for a decision that may not be wrong in that
+ * direction.
+ *
+ * @param before - The old style.
+ * @param after - The new style.
+ * @returns Whether no property differs.
+ */
+function same(before: Style, after: Style): boolean {
+  for (const property of PROPERTY_NAMES) {
+    if (!equal(before[property], after[property])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** Whether two values are the same, looking inside an object or an array. */
+function equal(a: unknown, b: unknown): boolean {
+  if (a === b) {
+    return true;
+  }
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) {
+    return false;
+  }
+  if (Array.isArray(a) !== Array.isArray(b)) {
+    return false;
+  }
+  const keys = Object.keys(a);
+  if (keys.length !== Object.keys(b).length) {
+    return false;
+  }
+  for (const key of keys) {
+    if (!Object.hasOwn(b, key) || !equal((a as never)[key], (b as never)[key])) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /** Every property, for the first time an element is resolved. */

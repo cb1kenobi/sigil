@@ -1,4 +1,5 @@
 import type { Option } from '../../types.js';
+import { copyArrays } from '../../util/copy-declaration.js';
 import { diagnostic } from '../../util/diagnostic.js';
 
 /**
@@ -28,7 +29,9 @@ import { diagnostic } from '../../util/diagnostic.js';
  * @param map - The option map, as declared.
  * @param where - What the map belongs to, as it reads in front of `options` in an
  * error: `''` for a command, `help section "Title" ` for a section.
- * @returns The declarations, in the map's order.
+ * @returns The declarations, in the map's order. Each is a copy of its own -- arrays and
+ * all -- that nothing else holds, so a caller may build from it as it stands rather than
+ * copying it again (SIG-1337).
  */
 export function* optionDeclarations(map: unknown, where = ''): Generator<Option, void, undefined> {
   if (!map || typeof map !== 'object' || Array.isArray(map)) {
@@ -46,7 +49,7 @@ export function* optionDeclarations(map: unknown, where = ''): Generator<Option,
       yield { desc: value as Option['desc'], format };
     } else if (typeof value === 'object') {
       const decl = value as Option;
-      yield { ...decl, format: decl.format ?? format };
+      yield copyArrays({ ...decl, format: decl.format ?? format });
     } else {
       throw diagnostic(
         TypeError,

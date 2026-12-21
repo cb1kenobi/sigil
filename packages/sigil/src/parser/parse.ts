@@ -285,8 +285,8 @@ export async function registerParserOwned(
   versionHandles: Awaited<ReturnType<typeof registerVersion>>;
 }> {
   const handles = await registerHelp(root, schema);
-  const versionHandles = await registerVersion(root, schema.version);
-  const quietHandles = await registerQuiet(root, schema.quiet);
+  const versionHandles = registerVersion(root, schema.version);
+  const quietHandles = registerQuiet(root, schema.quiet);
   // nothing is *detected* for it, because a command needs no detecting:
   // `--help` and `--version` are flags, and something has to decide that a
   // flag meant argv was asking a question rather than for work. What

@@ -11549,7 +11549,7 @@ change, and an update visits only what the reports lead to:
 | `touchProps(node)`        | A prop was written. Skips the cascade: no selector can match differently               |
 | `touchClasses(node)`      | A class or an id changed. Restyles the subtree, and the siblings if a sheet reads them |
 | `touchState(node, state)` | A state changed. Reaches as far as a selector reading that state does, and no further  |
-| `touchChildren(parent)`   | A child was added or removed. Its siblings' `:nth-child()` may have changed            |
+| `touchChildren(parent)`   | A child was added or removed or moved. Its siblings' `:nth-child()` may have changed   |
 | `touchSheets()`           | The stylesheets changed. Everything is stale                                           |
 | `touchMedia()`            | What a media query is asked changed, as a resize does. Everything is stale             |
 | `forget(node)`            | An element left the tree. Drops what the restyler kept for it and its descendants      |

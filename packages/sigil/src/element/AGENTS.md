@@ -844,6 +844,44 @@ the entry it belongs to.
   marks `paint`, so a paint that says it asks for one more frame -- a repaint that finds
   everything settled, which is the cost of a move found at paint rather than before it.
 
+- **A label or a glyph is measured without wrapping it (SIG-1339).** `#wrap()` ran
+  `wrap()`, then `stringWidth()` on every line, then `stringWidth()` again on every
+  word for the minimum, for every text at every width layout asked, and a list of
+  choices is two hundred of them: on a `select()`'s first frame it was 29% of the busy
+  time, 13% of it the grapheme segmenter reading a `❯` that is the same string on
+  every row. `plain()` says, from the text alone, that `wrap()` returns it as it is
+  whenever it fits and what it measures: words of printable ASCII with one space
+  between them, whose width is their length and whose longest word is a scan, or a
+  single word with no control, format or blank character in it that is not ASCII,
+  whose width is asked of `stringWidth()` once and kept in a table of 256. Anything
+  else -- a blank run, a tab, a newline, a control or format character, an escape, a
+  non-breaking or ideographic space, a combining mark that stands alone, a joined
+  emoji, a phrase in a script with spaces in it, more than 64 code units -- takes the
+  general path, and so does a plain text at a width it does not fit, since breaking it
+  is `wrap()`'s. The answer is the same object shape the general path builds, and
+  `test/element/plain-text.test.ts` holds the two to each other over a corpus of
+  those cases at widths either side of where each stops fitting, under `normal` and
+  `nowrap`, and over every string of up to three characters from an alphabet that
+  has the blank, the edge characters and a letter in it. Sabotaged by taking the
+  longest word as the length: seven cases fail. `Cf` is left out of the non-ASCII
+  word although the corpus agrees with the general path for it, because a joiner is
+  where `wrap()` has rules of its own and the cost of leaving it out is a
+  generic path for an emoji sequence.
+
+  It is the first branch of `solveText()` (SIG-1338), which the two tickets wrote on
+  separate branches over the same method: a plain text that fits is answered there,
+  ahead of `wrapsAsItself()`, with `plain()`'s longest word kept as the text's, and
+  what `solveText()` then does with any one-line answer -- `sameLine()` reusing it
+  at every wider width -- applies to it as to the rest. The condition is the one
+  `plain()` was written with, `unwrapped || width <= 0 || width >= plainWidth`,
+  including that a `NaN` width is none of those and takes the general path.
+
+  **The measurement is kept while the text and what wrapping reads of the style stay
+  the same, which is the style object's identity and no longer a new object each
+  restyle.** That half is `Restyler`'s, in `src/style/AGENTS.md`: the cache is still
+  `current.style !== this.style`, and what changed is that a restyle which found
+  nothing different hands the element the style it already had.
+
 ### Coded diagnostics on the element tree (SIG-904)
 
 The codes and the rules are in "Coded diagnostics for templates, elements and

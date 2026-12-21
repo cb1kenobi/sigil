@@ -1,11 +1,26 @@
 import { Console } from 'node:console';
 import { Writable } from 'node:stream';
 
+/** What a disabled logger's methods are: the call, with nothing behind it. */
+function silent(): void {}
+
 export default function debug(ns: string | undefined): Console {
-  return new Console(
+  const logger = new Console(
     new StdioStream({ ns, stream: process.stdout }),
     new StdioStream({ ns, stream: process.stderr })
   );
+
+  // a namespace `DEBUG` does not name writes nothing, and `matchers` is read once at
+  // load, so the answer cannot change under a logger that was built: a call is dropped
+  // here rather than after the `Console` has formatted it, encoded it into a `Buffer` and
+  // pushed it through two streams to be thrown away by `StdioStream._write()`. That was
+  // the cost of every `log()` in the parser -- about two microseconds a call, on a path
+  // that makes a dozen (SIG-1337)
+  if (!isEnabled(ns)) {
+    logger.log = logger.info = logger.debug = logger.warn = logger.error = silent;
+  }
+
+  return logger;
 }
 
 interface StdioStreamOptions {

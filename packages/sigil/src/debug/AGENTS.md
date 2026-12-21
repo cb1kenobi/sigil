@@ -37,3 +37,15 @@ the entry it belongs to.
   version would have to return something that is not one, or be a Proxy, which
   this repository does not use. The table is under "What each entry loads at
   import" in `src/testing/AGENTS.md`.
+- **A logger whose namespace `DEBUG` does not name is a `Console` whose writing
+  methods do nothing (SIG-1337).** `debug(ns)` replaces `log`, `info`, `debug`,
+  `warn` and `error` with an empty function when `isEnabled(ns)` is false, which is
+  decided once at construction because `matchers` is read once at load and nothing
+  reassigns it. Before, every call was formatted by the `Console`, encoded into a
+  `Buffer` and pushed through two streams to be dropped by
+  `StdioStream._write()` -- about two microseconds a call, from sites that call a
+  dozen times per `main()`, and about 5 % of a three-flag parse. What it
+  deliberately does not do is stop returning a `Console` (the entry above), so the
+  other methods -- `table`, `dir`, `trace`, `group` -- still go through the
+  streams and are still dropped there; nothing in the tree calls them. Covered by
+  `should not format what a silenced logger is handed` in `test/debug/debug.test.ts`.
