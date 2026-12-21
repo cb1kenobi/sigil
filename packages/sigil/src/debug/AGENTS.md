@@ -78,4 +78,6 @@ the entry it belongs to.
   empty methods, set once when it is first built. So `log`, `info`, `debug`,
   `warn` and `error` never reach a stream, and `table`, `dir`, `trace` and
   `group` go to the two `NullStream`s rather than to `StdioStream`. Both
-  entries' tests hold it.
+  entries' tests hold it, and `should leave the shared console writing nowhere`
+  calls those four, since `log` and `error` reach no stream whatever the console is
+  built over: building it over `process.stdout` fails that test.

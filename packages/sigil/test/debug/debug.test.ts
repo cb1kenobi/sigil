@@ -230,17 +230,37 @@ describe('debug', () => {
         return true;
       });
 
+      // `log` to `error` are dropped before any stream (SIG-1337), so it is the
+      // methods that still write -- `table`, `dir`, `trace`, `group` -- that reach
+      // the two `NullStream`s and say where the shared console writes
+      const writers = (console: Console): void => {
+        console.table([{ a: 1 }]);
+        console.dir({ a: 1 });
+        console.trace('three');
+        console.group('four');
+        console.groupEnd();
+      };
+      let enabled: number;
       try {
-        const { log, error } = mod.default('sigil:updates');
-        log('one');
-        error('two');
+        const silenced = mod.default('sigil:updates');
+        silenced.log('one');
+        silenced.error('two');
+        writers(silenced);
         await new Promise((resolve) => setImmediate(resolve));
+        const silent = written.length;
+
+        // and the same calls on a namespace DEBUG named do reach the spies, so an
+        // empty list above is the console and not the spying
+        writers(mod.default('sigil:parser'));
+        await new Promise((resolve) => setImmediate(resolve));
+        enabled = written.length - silent;
       } finally {
         out.mockRestore();
         err.mockRestore();
       }
 
-      expect(written).toEqual([]);
+      expect(enabled).toBeGreaterThan(0);
+      expect(written.slice(0, written.length - enabled)).toEqual([]);
     });
 
     it('should not format what a silenced logger is handed', async () => {
