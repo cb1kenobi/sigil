@@ -239,7 +239,7 @@ const STREAM_DIFFERENCES = {
       pipe: 'cli-progress writes nothing where there is no terminal unless noTTYOutput is on, which is its default.',
     },
     'sigil createProgress()': {
-      tty: 'sigil paints a frame on every update, and draws its bar in colour.',
+      tty: 'sigil asks for a frame only when what the bar would draw differs from the last frame it asked for, so an update that moves nothing a reader could see is not one, and it draws its bar in colour. The bytes and the writes are the same as when every update was a frame.',
       pipe: 'sigil writes one line every ten percent, which is its documented rule for a log.',
     },
   },

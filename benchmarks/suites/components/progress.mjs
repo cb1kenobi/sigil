@@ -5,11 +5,14 @@
  * `createProgress()` and cli-progress's `SingleBar`, each with the text and
  * layout its own documentation shows, and the same forty columns of bar.
  * What they do between two updates differs by design and is the point of
- * measuring the bytes as well as the time: sigil paints a frame on every
- * update, and cli-progress records the value and paints from a timer at ten
- * frames a second at most, which in a loop that never yields is the first and
- * the last. Nothing in cli-progress's options paints on every update, so there
- * is no setting that would make the two do the same work, and the result says so.
+ * measuring the bytes as well as the time: sigil asks for a frame on an update
+ * only when what the bar would draw differs from what it last asked for (a
+ * forty-cell bar writes something on 121 of a thousand updates and the rest are
+ * not frames, SIG-1338), and cli-progress records the value and paints from a
+ * timer at ten frames a second at most, which in a loop that never yields is the
+ * first and the last. Nothing in cli-progress's options paints on every update,
+ * so there is no setting that would make the two do the same work, and the result
+ * says so.
  */
 import { assertColoured, cliProgress } from './competitors.mjs';
 import { createRig } from './fake-tty.mjs';

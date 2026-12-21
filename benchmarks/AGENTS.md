@@ -753,6 +753,22 @@ work, so what differs has to be said.
   refuses an empty `multiselect`, so the teardown picks one before Enter. Each
   library draws different things and the figures include that: they are the cost of the
   prompt, not of an agreed picture, and the first-frame bytes are not compared.
+- **A note is a claim about how sigil works, and it was read against `main` after SIG-1338
+  and SIG-1339 (SIG-1343).** Those two builders were told not to edit `benchmarks/`, so the
+  notes were left as they were. Read one by one: the progress note said sigil `paints a frame
+  on every update`, and since SIG-1338 an update that would draw what is drawn is not a frame
+  (`appearance()` in `progress.ts`), so it, `progress.mjs`'s header and the README's "what the
+  suite has found" bullet say what is true now -- a frame when the label, the cells or the
+  percentage differ, 121 updates of a thousand wrote anything for a forty-cell bar, measured
+  by counting writes after each `current` assignment. The bytes and the writes the notes
+  quote (1,833 in 126) are the same on both sides of that change, which SIG-1338 checked, so no
+  figure moved. The spinner notes stay: a spinner still draws every update, and the ticket's
+  paint-only `setText` is about layout, which no note mentions. No note in this suite says a
+  `select()` draws hidden rows -- the prompt notes describe the keys and the choices, and the
+  only sentence near it, `past a page of any library's list`, is still right -- so SIG-1339
+  changed nothing a note says. The baseline holds the old progress note; it is not re-recorded,
+  because the README's table quotes figures and not notes, and a note is a claim and not a
+  measurement.
 - **Import cost is the entry a README names, from an ES module.** sigil is imported by
   the component's subpath, which is how `sigil add` copies and how an app imports one,
   and not through the root. `@inquirer/prompts` is the umbrella package its README leads
