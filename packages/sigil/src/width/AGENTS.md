@@ -67,7 +67,8 @@ the entry it belongs to.
   `test/width/segmenter.test.ts` holds both halves. `an all-ASCII screen` counts
   constructions over a fresh module graph, for measuring, wrapping and truncating
   plain ASCII and for rendering a narrow help screen in colour, with a control
-  that non-ASCII text builds exactly one. `the plain ASCII shortcut` is the
+  that text the segmenter has to split builds exactly one (non-ASCII text did until
+  SIG-1335, whose entry is the last one below). `the plain ASCII shortcut` is the
   differential: a second module graph whose `width` module has no shortcut at
   all, and every string of a corpus -- controls, tabs, `CR LF`, `ESC` and SGR and
   OSC 8, CJK, Hangul jamo, combining marks, a ZWJ family, a skin tone, a flag, a
@@ -212,3 +213,123 @@ the entry it belongs to.
   older than every Node this package supports. Only which code points a newer
   Unicode adds to each can differ, which is why the tests use none added
   recently.
+
+### Text made of known clusters is split without a segmenter (SIG-1335)
+
+- **A string whose every code point has a class in `cluster.ts` is measured and
+  split by a loop, and the segmenter is the answer for everything else.** The
+  baseline (SIG-1275) had `stringWidth()` 7 times behind `string-width` on a
+  log, and the profile put 63% of the time in `Intl.Segmenter`: a call costs about
+  1 us before it has seen a character and 40 ns for each after, and one line in six
+  in that log ends in a name that is not ASCII. "Plain ASCII never builds a
+  segmenter" was the right rule for the case it measured, and it stopped at the first
+  accent. The loop takes over for text drawn from five classes and gives up
+  with `-1` -- so the caller runs the code that was there before, unchanged --
+  the moment it meets a code point in none of them:
+  - **plain**: a cluster of its own that joins nothing either side. Letters,
+    digits, punctuation and symbols of the blocks `scripts/generate-grapheme-classes.mjs`
+    searches (Latin, Greek, Cyrillic, Armenian, Georgian, the symbol and arrow
+    blocks, CJK, kana, precomposed Hangul syllables, the emoji planes), listed in
+    `grapheme-classes.ts`.
+  - **extend**: the combining diacriticals `U+0300`-`U+036F`, the variation
+    selectors, the combining keycap, the skin tones and the tag characters. GB9.
+  - **joiner**, which GB11 reads, and **regional indicator**, which GB12 and GB13
+    read: a pair is a flag and the third starts another.
+  - Everything else is the segmenter's: controls and format characters, Hangul
+    jamo, the spacing marks and prepended marks, Indic and South-East Asian scripts, a
+    zero width non-joiner, a kana voicing mark, a lone surrogate, plane 2 and
+    above bar the emoji.
+
+  **The table was measured, not read.** A code point is plain when the
+  segmenter splits `a`, the code point twice and `a` into four clusters: one copy
+  shows it attaches to nothing before it, the second that it attaches nothing
+  after it. That finds Extend, SpacingMark and the joiner with the first and
+  Prepend, the Hangul jamo and the indicators with the second, and nothing needed
+  the Unicode data. It is generated on one runtime (Node 26.15.1, Unicode 17) and
+  held to the segmenter of every runtime that runs the suite, because a table
+  that is right on one Unicode version is a guess on another: `the cluster table`
+  in `test/width/cluster.test.ts` runs the whole table against whatever segmenter
+  it finds. A code point a runtime has not heard of is unassigned there, which the
+  segmenter treats as plain, so an older runtime can only find the table
+  _short_ of what it knows, never wrong. The extend, joiner and indicator
+  classes are a handful of code points written out in `cluster.ts` rather than
+  generated, since a generated list of marks would be wrong on exactly the
+  runtimes that assigned fewer of them.
+
+  **A pictograph is plain, and `GB11` asks the runtime.** `ExtPict Extend* ZWJ x
+  ExtPict` needs to know whether the base is a pictograph, which is a property
+  of the code point and not of how it breaks. It is asked of `\p{Extended_Pictographic}`
+  -- the property `isEmoji()` already reads -- when a joiner arrives, so it costs
+  a regular expression per joiner and none for the other 99% of a string, and the
+  table has one list of plain code points and not two.
+
+- **The width of a cluster is `clusterWidth()`, which is what `graphemeWidth()`
+  was.** Only the cluster boundaries moved. A cluster of one code point, which is
+  most of them, is looked up in a table filled the first time each is asked and
+  worked out by `clusterWidth()` that once, so the answer cannot differ from the
+  rules: a code unit in a `Uint8Array`, an astral code point in a `Map`. Longer
+  clusters -- a letter with an accent, a family -- go to `clusterWidth()` as the
+  segmenter's clusters did. `graphemeWidth()` of one code unit takes the same
+  memory, which is every call the wrapper makes for text that is not ASCII.
+
+- **A complete CSI sequence is skipped where it stands, and only between printable
+  ASCII.** The coloured log line was 45% `strip()` and the two `asciiOnly`
+  tests, so `measure()` reads `ESC [`, parameters, intermediates and a final
+  byte itself -- the first alternative of `strip()`'s grammar that starts with
+  `ESC [`, and only when it is whole. What it may not do is let the
+  sequence stand between two things that join once it is gone: `1`, `ESC[0m`,
+  `VS16`, keycap is one two-column emoji after stripping and `1` and a zero-width
+  tail before it. So the sequence is taken only when what follows it is printable
+  ASCII, another sequence, or the end, and what precedes it is printable ASCII
+  (a code point that is not ASCII reads its neighbour, finds an `ESC`, and gives
+  up). Anything else -- an OSC hyperlink, a malformed or unterminated sequence, a
+  C1 introducer, a combining mark after the colour -- goes through `strip()` as
+  before. `graphemes()` does not skip sequences: it never stripped them.
+
+- **What it changes about the ICU rule.** "Non-ASCII text builds one segmenter"
+  stopped being true, and the control in `test/width/segmenter.test.ts` is now text
+  the table does not cover (a Devanagari vowel sign). The counting test that CJK,
+  accents, emoji and flags build none is beside it. The rule that matters --
+  all-ASCII builds none, and a segmenter is built when something is first
+  segmented and not at module load -- is as it was. A CJK `--help` no longer
+  loads ICU through the width module, which is a side effect and not the aim.
+  The first non-ASCII call fills the two tables, about 0.15 ms where the first
+  segmenter was 5 to 7 ms.
+
+- **Measured, as of SIG-1335**, A/B in one process (`before-dist` from the base commit
+  against this build, tinybench, rounds alternating which side goes first,
+  after/before of the median, load average beside it). Medians
+  over seven rounds at a load of 27 to 59 -- another builder's suite was running -- so
+  read the ratios and not the times: `width-cjk` 0.060 (15.0 us to 0.88 us),
+  `width-emoji` 0.116 (7.9 us to 0.96 us), `width-log` 0.120 (36.6 ms to 4.2 ms),
+  `width-nested` 0.88, `width-short` and `width-paragraph` 1.00,
+  `width-hyperlinks` 1.08, which is the line that now looks at four characters
+  before giving up on its OSC. The suite (`pnpm bench primitives`, not `--quick`),
+  at a load of 12 to 16 and with the other
+  packages' medians from the same run: `width-log` 3.77 ms against 4.51 ms for
+  `string-width` and 2.66 ms for `fast-string-width` (1.42x the fastest, from
+  27.1 ms against 2.32 ms in the baseline); `width-cjk` 0.7 us against 2.1 us for
+  `fast-string-width` and 10.4 us for `string-width`; `width-emoji` 0.7 us against
+  0.9 us and 5.0 us; `width-short` and `width-paragraph` still the fastest. What is
+  left of the log is `measure()` itself, and the nested and hyperlink rows are
+  untouched -- they are `strip()`'s, which SIG-1334 owns, and sigil stays behind
+  `string-width` on both (1.42x and 1.63x).
+  The width entry's graph went from 5,473 B to 9,048 B over the same five modules,
+  under its 10 KiB ceiling in `dist.test.ts`.
+
+- **Tests.** `test/width/cluster.test.ts` holds the fast path to the segmenter:
+  every plain code point against `a x x a`; every other class alone and beside
+  others; every sequence of up to four drawn from sixteen representatives (a
+  letter, a digit, a text pictograph, an astral pictograph, a mark, the selector,
+  the keycap, a tone, a tag, the joiner, two indicators and more); every
+  sequence of up to six drawn from the seven pieces joiner and flag rules are
+  made of; 4,000 seeded random strings; the strings that give up, wherever the
+  unknown code point sits; and the coloured text, with the sequence between a
+  base and what attaches to it. It is an equivalence test with no timing in it.
+  Sabotaged and caught: any base counting as a pictograph, the flag pairing
+  removed, a mark that does not reset the joiner, the pictograph test dropped
+  after a joiner, an unknown code point ending a cluster instead of giving up,
+  a spacing mark added to the table, a sequence taken with anything after it, an
+  unterminated sequence taken, a parameter byte that is not one, `DEL` counted
+  as plain, a memory off by one, an astral width of a constant, and the pair of
+  BMP code points measured as one.

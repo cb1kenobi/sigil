@@ -34,6 +34,8 @@ const WOMAN = String.fromCodePoint(0x1f469);
 const GIRL = String.fromCodePoint(0x1f467);
 const THUMB = String.fromCodePoint(0x1f44d);
 const FLAG_JP = String.fromCodePoint(0x1f1ef, 0x1f1f5);
+const TAG = String.fromCodePoint(0xe0067);
+const COPYRIGHT = String.fromCodePoint(0xa9);
 
 describe('an all-ASCII screen', () => {
   const Original = Intl.Segmenter;
@@ -130,17 +132,36 @@ describe('an all-ASCII screen', () => {
     expect(built).toBe(0);
   });
 
-  it('should build one segmenter the first time text that is not plain ASCII is measured', async () => {
-    // the control: without it, a counter that never counted would pass both of
-    // the tests above
+  it('should build no segmenter to measure or split CJK, accents, emoji and flags (SIG-1335)', async () => {
+    const { graphemes, graphemeWidth, stringWidth } = await import('../../src/width/index.js');
+    const { wrap } = await import('../../src/wrap/index.js');
+
+    const thumb = `${THUMB}${TONE}`;
+    const family = `${MAN}${ZWJ}${WOMAN}${ZWJ}${GIRL}`;
+
+    expect(stringWidth('日本語 한글 カナ')).toBe(16);
+    expect(stringWidth(`cafe${ACUTE} Zoë`)).toBe(8);
+    expect(stringWidth(`${family} ${thumb} ${FLAG_JP} 1${VS16}${KEYCAP}`)).toBe(11);
+    expect(stringWidth(`${ESC}[31m日本${ESC}[39m`)).toBe(4);
+    expect(graphemes(`e${ACUTE}日${family}`)).toEqual([`e${ACUTE}`, '日', family]);
+    expect(graphemeWidth('日')).toBe(2);
+    expect(wrap('日本語のテキストを折り返す', { width: 6 }).split('\n')).toHaveLength(5);
+
+    expect(built).toBe(0);
+  });
+
+  it('should build one segmenter the first time text the cluster table does not cover is measured', async () => {
+    // the control: without it, a counter that never counted would pass the
+    // tests above. A Devanagari vowel sign is a spacing mark, which joins the
+    // consonant before it and is not something the table knows
     const { graphemes, stringWidth } = await import('../../src/width/index.js');
     expect(built).toBe(0);
 
-    expect(stringWidth('日本')).toBe(4);
+    expect(stringWidth('का')).toBe(2);
     expect(built).toBe(1);
 
-    expect(graphemes(`e${ACUTE}`)).toEqual([`e${ACUTE}`]);
-    expect(stringWidth('語')).toBe(2);
+    expect(graphemes(`${String.fromCodePoint(0x1100, 0x1161)}`)).toHaveLength(1);
+    expect(stringWidth('कि')).toBe(2);
     expect(built).toBe(1);
   });
 });
@@ -258,6 +279,9 @@ describe('the plain ASCII shortcut', () => {
     '日本',
     '한',
     String.fromCodePoint(0x1161),
+    FLAG_JP,
+    TAG,
+    COPYRIGHT,
     ACUTE,
     ZWJ,
     ZWSP,
