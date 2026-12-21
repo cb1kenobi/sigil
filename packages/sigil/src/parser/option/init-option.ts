@@ -52,9 +52,15 @@ export async function initOption(it: Option | InternalOption): Promise<InternalO
  * @param owned - Whether `it` is a copy nobody else holds, arrays copied, which is what
  * `optionDeclarations()` yields: it is then built from as it stands instead of being copied
  * again.
+ * @param defer - Whether to leave the locking of its derived properties to the caller, who
+ * then calls `lockOption()` before anybody else can hold the option (SIG-1345).
  * @returns A new internal option.
  */
-export function initOptionSync(it: Option | InternalOption, owned = false): InternalOption {
+export function initOptionSync(
+  it: Option | InternalOption,
+  owned = false,
+  defer = false
+): InternalOption {
   if (typeof it === 'object' && Internal in it && it[Internal].state === InternalState.OK) {
     return it as InternalOption;
   }
@@ -344,15 +350,31 @@ export function initOptionSync(it: Option | InternalOption, owned = false): Inte
     },
   }) as InternalOption;
 
-  // ...but everything above was read out of the format string and the alias
-  // and environment lists to build the spellings the registry indexes and the
-  // destination the value lands on, so none of those can move afterwards
+  if (!defer) {
+    lockOption(internal);
+  }
+
+  return internal;
+}
+
+/**
+ * Makes what an option's build read once read-only.
+ *
+ * Everything was read out of the format string and the alias and environment lists to
+ * build the spellings the registry indexes and the destination the value lands on, so none
+ * of those can move afterwards. Split from `initOptionSync()` so that a command whose
+ * options nobody has asked for yet can leave it until somebody does (SIG-1345).
+ *
+ * @param internal - An option `initOptionSync()` built with `defer`.
+ */
+export function lockOption(internal: InternalOption): void {
+  // read now and not when somebody assigns: the label is not a locked property
+  const { label } = internal[Internal];
+
   lockDerived(
     internal,
     ['alias', 'env', 'format', 'name', 'negate'],
     (prop) =>
       `Cannot set "${prop}" on the initialized "${escapeControls(label)}" option: it built the option's spellings, destination, and environment fallbacks, so declare another option and add it to the registry instead`
   );
-
-  return internal;
 }
