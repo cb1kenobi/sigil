@@ -608,7 +608,7 @@ function readUnparsed(source: string, into: Evidence): void {
  * unknown in the other is the same shape (SIG-624). Every other shape of the
  * kind -- a `?:` with no literal in any branch, `.concat()`, `.join()` -- is an
  * unknown part and the safelist's, and the list an author can read without this
- * file is in `packages/cli/README.md`.
+ * file is in `packages/sigil/docs/sigil-json.md`, under "What the shake reads".
  *
  * ## A tagged template is not a concatenation
  *

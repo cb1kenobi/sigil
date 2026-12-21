@@ -432,6 +432,11 @@ beside it, the module another sigil app imports to mount this one. The output ha
 no dependencies, because `@ttylabs/sigil` is bundled into it. `dist/my-cli.mjs` is
 the `bin` in `package.json`.
 
+What a build does by default is what `sigil.json` changes: packages to leave as imports, whether
+to write sourcemaps, which runtime a binary embeds, and whether the built app turns on Node's
+compile cache to start a little faster. [The `sigil.json` guide](sigil-json.md) lists every key,
+with its default and the command that reads it.
+
 ```console
 $ node dist/my-cli.mjs --help
 Usage: my-cli [options] <command>
@@ -498,6 +503,7 @@ here with this version's number filled in.
 - [Config files](../README.md#config-files): layered config with a schema.
 - [Extensions](extensions.md): mount another program as one of the app's own
   commands, and make the app mountable.
+- [`sigil.json`](sigil-json.md): every setting the toolchain reads, the compile cache among them.
 - [Native addons](native-addons.md): what `sigil build` and `sigil package` do with a
   package that loads a `.node` file.
 - [`sigil/updates`](../README.md#sigilupdates): tell users when a newer version

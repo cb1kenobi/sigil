@@ -107,6 +107,7 @@ export const GUIDE_SLUGS = [
   'extensions',
   'installing-extensions',
   'native-addons',
+  'sigil-json',
   'parser',
 ] as const;
 

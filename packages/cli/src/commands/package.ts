@@ -115,6 +115,7 @@ import {
   type Notes,
   reportDiagnostics,
   resolveOut,
+  SIGIL_JSON_GUIDE,
   tally,
   unparsedNotes,
   utilityRules,
@@ -157,6 +158,10 @@ const pkg: AnyCommand = command({
   desc: 'Build an app and compile it into a single executable',
   // see `build.ts`: the pointer is written here, since the reference pages are generated from it
   examples: [
+    {
+      label: `package.runtime, package.target and package.out in sigil.json stand in for the flags; every key is in the guide (${SIGIL_JSON_GUIDE})`,
+      text: 'sigil package',
+    },
     {
       label: `Package for another platform; a package with a native addon needs that platform's addon installed first (${NATIVE_ADDONS_GUIDE})`,
       text: 'sigil package --runtime bun --target linux-x64',

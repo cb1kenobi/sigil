@@ -94,7 +94,7 @@ sigil completion zsh                           # a named shell prints the script
 | Customize a built-in component           | restyle its classes first; `sigil add <name> --yes`       | [add](#sigil-add)                                                          |
 | Keep docs of the command surface         | `sigil reference --out docs/reference`                    | [reference](#sigil-reference)                                              |
 | Fail CI when a flag or command moves     | `sigil reference --json --check`                          | [README](../../README.md#the-command-reference-and-the-surface-snapshot)   |
-| Configure the build once for every run   | edit `sigil.json`                                         | [sigil.json](#sigiljson), [README](../../README.md#configuration)          |
+| Configure the build once for every run   | edit `sigil.json`                                         | [sigil.json](#sigiljson), `node_modules/@ttylabs/sigil/docs/sigil-json.md` |
 | Add a full-screen app to a new project   | `sigil new my-cli --tui` or `--tui-command <name>`        | [README](../../README.md#a-full-screen-app-in-the-scaffold)                |
 
 ## `sigil check`
@@ -362,14 +362,15 @@ does not run at build time. What follows from that:
 
 ## `sigil.json`
 
-Beside `package.json`. Every field is optional, and the full list with
-examples is in the README's [Configuration](../../README.md#configuration).
+Beside `package.json`. Every field is optional. The full list, with each key's type, default and the
+command that reads it, is the guide at `node_modules/@ttylabs/sigil/docs/sigil-json.md`, the version of it
+that matches what is installed.
 
 - It is read as JSONC whatever it is called: comments and trailing commas are
   fine in `sigil.json`. `sigil.jsonc` is also read; having both is an error.
 - **A key the toolchain does not know is ignored, not reported**, at the top
   level and inside a section. A misspelled key silently does nothing; check
-  spelling against the README.
+  spelling against that guide.
 - Values are coerced the way an option's are: `"sourcemap": "off"` is `false`,
   and `"sourcemap": "nope"` is an error naming the setting.
 - A flag beats the file, but for `shake` and `sourcemap` only in the off
