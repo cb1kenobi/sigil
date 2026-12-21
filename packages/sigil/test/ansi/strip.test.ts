@@ -1,4 +1,4 @@
-import { hasAnsi, hasIntroducer, strip, stripWellFormed } from '../../src/ansi/strip.js';
+import { hasAnsi, hasIntroducer, matcher, strip, stripWellFormed } from '../../src/ansi/strip.js';
 import { growthOf } from '../growth.js';
 import { describe, expect, it } from 'vitest';
 
@@ -362,5 +362,172 @@ describe('stripWellFormed() with c1 read as text', () => {
     expect(strip(`${C1(0x9d)}quoted words${ST1} after`)).toBe(' after');
     expect(strip(`m\u00c4${C1(0x9b)} sto`)).toBe('m\u00c4to');
     expect(strip(`caf${C1(0x9f)} rest`)).toBe('caf');
+  });
+});
+
+// SIG-1334: `strip()` asked a regular expression whether there was anything to strip
+// and then built a new one to strip it, and 825 ns for 920 plain characters was the
+// first of those. Both are shared now, behind a guard that names the characters a
+// sequence can open with, so the guard is a claim about the grammar: the general path,
+// with the grammar as it was, is what it is checked against, here, rather than a number
+describe('the fast path of strip()', () => {
+  const C1 = (code: number): string => String.fromCharCode(code);
+  /**
+   * What `strip()` was before the guard: the general path, run over every string,
+   * with the grammar as it stood before SIG-1334 moved CSI to the front. It is
+   * frozen as text rather than built by `matcher()`, because a reference built from
+   * `grammar()` moves with it: a reorder that changed what is stripped would change
+   * both sides and pass. A deliberate change to the grammar changes this too.
+   */
+  const before = new RegExp(
+    String.raw`(?:\u001B\]|\u009D)[^\u0007\u0018\u001A\u001B\u009C]*(?:\u0007|\u001B\\|\u009C|\u0018|\u001A|)|(?:\u001B[P^_X]|[\u0090\u0098\u009E\u009F])[^\u0007\u0018\u001A\u001B\u009C]*(?:\u0007|\u001B\\|\u009C|\u0018|\u001A|)|(?:\u001B\[|\u009B)[0-?]*[ -/]*(?:[@-~]|$)|\u001B[ -/]*[0-~]?`,
+    'g'
+  );
+  const general = (str: string): string => str.replace(before, '');
+  /** What `hasIntroducer()` was: an ESC, or any single-byte C1 character. */
+  const oldGuard = (str: string): boolean => {
+    if (str.includes(ESC)) {
+      return true;
+    }
+    for (let i = 0; i < str.length; i++) {
+      const code = str.charCodeAt(i);
+      if (code >= 0x80 && code <= 0x9f) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const corpus = [
+    '',
+    'plain',
+    'Usage: mycli build [options] <entry> [--out <dir>] [--watch]',
+    'tab\tnewline\nreturn\rnul\u0000del\u007fnbsp\u00a0',
+    '中文 \u{1F468}\u200d\u{1F469} and \u00e9',
+    `${ESC}[1;31mred${ESC}[0m`,
+    `${ESC}[38;2;;255;0;0mx${ESC}[39m`,
+    `a${ESC}[?25lb${ESC}[2Kc`,
+    `${ESC}]8;;https://x.test${ST}link${ESC}]8;;${ST}`,
+    `${ESC}]0;title${BEL}text`,
+    `${ESC}P1$rdata${ST}after`,
+    `${ESC}_apc${ST}${ESC}^pm${ST}${ESC}Xsos${ST}`,
+    `a${ESC}Mb${ESC}7c${ESC}(Bd`,
+    // ended by CAN or SUB, by a stray ESC, and by the end of the string
+    `${ESC}]0;title${CAN}after`,
+    `${ESC}]0;title${SUB}after`,
+    `${ESC}]0;title${ESC}[31mred`,
+    `${ESC}]8;;http://x never ended`,
+    `a${ESC}[b`,
+    `a${ESC}[`,
+    `a${ESC}`,
+    `${ESC}${ESC}${ESC}`,
+    // the C1 reading: every introducer, ended and not
+    `a${C1(0x9b)}31mb`,
+    `${C1(0x9d)}0;title${C1(0x9c)} after`,
+    `${C1(0x9d)}0;title${BEL}after`,
+    `caf${C1(0x9f)} rest`,
+    `${C1(0x90)}1$r${C1(0x9c)}${C1(0x98)}sos${C1(0x9c)}${C1(0x9e)}pm${C1(0x9c)}`,
+    `m\u00c4${C1(0x9b)} sto`,
+    // C1 characters that open nothing
+    `a${C1(0x80)}b${C1(0x85)}c${C1(0x91)}d${C1(0x99)}e${C1(0x9a)}f${C1(0x9c)}g`,
+    // `\p{Cc}`: every other control is left where it is
+    Array.from({ length: 32 }, (_, code) => String.fromCharCode(code))
+      .filter((c) => c !== ESC)
+      .join(''),
+    String.fromCharCode(0x7f),
+  ];
+
+  it('should answer what the general path answers, over a corpus of every shape', () => {
+    for (const str of corpus) {
+      expect(strip(str), JSON.stringify(str)).toBe(general(str));
+    }
+  });
+
+  // the guard names seventeen characters (ESC and U+0090 to U+009F) and the grammar has to open with one of them;
+  // a character the grammar can open a sequence with and the guard misses is a
+  // sequence left in the output
+  it('should answer what the general path answers, for every code unit alone and in text', () => {
+    for (let code = 0; code <= 0xffff; code++) {
+      const c = String.fromCharCode(code);
+      for (const str of [c, `a${c}b`, `a${c}${c}`, `${c}[31m`, `${c}]0;t${BEL}x`, `${c}P1${ST}x`]) {
+        expect(strip(str), JSON.stringify(str)).toBe(general(str));
+      }
+    }
+  });
+
+  it('should answer what the general path answers, over seeded strings of the characters that matter', () => {
+    const alphabet = [
+      ESC,
+      '[',
+      ']',
+      'P',
+      '^',
+      '_',
+      'X',
+      'M',
+      '\\',
+      ';',
+      '3',
+      '1',
+      'm',
+      ' ',
+      '?',
+      '$',
+      '~',
+      'a',
+      '中',
+      BEL,
+      CAN,
+      SUB,
+      '\n',
+      '\u0000',
+      '\u007f',
+      '\u00a0',
+      C1(0x80),
+      C1(0x85),
+      C1(0x8f),
+      C1(0x90),
+      C1(0x91),
+      C1(0x98),
+      C1(0x99),
+      C1(0x9a),
+      C1(0x9b),
+      C1(0x9c),
+      C1(0x9d),
+      C1(0x9e),
+      C1(0x9f),
+    ];
+    let seed = 0x1334;
+    const next = (): number => {
+      seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
+      return seed >>> 8;
+    };
+    // the one pattern is shared across all of these calls, which is also the check
+    // that no call leaves a position behind for the next
+    for (let i = 0; i < 20_000; i++) {
+      let str = '';
+      for (let n = next() % 14; n > 0; n--) {
+        str += alphabet[next() % alphabet.length];
+      }
+      expect(strip(str), JSON.stringify(str)).toBe(general(str));
+      expect(hasIntroducer(str), JSON.stringify(str)).toBe(oldGuard(str));
+      expect(hasAnsi(str), JSON.stringify(str)).toBe(matcher().test(str));
+    }
+  });
+
+  it('should keep hasIntroducer() true for an ESC and every C1 character, and false for no other', () => {
+    for (let code = 0; code <= 0xffff; code++) {
+      const str = `a${String.fromCharCode(code)}b`;
+      expect(hasIntroducer(str), code.toString(16)).toBe(oldGuard(str));
+    }
+  });
+
+  it('should strip the same text on every call, and hand back what it was given when there is none', () => {
+    const styled = `${ESC}[31mred${ESC}[39m and ${ESC}]8;;u${ST}link${ESC}]8;;${ST}`;
+    for (let i = 0; i < 4; i++) {
+      expect(strip(styled)).toBe('red and link');
+    }
+    const plain = 'a plain line'.repeat(100);
+    expect(strip(plain)).toBe(plain);
   });
 });
