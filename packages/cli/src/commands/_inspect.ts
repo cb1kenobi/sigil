@@ -557,7 +557,7 @@ export function createNotes(): Notes {
  * @param root - The app's root.
  * @returns Its path.
  */
-function configFile(root: string): string {
+export function configFile(root: string): string {
   return join(root, CONFIG_FILES.find((name) => existsSync(join(root, name))) ?? CONFIG_FILES[0]);
 }
 

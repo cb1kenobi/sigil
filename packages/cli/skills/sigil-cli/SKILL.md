@@ -393,7 +393,10 @@ that matches what is installed.
   launcher that turns on Node's compile cache and imports the bundle, which moves to
   `<name>.app.mjs` beside it. The cache is Node's own, in its default directory under the
   system's temporary one; `NODE_COMPILE_CACHE` and `NODE_DISABLE_COMPILE_CACHE` still apply.
-  `sigil package` ignores it. Any test or probe that runs such an app sets one of those two, or
+  `sigil package` ignores it, and says so in one warning, as a `--bin` build does. With the launcher on,
+  `import.meta.main` and `import.meta.filename` in code the bundle puts in its entry module read the
+  bundle (`false`, `<name>.app.mjs`) and not the executable; `process.argv[1]` is still the file that was
+  run. Any test or probe that runs such an app sets one of those two, or
   points `TMPDIR` (`TEMP` and `TMP` on Windows) at a directory it removes. It is
   not applied to an executable of your own (`--bin`), which stays the bundle.
 - `package.runtime` is the one field with no default. `package.out` defaults

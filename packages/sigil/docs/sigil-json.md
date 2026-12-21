@@ -56,7 +56,18 @@ The call names no directory, so the cache is Node's own: a per-user directory un
 
 Nothing is removed from the cache, because Node never prunes it and the temporary directory is at least one an operating system sweeps. A cache that cannot be written leaves an app that starts exactly as it did without one.
 
-Where it does not apply: `sigil package` ignores it, since a compiled binary has its own runtime and a Node single executable embeds one script and cannot import a second. A build with `--bin`, which bundles an executable of your own, ignores it too, because an entry that another module imports is not the entry any more, and one that checks `import.meta.main` would run nothing.
+Where it does not apply: `sigil package` ignores it, since a compiled binary has its own runtime and a Node single executable embeds one script and cannot import a second. A build with `--bin`, which bundles an executable of your own, ignores it too, because an entry that another module imports is not the entry any more, and one that checks `import.meta.main` would run nothing. Neither refuses, because `sigil.json` is one file for both commands: each prints one warning naming the key and the reason, which counts in the summary and is in the `diagnostics` of `--json`. `sigil package` reads the key only to say that.
+
+What your own code sees with the launcher on, measured on Node 26.15.1 with the same app built both ways:
+
+|                                                                                                     | launcher off                           | launcher on                                             |
+| --------------------------------------------------------------------------------------------------- | -------------------------------------- | ------------------------------------------------------- |
+| `process.argv[1]`                                                                                   | the executable, as it was run          | the executable, as it was run (the launcher), unchanged |
+| `import.meta.main`, in code the bundle puts in its entry module                                     | `true`                                 | `false`                                                 |
+| `import.meta.filename` and `import.meta.url`, in the same code                                      | `<name>.mjs`                           | `<name>.app.mjs`                                        |
+| `import.meta.main`, `import.meta.filename` and `import.meta.url`, in a lazily loaded command module | `false`, and its own file in `chunks/` | the same, since a chunk was never the entry             |
+
+So `process.argv[1]` still names the file the user ran, through a symlink too, and is the one to read when your code needs to know how it was started. Code that compares `import.meta.url` or `import.meta.filename` with `process.argv[1]`, or guards on `import.meta.main`, in a module the bundle puts in its entry, behaves differently with the launcher on. The build does not rewrite those, and the app's schema and commands do not need them: `main()` reads neither.
 
 ### `components`
 

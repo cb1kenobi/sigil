@@ -1206,6 +1206,15 @@ async function bundleOnce(options: BundleOptions): Promise<BundleResult> {
         // way a template that cannot be compiled is: see `bundleError()`
         throw refused === undefined ? bundleError(e) : (refusedWith ?? new CLIError(refused));
       });
+    // the launcher is written last, after every gate below, so one a **refused** build left was
+    // an earlier build's (`--no-clean`) -- and the refusal removes the bundle this build wrote
+    // beside it, which leaves that launcher importing a file that is gone. So it goes first: a
+    // build that does not finish leaves no executable at all, which is what a refusal already
+    // meant when the executable was the bundle and the write overwrote it (SIG-1354)
+    if (launched) {
+      rmSync(join(out, entryFile), { force: true });
+    }
+
     writeOutput(out, written.output);
 
     // a template that could not be compiled, asked first because it is about

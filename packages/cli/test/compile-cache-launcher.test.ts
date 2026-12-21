@@ -197,6 +197,15 @@ describe('what a build with it on is reported to have written', () => {
     expect(names).toContain(`${NAME}.mjs`);
     expect(names).toContain(appFile(NAME));
   }, 120_000);
+
+  it('should say nothing about the setting when the build honors it', async () => {
+    const app = linkedFixture(fixture, 'sigil-cache-quiet-');
+    writeFileSync(join(app, 'sigil.json'), '{ "compileCache": true }\n');
+    const ran = await spawnNode(cli, app, ['build'], { NODE_DISABLE_COMPILE_CACHE: '1' });
+
+    expect(ran.code, ran.stderr).toBe(0);
+    expect(ran.stderr).not.toContain('compileCache');
+  }, 120_000);
 });
 
 describe("an executable of the app's own, with it on", () => {
@@ -218,6 +227,11 @@ describe("an executable of the app's own, with it on", () => {
     });
 
     expect(ran.code, ran.stderr).toBe(0);
+    // and it says so, once, and does not refuse: `sigil.json` is one file for every command
+    expect(ran.stderr).toContain(
+      'sigil.json: warning: "compileCache" is ignored for a build with --bin'
+    );
+    expect(ran.stderr.match(/"compileCache" is ignored/g)).toHaveLength(1);
     expect(existsSync(join(app, 'dist', appFile(NAME)))).toBe(false);
     expect(readFileSync(join(app, 'dist', `${NAME}.mjs`), 'utf-8')).not.toContain(
       'enableCompileCache'
@@ -229,6 +243,31 @@ describe("an executable of the app's own, with it on", () => {
     });
 
     expect(own.stdout.trim()).toBe('ran');
+  }, 120_000);
+});
+
+describe('a build with it on that does not finish', () => {
+  it('should leave no launcher over an earlier build, which --no-clean keeps', async () => {
+    // SIG-1354. The launcher is written after every gate, so a refused build never wrote one --
+    // and the launcher an earlier build left stayed, importing the bundle this refusal removed
+    const app = linkedFixture(fixture, 'sigil-cache-refused-');
+    const env = { NODE_DISABLE_COMPILE_CACHE: '1' };
+    writeFileSync(join(app, 'sigil.json'), '{ "compileCache": true }\n');
+
+    expect((await spawnNode(cli, app, ['build', '--quiet'], env)).code).toBe(0);
+    expect(existsSync(join(app, 'dist', `${NAME}.mjs`))).toBe(true);
+
+    // a refusal that is only found after the bundle is written
+    writeFileSync(
+      join(app, 'src', 'commands', 'quiet.js'),
+      "import 'a-package-nothing-resolves';\nexport default { run() {} };\n"
+    );
+    const ran = await spawnNode(cli, app, ['build', '--quiet', '--no-clean'], env);
+
+    expect(ran.code).toBe(1);
+    expect(ran.stderr).toContain('a-package-nothing-resolves');
+    expect(existsSync(join(app, 'dist', appFile(NAME)))).toBe(false);
+    expect(existsSync(join(app, 'dist', `${NAME}.mjs`))).toBe(false);
   }, 120_000);
 });
 
