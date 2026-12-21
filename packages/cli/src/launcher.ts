@@ -18,8 +18,9 @@
  * toolchain's own manifest for the range, and the runtime's manifest for the version.
  *
  * Only the `sigil` bin runs it: `node src/sigil.ts` (the `dev` script) goes straight to the
- * toolchain, where `inspect()` makes the same check for an app, and a built app has no launcher
- * because `sigil build` has already checked its range.
+ * toolchain, where `inspect()` makes the same check for an app, and a built app has no launcher of this kind
+ * because `sigil build` has already checked its range. (A built app with `"compileCache"` on has
+ * a different one, which is `build/launcher.ts`.)
  */
 
 import { ownRuntimeRange, refuseRuntime } from './build/runtime-range.ts';

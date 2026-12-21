@@ -1,5 +1,5 @@
 import { childEnv, measureSpawn, runOnce } from './spawn.mjs';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -247,17 +247,40 @@ describe('measureSpawn', () => {
   });
 
   it('should not wait for a grandchild that holds the pipes after the timeout', async () => {
-    // `close` waits for the pipes; a grandchild that inherited them outlives the kill
-    const code = `require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 4000)'], { stdio: 'inherit' }); setTimeout(() => {}, 60000)`;
-    const start = performance.now();
+    // `close` waits for the pipes; a grandchild that inherited them outlives the kill. This one
+    // lives for as long as a file exists, so that the test asks whether runOnce() came back while it was
+    // still holding them and not how long that took, which was under 3000 ms against a grandchild
+    // of 4000 and was a race a busy runner could lose (SIG-1331). The grandchild gives up by
+    // itself after a minute, so a failed test leaves nothing behind.
+    const hold = scratch();
+    writeFileSync(hold, '');
+    const grandchild = `const { existsSync } = require('node:fs'); setInterval(() => { if (!existsSync(${JSON.stringify(hold)})) process.exit(0); }, 20); setTimeout(() => process.exit(0), 60000)`;
+    const code = `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(grandchild)}], { stdio: 'inherit' }); setTimeout(() => {}, 60000)`;
+    const waiting = Symbol('still waiting for the pipes');
+    /** @type {NodeJS.Timeout | undefined} */
+    let timer;
+    const gaveUp = new Promise((resolve) => {
+      timer = setTimeout(resolve, 20_000, waiting);
+    });
 
-    await expect(
-      runOnce(
-        { name: 'holder', command: process.execPath, args: ['-e', code] },
-        { stdio: 'pipe', timeoutMs: 300 }
-      )
-    ).rejects.toThrow('holder did not exit within 300 ms');
-    expect(performance.now() - start).toBeLessThan(3000);
+    try {
+      const outcome = await Promise.race([
+        runOnce(
+          { name: 'holder', command: process.execPath, args: ['-e', code] },
+          { stdio: 'pipe', timeoutMs: 300 }
+        ).then(
+          () => 'exited',
+          (error) => error.message
+        ),
+        gaveUp,
+      ]);
+
+      expect(outcome).toBe('holder did not exit within 300 ms');
+    } finally {
+      clearTimeout(timer);
+      // however it ended, so that the grandchild is not left holding the pipes
+      rmSync(hold, { force: true });
+    }
   });
 
   it('should say what a memory run exited with when it was not what was expected', async () => {

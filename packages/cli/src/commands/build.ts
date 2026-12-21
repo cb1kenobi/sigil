@@ -216,7 +216,7 @@ const build: AnyCommand = command({
       clean: argv.clean !== false,
       reads: buildReads(found, bin),
       root: found.app.root,
-      writes: bundleWrites(name),
+      writes: bundleWrites(name, sigilConfig.compileCache),
     };
 
     // what is known before the bundle is refused before the bundle; the
@@ -232,6 +232,8 @@ const build: AnyCommand = command({
       // the packages `sigil.json` lists, whose native addons are copied beside the output; any
       // other package that reaches one is left as an import (SIG-1249)
       carryAddons: config.addons ?? [],
+      // the executable becomes a launcher that turns Node's compile cache on (SIG-1347)
+      compileCache: sigilConfig.compileCache,
       crashes: sigilConfig.crashes,
       defaultLocale: sigilConfig.locale,
       extension: wantsExtension(found.app),

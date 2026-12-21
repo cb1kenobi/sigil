@@ -12497,6 +12497,67 @@ entry's `.d.mts`, its JSDoc, and the sections of the README and `docs/` that sho
   is a native binary, so the command is a placeholder with a `desc` and a `load`, as `check` is,
   and `sigil --version` pays nothing for it.
 
+### The compile cache is the build's launcher, off by default (SIG-1347)
+
+`"compileCache": true` in `sigil.json` makes `sigil build` write a launcher as the
+executable, one that turns on Node's on-disk compile cache. It is `src/build/launcher.ts`, and what it writes is
+three statements: `module.enableCompileCache?.()`, then `await import()` of the bundle,
+which is written beside it as `<name>.app.mjs`. The setting is read by `src/config.ts`,
+passed by `sigil build` only, and acted on by `bundleOnce()`.
+
+- **It is the build's and not a `Settings` flag.** `enableCompileCache()` caches the
+  modules compiled **after** the call, and a built app's bundle is compiled when Node
+  loads it, before `main()` has run a line. So nothing the bundle does can cache the
+  bundle; a module that runs first can. The launcher is that module, and the executable
+  has to be it because the manifest's `bin` names the executable and moving the bundle's
+  name is the cheaper edit than moving the manifest's.
+- **The key is top level, beside `crashes` and `locale`.** It says how the built app starts
+  rather than how it is bundled. `build.compileCache` was the alternative and is a rename
+  away; nothing else reads either.
+- **Off, the output is the bytes it always was.** Not "the same behaviour": the same
+  files. `bundleOnce()` names the bundle `bundleFile`, which is `entryFile` unless a
+  launcher is wanted, and the launcher is written after every gate that can refuse the
+  build, so a refused build leaves none. `compile-cache-launcher.test.ts` builds an app
+  with the key absent and with `false` into one directory and compares them, and the same
+  app was compared to a `main` build by hand (identical, map included).
+- **The call names no directory.** Node then picks `os.tmpdir()/node-compile-cache` with a
+  per-user subdirectory, reads `NODE_COMPILE_CACHE` and `NODE_DISABLE_COMPILE_CACHE`, and
+  npm 11 and pnpm 12 make the same call. An explicit path would override
+  `NODE_COMPILE_CACHE`, and under `sudo -E` could leave root-owned files in the user's
+  cache. An XDG cache directory was the other candidate, refused on three counts: Node
+  never prunes its cache (this machine holds the trees of three Node versions side by
+  side), so an XDG location would want a sweeper that understands Node's layout; the
+  launcher would have to resolve the directory before the cache is on, which loads
+  `paths.ts` uncached; and the temporary directory is at least one some systems sweep. No
+  cleanup code is written, deliberately.
+- **A `FAILED` status is not looked at.** An unwritable directory is an app that starts
+  as it did, and `?.` is for a Node without the function (`engines` says 22.19, which has
+  it). The call does not throw without an argument.
+- **`sigil package` ignores it.** A binary has its own runtime and a Node single
+  executable embeds one script and cannot `import()` a second, so the packaged bundle is
+  built as it always was. It is not an error to have it set in a package's `sigil.json`,
+  because the file is one for both commands.
+- **It pays, and the launcher does not eat it.** Measured on the startup suite's built
+  sigil app, warm cache, interleaved, 200 rounds each, load 2 on 18 cores: `--version`
+  30.57 ms off, 29.50 ms with the launcher (0.965), 29.24 ms with the same app and
+  `NODE_COMPILE_CACHE` set from outside (0.957); `--help` 41.33, 38.43 (0.930) and 38.44.
+  So the launcher's extra module costs nothing measurable beside setting the variable from
+  outside, which is the best the cache can do. The first run after a
+  build writes the cache and costs about 3 to 7 ms more (`--help`, 41 to 45-48 ms, three runs).
+- **Every test and probe that runs a built app with it on points `TMPDIR`, `TEMP` and `TMP`
+  at a `tempDir()`**, and takes `NODE_DISABLE_COMPILE_CACHE` away where it means to test the
+  cache (the suite sets it to `1`, SIG-422); `cacheEnv()` in `compile-cache-launcher.test.ts` is
+  that, with the reason. The leaks job is what notices one that does not.
+- **An executable of the app's own (`--bin`) is never a launcher.** Its entry would be imported
+  by another module, so `import.meta.main` is false and `import.meta.url` is not
+  `process.argv[1]`: an entry that guards on either runs nothing and exits 0. The setting is
+  ignored for it, silently, like it is for `sigil package`. The executable is in the build's
+  file list (`BundleResult.chunks`, `--json` `files`) as the launcher, beside the bundle.
+- **`--no-clean` leaves what an earlier build wrote.** Turning the setting off over an earlier
+  launched build leaves `<name>.app.mjs` behind, harmless; a refused `--no-clean` build over a
+  launched one unwinds the bundle and leaves the old launcher pointing at it. With cleaning on,
+  the default, neither arises. Not worked around.
+
 ### The task guides are demos, and a guide quotes them (SIG-1273)
 
 Eight short guides sit beside the long ones in `packages/sigil/docs/` -- a list with a detail
