@@ -12,7 +12,7 @@
  * @property {number} n - How many samples.
  * @property {number} min - The smallest.
  * @property {number} median - The 50th percentile.
- * @property {number} mean - The arithmetic mean.
+ * @property {number} mean - The arithmetic mean, held within `[min, max]`.
  * @property {number} p95 - The 95th percentile, nearest rank.
  * @property {number} max - The largest.
  */
@@ -56,12 +56,18 @@ export function summarize(samples) {
     sum += sample;
   }
   sorted.sort();
+  const min = sorted[0];
+  const max = sorted[sorted.length - 1];
   return {
     n: sorted.length,
-    min: sorted[0],
+    min,
     median: percentile(sorted, 50),
-    mean: sum / sorted.length,
+    // Adding in order rounds, so ten samples of 0.1 sum to 0.9999999999999999
+    // and their mean is below their minimum. A mean is never outside the
+    // samples it is the mean of, so the rounding is taken back into the range;
+    // when every sample is equal, min and max are that sample and so is this.
+    mean: Math.min(max, Math.max(min, sum / sorted.length)),
     p95: percentile(sorted, 95),
-    max: sorted[sorted.length - 1],
+    max,
   };
 }
