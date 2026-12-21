@@ -15,6 +15,8 @@ import {
   type TestTerminal,
 } from '@ttylabs/sigil/testing';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import fsPromises from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -87,6 +89,15 @@ const CTRL_END = `${ESC}[1;5F`;
 let running: Mounted | undefined;
 
 /**
+ * How long into a test `until()` gives up, which is inside the 5 s limit so that what
+ * fails is the wait, with the screen, and not a bare "Test timed out in 5000ms"
+ * (SIG-1348).
+ */
+const UNTIL_MS = 4000;
+/** When the running test began: the wait's deadline is counted from it, not from the call. */
+let startedAt = Date.now();
+
+/**
  * Mounts the editor over a directory, and waits for the tree to have read it.
  *
  * @param dir - The directory.
@@ -128,7 +139,7 @@ async function mount(dir: string, opts: { colorLevel?: 0 | 1 } = {}): Promise<Mo
     screen,
     term,
     async until(what) {
-      const deadline = Date.now() + 5000;
+      const deadline = startedAt + UNTIL_MS;
       for (;;) {
         await frame(app);
         const now = screen();
@@ -136,7 +147,9 @@ async function mount(dir: string, opts: { colorLevel?: 0 | 1 } = {}): Promise<Mo
           return;
         }
         if (Date.now() > deadline) {
-          throw new Error(`The screen never showed ${String(what)}:\n${now}`);
+          throw new Error(
+            `The screen never showed ${String(what)} ${UNTIL_MS} ms into the test:\n${now}`
+          );
         }
         await new Promise((resolve) => setTimeout(resolve, 5));
       }
@@ -144,8 +157,10 @@ async function mount(dir: string, opts: { colorLevel?: 0 | 1 } = {}): Promise<Mo
     writes,
   };
   running = mounted;
-  // the tree reads the directory once it is drawn, which is a promise away
-  await mounted.until(/[├└]/u);
+  // the tree reads the directory once it is drawn, which is a promise away, and
+  // draws a `└── Loading…` row in the meantime: so the wait is for a row and for
+  // that one to be gone, or `Down` and `Enter` land on the root and close it (SIG-1348)
+  await mounted.until(/^(?![\s\S]*Loading)[\s\S]*[├└]/u);
   return mounted;
 }
 
@@ -200,6 +215,7 @@ function elementsOf(root: Element, name: string): number {
 }
 
 beforeEach(() => {
+  startedAt = Date.now();
   // the borders, the dirty mark and the tree's guides come from
   // `unicodeSupported()`, and a Windows runner says ASCII
   vi.stubEnv('TERM', 'xterm-256color');
@@ -625,6 +641,27 @@ describe('the editor', () => {
     expect(it.screen()).toMatch(/ a\.txt ● +b\.txt /u);
     expect(it.screen()).not.toMatch(/b\.txt +a\.txt/u);
     expect(it.screen()).toMatch(/ 1 !a /u);
+  });
+
+  it('should wait for the directory to be read, and not for the row that says it is being', async () => {
+    // a runner that reads a directory slower than the two frames `mount()` takes drew
+    // `└── Loading…` where `mount()` waited for `└`, so `Down` found nothing to move to and
+    // `Enter` closed the root: no file was ever opened, and the test waited out its limit
+    const real = fsPromises.readdir;
+    fsPromises.readdir = (async (...args: Parameters<typeof real>) => {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      return real(...args);
+    }) as typeof real;
+    syncBuiltinESMExports();
+    try {
+      const it = await mount(workspace({ 'blob.bin': 'a\u0000b' }));
+      expect(it.screen()).not.toContain('Loading');
+      await it.press(KEYS.down, KEYS.enter);
+      await it.until('Cannot open');
+    } finally {
+      fsPromises.readdir = real;
+      syncBuiltinESMExports();
+    }
   });
 
   it('should refuse a binary file, and say so', async () => {

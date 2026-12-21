@@ -64,8 +64,10 @@ const FORTY = Array.from({ length: 40 }, (_, i) => `row ${i + 1} here`).join('\n
 describe('Go to line', () => {
   let app: RunningApp | undefined;
   let term: TestTerminal;
+  let startedAt = Date.now();
 
   beforeEach(() => {
+    startedAt = Date.now();
     // the borders come from `unicodeSupported()`, and a Windows runner says ASCII
     vi.stubEnv('TERM', 'xterm-256color');
     vi.stubEnv('WT_SESSION', '1');
@@ -81,10 +83,12 @@ describe('Go to line', () => {
 
   /** Paints frames until the screen shows `what`, or fails saying what it showed. */
   const until = async (what: string): Promise<void> => {
-    const deadline = Date.now() + 5000;
+    // counted from the start of the test, and inside its 5 s limit, so that a wait that
+    // never ends fails with the screen and not as a bare timeout (SIG-1348)
+    const deadline = startedAt + 4000;
     while (!screen().includes(what)) {
       if (Date.now() > deadline) {
-        throw new Error(`The screen never showed ${what}:\n${screen()}`);
+        throw new Error(`The screen never showed ${what} 4000 ms into the test:\n${screen()}`);
       }
       await frame(app as RunningApp);
       await new Promise((resolve) => setTimeout(resolve, 5));
