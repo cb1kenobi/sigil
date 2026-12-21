@@ -3834,7 +3834,10 @@ Each shape above is exported as a type.
   is what keeps a frame at one layout.
 - `Marks` is what a `Tree` records between frames: eight sets of elements, by the question each
   one answers -- `classes`, `within`, `children`, `layout`, `paint`, `props`, `scrolled` and
-  `removed`. `tree.marks` reads them and `tree.take()` returns them and empties them, as above.
+  `removed`. `tree.marks` reads them and `tree.take()` returns them and empties them, as above. A `setText()` that every width a layout
+  asked about measures the same is marked `paint` and not `layout`, and what `take()` returns for
+  a tree nothing was marked on is one shared empty answer whose sets refuse `add()`: read it, do
+  not write to it.
 - `Placed` is `{ box, clip }`, where a viewport was before a layout moved it: the type of the
   `shifted` map that `arrange()` fills in.
 - `RenderStringOptions` is what `renderToString()` and `renderToLines()` take: `width`, which is

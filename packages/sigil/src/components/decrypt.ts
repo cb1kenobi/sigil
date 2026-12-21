@@ -945,8 +945,8 @@ export function decryptView(state: DecryptState): Element {
   // rather than what the frame will do about it.
   //
   // Per tick, which is not a regression: the one-element view wrote the frame
-  // with `setText()`, and that marks layout on every value it has not already
-  // got -- which while jumbling is every tick
+  // with `setText()`, and that marks layout on every value of a different size, and
+  // paints on every value it has not already got -- which while jumbling is every tick
   const cipher = trackedRaw(
     { drawsText: true, measure, paint: layer(true) },
     { class: 'sigil-decrypt-cipher sigil-muted', 'min-width': 0 }

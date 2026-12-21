@@ -41,6 +41,7 @@ import { render, type Renderer } from '../renderer/index.js';
 import { raise } from '../signals/raise.js';
 import { type OutputLevel, resolveOutput } from '../style/index.js';
 import type { Cascade } from '../style/index.js';
+import { isQuiet } from '../style/output.js';
 import { type Terminal, terminal as defaultTerminal } from '../terminal/index.js';
 import { type StyledOptions, themedCascade } from '../theme/index.js';
 import { colorLevelOf } from './color-level.js';
@@ -146,6 +147,21 @@ export function mountLevel(opts: MountOptions = {}): OutputLevel {
 }
 
 /**
+ * Whether a mount with these options would draw nothing at all.
+ *
+ * `mountLevel()` answers it too, as `'quiet'`, and reads the terminal and the
+ * motion environment variable to say anything else. A facade that only asks
+ * whether to draw -- every update of a bar, every `write()` -- asks this, which
+ * is the same answer from the half of the fold that decides it.
+ *
+ * @param opts - Whether this is progress at all.
+ * @returns `true` for quiet.
+ */
+export function mountQuiet(opts: MountOptions = {}): boolean {
+  return isQuiet(opts.quiet);
+}
+
+/**
  * A lazy component's `write()`: a line above the frame where one is mounted,
  * and through the terminal where nothing has claimed the screen.
  *
@@ -171,7 +187,7 @@ export function writeLine(mounted: Mounted | undefined, opts: MountOptions, line
     mounted.write(line);
     return;
   }
-  if (mountLevel(opts) === 'quiet') {
+  if (mountQuiet(opts)) {
     return;
   }
   (opts.terminal ?? defaultTerminal).write(line.endsWith('\n') ? line : `${line}\n`);

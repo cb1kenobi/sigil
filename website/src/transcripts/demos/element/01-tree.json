@@ -1,4 +1,4 @@
 {
   "code": 0,
-  "screen": "╭────────────────────────────────╮\n│                                │\n│ sigil 2.0                      │\n│ ✓ parser                       │\n│ ✓ layout                       │\n│ · renderer                     │\n╰────────────────────────────────╯\n╭────────────────────────────────╮\n│                                │\n│ sigil 2.0                      │\n│ ✓ parser                       │\n│ ✓ layout                       │\n│ ✓ renderer (just landed)       │\n╰────────────────────────────────╯\nmarked: classes=1 layout=2"
+  "screen": "╭────────────────────────────────╮\n│                                │\n│ sigil 2.0                      │\n│ ✓ parser                       │\n│ ✓ layout                       │\n│ · renderer                     │\n╰────────────────────────────────╯\n╭────────────────────────────────╮\n│                                │\n│ sigil 2.0                      │\n│ ✓ parser                       │\n│ ✓ layout                       │\n│ ✓ renderer (just landed)       │\n╰────────────────────────────────╯\nmarked: classes=1 layout=1 paint=1"
 }

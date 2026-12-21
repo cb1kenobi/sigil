@@ -868,6 +868,14 @@ the entry it belongs to.
   where `wrap()` has rules of its own and the cost of leaving it out is a
   generic path for an emoji sequence.
 
+  It is the first branch of `solveText()` (SIG-1338), which the two tickets wrote on
+  separate branches over the same method: a plain text that fits is answered there,
+  ahead of `wrapsAsItself()`, with `plain()`'s longest word kept as the text's, and
+  what `solveText()` then does with any one-line answer -- `sameLine()` reusing it
+  at every wider width -- applies to it as to the rest. The condition is the one
+  `plain()` was written with, `unwrapped || width <= 0 || width >= plainWidth`,
+  including that a `NaN` width is none of those and takes the general path.
+
   **The measurement is kept while the text and what wrapping reads of the style stay
   the same, which is the style object's identity and no longer a new object each
   restyle.** That half is `Restyler`'s, in `src/style/AGENTS.md`: the cache is still
@@ -920,3 +928,69 @@ reasons are under "The layers are API, and the frame loop's steps are not export
 - **The element layer has no frame loop, and the README says so.** What redraws is the
   renderer's decision about _when_, and the example under "The layers under the renderer" is a complete
   program that draws, reports what `tree.take()` returned to the restyler, and draws again.
+
+### A text edit that every width measures the same is a paint (SIG-1338)
+
+`setText()` used to mark `layout` whatever it was given, and a layout of an
+auto-width mount is the whole of a spinner frame's cost (see "What a spinner or a
+progress update costs" in `src/components/AGENTS.md`). It marks `paint` instead when
+nothing a layout would read has moved.
+
+- **What is compared is what the layout was told.** `#measuresTheSame()` re-solves the new
+  content at every width the last layout asked about (`#measured` holds them) and compares
+  the `Measurement` -- `height`, `width`, `minHeight`, `minWidth` -- at each. A layout is a
+  function of those answers and of widths those answers decided, so equal answers make a
+  layout that would place everything where it was. The new lines are installed as the
+  answers, so the paint that follows draws the new text.
+- **Where the answer is no, or cannot be given, it is a layout**: nothing was ever measured,
+  the measurements were dropped (`invalidateMeasure()`), the style is not the one the text
+  was measured under (a `text-transform` that moved), more than `MOST_WIDTHS` (8) widths are
+  held, or the handler epoch moved. The bound is for a text asked at a different width by
+  every frame of an animation, which would otherwise re-solve an ever-growing map on every
+  edit.
+- **The handler epoch is part of "what the layout was told".** `onLayout` is owed a call by
+  every layout, and a hook assigned to an already placed element is owed one by the next.
+  `handlerEpoch()` moves when that happens, `#measuredFor` records the epoch it was solved
+  at, and a text whose epoch differs is a layout, so a late `onLayout` still hears of the
+  edit. Found by `incremental-layout.test.ts`, which is what holds it. **What changed in the
+  contract:** "owed a call by every layout" is unchanged and a size-preserving edit is no
+  longer a layout, so an `onLayout` on a text, or on an ancestor whose child's text was
+  edited without moving a size, is no longer called for that edit. Nothing in the
+  repository relied on a call for an edit that moved nothing, and the renderer has no hook
+  for a paint to give such a handler instead.
+- **The marks a tree reports changed with it.** `demos/element/01-tree.js` edits `·` to
+  `✓` and prints the marks: `layout=2` is now `layout=1 paint=1`, and the pinned frame is
+  the same. The pin in `packages/cli/test/demos/element/01-tree.txt` was rewritten for that
+  one line and for nothing else.
+- **A paint-only edit can write less than a layout would have, and never different cells.**
+  A layout of an auto-width canvas can re-emit a whole region that the diff then finds
+  unchanged in what the user sees -- measured on a random tree whose text is clipped: an
+  `invalidateMeasure()` and a frame wrote 220 bytes of the same blank rows, and the paint
+  wrote none. `frame-skip.test.ts` compares the **screen** after every frame on a terminal
+  for that reason, and bytes on a pipe, where a layout re-emits nothing.
+- **The epoch is the one the text was last solved under, and a re-solve is not a layout.**
+  `#wrap()` stamps a new `MeasuredFor` whenever the style object or the text differs, so a
+  colour-only restyle and a paint between a hook's assignment and the next layout moves the
+  stamp forward, and the next same-size edit is a paint. The hook is still called by the next
+  layout that runs, so nothing is lost but the promise in the entry above that the _very next_
+  edit is a layout. It was found by review and left, because the repair -- carrying the first
+  epoch forward -- would make every later edit a layout once any hook had been assigned late,
+  which is the cost this section exists to remove.
+- **A one-line answer is reused only where the line is the content.** `wrap()` drops the
+  blanks that open a line it had to break before, so `  ab` is `ab` at a width of 2 and
+  `  ab` again at 10; `one` is recorded only when `lines[0] === content`, which a text
+  that fits has trivially. The first version recorded any one-line answer and lost an indent
+  after a pane was dragged wider; found by review and held by the leading-blanks cases in
+  `text-measure.test.ts`.
+- **`wrap()` is not called for a text that fits.** `wrapsAsItself()` and `stringWidth()` give
+  `[content]` where `wrap()` would, the longest word of a content is cached on the
+  `MeasuredFor`, and `sameLine()` reuses a one-line answer at every width from the line's
+  own to wider. `text-measure.test.ts` compares every answer to a reference written out from
+  `wrap()` and `words()`, over thirty texts at seventeen widths in five orders.
+- **`Tree.take()` of a tree nothing marked is one shared answer.** `NO_MARKS` is returned
+  without swapping the tree's own sets, which are empty, and each of its eight sets is a
+  `SealedSet` that throws on `add()`: the shared object must not be a place a caller's write
+  persists. `Marks` is the public type and a caller that wrote to a taken set -- nothing in
+  the repository does -- now gets a `TypeError` where it used to write to a set that was
+  discarded. `isEmpty()` names all eight sets, and `text-measure.test.ts` marks each kind
+  alone so that dropping one fails.

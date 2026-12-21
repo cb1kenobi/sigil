@@ -90,14 +90,33 @@ export interface Progress {
  * @throws If either character holds a control character.
  */
 export function renderBar(ratio: number, width: number, filled: string, empty: string): string {
-  refuseControl('a progress bar filled character', filled);
-  refuseControl('a progress bar empty character', empty);
-  const columns = Math.max(1, Math.floor(width));
+  const { cells, done } = barCells(ratio, width, filled, empty);
+  return filled.repeat(done) + empty.repeat(cells - done);
+}
 
-  // the characters may be wider than one column -- a full block is one, but
-  // nothing stops a caller passing an emoji -- and a bar measured in characters
-  // would then be twice the width it was asked for and wrap
-  const per = Math.max(1, stringWidth(filled), stringWidth(empty));
+/**
+ * How many cells a bar has and how many of them are filled: the whole of what
+ * `renderBar()` decides, before it spells the answer out.
+ *
+ * Asked on its own by whoever needs to know whether a bar would look any different
+ * -- two ratios that fill the same cells draw the same bar -- without building the
+ * string to compare (SIG-1338).
+ *
+ * @param ratio - How far along, 0 to 1.
+ * @param width - How many columns the bar occupies.
+ * @param filled - The character for the part done.
+ * @param empty - The character for the part left.
+ * @returns The cells, and how many are filled.
+ * @throws If either character holds a control character.
+ */
+function barCells(
+  ratio: number,
+  width: number,
+  filled: string,
+  empty: string
+): { cells: number; done: number } {
+  const per = columnsPer(filled, empty);
+  const columns = Math.max(1, Math.floor(width));
   const cells = Math.max(1, Math.floor(columns / per));
 
   // rounded down, like the percentage beside it: a cell is filled once the work
@@ -106,7 +125,62 @@ export function renderBar(ratio: number, width: number, filled: string, empty: s
   // is exactly `cells`, so a finished bar is full whatever the total was
   const done = Math.floor(fraction(ratio) * cells);
 
-  return filled.repeat(done) + empty.repeat(cells - done);
+  return { cells, done };
+}
+
+/** The pair of characters `columnsPer()` last measured, and what it found. */
+let measuredPair: { empty: string; filled: string; per: number } | undefined;
+
+/**
+ * How many columns one cell of a bar takes, refusing a control character on the way.
+ *
+ * The characters may be wider than one column -- a full block is one, but
+ * nothing stops a caller passing an emoji -- and a bar measured in characters
+ * would then be twice the width it was asked for and wrap.
+ *
+ * A bar asks this on every update with the same two strings, and measuring a
+ * block character is a grapheme segmentation -- a third of what a thousand
+ * updates cost before the last pair was remembered (SIG-1338). One pair is kept,
+ * which is what a bar and a group of bars drawn with the defaults hold; a string
+ * that was refused is never kept, so the refusal comes every time.
+ *
+ * @param filled - The character for the part done.
+ * @param empty - The character for the part left.
+ * @returns The columns, at least 1.
+ * @throws If either character holds a control character.
+ */
+function columnsPer(filled: string, empty: string): number {
+  const last = measuredPair;
+  if (last && last.filled === filled && last.empty === empty) {
+    return last.per;
+  }
+  refuseControl('a progress bar filled character', filled);
+  refuseControl('a progress bar empty character', empty);
+  const per = Math.max(1, stringWidth(filled), stringWidth(empty));
+  measuredPair = { empty, filled, per };
+  return per;
+}
+
+/** What a bar's tree draws, boiled down to what can differ between two frames. */
+interface Appearance {
+  /** How many cells there are and how many are filled, where there is a bar. */
+  readonly cells: { readonly cells: number; readonly done: number } | undefined;
+  /** The rate and the time remaining, worded, where there are any to show. */
+  readonly detail: string;
+  /** The label. */
+  readonly label: string;
+  /** The whole percentage. */
+  readonly percent: number;
+}
+
+function sameAppearance(a: Appearance, b: Appearance): boolean {
+  return (
+    a.percent === b.percent &&
+    a.label === b.label &&
+    a.detail === b.detail &&
+    a.cells?.cells === b.cells?.cells &&
+    a.cells?.done === b.cells?.done
+  );
 }
 
 /** A ratio held between 0 and 1, and 0 when it is not a finite number. */
@@ -605,6 +679,31 @@ export function createProgress(opts: ProgressOptions = {}): Progress {
   );
 
   /**
+   * What the bar looks like, as far as its tree is concerned.
+   *
+   * The four things `progressView()` draws -- the label, the filled cells, the
+   * percentage and the rate -- each worked out the way the view works it out, so
+   * that two states with the same answer here are two states with the same
+   * frame. A bar is updated for every unit of work and drawn in forty cells and
+   * a percentage, so most updates move none of them (SIG-1338).
+   */
+  function appearance(): Appearance {
+    return untrack(() => {
+      const ratio = progressRatio(state);
+      const live = mounted.live;
+      return {
+        cells: live ? barCells(ratio, barWidth(), filled, empty) : undefined,
+        detail: live ? (state.detail?.get() ?? '') : '',
+        label: state.label.get(),
+        percent: progressPercent(ratio, live ? 1 : step),
+      };
+    });
+  }
+
+  /** What the last frame this bar asked for was of. */
+  let painted = appearance();
+
+  /**
    * Settles the graph and paints, which is what every setter here owes.
    *
    * Asks the fold rather than reusing the mount's answer, which is the rule the
@@ -619,7 +718,17 @@ export function createProgress(opts: ProgressOptions = {}): Progress {
    * the last line, and it would cost the zero frame, which is the piped output
    * this feature promised not to move -- measured, `createProgress()` alone
    * writes `early 0%`. So the residue is one line, in the one order that
-   * reaches it. The fold is 0.1 microseconds, against a layout and a paint.
+   * reaches it.
+   *
+   * **A frame that would draw what is already drawn is not asked for.** The
+   * state moved and the tree reads four things off it -- see `appearance()` --
+   * and an update that leaves all four where they were is a frame whose flush
+   * re-runs the effects to find that out, restyles nothing, lays out nothing and
+   * paints nothing: a thousand updates of a bar that has forty cells and a
+   * percentage are about a hundred and forty different frames. The effects stay
+   * stale until the next frame, which is what they would have been told anyway --
+   * they would have written what they hold. A bar a caller drives from its own
+   * timer sees no difference but the time.
    */
   function draw(): void {
     // told whatever the level, quiet included: a report is not output
@@ -632,9 +741,13 @@ export function createProgress(opts: ProgressOptions = {}): Progress {
         total: state.total.get(),
       });
     });
-    if (mountLevel({ ...opts, terminal }) === 'quiet') {
+    // the cheap question first: most updates draw what is already drawn, and
+    // whether a run is quiet reads the terminal and the environment
+    const now = appearance();
+    if (sameAppearance(painted, now) || mountLevel(opts) === 'quiet') {
       return;
     }
+    painted = now;
     mounted.frame();
   }
 
@@ -719,7 +832,7 @@ export function createProgress(opts: ProgressOptions = {}): Progress {
 
     write(line: string): void {
       // the same question `draw()` asks, for the same reason
-      if (mountLevel({ ...opts, terminal }) === 'quiet') {
+      if (mountLevel(opts) === 'quiet') {
         return;
       }
       mounted.write(line);

@@ -1132,6 +1132,101 @@ describe('a tree too deep to recurse over', () => {
   });
 });
 
+describe('an update with nothing marked (SIG-1338)', () => {
+  const sheet = parseStylesheet('text { color: red }');
+
+  /** A tree of two leaves under a root. */
+  const small = () => {
+    const first = el('text');
+    const second = el('text');
+    return { first, root: el('box', [first, second]), second };
+  };
+
+  it('should answer nothing, the same way as a walk that visited nothing', () => {
+    const { root } = small();
+    const idle = new Restyler(new Cascade([sheet]), { incremental: true });
+    idle.update(as(root));
+    const quiet = idle.update(as(root));
+    expect(quiet.restyled).toBe(0);
+    expect(quiet.layout.size).toBe(0);
+    expect(quiet.paint.size).toBe(0);
+    expect(quiet.settled.size).toBe(0);
+  });
+
+  it('should hand back an answer nobody can write to, because every idle update hands back the same one', () => {
+    const { first, root } = small();
+    const restyler = new Restyler(new Cascade([sheet]), { incremental: true });
+    restyler.update(as(root));
+    const idle = restyler.update(as(root));
+    // typed read-only, so it is a caller in JavaScript that this is for
+    expect(() => (idle.layout as Set<unknown>).add(as(first))).toThrow(TypeError);
+    expect(() => (idle.paint as Set<unknown>).add(as(first))).toThrow(TypeError);
+    expect(() => (idle.settled as Set<unknown>).add(as(first))).toThrow(TypeError);
+    expect(restyler.update(as(root))).toBe(idle);
+    expect(idle.paint.size).toBe(0);
+  });
+
+  it('should see a mark made after an idle update, and the one after that is idle again', () => {
+    const { first, root } = small();
+    const restyler = new Restyler(new Cascade([sheet]), { incremental: true });
+    restyler.update(as(root));
+    restyler.update(as(root));
+
+    first.props = { color: 'green' };
+    restyler.touchProps(as(first));
+    const marked = restyler.update(as(root));
+    expect([...marked.paint]).toEqual([as(first)]);
+    expect([...marked.settled]).toEqual([as(first)]);
+
+    expect(restyler.update(as(root)).settled.size).toBe(0);
+  });
+
+  it('should see every kind of mark, not only a prop write', () => {
+    const { first, root } = small();
+    const restyler = new Restyler(new Cascade([sheet]), { incremental: true });
+    restyler.update(as(root));
+    restyler.update(as(root));
+
+    restyler.touchState(as(first), 'focus');
+    expect(restyler.update(as(root)).settled.has(as(first))).toBe(true);
+    restyler.update(as(root));
+    restyler.touchClasses(as(first));
+    expect(restyler.update(as(root)).settled.has(as(first))).toBe(true);
+    restyler.update(as(root));
+    // a child that went in: since SIG-1339 that is the one a children mark resolves,
+    // when no sheet reads position
+    const late = el('text');
+    late.parent = root;
+    root.children.push(late);
+    restyler.touchChildren(as(root));
+    expect([...restyler.update(as(root)).settled]).toEqual([as(late)]);
+    restyler.update(as(root));
+    restyler.touchSheets();
+    expect(restyler.update(as(root)).restyled).toBe(4);
+  });
+
+  it('should resolve what it has never resolved, the way a walk does', () => {
+    // nothing marked, and a root nobody has resolved: that is the first frame
+    const { root } = small();
+    const restyler = new Restyler(new Cascade([sheet]), { incremental: true });
+    expect(restyler.update(as(root)).restyled).toBe(3);
+    // and a second root, which an idle restyler has no style for either
+    const other = small().root;
+    expect(restyler.update(as(other)).restyled).toBe(3);
+  });
+
+  it('should leave a restyler that is not incremental to walk the tree', () => {
+    // it finds an element nobody reported, which the shortcut would not
+    const { first, root } = small();
+    const restyler = new Restyler(new Cascade([sheet]));
+    restyler.update(as(root));
+    const late = el('text');
+    late.parent = first;
+    first.children.push(late);
+    expect(restyler.update(as(root)).restyled).toBe(1);
+  });
+});
+
 describe('a child added to or taken from a list (SIG-1339)', () => {
   /** A list of three rows, each holding a text, under a box. */
   const list = () => {
