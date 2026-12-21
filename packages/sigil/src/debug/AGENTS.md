@@ -37,6 +37,29 @@ the entry it belongs to.
   version would have to return something that is not one, or be a Proxy, which
   this repository does not use. The table is under "What each entry loads at
   import" in `src/testing/AGENTS.md`.
+- **A namespace `DEBUG` did not enable shares one silent `Console` (SIG-1340).**
+  `debug()` built `new Console(new StdioStream(stdout), new StdioStream(stderr))`
+  for every call, and every module that logs calls it at import --
+  `const { log } = debug('ns')` -- whether or not anything is listening. A built
+  app's `--version` constructs ten of them before it reads argv, and the sites
+  in `src/` are nineteen, in eighteen files. Whether a namespace logs is fixed by `DEBUG` when the
+  module loads, so a namespace that did not match can never write, and it gets a
+  module-level `Console` over two streams that discard what they are given
+  instead of two streams of its own. It is still a real `Console`, which is the
+  condition the SIG-328 entry above sets for leaving the builtins static: no
+  Proxy, no lazy stand-in, `log` and `error` and `table` all present and all
+  silent. Nothing a caller of `log` or `error` can see moves, since the discarded
+  writes were already discarded by `StdioStream` when it found no match. What is
+  shared is the console's own state: `time()`, `count()` and `group()` labels and
+  indentation now span every disabled namespace (two namespaces timing one label warn
+  where they did not), and no call site uses them -- all nineteen read only `log` or
+  `error`. Twelve consoles cost about 0.4 ms to construct; measured on the `bench-app`
+  of the `startup` suite, 60
+  interleaved fresh-process runs each at load 20, `--version` read 33.8 -> 33.2
+  ms of CPU (x0.981) and 21.9 -> 21.5 ms in-process (x0.979), and `--help`
+  moved by less than the noise (x1.000), so it is half a millisecond rather than
+  the gap the ticket describes. Covered by four tests in
+  `test/debug/debug.test.ts`, which compare identity rather than time.
 - **A logger whose namespace `DEBUG` does not name is a `Console` whose writing
   methods do nothing (SIG-1337).** `debug(ns)` replaces `log`, `info`, `debug`,
   `warn` and `error` with an empty function when `isEnabled(ns)` is false, which is
@@ -49,3 +72,12 @@ the entry it belongs to.
   other methods -- `table`, `dir`, `trace`, `group` -- still go through the
   streams and are still dropped there; nothing in the tree calls them. Covered by
   `should not format what a silenced logger is handed` in `test/debug/debug.test.ts`.
+- **The two entries above are one object.** SIG-1337 and SIG-1340 landed on
+  separate branches, one making a disabled logger's writing methods empty and the
+  other sharing one disabled `Console`; the shared console is the one with the
+  empty methods, set once when it is first built. So `log`, `info`, `debug`,
+  `warn` and `error` never reach a stream, and `table`, `dir`, `trace` and
+  `group` go to the two `NullStream`s rather than to `StdioStream`. Both
+  entries' tests hold it, and `should leave the shared console writing nowhere`
+  calls those four, since `log` and `error` reach no stream whatever the console is
+  built over: building it over `process.stdout` fails that test.

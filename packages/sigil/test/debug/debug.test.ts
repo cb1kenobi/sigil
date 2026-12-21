@@ -1,4 +1,5 @@
 import { enable, isEnabled } from '../../src/debug/index.js';
+import { Console } from 'node:console';
 import { describe, it, expect, vi } from 'vitest';
 
 /**
@@ -191,6 +192,75 @@ describe('debug', () => {
       const out = written.join('');
       expect(out).toContain('allowed');
       expect(out).not.toContain('silenced');
+    });
+
+    // a console is not cheap to build and every module that logs builds one at
+    // import, so a namespace that is off is handed the console every other off
+    // namespace has (SIG-1340)
+    it('should share one console between the namespaces DEBUG did not enable', async () => {
+      const mod = await loadWith('sigil:parser');
+
+      expect(mod.default('sigil:updates')).toBe(mod.default('sigil:i18n'));
+      expect(mod.default('sigil:updates')).toBeInstanceOf(Console);
+    });
+
+    it('should share it when DEBUG is unset', async () => {
+      const mod = await loadWith(undefined);
+
+      expect(mod.default('sigil')).toBe(mod.default('sigil:parser'));
+      expect(mod.default(undefined)).toBe(mod.default('sigil'));
+    });
+
+    it('should give a namespace DEBUG enabled a console of its own', async () => {
+      const mod = await loadWith('sigil:parser,sigil:i18n');
+
+      expect(mod.default('sigil:parser')).not.toBe(mod.default('sigil:i18n'));
+      expect(mod.default('sigil:parser')).not.toBe(mod.default('sigil:updates'));
+    });
+
+    it('should leave the shared console writing nowhere', async () => {
+      const mod = await loadWith('sigil:parser');
+      const written: string[] = [];
+      const out = vi.spyOn(process.stdout, 'write').mockImplementation((chunk: any) => {
+        written.push(String(chunk));
+        return true;
+      });
+      const err = vi.spyOn(process.stderr, 'write').mockImplementation((chunk: any) => {
+        written.push(String(chunk));
+        return true;
+      });
+
+      // `log` to `error` are dropped before any stream (SIG-1337), so it is the
+      // methods that still write -- `table`, `dir`, `trace`, `group` -- that reach
+      // the two `NullStream`s and say where the shared console writes
+      const writers = (console: Console): void => {
+        console.table([{ a: 1 }]);
+        console.dir({ a: 1 });
+        console.trace('three');
+        console.group('four');
+        console.groupEnd();
+      };
+      let enabled: number;
+      try {
+        const silenced = mod.default('sigil:updates');
+        silenced.log('one');
+        silenced.error('two');
+        writers(silenced);
+        await new Promise((resolve) => setImmediate(resolve));
+        const silent = written.length;
+
+        // and the same calls on a namespace DEBUG named do reach the spies, so an
+        // empty list above is the console and not the spying
+        writers(mod.default('sigil:parser'));
+        await new Promise((resolve) => setImmediate(resolve));
+        enabled = written.length - silent;
+      } finally {
+        out.mockRestore();
+        err.mockRestore();
+      }
+
+      expect(enabled).toBeGreaterThan(0);
+      expect(written.slice(0, written.length - enabled)).toEqual([]);
     });
 
     it('should not format what a silenced logger is handed', async () => {
