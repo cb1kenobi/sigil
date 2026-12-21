@@ -60,7 +60,8 @@ pnpm bench:summary                # rewrites the table below from the one run in
 `pnpm bench:report baseline/<file>.json` writes every table of that run, with the p95 and what each
 side does that another does not. `pnpm bench:summary --check` fails when the table below is not what
 the run says. `baseline/` holds the one run the table is written from; replacing the baseline means
-deleting the old file and running both commands again.
+deleting the old file and running both commands again. The run is written as the repository's formatter
+leaves it, so the file is committed as it was written and `pnpm check` passes without a formatting step.
 
 <!-- bench:summary:start -->
 

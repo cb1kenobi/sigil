@@ -6,6 +6,7 @@
  * inside it are ordinary results and are held to `validateResult()`; this file adds only what
  * a run is, and no second description of a result.
  */
+import { formatValue } from './format.mjs';
 import { hostHash } from './machine.mjs';
 import { validateResult } from './results.mjs';
 import {
@@ -381,7 +382,9 @@ export function refuseHomeDirectory(result, home = homedir()) {
 }
 
 /**
- * Writes a run, refusing one that holds the home directory (see `findHomeDirectory()`).
+ * Writes a run, refusing one that holds the home directory (see `findHomeDirectory()`). The file
+ * is what the repository's formatter would leave (`formatValue()`), so a baseline can be committed
+ * as it was written.
  *
  * @param {Run} run - A valid run.
  * @param {string} file - Where to write it.
@@ -399,7 +402,7 @@ export function writeRun(run, file, { home = homedir() } = {}) {
     );
   }
   mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, `${JSON.stringify(run, null, 2)}\n`);
+  writeFileSync(file, formatValue(run));
   return file;
 }
 
