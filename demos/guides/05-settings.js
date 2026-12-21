@@ -13,7 +13,7 @@ import { main } from '@ttylabs/sigil';
 import { createConfig, json } from '@ttylabs/sigil/config';
 import { configHome } from '@ttylabs/sigil/paths';
 import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 /** What can be set, and what each setting is when nobody has said. */
@@ -23,7 +23,8 @@ const schema = {
 };
 
 /** The user's file, which is the layer a `set` writes to. */
-const file = () => process.env.TOOL_CONFIG ?? configHome('tool', 'config.json');
+const file = () =>
+  process.env.TOOL_CONFIG || configHome('tool', 'config.json') || join(homedir(), '.tool.json');
 
 const loadConfig = () => createConfig({ layers: [{ name: 'user', store: json(file()) }], schema });
 

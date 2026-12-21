@@ -19,7 +19,7 @@ draws nothing:
 
 ```js
 // demos/guides/01-list-detail.js
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (import.meta.main) {
   process.exitCode = await runApp(App, { sheets: [stylesheet] }).exited;
 }
 ```
@@ -40,7 +40,8 @@ const app = runApp(App, { detect: false, sheets: [stylesheet], terminal: term.te
 
 // the app draws on a clock of its own, so ask for the frame it owes
 await frame(app);
-assert.match(term.viewport[1], /^│❯ parser +parser/);
+// the pointer is `❯`, or `>` on a terminal that cannot draw it, so the row takes either
+assert.match(term.viewport[1], /^│[❯>] parser +parser/);
 ```
 
 The app draws about thirty frames a second and not once per key, so `press()` returning does not mean
@@ -57,7 +58,7 @@ of the screen, so a test reads them as it would read the page: by row, with the 
 await term.press(KEYS.down);
 await frame(app);
 // the cursor moved, and the detail pane followed it
-assert.match(term.viewport[2], /^│❯ canvas +A grid of cells/);
+assert.match(term.viewport[2], /^│[❯>] canvas +A grid of cells/);
 ```
 
 ## Check that the terminal is given back

@@ -12433,13 +12433,15 @@ Eight short guides sit beside the long ones in `packages/sigil/docs/` -- a list 
 pane, a form that validates and saves, loading data, a command that prompts and shows progress,
 settings in a config file, a confirm before a destructive command, testing a screen and an update
 check -- and each one's code is a demo under `demos/guides/`, so a guide cannot go stale the way the
-skill's async section did while `createResource()` was already published. Three halves keep the
-two one thing, none of which is `guides.test.ts`: that file replays a scaffolded app, `$` line by
-`$` line, and a task guide is not one.
+skill's async section did while `createResource()` was already published. Three checks keep the
+two one thing, none of them in `guides.test.ts`: that file replays a scaffolded app, `$` line by
+`$` line, and a task guide is not one. `demos/guides/` is the one directory organized by the guide
+a demo serves rather than by the subsystem it is about, because the guide is what the demo is for and
+the set is checked as a set.
 
 - `demos.test.ts` runs every demo. `01` to `03` are `runApp()` screens, so each is on the list of
   demos that refuse without a terminal with the runner's own line and exit `1`; `04` to `06` walk a
-  tour whose last step is the failure the guide is about, so each names that one stderr line.
+  tour with the failure the guide is about in it, so each names that one stderr line.
 - `task-guides.test.ts` reads each guide's blocks as excerpts. A non-`console` block is headed
   `// demos/guides/<file>` and has to appear in that file line for line, indentation aside, the rule
   `EXCERPTED` in `guides.test.ts` already holds `full-screen-apps.md` to. A `console` block is a
@@ -12449,8 +12451,9 @@ two one thing, none of which is `guides.test.ts`: that file replays a scaffolded
   `@ttylabs/sigil/testing` is for, and the only way the guide's own claim ("this is what runs") is
   true of a screen -- and the commands are run as processes, because each starts its own tour when it
   is imported. That is also why a screen exports `App` and starts itself only when node was told to
-  run the file: `process.argv[1]` against `import.meta.url`, which works on the Node versions
-  `engines` says, where `import.meta.main` does not.
+  run the file: `import.meta.main`, which node added in 22.18.0 and `engines` (`>=22.19.0`) covers.
+  The `process.argv[1]` against `import.meta.url` it replaced did nothing through a symlink, which
+  is any `/tmp` path on macOS, and printed nothing at all.
 
 Two choices worth keeping. A **text field takes the letter `q`**, so the form's test leaves with
 Ctrl-C and `130` where the list and the table leave with `q` and `0`; it is the test that said so,

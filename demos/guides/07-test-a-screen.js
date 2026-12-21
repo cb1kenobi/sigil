@@ -21,12 +21,13 @@ const app = runApp(App, { detect: false, sheets: [stylesheet], terminal: term.te
 
 // the app draws on a clock of its own, so ask for the frame it owes
 await frame(app);
-assert.match(term.viewport[1], /^│❯ parser +parser/);
+// the pointer is `❯`, or `>` on a terminal that cannot draw it, so the row takes either
+assert.match(term.viewport[1], /^│[❯>] parser +parser/);
 
 await term.press(KEYS.down);
 await frame(app);
 // the cursor moved, and the detail pane followed it
-assert.match(term.viewport[2], /^│❯ canvas +A grid of cells/);
+assert.match(term.viewport[2], /^│[❯>] canvas +A grid of cells/);
 
 await term.press('q');
 assert.equal(await app.exited, 0);

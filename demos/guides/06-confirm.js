@@ -5,8 +5,8 @@
  *   node demos/guides/06-confirm.js clean --yes
  *   node demos/guides/06-confirm.js schema clean
  *
- * On a terminal `clean` asks "Delete 3 files?" and a `y` or an Enter on the default
- * goes ahead. Piped there is nobody to ask, so `--yes` is the answer and a run
+ * On a terminal `clean` asks "Delete 3 files?" and a `y` goes ahead, where an Enter
+ * declines: the default of a destructive question is no. Piped there is nobody to ask, so `--yes` is the answer and a run
  * without it fails saying so, with exit code 2, instead of waiting or guessing.
  */
 import { main } from '@ttylabs/sigil';
@@ -20,7 +20,7 @@ export const schema = {
   commands: {
     clean: {
       desc: 'Delete the build output',
-      // what running it does, for a person reading `--help` and an agent reading `schema`
+      // what running it does, for an agent reading `schema` and the skill built from it
       destructive: true,
       idempotent: true,
       format: true,
@@ -34,6 +34,8 @@ export const schema = {
         const sure = await confirm({
           message: `Delete ${files.length} files?`,
           option: '--yes',
+          // an Enter alone is no, where `confirm()` would otherwise take it as yes
+          default: false,
           state,
         });
         if (!sure) {

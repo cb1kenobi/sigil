@@ -2,7 +2,8 @@
 
 A `clean` that asks "Delete 3 files?" on a terminal, goes ahead on `--yes`, and fails with an
 instruction rather than hanging where nobody can answer. It also says it is destructive, in the
-three places that read it: `--help`, the `schema` command an agent calls, and the generated skill.
+three places that read it: the `schema` command an agent calls, the generated skill and the MCP
+server's tool list.
 
 The code is [`demos/guides/06-confirm.js`](https://github.com/cb1kenobi/sigil/blob/main/demos/guides/06-confirm.js).
 Run with no arguments it walks the three runs below; `packages/cli/test/task-guides.test.ts` checks
@@ -18,7 +19,7 @@ only what is true. A command that declares none of them says nothing either way:
 // demos/guides/06-confirm.js
     clean: {
       desc: 'Delete the build output',
-      // what running it does, for a person reading `--help` and an agent reading `schema`
+      // what running it does, for an agent reading `schema` and the skill built from it
       destructive: true,
       idempotent: true,
       format: true,
@@ -30,7 +31,8 @@ only what is true. A command that declares none of them says nothing either way:
 ## Ask, and say which option answers
 
 `confirm()` takes the same `option` and `state` that every prompt does. Where `--yes` was given the
-question is not asked and the answer is yes. On a terminal without it, it asks. Without a terminal and
+question is not asked and the answer is yes. On a terminal without it, it asks, and `default: false`
+makes an Enter alone mean no, because `confirm()` otherwise defaults to yes. Without a terminal and
 without it, the run fails with a usage error that names the option to pass:
 
 ```js
@@ -41,6 +43,8 @@ without it, the run fails with a usage error that names the option to pass:
         const sure = await confirm({
           message: `Delete ${files.length} files?`,
           option: '--yes',
+          // an Enter alone is no, where `confirm()` would otherwise take it as yes
+          default: false,
           state,
         });
         if (!sure) {

@@ -8,8 +8,8 @@
  *
  * On a terminal `install` asks which set, draws a bar, and ends on a summary. Piped it
  * asks nothing, because `--set` answers the prompt, and the bar is one line per ten
- * percent. `--json` selects the data the command returns, and the bar goes to stderr
- * with the rest of what a person reads.
+ * percent. `--json` selects the data the command returns, and the bar is not drawn at
+ * all, because stdout belongs to the data.
  */
 import { main } from '@ttylabs/sigil';
 import { createProgress } from '@ttylabs/sigil/components/progress';

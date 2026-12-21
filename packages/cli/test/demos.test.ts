@@ -187,8 +187,8 @@ const EXPECTED: Record<string, { code: number; stderr: RegExp }> = {
   'demos/guides/01-list-detail.js': { code: 1, stderr: REFUSED },
   'demos/guides/02-form-saves.js': { code: 1, stderr: REFUSED },
   'demos/guides/03-load-data.js': { code: 1, stderr: REFUSED },
-  // the three command-line guides walk a tour whose last step is the failure the guide is
-  // about, so each prints that one error and the tour itself completes with `0`
+  // the three command-line guides walk a tour with the failure the guide is
+  // about in it, so each prints that one error and the tour itself completes with `0`
   'demos/guides/04-prompt-progress.js': {
     code: 0,
     stderr: lines('Error: Cannot ask "Which set?" without a terminal; pass --set <all|core>'),

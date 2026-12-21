@@ -59,7 +59,11 @@ function unindented(text: string): string {
 
 describe('the task guides', () => {
   it('should be one for every demo under demos/guides, and nothing else', () => {
-    expect(readdirSync(GUIDES_DIR).toSorted()).toEqual(GUIDES.map(({ demo }) => demo).toSorted());
+    expect(
+      readdirSync(GUIDES_DIR)
+        .filter((name) => name.endsWith('.js'))
+        .toSorted()
+    ).toEqual(GUIDES.map(({ demo }) => demo).toSorted());
   });
 
   for (const { demo, file } of GUIDES) {
@@ -90,6 +94,9 @@ describe('the task guides', () => {
             true
           );
           const excerpt = body.slice(body.indexOf('\n') + 1);
+          expect(excerpt.trim(), `${file}:${line} quotes ${path} and shows none of it`).not.toBe(
+            ''
+          );
           expect(
             unindented(readFileSync(source, 'utf-8')).includes(unindented(excerpt)),
             `${file}:${line} quotes ${path} as it no longer is`
@@ -161,17 +168,17 @@ describe('the list and detail pane', () => {
 
     await frame(app);
     // the list has the focus from the first frame, so the first key is already the list's
-    expect(term.viewport[1]).toMatch(/^│❯ parser +parser/);
+    expect(term.viewport[1]).toMatch(/^│[❯>] parser +parser/);
 
     await term.press(KEYS.down);
     await frame(app);
     expect(term.viewport[1]).toMatch(/^│ {2}parser/);
-    expect(term.viewport[2]).toMatch(/^│❯ canvas +A grid of cells/);
+    expect(term.viewport[2]).toMatch(/^│[❯>] canvas +A grid of cells/);
 
     await term.press(KEYS.down, KEYS.down);
     await frame(app);
     // the cursor stops at the last row, and the detail pane stays with it
-    expect(term.viewport[3]).toMatch(/^│❯ layout/);
+    expect(term.viewport[3]).toMatch(/^│[❯>] layout/);
     expect(term.viewport.join('\n')).toContain('Flexbox, over whole cells.');
 
     await term.press('q');

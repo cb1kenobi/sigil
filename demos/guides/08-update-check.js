@@ -5,9 +5,10 @@
  *
  * `updateCheck` on the schema is the whole policy: `main()` looks in a spawned worker
  * while the command runs, and prints one line to stderr afterwards if the last look
- * found a newer release. It looks only where somebody would read the line, so this
- * run, which is piped, fetches nothing and prints nothing -- which is also why a
- * test of the app never touches the network.
+ * found a newer release. It looks only where somebody would read the line, so a
+ * piped run fetches nothing and prints nothing -- which is also why a test of the
+ * app never touches the network. On a terminal this demo skips that step rather
+ * than look, since the repository below is not real.
  */
 import { main } from '@ttylabs/sigil';
 import { githubChecker } from '@ttylabs/sigil/updates';
@@ -35,8 +36,13 @@ export const schema = {
 };
 
 console.log('--- tool status');
-await main({ argv: ['status'], schema });
-console.log('    (no stderr, because stderr is not a terminal: nothing was fetched either)');
+if (process.stderr.isTTY) {
+  // on a terminal the check is live, and this demo points it at a repository that is not there
+  console.log('    (skipped: stderr is a terminal, so main() would look for a release. Pipe it.)');
+} else {
+  await main({ argv: ['status'], schema });
+  console.log('    (no stderr, because stderr is not a terminal: nothing was fetched either)');
+}
 
 console.log('\n--- what a user would read once a release is found');
 console.log(message({ current: '1.2.3', latest: '1.3.0', name: 'tool' }));

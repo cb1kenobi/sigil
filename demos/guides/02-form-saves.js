@@ -11,7 +11,6 @@ import { createForm, touchOnLeave } from '@ttylabs/sigil/form';
 import { onMount } from '@ttylabs/sigil/renderer';
 import { State } from '@ttylabs/sigil/signals';
 import { ui } from '@ttylabs/sigil/template';
-import { fileURLToPath } from 'node:url';
 
 export const stylesheet = `
   .app { flex-direction: column; flex-grow: 1; border: round; border-color: gray; padding: 0 1 }
@@ -44,14 +43,17 @@ export function App() {
   const name = TextField({ onSubmit: save, value: form.fields.name.value });
   const email = TextField({ onSubmit: save, value: form.fields.email.value });
   // an error shows once somebody has left the field, not while they are still typing
-  touchOnLeave(
-    app.input?.focus.current,
-    form,
-    new Map([
-      [name, 'name'],
-      [email, 'email'],
-    ])
-  );
+  const input = app.input;
+  if (input !== undefined) {
+    touchOnLeave(
+      input.focus.current,
+      form,
+      new Map([
+        [name, 'name'],
+        [email, 'email'],
+      ])
+    );
+  }
 
   onMount(() => app.input?.focus.focus(name));
 
@@ -70,6 +72,6 @@ export function App() {
   `;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (import.meta.main) {
   process.exitCode = await runApp(App, { sheets: [stylesheet] }).exited;
 }

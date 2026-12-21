@@ -5,7 +5,8 @@ command, then prints one line to stderr after it succeeds. It says nothing where
 
 The code is [`demos/guides/08-update-check.js`](https://github.com/cb1kenobi/sigil/blob/main/demos/guides/08-update-check.js).
 It runs piped, as every demo does, which is the case the check is quiet in, so what it can show
-offline is the declaration, that run, and the line a user would read.
+offline is the declaration, that run, and the line a user would read. On a terminal the demo skips
+the run, because a terminal is where the check is live and the repository in it is not real.
 
 ## Say where to look, and what to say
 
@@ -59,7 +60,7 @@ To see the notice, run the built app in a terminal with an older `version` than 
 twice: the first run fills the cache and the second prints the line. `DEBUG=sigil:updates` says what
 the check decided at each step, including why it stayed quiet.
 
-A binary whose commands finish in milliseconds sets `linger: true`, or `wait: true`, so the fetch can
+A binary whose commands finish in milliseconds sets `linger: true` so the fetch can
 finish before the process exits. `sigil package` refuses to build a binary that imports this module
 and has not said where to look, because a check pointed nowhere reports nothing.
 

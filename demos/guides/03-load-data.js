@@ -10,7 +10,6 @@ import { DOTS, spinnerState, spinnerView } from '@ttylabs/sigil/components/spinn
 import { createResource, Loading, onCleanup } from '@ttylabs/sigil/renderer';
 import { State } from '@ttylabs/sigil/signals';
 import { ui } from '@ttylabs/sigil/template';
-import { fileURLToPath } from 'node:url';
 
 export const stylesheet = `
   .app { flex-direction: column; flex-grow: 1; border: round; border-color: gray; padding: 0 1 }
@@ -91,6 +90,6 @@ export function createApp(load) {
 
 export const App = createApp(fetchPackages);
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (import.meta.main) {
   process.exitCode = await runApp(App, { sheets: [stylesheet] }).exited;
 }

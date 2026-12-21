@@ -23,14 +23,16 @@ const schema = {
 };
 
 /** The user's file, which is the layer a `set` writes to. */
-const file = () => process.env.TOOL_CONFIG ?? configHome('tool', 'config.json');
+const file = () =>
+  process.env.TOOL_CONFIG || configHome('tool', 'config.json') || join(homedir(), '.tool.json');
 
 const loadConfig = () => createConfig({ layers: [{ name: 'user', store: json(file()) }], schema });
 ```
 
 `configHome()` is where the platform keeps a user's config, and it answers `undefined` where it has
-none. The demo's `TOOL_CONFIG` is the override a test or a user can reach for. `json()` reads a `.json` as JSONC and edits what it writes in place, so
-a comment somebody left in the file survives a `set`.
+none, so the demo falls back to a file in the home directory. The demo's `TOOL_CONFIG` is the
+override a test or a user can reach for. `json()` reads a `.json` as JSONC and edits what it writes
+in place, so a comment somebody left in the file survives a `set`.
 
 Layers are listed bottom first and the last one is on top, so a system file under a user file is
 `[{ name: 'system', readOnly: true, store: json('/etc/tool/config.json') }, { name: 'user', ... }]`.

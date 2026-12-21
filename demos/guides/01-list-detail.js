@@ -9,7 +9,6 @@ import { ListView } from '@ttylabs/sigil/components/list-view';
 import { onMount } from '@ttylabs/sigil/renderer';
 import { Computed, State } from '@ttylabs/sigil/signals';
 import { ui } from '@ttylabs/sigil/template';
-import { fileURLToPath } from 'node:url';
 
 export const stylesheet = `
   .app { flex-direction: column; flex-grow: 1; border: round; border-color: gray }
@@ -57,6 +56,6 @@ export function App() {
   `;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (import.meta.main) {
   process.exitCode = await runApp(App, { sheets: [stylesheet] }).exited;
 }
