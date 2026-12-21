@@ -1894,36 +1894,42 @@ below with the measurements.
   preview not asking for a frame fails it. The other examples' tests, which spelled
   the Escape the old way, use the same helper now.
 
-- **The two "refuse a file" tests stalled for the whole of their limit, once each, and
-  the wait that should have said what the screen showed was as long as the limit
+- **The two "refuse a file" tests waited for `└`, which `└── Loading…` also draws
   (SIG-1348).** `should refuse a binary file, and say so` and `should refuse a file
   that is not UTF-8` each hit vitest's 5000 ms on the self-hosted macOS runner
-  (`yojimbo`), on node 26, on 2026-12-20, and each passed on a re-run. Read from the
-  `test-durations-*` artifacts of the 40 runs then kept: both are 30 to 40 ms at the
-  median on every OS, and **no passing run of either is slower than 132 ms** (macOS
-  node 22 and 24: 116 ms at most; Windows 76; Linux 132) -- so it is a stall of a
-  single test and not a slow tail, and the other tests of the file in the two failing
-  jobs ran at their usual speed (`should show the tab to the right ...` 403 ms against
-  a median of 448). The refusal path is not what stalls: the same `read()` is behind
-  every test that opens a file, and the two throw a `CLIError` that `open()`
-  catches. 25 parallel runs of the whole file under six busy loops on a machine at a
-  load of 23, and 400 mount-and-refuse loops in one process, reproduced nothing, and
-  the screen at the moment of `Enter` is the refusal in the footer. **The cause was not
-  found**, and what is recorded is what the evidence rules out and what it cannot:
-  a stall of a few seconds in a worker on a runner with three job slots
-  is what fits, and a missing "Cannot open" on a screen is not excluded.
+  (`yojimbo`, node 26) on 2026-12-20, and each passed on a re-run. Read from the
+  `test-durations-*` artifacts of the 40 runs then kept, both are 25 to 40 ms at the
+  median on every OS and **no passing run of either is slower than 132 ms**, so it was
+  one test failing for the whole of its limit and not a slow tail; the rest of the
+  file in the failing jobs ran at its usual speed. The refusal path is not slow --
+  `read()` is synchronous and `open()` catches what it throws -- and 400 refusals in
+  one process and 25 runs of the file under six busy loops reproduced nothing, which
+  is also what a race on the clock rather than on the CPU predicts.
 
-  What was wrong and is fixed is that either would have read the same. `until()`
-  waited **5000 ms from its own start**, which is the limit of the test it was in, so
-  a screen that never came ended as `Test timed out in 5000ms` with nothing on it
-  (the `[timed-out test]` line cannot see a body that is only waiting on a promise).
-  The file's limit is 15 s now (`vi.setConfig`, as `examples/chat` does for the same
-  reason), `until()` gives up after 10 s of its own and says how long into the test it
-  was, and the screen. A stall that ends inside 15 s passes; a screen that never comes
-  fails with the screen, which is the finding the next occurrence needs. `go-to-line.test.ts`
-  had the same loop and the same limit and got the same two changes. Sabotaged by
-  making the refusal say something else: the test fails after 10 s naming `Cannot open`,
-  and prints the tree with the cursor on `blob.bin` and the editor's empty panel.
+  It was a race in `mount()`. It waited for `/[├└]/` as the sign the tree had read
+  the directory, and the tree reads it with an asynchronous `readdir` and draws
+  `└── Loading…` under the open root until the read lands -- which also matches. A
+  `readdir` slower than the two frames `mount()` takes (a threadpool round trip on a
+  runner running three jobs) returned it with the loading row on the screen, and the two
+  tests pressed `Down` and `Enter` without looking: `Down` had no row to move to,
+  `Enter` landed on the root and closed it, and nothing ever pressed `Enter` on the
+  file, so `Cannot open` never came and the wait ran to the limit. Every other test
+  opens a file through `open()`, which presses `Down` until the cursor row names it and
+  so heals the race. `mount()` now waits for a row **and** for the loading one to be
+  gone. `should wait for the directory to be read, and not for the row that says it
+  is being` delays `readdir` by 300 ms and fails with the old wait, which was
+  sabotaged to check it. Found by the round-1 reviewer, who delayed `readdir` and watched
+  the root close.
+
+  The other half is that the failure said nothing. `until()` waited 5000 ms from its own
+  start, the limit of the test it was in, so a screen that never came was a bare
+  `Test timed out in 5000ms` (the `[timed-out test]` line cannot see a body that is only
+  waiting on a promise). The deadline is `startedAt + 4000` now, counted from the start
+  of the test and not of the call, so a chain of waits cannot add up past the limit, and
+  the message says the screen. `go-to-line.test.ts` had the same loop and the same limit
+  and got the same change; its `mount()` waits for the file's name, which is not exposed to
+  the race. `selection.test.ts` has a third `until()` that asserts at the end and fails with
+  the screen already.
 
 - **Not done:** undo, which the area does not have; a new file, a rename and a
   delete from the tree; a search; and reading a file changed on disk again.

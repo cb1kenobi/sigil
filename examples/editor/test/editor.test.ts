@@ -15,6 +15,8 @@ import {
   type TestTerminal,
 } from '@ttylabs/sigil/testing';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import fsPromises from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -86,16 +88,13 @@ const CTRL_END = `${ESC}[1;5F`;
 /** The one mounted now, which `afterEach` quits if the test did not. */
 let running: Mounted | undefined;
 
-// A test here is tens of milliseconds, and on the self-hosted macOS runner two of them
-// each stalled for the whole of the default 5 s, once, with the rest of the file at its
-// usual speed (SIG-1348). The limit is wide enough to ride a stall out, and `until()`
-// below gives up well inside it, so a screen that never comes is a failure that shows
-// the screen and not a bare "Test timed out in 5000ms". See "The two refuse-a-file tests
-// stalled" under the text editor in examples/AGENTS.md.
-vi.setConfig({ testTimeout: 15_000 });
-/** How long `until()` waits for a screen: under the limit above, so that it is what fails. */
-const UNTIL_MS = 10_000;
-/** When the running test began, for the message of an `until()` that gave up. */
+/**
+ * How long into a test `until()` gives up, which is inside the 5 s limit so that what
+ * fails is the wait, with the screen, and not a bare "Test timed out in 5000ms"
+ * (SIG-1348).
+ */
+const UNTIL_MS = 4000;
+/** When the running test began: the wait's deadline is counted from it, not from the call. */
 let startedAt = Date.now();
 
 /**
@@ -140,17 +139,16 @@ async function mount(dir: string, opts: { colorLevel?: 0 | 1 } = {}): Promise<Mo
     screen,
     term,
     async until(what) {
-      const began = Date.now();
+      const deadline = startedAt + UNTIL_MS;
       for (;;) {
         await frame(app);
         const now = screen();
         if (typeof what === 'string' ? now.includes(what) : what.test(now)) {
           return;
         }
-        if (Date.now() - began > UNTIL_MS) {
+        if (Date.now() > deadline) {
           throw new Error(
-            `The screen never showed ${String(what)} in ${UNTIL_MS} ms, ` +
-              `${Date.now() - startedAt} ms into the test:\n${now}`
+            `The screen never showed ${String(what)} ${UNTIL_MS} ms into the test:\n${now}`
           );
         }
         await new Promise((resolve) => setTimeout(resolve, 5));
@@ -159,8 +157,10 @@ async function mount(dir: string, opts: { colorLevel?: 0 | 1 } = {}): Promise<Mo
     writes,
   };
   running = mounted;
-  // the tree reads the directory once it is drawn, which is a promise away
-  await mounted.until(/[├└]/u);
+  // the tree reads the directory once it is drawn, which is a promise away, and
+  // draws a `└── Loading…` row in the meantime: so the wait is for a row and for
+  // that one to be gone, or `Down` and `Enter` land on the root and close it (SIG-1348)
+  await mounted.until(/^(?![\s\S]*Loading)[\s\S]*[├└]/u);
   return mounted;
 }
 
@@ -641,6 +641,27 @@ describe('the editor', () => {
     expect(it.screen()).toMatch(/ a\.txt ● +b\.txt /u);
     expect(it.screen()).not.toMatch(/b\.txt +a\.txt/u);
     expect(it.screen()).toMatch(/ 1 !a /u);
+  });
+
+  it('should wait for the directory to be read, and not for the row that says it is being', async () => {
+    // a runner that reads a directory slower than the two frames `mount()` takes drew
+    // `└── Loading…` where `mount()` waited for `└`, so `Down` found nothing to move to and
+    // `Enter` closed the root: no file was ever opened, and the test waited out its limit
+    const real = fsPromises.readdir;
+    fsPromises.readdir = (async (...args: Parameters<typeof real>) => {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      return real(...args);
+    }) as typeof real;
+    syncBuiltinESMExports();
+    try {
+      const it = await mount(workspace({ 'blob.bin': 'a\u0000b' }));
+      expect(it.screen()).not.toContain('Loading');
+      await it.press(KEYS.down, KEYS.enter);
+      await it.until('Cannot open');
+    } finally {
+      fsPromises.readdir = real;
+      syncBuiltinESMExports();
+    }
   });
 
   it('should refuse a binary file, and say so', async () => {
