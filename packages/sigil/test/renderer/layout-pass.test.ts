@@ -1,6 +1,7 @@
 import { box, type Element, raw, resolveStyles, text } from '../../src/element/index.js';
+import * as paint from '../../src/element/paint.js';
 import { createLayoutPass } from '../../src/renderer/layout-pass.js';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 /**
  * The frame's layout on its own: what size the canvas is to be, and the arrange
@@ -245,12 +246,14 @@ describe('a canvas that follows its content, laid out again after a change (SIG-
     const pass = build({ autoHeight: true }, backend, () => rows.root, SCREEN);
     pass.layoutInto();
 
-    // a row grows, then shrinks back below where it started, then one is hidden
+    // a row grows, then shrinks back, then others change, and one stays as it was: the frames
+    // that change the canvas lay out from nothing and the rest from what was kept
     const edits: [number, number][] = [
       [4, 4],
       [4, 1],
       [9, 2],
       [20, 5],
+      [9, 1],
       [9, 1],
     ];
     for (const [index, height] of edits) {
@@ -269,25 +272,108 @@ describe('a canvas that follows its content, laid out again after a change (SIG-
     }
   });
 
-  it('should lay out from nothing when the canvas had to change size', () => {
-    // the layout kept is of the canvas as it was, so the first frame after a resize cannot be
-    // laid out from it, and neither is the one that grows the canvas again
+  it('should lay out from nothing when the canvas had to change size, and from what it kept after', () => {
+    // the layout kept is of the canvas as it was, so the frame after a resize is not laid out
+    // from it, and a canvas that grows every frame is not made to lay out twice for each
     const rows = counted(10);
     const backend = canvas(40, 1);
     const pass = build({ autoHeight: true }, backend, () => rows.root, SCREEN);
+    const arranged = vi.spyOn(paint, 'arrangeChanged');
+    try {
+      pass.layoutInto();
+      const row = new Map([[rows.elements[2] as Element, false]]);
+      // the first frame changed the canvas, so the one after it is laid out from nothing too
+      pass.layoutInto(row);
+      // what each call was told changed: `undefined` is a layout from nothing
+      const told = (): string[] =>
+        arranged.mock.calls.map((call) => (call[5] === undefined ? 'nothing' : 'changes'));
+
+      arranged.mockClear();
+      rows.heights[2] = 6;
+      pass.layoutInto(row);
+      expect(backend.height).toBe(15);
+      expect(
+        told(),
+        'the frame that grows is laid out once from what was kept, then again'
+      ).toEqual(['changes', 'nothing']);
+
+      arranged.mockClear();
+      rows.heights[2] = 7;
+      pass.layoutInto(row);
+      expect(backend.height).toBe(16);
+      expect(told(), 'the frame after a resize was laid out from what was kept').toEqual([
+        'nothing',
+      ]);
+
+      // the frame after the one that resized is laid out from nothing and does not
+      arranged.mockClear();
+      pass.layoutInto(row);
+      expect(backend.height).toBe(16);
+      expect(told()).toEqual(['nothing']);
+
+      arranged.mockClear();
+      pass.layoutInto(row);
+      expect(told(), 'a canvas that held its size was not laid out from what was kept').toEqual([
+        'changes',
+      ]);
+    } finally {
+      arranged.mockRestore();
+    }
+  });
+
+  it('should be as wide as what it holds when that is narrower than the screen', () => {
+    // sized by a second measure, at the width the first one came to
+    const widths = [10, 12];
+    const rows = [0, 1].map((i) =>
+      raw({ measure: () => ({ height: 1, width: widths[i] ?? 0 }), paint: () => {} })
+    );
+    const root = box({ 'flex-direction': 'column' }, ...rows);
+    resolveStyles(root);
+    const backend = canvas(40, 1);
+    const pass = build({ autoHeight: true, autoWidth: true }, backend, () => root, SCREEN);
     pass.layoutInto();
+    expect(backend.width).toBe(12);
 
-    rows.heights[2] = 6;
-    pass.layoutInto(new Map([[rows.elements[2] as Element, false]]));
-    expect(backend.height).toBe(15);
-    rows.calls.fill(0);
-
-    rows.heights[2] = 7;
-    pass.layoutInto(new Map([[rows.elements[2] as Element, false]]));
-    expect(backend.height).toBe(16);
-    expect(
-      rows.calls.reduce((sum, n) => sum + n, 0),
-      'a canvas that grew was laid out from what it kept'
-    ).toBeGreaterThan(rows.calls[2] as number);
+    pass.layoutInto(new Map([[rows[0] as Element, false]]));
+    pass.layoutInto(new Map([[rows[0] as Element, false]]));
+    widths[0] = 20;
+    pass.layoutInto(new Map([[rows[0] as Element, false]]));
+    expect(backend.width, 'the canvas follows the row that widened').toBe(20);
+    widths[0] = 5;
+    widths[1] = 6;
+    pass.layoutInto(
+      new Map([
+        [rows[0] as Element, false],
+        [rows[1] as Element, false],
+      ])
+    );
+    expect(backend.width, 'and narrows with them').toBe(6);
+  });
+  it('should be as tall as what it holds at the width it came to', () => {
+    // a row that reports 25 columns and wraps to two lines in anything narrower than the screen:
+    // the height is asked again at the 25, which is what the canvas is
+    const wraps = raw({
+      measure: (width: number) => ({ height: width < 40 ? 2 : 1, width: 25 }),
+      paint: () => {},
+    });
+    const root = box({ 'flex-direction': 'column' }, wraps);
+    resolveStyles(root);
+    const backend = canvas(40, 1);
+    const pass = build({ autoHeight: true, autoWidth: true }, backend, () => root, SCREEN);
+    pass.layoutInto();
+    pass.layoutInto(new Map([[wraps, false]]));
+    pass.layoutInto(new Map([[wraps, false]]));
+    pass.layoutInto(new Map([[wraps, false]]));
+    const arranged = vi.spyOn(paint, 'arrangeChanged');
+    try {
+      pass.layoutInto(new Map([[wraps, false]]));
+      // one layout from what was kept, which stood: measuring at the width the canvas came to is
+      // what says the canvas is the size it already is
+      expect(arranged).toHaveBeenCalledTimes(1);
+    } finally {
+      arranged.mockRestore();
+    }
+    expect(backend.width).toBe(25);
+    expect(backend.height).toBe(2);
   });
 });

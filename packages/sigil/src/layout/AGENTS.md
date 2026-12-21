@@ -3700,7 +3700,11 @@ the entry it belongs to.
   than the measure said, by a layout from nothing, and every arrange in that path goes through
   the same `Arrangement` so that what is kept is always of the last layout and never of one
   before it. A frame with no `changes` (the first, a `full` one) takes the old shape through the
-  same `Arrangement`.
+  same `Arrangement`. One thing differs that is visible: `resized` is filled by the layout that
+  was thrown away as well as by the one that stands, so on a frame that changes the canvas an
+  `onResize` can be dispatched in another order than a layout from nothing finds. The set of calls
+  per frame is the same, since `settleResized()` asks again what each was told, and the order is
+  not one the hooks entry above promises.
 
   **What it costs, and what it does not buy.** The first frame laid out from what was kept pays
   for the root's question once, since a layout from nothing asks the questions of a placement
@@ -3724,7 +3728,10 @@ the entry it belongs to.
   through the element API, the canvas's height against the old algorithm written out in the
   test (measure, arrange, grow to the extent) and every element's boxes against a layout from
   nothing, which also counts that frames were partial and that the canvas changed size. Each was
-  sabotaged: never laying out from what was kept fails the two count tests, and measuring
+  sabotaged: never laying out from what was kept fails the two count tests, `resizing` never
+  set fails the one that counts what each layout was told, measuring the canvas at the first width
+  where it came to another fails the auto-width one (the end state is the same, because the extent
+  check grows the canvas back, so that test counts the layouts from nothing), and measuring
   before the layout fails the differential. A prompt's bytes were held fixed the way SIG-1339's
   were: every chunk written, with the answer, from the base build and from this one, for
   `select()` and `multiselect()` over sixty plain choices and a list with a hint that wraps,
