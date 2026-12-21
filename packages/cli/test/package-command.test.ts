@@ -1180,7 +1180,6 @@ describe('sigil package', () => {
     it.skipIf(!hasBuildSea)(
       'should write no launcher for --runtime node when compileCache is on, and say it ignored it',
       async () => {
-        removeOutWhenDone();
         const app = linkedFixture(join(fixtures, 'buildable'), 'sigil-pkg-cache-');
         writeFileSync(join(app, CONFIG_FILE), '{ "compileCache": true }\n');
         const node = ['--runtime', 'node', '--target', label(hostTarget())];
@@ -1204,7 +1203,16 @@ describe('sigil package', () => {
         expect(cmd.stdout).toBe('hello Ada\n');
 
         // and a report that owns the output carries the same warning instead of drawing it
-        const json = await sigil('package', app, '--out', out, ...node, '--json');
+        // into a directory of its own: `out` holds a binary this test ran, which a Windows
+        // `rmSync()` may not remove the moment after (SIG-1086)
+        const json = await sigil(
+          'package',
+          app,
+          '--out',
+          tempDir('sigil-pkg-cache-json-'),
+          ...node,
+          '--json'
+        );
         const body = JSON.parse(json.out) as {
           diagnostics: { message: string; severity: string }[];
         };

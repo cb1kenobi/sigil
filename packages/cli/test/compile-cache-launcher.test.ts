@@ -3,7 +3,15 @@ import { bundleWrites } from '../src/commands/_inspect.ts';
 import { linkedFixture } from './copy-fixture.ts';
 import { run as spawnNode } from './spawned.ts';
 import { tempDir } from './temp.ts';
-import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -232,6 +240,24 @@ describe("an executable of the app's own, with it on", () => {
       'sigil.json: warning: "compileCache" is ignored for a build with --bin'
     );
     expect(ran.stderr.match(/"compileCache" is ignored/g)).toHaveLength(1);
+
+    // and a report that owns the output carries it instead of drawing it
+    const json = await spawnNode(cli, app, ['build', '--json', '--bin', 'src/bin.ts'], {
+      NODE_DISABLE_COMPILE_CACHE: '1',
+    });
+
+    expect(json.code, json.stderr).toBe(0);
+    expect(json.stderr).not.toContain('compileCache');
+    const { diagnostics } = JSON.parse(json.stdout) as {
+      diagnostics: { message: string; severity: string }[];
+    };
+
+    expect(diagnostics).toContainEqual(
+      expect.objectContaining({
+        message: expect.stringContaining('"compileCache" is ignored for a build with --bin'),
+        severity: 'warning',
+      })
+    );
     expect(existsSync(join(app, 'dist', appFile(NAME)))).toBe(false);
     expect(readFileSync(join(app, 'dist', `${NAME}.mjs`), 'utf-8')).not.toContain(
       'enableCompileCache'
@@ -268,6 +294,21 @@ describe('a build with it on that does not finish', () => {
     expect(ran.stderr).toContain('a-package-nothing-resolves');
     expect(existsSync(join(app, 'dist', appFile(NAME)))).toBe(false);
     expect(existsSync(join(app, 'dist', `${NAME}.mjs`))).toBe(false);
+  }, 120_000);
+});
+
+describe('a build with it on that finds a directory at the launcher', () => {
+  it('should refuse in the sentence every other file gets, and not with the file system error', async () => {
+    const app = linkedFixture(fixture, 'sigil-cache-dir-');
+    writeFileSync(join(app, 'sigil.json'), '{ "compileCache": true }\n');
+    mkdirSync(join(app, 'dist', `${NAME}.mjs`), { recursive: true });
+    const ran = await spawnNode(cli, app, ['build', '--quiet', '--no-clean'], {
+      NODE_DISABLE_COMPILE_CACHE: '1',
+    });
+
+    expect(ran.code).toBe(1);
+    expect(ran.stderr).toContain('which is a directory');
+    expect(ran.stderr).not.toContain('EISDIR');
   }, 120_000);
 });
 

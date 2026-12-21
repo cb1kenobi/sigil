@@ -12567,7 +12567,9 @@ passed by `sigil build` only, and acted on by `bundleOnce()`.
   unresolved import, SIG-1354). The launcher is written after every gate, so no gate could remove
   it. `bundleOnce()` now removes the executable's path just before it writes a launched build,
   so a build that does not finish leaves no executable at all -- which is what a refusal already
-  left when the executable was the bundle itself and the write overwrote it. One `rmSync()`
+  left when the executable was the bundle itself and the write overwrote it. (A symlink at the
+  executable's path is replaced by the launcher, where an unlaunched build writes through it; the
+  removal is of the link, and nothing it pointed at is touched.) One `rmSync()`
   covers every later refusal and a write that fails partway, where adding the launcher to each
   `undo()` would not cover the second. `compile-cache-launcher.test.ts` is the regression.
 - **What the app's own code sees with the launcher on is documented and not handled.** Measured

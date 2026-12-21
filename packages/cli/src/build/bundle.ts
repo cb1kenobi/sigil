@@ -1062,7 +1062,12 @@ async function bundleOnce(options: BundleOptions): Promise<BundleResult> {
           // Node's error that reaches `escaped()` and not rolldown's rewrite of
           // one (SIG-559). `refusedWith` is what carries it out of the hook
           try {
-            prepareOutput(dir, Object.keys(outputBundle));
+            // the launcher is written after the bundle and is not in it, so it is asked about
+            // here too: a directory at its path is the same sentence as at any other file's
+            prepareOutput(
+              dir,
+              launched ? [...Object.keys(outputBundle), entryFile] : Object.keys(outputBundle)
+            );
           } catch (e: unknown) {
             refused = e instanceof Error ? e.message : String(e);
             refusedWith = e instanceof Error ? e : undefined;
