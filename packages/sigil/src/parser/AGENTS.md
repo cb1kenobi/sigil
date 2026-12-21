@@ -2678,7 +2678,12 @@ worst the boolean ever did was the hint. Anything else that names no boolean
   itself -- the thing to rename -- rather than the level that lists it, which
   the message already says. Only these two refusals carry one: two routes
   claiming a name, and two index modules, still locate at the commands
-  directory, which is the next thing to do if one is wanted. Pinned by
+  directory, which is the next thing to do if one is wanted. Unlike SIG-1284's,
+  this is breaking for an app that worked: a package called `index` was a
+  reachable command, and it now fails the whole level that holds it, which is
+  what a directory called `index` does. Not closed, and not this entry's: a
+  `commands.json` `alias` of `index` beside an index module is a third way to the
+  same collision. Pinned by
   `should refuse a package whose manifest is called index`, `should not read a
   directory called index.mjs as the index module` and `should say which directory
   a refusal is about, as data` in `routing.test.ts`, and one test each in

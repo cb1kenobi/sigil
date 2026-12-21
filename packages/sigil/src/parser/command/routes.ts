@@ -1084,7 +1084,7 @@ function entryRoute(dir: string, entry: Dirent): Route | undefined {
           'SIGIL_COMMAND_NAME_INVALID',
           `Cannot route the package "${escapeControls(path)}": its package.json name is ` +
             `"${escapeControls(String(pkg.name))}", and "${INDEX_NAME}" is the name of a directory's own command, ` +
-            'so a package cannot be called it. Rename the package'
+            'so a package cannot be called it. Change or remove the "name" in its package.json'
         ),
         { [ROUTE_ERROR_PATH]: path }
       );
