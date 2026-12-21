@@ -834,6 +834,44 @@ export function measureSubtree(
 }
 
 /**
+ * `measureSubtree()` against the measurements a persistent layout kept, with no height named
+ * (SIG-1344).
+ *
+ * Not exported from the package, and not `measureSubtree()` with a fourth argument, for the
+ * reason `layoutTreeInto()` is not `layoutTree()` with one: a cache is what the renderer's
+ * layout state is and a caller of the public entry has none. What it answers is what a measure
+ * from nothing would, provided every node a change reached has forgotten what it measured --
+ * which is what a `relayoutTree()` that has just run leaves true of the cache it was given.
+ *
+ * @param node - The node to measure.
+ * @param availableWidth - The width to measure against, as `measureSubtree()` takes it.
+ * @param cache - The measurements a layout state kept, which this adds the answer to.
+ * @returns The intrinsic size.
+ */
+export function measureSubtreeIn(
+  node: LayoutNode,
+  availableWidth: number,
+  cache: MeasureCache
+): Measurement {
+  checkSize('measureSubtree()', 'availableWidth', availableWidth);
+  try {
+    return measure(
+      node,
+      {
+        available: availableWidth,
+        containing: availableWidth,
+        crossWidth: false,
+        definite: true,
+        height: undefined,
+      },
+      cache
+    );
+  } catch (error) {
+    throw deepTreeError(error);
+  }
+}
+
+/**
  * The height of the measured node itself where it declares one as a share of the room
  * (SIG-980).
  *

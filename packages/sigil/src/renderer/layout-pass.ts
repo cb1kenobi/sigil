@@ -24,9 +24,15 @@
  */
 
 import type { CanvasBackend } from '../canvas/index.js';
-import { arrange, type Element, type Placed } from '../element/index.js';
-import { Arrangement, arrangeChanged, arrangedExtent } from '../element/paint.js';
-import { measureSubtree } from '../layout/index.js';
+import type { Element, Placed } from '../element/index.js';
+import {
+  Arrangement,
+  arrangeChanged,
+  arrangedAt,
+  arrangedExtent,
+  measureArranged,
+} from '../element/paint.js';
+import { type LayoutResult, type Measurement, measureSubtree } from '../layout/index.js';
 import type { Terminal } from '../terminal/index.js';
 
 /** What the renderer lends it. */
@@ -85,6 +91,13 @@ export function createLayoutPass(context: LayoutPassContext): LayoutPass {
   const resized = new Set<Element>();
   const shifted = new Map<Element, Placed>();
   const arrangement = new Arrangement();
+  // whether the last layout had to change the canvas's size, which is when the next is not
+  // laid out from what it kept: it was about to be laid out again at another size (SIG-1344)
+  let resizing = false;
+  const canvasSize = (): { height: number; width: number } => ({
+    height: backend.height,
+    width: backend.width,
+  });
 
   function layoutInto(changes?: ReadonlyMap<Element, boolean>): void {
     const root = context.root();
@@ -113,7 +126,22 @@ export function createLayoutPass(context: LayoutPassContext): LayoutPass {
     // a canvas that follows its content is measured at the screen, since that is
     // the most it may have; one whose width is settled is measured at that
     const offered = autoWidth ? Math.max(1, terminal.width) : backend.width;
-    const measured = measureSubtree(root, offered);
+
+    // The canvas as it is, laid out first where what the last layout kept can say what changed
+    // (SIG-1344). The measure below is then asked of the measurements that layout left, which
+    // are the ones a change did not reach and the ones it asked again, and not of the whole tree
+    // from nothing -- which is what laying out first is for. Only where the canvas has the size
+    // that layout was made at and did not change size last time: a layout at a size that is
+    // about to change is thrown away, and a canvas that follows content that grows every frame
+    // would pay for one each.
+    let result: LayoutResult | undefined;
+    let measured: Measurement;
+    if (changes && !resizing && arrangedAt(arrangement, root, canvasSize())) {
+      result = arrangeChanged(arrangement, root, canvasSize(), resized, shifted, changes).result;
+      measured = measureArranged(arrangement, root, offered);
+    } else {
+      measured = measureSubtree(root, offered);
+    }
     const width = autoWidth
       ? Math.min(offered, Math.max(1, Math.ceil(measured.width)))
       : backend.width;
@@ -124,21 +152,25 @@ export function createLayoutPass(context: LayoutPassContext): LayoutPass {
     // the height of a wrap that never happens is the wrong number of rows to
     // reserve. One measure where the width did not move, since then the answer
     // above already is the answer
-    const content = width === offered ? measured : measureSubtree(root, width);
+    const content =
+      width === offered
+        ? measured
+        : result
+          ? measureArranged(arrangement, root, width)
+          : measureSubtree(root, width);
     const height = autoHeight
       ? Math.min(room, Math.max(1, Math.ceil(content.height)))
       : backend.height;
 
+    // a layout made at the size the canvas already is stands; anything else is made again at
+    // the size it is to be
+    resizing = false;
     if (width !== backend.width || height !== backend.height) {
       backend.resize(width, height);
+      resizing = true;
+      result = undefined;
     }
-
-    const result = arrange(
-      root,
-      { height: backend.height, width: backend.width },
-      resized,
-      shifted
-    );
+    result ??= arrangeChanged(arrangement, root, canvasSize(), resized, shifted, undefined).result;
 
     // and laid out again where it reached further than it measured, which is the
     // same second pass `renderToString()` takes and for the same reason: a row
@@ -150,7 +182,8 @@ export function createLayoutPass(context: LayoutPassContext): LayoutPass {
       const used = Math.min(room, Math.max(1, Math.ceil(arrangedExtent(result).height)));
       if (used > backend.height) {
         backend.resize(backend.width, used);
-        arrange(root, { height: backend.height, width: backend.width }, resized, shifted);
+        resizing = true;
+        arrangeChanged(arrangement, root, canvasSize(), resized, shifted, undefined);
       }
     }
   }
