@@ -22,6 +22,7 @@ const MANIFEST = 'was not found at';
 
 /** Runs `main()` over a schema in a child, and answers with every dist chunk it loaded. */
 function chunksLoaded(extensions: string | undefined): string[] {
+  // `extensions` is the source text of the value, so that an empty object can be asked about
   const dir = tempDir('sigil-lazy-mount-');
   const script = join(dir, 'probe.mjs');
   writeFileSync(
@@ -38,7 +39,7 @@ registerHooks({
 });
 const { main } = await import(${JSON.stringify(pathToFileURL(join(dist, 'index.mjs')).href)});
 const schema = { name: 'app', commands: { go: { run() {} } } };
-${extensions === undefined ? '' : `schema.extensions = { ext: ${JSON.stringify(extensions)} };`}
+${extensions === undefined ? '' : `schema.extensions = ${extensions};`}
 await main({ argv: ['go'], schema, stdout: { write() {} }, stderr: { write() {} } });
 process.stdout.write(JSON.stringify(urls));
 `
@@ -67,8 +68,16 @@ describe('the extension machinery', () => {
     expect(carrying(urls, MANIFEST)).toEqual([]);
   });
 
+  it('should not be loaded by a main() whose schema lists an empty extensions object', () => {
+    const urls = chunksLoaded('{}');
+
+    expect(urls.length).toBeGreaterThan(5);
+    expect(carrying(urls, MOUNT)).toEqual([]);
+    expect(carrying(urls, MANIFEST)).toEqual([]);
+  });
+
   it('should be loaded by a main() whose schema lists one', () => {
-    const urls = chunksLoaded(sigilPackage('lazy-mount-present'));
+    const urls = chunksLoaded(`{ ext: ${JSON.stringify(sigilPackage('lazy-mount-present'))} }`);
 
     expect(carrying(urls, MOUNT)).not.toEqual([]);
     expect(carrying(urls, MANIFEST)).not.toEqual([]);

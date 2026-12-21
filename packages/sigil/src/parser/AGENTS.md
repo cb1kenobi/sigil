@@ -4248,16 +4248,19 @@ written into the name), and each completion rule dropped (the walk, the spec).
   `loadCommand()` runs a load in the chain a command was built under);
   `extensions/error.ts` holds `ExtensionError` and `unusableExtension()`, which
   the parse and `help <name>` ask where they would otherwise say "unexpected
-  argument", and imports `CLIError` and `escapeControls()` only. There is one
+  argument", and imports `CLIError`, `escapeControls()` and the `Internal` key only. There is one
   definition of each: `manifest.ts` imports `ExtensionError` from the leaf rather
   than re-exporting it, and `@ttylabs/sigil/extensions` exports the same class.
   `unusableExtension()` reads `skippedExtensions` off the contexts it is given,
   which an app with no extension never has, so it needs nothing the mount does.
-- **The boundary is `mountExtensions()`, and it is taken after the checks that are
-  the app's own.** `extensions` not a plain object and an invalid mount name still
-  throw first, in the same order and with the same messages, and an empty
-  `extensions: {}` returns without importing: the import waits for the first entry
-  that is actually mounted. A command whose `extensions` is read later -- a loaded
+- **The boundary is `mountExtensions()`, and it is taken after the shape check.**
+  `extensions` not a plain object still throws first, and an empty `extensions: {}`
+  returns without importing. The import is then taken once, before the entries are
+  walked, so an invalid mount name or a declaration `normalizeDeclaration()` refuses
+  loads the mount and then throws the same error, in the same order and with the same
+  message as before -- hoisting a name check above the import would change which
+  error wins when a later entry is bad and an earlier one is not, which is the
+  reason it was not done. A command whose `extensions` is read later -- a loaded
   module's, a mounted schema's own -- goes through the same function, so there is no
   second place that loads it. `mountExtensions()` was `async` already, so the import
   adds no turn of the queue to an app without extensions.
