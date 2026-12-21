@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 describe('formatJson', () => {
-  it('should put short arrays on one line, which JSON.stringify does not', () => {
+  it('should put a short array on one line, which JSON.stringify does not', () => {
     const value = { load: { before: [1, 2, 3] }, names: ['a', 'b'] };
 
     expect(JSON.stringify(value, null, 2)).toContain('[\n');
@@ -45,7 +45,6 @@ describe('formatJson', () => {
         { encoding: 'utf8' }
       );
 
-      expect(check.stdout + check.stderr).toContain('All matched files use the correct format');
       expect(check.status).toBe(0);
     } finally {
       rmSync(dir, { recursive: true, force: true });

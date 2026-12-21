@@ -1,8 +1,8 @@
 /**
  * JSON as the repository's formatter leaves it.
  *
- * `JSON.stringify(value, null, 2)` and oxfmt disagree about short arrays and objects, which oxfmt
- * puts on one line, so a file written the first way fails `pnpm check`'s format step the moment
+ * `JSON.stringify(value, null, 2)` and oxfmt disagree about short arrays, which oxfmt puts on one
+ * line (an object stays as it was laid out, `objectWrap: preserve`), so a file written the first way fails `pnpm check`'s format step the moment
  * it is committed (SIG-1342). `benchmarks/baseline/` is committed on purpose, so the file
  * `bench:baseline` writes is run through the formatter that checks it, and recording a baseline
  * and committing it is one step. AGENTS.md records why this and not an ignore entry.
@@ -56,9 +56,9 @@ export function formatJson(text) {
     throw new Error(`oxfmt did not run: ${result.error.message}`, { cause: result.error });
   }
   if (result.status !== 0) {
-    throw new Error(
-      `oxfmt exited ${result.status}: ${result.stderr.trim() || result.stdout.trim()}`
-    );
+    const how =
+      result.status === null ? `was stopped by ${result.signal}` : `exited ${result.status}`;
+    throw new Error(`oxfmt ${how}: ${result.stderr.trim() || result.stdout.trim()}`);
   }
   return result.stdout;
 }

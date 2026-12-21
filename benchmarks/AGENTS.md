@@ -946,7 +946,7 @@ order a reader meets it.
   run's partial file from being committed by accident.
 - **A run is written as the formatter leaves it, so recording a baseline and committing it is
   one step (SIG-1342).** `writeRun()` wrote `JSON.stringify(run, null, 2)`, and oxfmt puts a
-  short array or object on one line, so a fresh `baseline/*.json` failed `pnpm check`'s format
+  short array on one line (an object stays as laid out, `objectWrap: preserve`), so a fresh `baseline/*.json` failed `pnpm check`'s format
   step and #1294 needed a second commit that only ran the formatter. `writeRun()` now passes the
   text through the repository's own oxfmt (`lib/format.mjs`), by standard input with
   `--stdin-filepath` and the root `.oxfmtrc.json` named explicitly -- no file is written twice,
@@ -957,7 +957,10 @@ order a reader meets it.
   oxfmt is a devDependency of the root and `benchmarks/` is a pnpm root of its own, but it cannot
   run without the repository around it (it times the repository's `dist/`), so the formatter is
   resolved from the repository root and `scripts/run.mjs` calls it once before the first suite:
-  a run is minutes of work and a missing formatter is found out then and not at the end. The
+  a run is minutes of work and a missing formatter is found out then and not at the end. A
+  formatter that fails after that point (a `pnpm install` in the checkout mid-run) does not
+  throw away the suites: `writeRun()` writes the `JSON.stringify` text with a warning, because an
+  unformatted file costs one `pnpm fmt` and a lost run costs the run. The
   partial files are formatted too, which costs about 40 ms each and keeps one writer. Pinned
   two ways in `run.test.mjs`: a written run passes `oxfmt --check`, and every file in
   `baseline/` read and written back is byte-identical, which is the committed baseline

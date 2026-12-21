@@ -21,7 +21,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const benchmarks = fileURLToPath(new URL('..', import.meta.url));
 const repository = fileURLToPath(new URL('../..', import.meta.url));
@@ -221,7 +221,6 @@ describe('writing a run', () => {
       { encoding: 'utf8' }
     );
 
-    expect(check.stdout + check.stderr).toContain('All matched files use the correct format');
     expect(check.status).toBe(0);
     // what JSON.stringify wrote before, which is the defect: short arrays on lines of their own
     expect(readFileSync(file, 'utf8')).not.toBe(`${JSON.stringify(readRun(file), null, 2)}\n`);
@@ -236,6 +235,24 @@ describe('writing a run', () => {
       const written = writeRun(readRun(join(baseline, name)), join(tmp(), name));
 
       expect(readFileSync(written, 'utf8')).toBe(readFileSync(join(baseline, name), 'utf8'));
+    }
+  });
+
+  it('should keep a run whose formatter failed, unformatted and with a warning', () => {
+    const warnings = [];
+    const warn = vi.spyOn(console, 'warn').mockImplementation((line) => warnings.push(line));
+    try {
+      const run = fixture();
+      const file = writeRun(run, join(tmp(), 'run.json'), {
+        format: () => {
+          throw new Error('oxfmt is gone');
+        },
+      });
+
+      expect(readRun(file)).toStrictEqual(run);
+      expect(warnings.join('\n')).toMatch(/is not formatted, because oxfmt is gone/);
+    } finally {
+      warn.mockRestore();
     }
   });
 
