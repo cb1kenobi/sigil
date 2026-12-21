@@ -144,13 +144,13 @@ Where the binaries go, relative to the app. It deliberately does **not** fall ba
 
 ### `package.runtime`
 
-Type: `string`. Default: none. Read by: `sigil package`.
+Type: `string`. Default: none. Read by: `sigil package` and `sigil check`.
 
 Which runtime the binary embeds: `bun` or `node`, either with an optional version (`bun@1.3.14`, `node@26.12.1`). This is the one key with no default, because which runtime an app ships on is a fact about the app. Left out, `sigil package` asks at a terminal, and everywhere else, including whenever `--json` or `--format` is given, it stops and tells you to choose. When the file chose, `sigil package` says so, so a run that did not prompt is explained. `--runtime` beats it.
 
 ### `package.target`
 
-Type: `string[]`. Default: the machine the build runs on. Read by: `sigil package`.
+Type: `string[]`. Default: the machine the build runs on. Read by: `sigil package` and `sigil check`.
 
 The `<platform>-<arch>` targets to build for, such as `darwin-arm64`, `linux-x64` and `windows-x64`. A target that is not one is refused with the list of every target. Only Bun can build for more than one, because a Node single executable is made by injecting a blob into the host's own `node`. `--target` beats it, and is repeatable.
 
@@ -191,49 +191,49 @@ Each kind of check takes its own keys, and a key under the wrong kind is refused
 
 ### `updateCheck.type`
 
-Type: `"custom"`, `"github"`, `"none"` or `"npm"`. Default: none, and it is required whenever the section holds any of its keys. Read by: `sigil build` and `sigil package`.
+Type: `"custom"`, `"github"`, `"none"` or `"npm"`. Default: none, and it is required whenever the section holds any of its keys. Read by: `sigil build`, `sigil package` and `sigil check`.
 
 Which kind of check this is. There is no default between the four, and a section with keys and no kind is refused rather than quietly becoming the npm check, which is what an app gets for declaring nothing at all. `none` is a declaration rather than an absence: it is how an app says it checks nothing, or that it passes a `checker` to `check()` in its own source, which beats whatever is baked in.
 
 ### `updateCheck.package`
 
-Type: `string`. Default: the app's manifest name. Read by: `sigil build` and `sigil package`. Kind: `npm`.
+Type: `string`. Default: the app's manifest name. Read by: `sigil build`, `sigil package` and `sigil check`. Kind: `npm`.
 
 The package to ask the registry about. An npm check with no name here and no name in the manifest is an error.
 
 ### `updateCheck.distTag`
 
-Type: `string`. Default: `latest`. Read by: `sigil build` and `sigil package`. Kind: `npm`.
+Type: `string`. Default: `latest`. Read by: `sigil build`, `sigil package` and `sigil check`. Kind: `npm`.
 
 The dist tag whose version is the newest.
 
 ### `updateCheck.registry`
 
-Type: `string`. Default: npm's. Read by: `sigil build` and `sigil package`. Kind: `npm`.
+Type: `string`. Default: npm's. Read by: `sigil build`, `sigil package` and `sigil check`. Kind: `npm`.
 
 The registry to ask: an absolute `https://` URL with a host, and no credentials, query or fragment.
 
 ### `updateCheck.repo`
 
-Type: `string`. Default: none, and required for a `github` check. Read by: `sigil build` and `sigil package`. Kind: `github`.
+Type: `string`. Default: none, and required for a `github` check. Read by: `sigil build`, `sigil package` and `sigil check`. Kind: `github`.
 
 The repository as `owner/name`, in the characters GitHub allows. A release's tag is read as the version.
 
 ### `updateCheck.url`
 
-Type: `string`. Default: none, and required for a `custom` check. Read by: `sigil build` and `sigil package`. Kind: `custom`.
+Type: `string`. Default: none, and required for a `custom` check. Read by: `sigil build`, `sigil package` and `sigil check`. Kind: `custom`.
 
 The `https://` URL to GET, with a host and no credentials or fragment. It may carry a query. There is no `headers` key: a header value is often a credential and this file is committed, so an endpoint that needs one is `customChecker({ headers })` in the app's own source, passed as `checker`.
 
 ### `updateCheck.path`
 
-Type: `string[]`. Default: none, and required for a `custom` check. Read by: `sigil build` and `sigil package`. Kind: `custom`.
+Type: `string[]`. Default: none, and required for a `custom` check. Read by: `sigil build`, `sigil package` and `sigil check`. Kind: `custom`.
 
 Where the version sits in the JSON the endpoint returns, as a list of keys.
 
 ### `updateCheck.prefix`
 
-Type: `string`. Default: `v` for a `github` check, and nothing stripped for a `custom` one. Read by: `sigil build` and `sigil package`. Kind: `github` or `custom`.
+Type: `string`. Default: `v` for a `github` check, and nothing stripped for a `custom` one. Read by: `sigil build`, `sigil package` and `sigil check`. Kind: `github` or `custom`.
 
 A prefix to strip off the tag or version, as `v` is off `v1.2.3`. For `github`, `""` is how a check says the tag is already the version. A `custom` check refuses an empty one.
 
