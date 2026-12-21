@@ -1,4 +1,4 @@
-import { box, type Element, raw, text } from '../../src/element/index.js';
+import { box, type Element, raw, resolveStyles, text } from '../../src/element/index.js';
 import { createLayoutPass } from '../../src/renderer/layout-pass.js';
 import { describe, expect, it } from 'vitest';
 
@@ -176,5 +176,118 @@ describe('a raw whose measure is fractional (SIG-981)', () => {
     build({ autoHeight: true, autoWidth: true }, backend, () => box({}, half())).layoutInto();
     expect(backend.height).toBe(2);
     expect(backend.width).toBe(4);
+  });
+});
+
+describe('a canvas that follows its content, laid out again after a change (SIG-1344)', () => {
+  /** A column of rows that count how often they are measured, each of a height the test sets. */
+  function counted(rows: number) {
+    const calls = Array.from({ length: rows }, () => 0);
+    const heights = Array.from({ length: rows }, () => 1);
+    const elements = Array.from({ length: rows }, (_, i) =>
+      raw({
+        measure: () => {
+          calls[i] = (calls[i] ?? 0) + 1;
+          return { height: heights[i] ?? 1, width: 10 };
+        },
+        paint: () => {},
+      })
+    );
+    const root = box({ 'flex-direction': 'column' }, ...elements);
+    // no renderer here, so nothing has resolved the column above into a style
+    resolveStyles(root);
+    return { calls, elements, heights, root };
+  }
+
+  const SCREEN = { height: 100, width: 40 };
+
+  it('should measure only the rows the change reached', () => {
+    const rows = counted(50);
+    const backend = canvas(40, 1);
+    // as tall as the screen, so that a row growing does not make the canvas taller and the layout
+    // kept is still of the canvas there is
+    const pass = build({ autoHeight: true }, backend, () => rows.root, { height: 50, width: 40 });
+    pass.layoutInto();
+    expect(backend.height).toBe(50);
+    // the first layout from what was kept asks every row the question the canvas is sized by,
+    // which the layout from nothing before it did not ask of the cache it kept
+    pass.layoutInto(new Map([[rows.elements[0] as Element, false]]));
+    rows.calls.fill(0);
+
+    rows.heights[7] = 3;
+    pass.layoutInto(new Map([[rows.elements[7] as Element, false]]));
+
+    expect(backend.height, 'the canvas is no taller than the screen').toBe(50);
+    expect(rows.elements[7]?.box?.height, 'the row that grew was laid out').toBeGreaterThan(1);
+    expect(rows.calls[7], 'the row that changed was measured again').toBeGreaterThan(0);
+    const others = rows.calls.reduce((sum, n, i) => (i === 7 ? sum : sum + n), 0);
+    expect(others, 'a row nothing reached was measured again').toBe(0);
+  });
+
+  it('should measure nothing again for a change that leaves what is measured as it was', () => {
+    const rows = counted(50);
+    const backend = canvas(40, 1);
+    const pass = build({ autoHeight: true }, backend, () => rows.root, SCREEN);
+    pass.layoutInto();
+    pass.layoutInto(new Map([[rows.elements[0] as Element, false]]));
+    rows.calls.fill(0);
+
+    pass.layoutInto(new Map([[rows.elements[20] as Element, false]]));
+
+    expect(backend.height).toBe(50);
+    const others = rows.calls.reduce((sum, n, i) => (i === 20 ? sum : sum + n), 0);
+    expect(others, 'a row nothing reached was measured again').toBe(0);
+  });
+
+  it('should leave every box where a layout from nothing puts it', () => {
+    const rows = counted(30);
+    const backend = canvas(40, 1);
+    const pass = build({ autoHeight: true }, backend, () => rows.root, SCREEN);
+    pass.layoutInto();
+
+    // a row grows, then shrinks back below where it started, then one is hidden
+    const edits: [number, number][] = [
+      [4, 4],
+      [4, 1],
+      [9, 2],
+      [20, 5],
+      [9, 1],
+    ];
+    for (const [index, height] of edits) {
+      rows.heights[index] = height;
+      pass.layoutInto(new Map([[rows.elements[index] as Element, false]]));
+
+      const whole = counted(30);
+      whole.heights.splice(0, 30, ...rows.heights);
+      const reference = canvas(40, 1);
+      build({ autoHeight: true }, reference, () => whole.root, SCREEN).layoutInto();
+      expect(backend.height, `canvas after row ${index} became ${height}`).toBe(reference.height);
+      expect(
+        rows.elements.map((row) => row.box),
+        `boxes after row ${index} became ${height}`
+      ).toEqual(whole.elements.map((row) => row.box));
+    }
+  });
+
+  it('should lay out from nothing when the canvas had to change size', () => {
+    // the layout kept is of the canvas as it was, so the first frame after a resize cannot be
+    // laid out from it, and neither is the one that grows the canvas again
+    const rows = counted(10);
+    const backend = canvas(40, 1);
+    const pass = build({ autoHeight: true }, backend, () => rows.root, SCREEN);
+    pass.layoutInto();
+
+    rows.heights[2] = 6;
+    pass.layoutInto(new Map([[rows.elements[2] as Element, false]]));
+    expect(backend.height).toBe(15);
+    rows.calls.fill(0);
+
+    rows.heights[2] = 7;
+    pass.layoutInto(new Map([[rows.elements[2] as Element, false]]));
+    expect(backend.height).toBe(16);
+    expect(
+      rows.calls.reduce((sum, n) => sum + n, 0),
+      'a canvas that grew was laid out from what it kept'
+    ).toBeGreaterThan(rows.calls[2] as number);
   });
 });

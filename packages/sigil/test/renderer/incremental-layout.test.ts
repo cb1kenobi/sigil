@@ -1,10 +1,12 @@
 import { createCanvas } from '../../src/canvas/index.js';
 import { arrange, box, type Element, text } from '../../src/element/index.js';
+import { arrangedExtent } from '../../src/element/paint.js';
 import * as paint from '../../src/element/paint.js';
-import type { Box } from '../../src/layout/index.js';
+import { type Box, measureSubtree } from '../../src/layout/index.js';
 import { render } from '../../src/renderer/index.js';
 import { createEffects } from '../../src/signals/index.js';
-import type { Terminal } from '../../src/terminal/index.js';
+import { createTerminal, type Terminal } from '../../src/terminal/index.js';
+import { Screen, screenStream } from '../../src/testing/screen.js';
 import {
   CORPUS_SHAPE,
   generate,
@@ -409,4 +411,117 @@ describe('a frame told of many changes in a large tree (SIG-1253)', () => {
     expect(agrees(root, h.terminal.width, h.terminal.height)).toEqual([]);
     view.dispose();
   });
+});
+
+describe('a canvas that follows its content, laid out from what the last frame kept (SIG-1344)', () => {
+  /** A real inline canvas over a modelled screen: the one whose height is the content's. */
+  function inline(width: number, height: number) {
+    const screen = new Screen(width, height);
+    const stream = screenStream(screen);
+    const terminal = createTerminal({
+      env: {},
+      isTTY: true,
+      proc: { on() {}, pid: 1, removeListener() {} } as never,
+      stderr: stream as never,
+      stdin: undefined,
+      stdout: stream as never,
+    });
+    return { screen, terminal };
+  }
+
+  /**
+   * What the canvas is to be, asked the way a layout from nothing asks it: the content measured
+   * from nothing, the tree arranged at that, and the canvas grown where the arrange reached
+   * further than the measure said. This is `layoutInto()` as it was before it kept anything.
+   */
+  function heightOf(root: Element, width: number, room: number): number {
+    const measured = measureSubtree(root, width);
+    const height = Math.min(room, Math.max(1, Math.ceil(measured.height)));
+    const used = Math.min(
+      room,
+      Math.max(1, Math.ceil(arrangedExtent(arrange(root, { height, width })).height))
+    );
+    return Math.max(height, used);
+  }
+
+  for (const seed of [21, 22, 23, 24]) {
+    it(`should size the canvas and write what a layout from nothing does, over random edits (seed ${seed})`, () => {
+      const random = rng(seed);
+      const pick = <T>(items: readonly T[]): T => items[Math.floor(random() * items.length)] as T;
+      const arranged = vi.spyOn(paint, 'arrangeChanged');
+      let partial = 0;
+      let frames = 0;
+      let resizes = 0;
+
+      for (let tree = 0; tree < 25; tree++) {
+        const spec = generate(random, CORPUS_SHAPE);
+        const root = elementFor(spec);
+        const { terminal } = inline(40, 20);
+        const view = render(() => root, { effects, terminal });
+        view.frame();
+        const declared = new Map<Element, Record<string, string>>(
+          elementsOf(root).map((element) => [element, {}])
+        );
+        let last = view.backend.height;
+
+        for (let step = 0; step < 10; step++) {
+          const all = elementsOf(root);
+          const batch = 1 + Math.floor(random() * 3);
+          for (let i = 0; i < batch; i++) {
+            const kind = pick(['text', 'style', 'append', 'remove', 'move', 'scroll']);
+            const target = pick(all);
+            if (kind === 'text' && target.type === 'text') {
+              target.setText(randomText(random));
+            } else if (kind === 'style' && target !== root) {
+              const now = randomDeclarations(random, CORPUS_SHAPE, target.type !== 'text');
+              setDeclarations(target, declared.get(target) ?? {}, now as Record<string, string>);
+              declared.set(target, now as Record<string, string>);
+            } else if (kind === 'append' && target.type !== 'text') {
+              const added = elementFor(generate(random, { breadth: 2, depth: 1, relative: true }));
+              const kids = target.children;
+              target.insertBefore(added, kids[Math.floor(random() * (kids.length + 1))]);
+            } else if (kind === 'remove' && target !== root) {
+              target.remove();
+            } else if (kind === 'move' && target !== root) {
+              const into = pick(all.filter((e) => e.type !== 'text' && !target.contains(e)));
+              if (into) {
+                into.append(target);
+              }
+            } else if (kind === 'scroll') {
+              target.scrollTo(Math.floor(random() * 4), Math.floor(random() * 6));
+            }
+          }
+
+          arranged.mockClear();
+          view.frame();
+          frames++;
+          for (const done of arranged.mock.results) {
+            if (done.type === 'return' && done.value.partial) {
+              partial++;
+            }
+          }
+          if (view.backend.height !== last) {
+            resizes++;
+            last = view.backend.height;
+          }
+
+          const live = elementsOf(root);
+          const incremental = live.map(written);
+          const { height, width } = view.backend;
+          expect(height, `the canvas after step ${step}`).toBe(heightOf(root, width, 20));
+          arrange(root, { height, width });
+          const whole = live.map(written);
+          for (const [index, element] of live.entries()) {
+            expect(incremental[index], `${element.type} #${index} after step ${step}`).toBe(
+              whole[index]
+            );
+          }
+        }
+        view.dispose();
+      }
+      expect(frames).toBeGreaterThan(0);
+      expect(partial, 'a frame laid out part of the tree').toBeGreaterThan(0);
+      expect(resizes, 'a frame changed the canvas, which is the other path').toBeGreaterThan(0);
+    });
+  }
 });
