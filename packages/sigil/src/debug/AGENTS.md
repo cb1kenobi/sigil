@@ -60,3 +60,22 @@ the entry it belongs to.
   moved by less than the noise (x1.000), so it is half a millisecond rather than
   the gap the ticket describes. Covered by four tests in
   `test/debug/debug.test.ts`, which compare identity rather than time.
+- **A logger whose namespace `DEBUG` does not name is a `Console` whose writing
+  methods do nothing (SIG-1337).** `debug(ns)` replaces `log`, `info`, `debug`,
+  `warn` and `error` with an empty function when `isEnabled(ns)` is false, which is
+  decided once at construction because `matchers` is read once at load and nothing
+  reassigns it. Before, every call was formatted by the `Console`, encoded into a
+  `Buffer` and pushed through two streams to be dropped by
+  `StdioStream._write()` -- about two microseconds a call, from sites that call a
+  dozen times per `main()`, and about 5 % of a three-flag parse. What it
+  deliberately does not do is stop returning a `Console` (the entry above), so the
+  other methods -- `table`, `dir`, `trace`, `group` -- still go through the
+  streams and are still dropped there; nothing in the tree calls them. Covered by
+  `should not format what a silenced logger is handed` in `test/debug/debug.test.ts`.
+- **The two entries above are one object.** SIG-1337 and SIG-1340 landed on
+  separate branches, one making a disabled logger's writing methods empty and the
+  other sharing one disabled `Console`; the shared console is the one with the
+  empty methods, set once when it is first built. So `log`, `info`, `debug`,
+  `warn` and `error` never reach a stream, and `table`, `dir`, `trace` and
+  `group` go to the two `NullStream`s rather than to `StdioStream`. Both
+  entries' tests hold it.

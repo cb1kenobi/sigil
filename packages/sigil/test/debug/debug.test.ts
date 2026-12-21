@@ -242,5 +242,36 @@ describe('debug', () => {
 
       expect(written).toEqual([]);
     });
+
+    it('should not format what a silenced logger is handed', async () => {
+      // SIG-1337: `StdioStream._write()` threw the line away after `Console` had formatted
+      // it and encoded it, which was about two microseconds a call on the parser's path
+      const mod = await loadWith('sigil:parser');
+      const inspected = vi.fn(() => 'formatted');
+      const arg = { [Symbol.for('nodejs.util.inspect.custom')]: inspected };
+      const spy = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+      const spyErr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+
+      try {
+        const silenced = mod.default('sigil:updates');
+        for (const method of ['log', 'info', 'debug', 'warn', 'error'] as const) {
+          silenced[method](arg);
+        }
+        expect(inspected).not.toHaveBeenCalled();
+
+        // the named one still formats, and writes
+        const named = mod.default('sigil:parser');
+        for (const method of ['log', 'info', 'debug', 'warn', 'error'] as const) {
+          named[method](arg);
+        }
+        await new Promise((resolve) => setImmediate(resolve));
+        expect(inspected).toHaveBeenCalledTimes(5);
+        expect(spy).toHaveBeenCalled();
+        expect(spyErr).toHaveBeenCalled();
+      } finally {
+        spy.mockRestore();
+        spyErr.mockRestore();
+      }
+    });
   });
 });

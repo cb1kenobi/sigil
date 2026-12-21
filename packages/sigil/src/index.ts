@@ -38,6 +38,23 @@ export type { Split, Unfinished, Word, WordAt, WordQuote } from './completion/wo
 
 const { log } = debug('sigil');
 
+/**
+ * The parser, imported once and kept. It is a dynamic import so that an entry that never
+ * calls `main()` never loads it, and `import()` of a module that is already loaded still
+ * costs a promise, a loader lookup and a turn of the queue -- about a microsecond a call,
+ * which a host that calls `main()` in a loop pays every time (SIG-1337). A failed import is
+ * not kept, so the next call asks again.
+ */
+let parserImport: Promise<typeof import('./parser/parse.js')> | undefined;
+
+function parserModule(): Promise<typeof import('./parser/parse.js')> {
+  parserImport ??= import('./parser/parse.js').catch((err: unknown) => {
+    parserImport = undefined;
+    throw err;
+  });
+  return parserImport;
+}
+
 /*
 get cwd(): string {
     return process.cwd();
@@ -132,7 +149,7 @@ async function runMain(opts: AppOptions): Promise<RunResult> {
     // a gap: an app whose parse failed never got to read its config.
     await loadCatalog(opts.schema?.locales, process.env, opts.locale, opts.schema?.defaultLocale);
 
-    const { parse } = await import('./parser/parse.js');
+    const { parse } = await parserModule();
 
     // read the app options before the catch below, which speaks only for
     // `parse()`: a property of the caller's own that throws on the way in

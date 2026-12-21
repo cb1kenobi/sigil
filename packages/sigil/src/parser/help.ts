@@ -54,7 +54,7 @@ export async function registerHelp(root: InternalCommand, schema: Schema): Promi
   const handles: HelpHandles = {};
 
   // nothing over a spelling or a name the app already holds; see `addFreeFlag()`
-  const option = await addFreeFlag(internal.options, {
+  const option = addFreeFlag(internal.options, {
     desc: () => __`Show help for a command`,
     name: 'help',
     short: 'h',

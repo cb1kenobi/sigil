@@ -15,6 +15,9 @@ import { Writable } from 'node:stream';
  */
 let silent: Console | undefined;
 
+/** What a disabled logger's methods are: the call, with nothing behind it. */
+function drop(): void {}
+
 /**
  * A logger for a namespace.
  *
@@ -24,7 +27,15 @@ let silent: Console | undefined;
  */
 export default function debug(ns: string | undefined): Console {
   if (!isEnabled(ns)) {
-    return (silent ??= new Console(new NullStream(), new NullStream()));
+    if (!silent) {
+      silent = new Console(new NullStream(), new NullStream());
+      // and a call on it is dropped before the `Console` formats it, encodes it into a
+      // `Buffer` and pushes it through two streams to be thrown away: that was the cost
+      // of every `log()` in the parser -- about two microseconds a call, on a path that
+      // makes a dozen (SIG-1337)
+      silent.log = silent.info = silent.debug = silent.warn = silent.error = drop;
+    }
+    return silent;
   }
 
   return new Console(

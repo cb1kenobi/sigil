@@ -36,10 +36,7 @@ export interface FreeFlag {
  * @returns The option added, marked parser-owned, or `undefined` when the app
  * had already claimed it.
  */
-export async function addFreeFlag(
-  options: OptionRegistry,
-  flag: FreeFlag
-): Promise<InternalOption | undefined> {
+export function addFreeFlag(options: OptionRegistry, flag: FreeFlag): InternalOption | undefined {
   const long = `--${flag.name}`;
 
   if (options.find(long) || options.has(flag.name)) {
@@ -51,7 +48,7 @@ export async function addFreeFlag(
   // be worse than not having it
   const short = `-${flag.short}`;
   const format = options.find(short) ? long : `${short}, ${long}`;
-  await options.add({ desc: flag.desc(), format });
+  options.addSync({ desc: flag.desc(), format });
 
   const option = options.find(long);
   if (option) {

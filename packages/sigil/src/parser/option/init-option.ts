@@ -39,13 +39,29 @@ const optionSplitRE = /[ ,|=]+/;
  * @returns A new internal option.
  */
 export async function initOption(it: Option | InternalOption): Promise<InternalOption> {
+  return initOptionSync(it);
+}
+
+/**
+ * `initOption()` without the promise: nothing in it waits for anything, so a caller that is
+ * building a whole command's options (SIG-1337) asks for the option rather than for a
+ * promise of it and a turn of the microtask queue per option. `initOption()` is this inside an
+ * `async` function, so a refusal is still a rejection to whoever awaits that.
+ *
+ * @param it - The option declaration, or an already initialized option.
+ * @param owned - Whether `it` is a copy nobody else holds, arrays copied, which is what
+ * `optionDeclarations()` yields: it is then built from as it stands instead of being copied
+ * again.
+ * @returns A new internal option.
+ */
+export function initOptionSync(it: Option | InternalOption, owned = false): InternalOption {
   if (typeof it === 'object' && Internal in it && it[Internal].state === InternalState.OK) {
     return it as InternalOption;
   }
 
   // copy the declaration instead of decorating it so the caller's object is
   // never written to
-  const opt: Option = copyDeclaration(it);
+  const opt: Option = owned ? (it as Option) : copyDeclaration(it);
 
   const long = new Set<string>();
   const short = new Set<string>();
@@ -65,10 +81,11 @@ export async function initOption(it: Option | InternalOption): Promise<InternalO
     }
 
     for (const p of parts) {
-      let m = p.match(optionLongLikeRE);
-      if (m) {
-        m = p.match(optionLongRE);
-        if (!m) {
+      // `test()` and a slice rather than `match()`, which allocates a result array per token
+      // to hand back what the pattern already said: a long spelling is `--` and its name
+      // (SIG-1337)
+      if (optionLongLikeRE.test(p)) {
+        if (!optionLongRE.test(p)) {
           throw diagnostic(
             TypeError,
             'SIGIL_OPTION_FORMAT_INVALID',
@@ -76,15 +93,14 @@ export async function initOption(it: Option | InternalOption): Promise<InternalO
           );
         }
         long.add(p);
-        opt.name ??= m[1];
+        opt.name ??= p.slice(2);
         continue;
       }
 
-      m = p.match(optionShortRE);
-      if (m) {
-        short.add(m[0]);
+      if (optionShortRE.test(p)) {
+        short.add(p);
       } else {
-        m = p.match(optionHintRE);
+        const m = p.match(optionHintRE);
         if (m) {
           // we have an option, not a flag
           opt.hint ??= m[2];
@@ -176,11 +192,11 @@ export async function initOption(it: Option | InternalOption): Promise<InternalO
   // key the caller never wrote: the copy echoes the declaration, and `hidden`
   // always reading back a boolean is a declared exception rather than the rule
   if (opt.desc !== undefined) {
-    opt.desc = resolveDesc(opt.desc, `the "${escapeControls(opt.name)}" option`);
+    opt.desc = resolveDesc(opt.desc, () => `the "${escapeControls(opt.name!)}" option`);
   }
 
   // parse negate
-  const m = opt.name.match(optionNegateRE);
+  const m = opt.name.startsWith('no-') ? opt.name.match(optionNegateRE) : null;
   if (m && isFlag && opt.negate !== false) {
     opt.negate = true;
     opt.name = m[1];

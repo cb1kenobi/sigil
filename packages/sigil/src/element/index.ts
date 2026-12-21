@@ -47,10 +47,10 @@ import type { ColorLevel } from '../ansi/color-support.js';
 import type { Painter } from '../canvas/index.js';
 import type { KeyHandler, MouseHandler, PasteHandler } from '../input/index.js';
 import type { Box, LayoutNode, Measurement } from '../layout/index.js';
-import { noteAttached } from '../layout/node.js';
 import { raise } from '../signals/raise.js';
 import type { PropValues, Style, StyleState } from '../style/index.js';
 import { declare } from '../style/index.js';
+import { noteAttached } from '../util/attach-count.js';
 import { diagnostic } from '../util/diagnostic.js';
 import { graphemes, maxOf, stringWidth } from '../width/index.js';
 import { words as wordsOf } from '../wrap/breaks.js';
@@ -420,6 +420,80 @@ export interface WrappedText {
  * about different widths would each miss the other's.
  */
 const UNWRAPPED = -1;
+
+/**
+ * Words of printable ASCII with one space between them: the text a label is, and
+ * the one kind `wrap()` is known to hand back as it was given when it fits.
+ */
+const PLAIN_LINE = /^[\x21-\x7E]+(?: [\x21-\x7E]+)*$/;
+
+/**
+ * A single word with no blank, control or format character in it and that is not
+ * ASCII: a glyph such as the cursor of a list, which is the same string on every row.
+ */
+const PLAIN_WORD = /^[^\p{Cc}\p{Cf}\p{Z}]+$/u;
+
+/** The longest text the plain fast path looks at, in code units. */
+const PLAIN_LIMIT = 64;
+
+/**
+ * The width of each non-ASCII word seen so far, or `0` for one that is not a plain
+ * word: a measure is by far the common question about a glyph, and the answer
+ * does not change.
+ */
+const plainWidths = new Map<string, number>();
+
+/** What `plain()` found out, so that it allocates nothing. */
+let plainWidth = 0;
+let plainLongest = 0;
+
+/**
+ * Whether a text is one line that `wrap()` returns as it is whenever it fits, and if
+ * so how wide it is and how wide its longest word is (SIG-1339).
+ *
+ * `wrap()` and `stringWidth()` are the answer for every text, and most of what a screen
+ * draws is a label of a few words or a glyph: a list of two hundred choices is
+ * two hundred of the first and a cursor and a tick box on each row. For those the
+ * answer is already known by looking at the text -- there is nothing to break, no
+ * sequence to carry, and the width is the length for ASCII and the same figure every
+ * time for a glyph. Anything else, a blank run, a tab, a control or format
+ * character, an escape, a non-ASCII phrase, is left to the general path, which is
+ * what `test/element/plain-text.test.ts` holds this against.
+ *
+ * @param content - The text as it is drawn.
+ * @returns Whether it is plain, with the two widths in `plainWidth` and `plainLongest`.
+ */
+function plain(content: string): boolean {
+  if (content.length > PLAIN_LIMIT || content.length === 0) {
+    return false;
+  }
+  if (PLAIN_LINE.test(content)) {
+    let run = 0;
+    let longest = 0;
+    for (let i = 0; i < content.length; i++) {
+      if (content.charCodeAt(i) === 32) {
+        run = 0;
+      } else if (++run > longest) {
+        longest = run;
+      }
+    }
+    plainWidth = content.length;
+    plainLongest = longest;
+    return true;
+  }
+
+  let width = plainWidths.get(content);
+  if (width === undefined) {
+    width = PLAIN_WORD.test(content) ? stringWidth(content) : 0;
+    if (plainWidths.size >= 256) {
+      plainWidths.clear();
+    }
+    plainWidths.set(content, width);
+  }
+  plainWidth = width;
+  plainLongest = width;
+  return width > 0;
+}
 
 /** The narrowest a wrapping text can be squeezed to: its longest word. */
 function longestWord(content: string): number {
@@ -1584,6 +1658,22 @@ export class Element implements LayoutNode {
     // read after the cache, not before: `displayText` transforms and scans the
     // string every time it is asked, and a hit is the common case
     const content = this.displayText;
+
+    // a label or a glyph that fits is its own answer, and most of a screen is one
+    if (plain(content) && (unwrapped || availableWidth <= 0 || plainWidth <= availableWidth)) {
+      const result: WrappedText = {
+        lines: [content],
+        measurement: {
+          height: 1,
+          minHeight: 1,
+          minWidth: unwrapped ? plainWidth : plainLongest,
+          width: plainWidth,
+        },
+        widths: [plainWidth],
+      };
+      this.#measured.set(key, result);
+      return result;
+    }
 
     // the same branch paint used to take for itself, taken once
     const lines =
