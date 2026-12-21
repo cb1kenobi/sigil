@@ -52,7 +52,9 @@ const guide = readFileSync(GUIDE, 'utf-8').replace(/\r\n/g, '\n');
 
 /**
  * Which commands read each key, as the command code has it (SIG-1359): `build.ts` and
- * `package.ts` read their sections, `checkConfig()` asks `build.out` of the output guard, `add`
+ * `package.ts` read their sections, and `checkConfig()` asks `build.out` of the output guard,
+ * `package.runtime` and `package.target` of `parseSpec()` and `parseTarget()`, and every
+ * `updateCheck` key of `bakedUpdateCheck()` -- the functions `build` and `package` ask. `add`
  * reads `components` and `reference` reads its two. Written out here rather than derived, so a page
  * that says another command reads a key fails against what somebody read in the code, and the
  * answer for a key whose reader changes is an edit to this table and the page together.
@@ -70,18 +72,18 @@ const READERS: Readonly<Record<string, readonly string[]>> = {
   crashes: ['sigil build', 'sigil package'],
   locale: ['sigil build', 'sigil package'],
   'package.out': ['sigil package'],
-  'package.runtime': ['sigil package'],
-  'package.target': ['sigil package'],
+  'package.runtime': ['sigil package', 'sigil check'],
+  'package.target': ['sigil package', 'sigil check'],
   'reference.out': ['sigil reference'],
   'reference.snapshot': ['sigil reference'],
-  'updateCheck.distTag': ['sigil build', 'sigil package'],
-  'updateCheck.package': ['sigil build', 'sigil package'],
-  'updateCheck.path': ['sigil build', 'sigil package'],
-  'updateCheck.prefix': ['sigil build', 'sigil package'],
-  'updateCheck.registry': ['sigil build', 'sigil package'],
-  'updateCheck.repo': ['sigil build', 'sigil package'],
-  'updateCheck.type': ['sigil build', 'sigil package'],
-  'updateCheck.url': ['sigil build', 'sigil package'],
+  'updateCheck.distTag': ['sigil build', 'sigil package', 'sigil check'],
+  'updateCheck.package': ['sigil build', 'sigil package', 'sigil check'],
+  'updateCheck.path': ['sigil build', 'sigil package', 'sigil check'],
+  'updateCheck.prefix': ['sigil build', 'sigil package', 'sigil check'],
+  'updateCheck.registry': ['sigil build', 'sigil package', 'sigil check'],
+  'updateCheck.repo': ['sigil build', 'sigil package', 'sigil check'],
+  'updateCheck.type': ['sigil build', 'sigil package', 'sigil check'],
+  'updateCheck.url': ['sigil build', 'sigil package', 'sigil check'],
 };
 
 /** One `###` section of the page: the key it is headed by and what it says. */
