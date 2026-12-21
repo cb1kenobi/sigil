@@ -153,6 +153,11 @@ function lines(...out: string[]): RegExp {
   return new RegExp(`^${escaped.join('\\r?\\n')}\\r?\\n$`);
 }
 
+/** What `runApp()` says where there is no terminal on one side or both. */
+const REFUSED = lines(
+  'Error: Cannot run an app because stdin or the output is not a terminal: it needs somebody to type and a screen to draw on'
+);
+
 /** A demo that does not exit `0` with nothing on stderr, and why. */
 const EXPECTED: Record<string, { code: number; stderr: RegExp }> = {
   // the non-TTY rule, and `demos/README.md` prints this very line
@@ -175,6 +180,28 @@ const EXPECTED: Record<string, { code: number; stderr: RegExp }> = {
     stderr: lines(
       'Error: Cannot run an app because stdin or the output is not a terminal: it needs somebody to type and a screen to draw on'
     ),
+  },
+  // the three full-screen screens of the task guides, each written on `runApp()` and so each
+  // refusing the way the two above do. What they do with a terminal is
+  // `task-guides.test.ts`, which mounts them on a test terminal
+  'demos/guides/01-list-detail.js': { code: 1, stderr: REFUSED },
+  'demos/guides/02-form-saves.js': { code: 1, stderr: REFUSED },
+  'demos/guides/03-load-data.js': { code: 1, stderr: REFUSED },
+  // the three command-line guides walk a tour whose last step is the failure the guide is
+  // about, so each prints that one error and the tour itself completes with `0`
+  'demos/guides/04-prompt-progress.js': {
+    code: 0,
+    stderr: lines('Error: Cannot ask "Which set?" without a terminal; pass --set <all|core>'),
+  },
+  'demos/guides/05-settings.js': {
+    code: 0,
+    stderr: lines(
+      'Error: Invalid value for "editor.theme" in user: Invalid value "mauve" for setting "editor.theme"'
+    ),
+  },
+  'demos/guides/06-confirm.js': {
+    code: 0,
+    stderr: lines('Error: Cannot ask "Delete 3 files?" without a terminal; pass --yes'),
   },
   // the demo *about* errors. Its narrative is stdout; what reaches stderr is
   // what `main()` rendered and then what a handler of the app's own did with

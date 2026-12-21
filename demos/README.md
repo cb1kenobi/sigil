@@ -1739,3 +1739,38 @@ that asked only about stdin let that through, drew half a frame, and then threw 
 `demos/terminal/01-capabilities.js` already carries an entry for, and which four
 demos still had. `demos.test.ts` cannot catch it: it spawns with stdin ignored, so
 every demo it runs takes the no-terminal branch.
+
+## Task guides
+
+|                                                                |                                                                    |
+| -------------------------------------------------------------- | ------------------------------------------------------------------ |
+| [`guides/01-list-detail.js`](guides/01-list-detail.js)         | A list with a detail pane, kept in step by one signal              |
+| [`guides/02-form-saves.js`](guides/02-form-saves.js)           | A form that validates, says why once a field is left, and saves    |
+| [`guides/03-load-data.js`](guides/03-load-data.js)             | A table that loads: a spinner, an error state, and a refresh       |
+| [`guides/04-prompt-progress.js`](guides/04-prompt-progress.js) | A command that prompts, shows progress, then a summary or `--json` |
+| [`guides/05-settings.js`](guides/05-settings.js)               | Settings in a config file: `list`, `get` and `set`                 |
+| [`guides/06-confirm.js`](guides/06-confirm.js)                 | A confirm before a destructive command, with `--yes`               |
+| [`guides/07-test-a-screen.js`](guides/07-test-a-screen.js)     | Mounting a screen on a test terminal and reading what it drew      |
+| [`guides/08-update-check.js`](guides/08-update-check.js)       | `updateCheck` on the schema, and the line a user reads             |
+
+Each is the code of one guide in `packages/sigil/docs/` -- the guide quotes it, and
+`packages/cli/test/task-guides.test.ts` fails if a quote stops matching. `01` to `03` are
+full-screen and need a terminal on both sides; piped they refuse with one line and exit
+`1`. The rest need none: `04` to `06` walk a few command lines of their own when you give
+them none, and your own arguments are used instead.
+
+```sh
+node demos/guides/01-list-detail.js   # arrows, q
+node demos/guides/02-form-saves.js    # Tab, type, Enter saves, Ctrl-C
+node demos/guides/03-load-data.js     # r refreshes, q
+node demos/guides/04-prompt-progress.js
+node demos/guides/05-settings.js
+node demos/guides/06-confirm.js
+node demos/guides/07-test-a-screen.js
+node demos/guides/08-update-check.js
+```
+
+`01` to `03` export their component and start themselves only when node was told to run the
+file, which is what lets `task-guides.test.ts` and `07` mount the same `App` on a test
+terminal. `05` writes to `TOOL_CONFIG` when that is set and the user's config directory
+when it is not, and a bare run points it at a directory of its own that it removes.

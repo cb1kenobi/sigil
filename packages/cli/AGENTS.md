@@ -12426,3 +12426,39 @@ would need that runtime on the runner and would measure the same mechanism. If a
 is ever seen leaving a child on Windows, that is a new row and this paragraph is wrong. Also
 not covered: `cmd.exe` quoting for a path with a space, which the shell
 case avoids by passing none.
+
+### The task guides are demos, and a guide quotes them (SIG-1273)
+
+Eight short guides sit beside the long ones in `packages/sigil/docs/` -- a list with a detail
+pane, a form that validates and saves, loading data, a command that prompts and shows progress,
+settings in a config file, a confirm before a destructive command, testing a screen and an update
+check -- and each one's code is a demo under `demos/guides/`, so a guide cannot go stale the way the
+skill's async section did while `createResource()` was already published. Three halves keep the
+two one thing, none of which is `guides.test.ts`: that file replays a scaffolded app, `$` line by
+`$` line, and a task guide is not one.
+
+- `demos.test.ts` runs every demo. `01` to `03` are `runApp()` screens, so each is on the list of
+  demos that refuse without a terminal with the runner's own line and exit `1`; `04` to `06` walk a
+  tour whose last step is the failure the guide is about, so each names that one stderr line.
+- `task-guides.test.ts` reads each guide's blocks as excerpts. A non-`console` block is headed
+  `// demos/guides/<file>` and has to appear in that file line for line, indentation aside, the rule
+  `EXCERPTED` in `guides.test.ts` already holds `full-screen-apps.md` to. A `console` block is a
+  transcript of `$ node demos/guides/...` lines and is replayed, stdout then stderr, as `guides.test.ts`
+  reads one. A demo with no guide, or a guide with no demo, fails.
+- The same file drives the demos. The three screens are mounted on a test terminal -- which is what
+  `@ttylabs/sigil/testing` is for, and the only way the guide's own claim ("this is what runs") is
+  true of a screen -- and the commands are run as processes, because each starts its own tour when it
+  is imported. That is also why a screen exports `App` and starts itself only when node was told to
+  run the file: `process.argv[1]` against `import.meta.url`, which works on the Node versions
+  `engines` says, where `import.meta.main` does not.
+
+Two choices worth keeping. A **text field takes the letter `q`**, so the form's test leaves with
+Ctrl-C and `130` where the list and the table leave with `q` and `0`; it is the test that said so,
+by hanging on a `q` the field swallowed. And the update check's demo shows the declaration, the
+quiet piped run and the message, and not a notice: a notice needs a release to find, and a test
+that fetches is the failure `packages/sigil/src/updates/AGENTS.md` records not making. What it
+checks instead is the thing that makes the check safe to leave on, that a piped run fetches nothing
+and writes no cache file.
+
+They are flat files in `docs/` and in `GUIDE_SLUGS`, not a `docs/recipes/` directory: the website
+builds `llms.txt` and the sidebar from `GUIDE_SLUGS`, and a file outside it is a page nobody links.

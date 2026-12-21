@@ -26,6 +26,34 @@ const mouse = {
  */
 export const SESSIONS: readonly Session[] = [
   {
+    demo: 'demos/guides/01-list-detail.js',
+    rows: 8,
+    starts: 'parser',
+    steps: [{ keys: [KEYS.down] }, { keys: [KEYS.down], poster: true }],
+  },
+  {
+    demo: 'demos/guides/02-form-saves.js',
+    rows: 16,
+    starts: 'Profile',
+    steps: [
+      // leaving the empty name field says what is wrong with it
+      { keys: [KEYS.tab], shows: 'Enter a name' },
+      { keys: [KEYS.shiftTab, 'A', 'l', KEYS.tab, 'a', 'l', '@', 'x'] },
+      { keys: [KEYS.enter], shows: 'Use name@example.com' },
+      { keys: ['.', 'c', 'o', KEYS.enter], shows: 'Saved', poster: true },
+    ],
+  },
+  {
+    demo: 'demos/guides/03-load-data.js',
+    rows: 10,
+    starts: 'Loading packages',
+    steps: [
+      { shows: 'r refreshes' },
+      { keys: ['r'], shows: 'Loading...' },
+      { shows: 'r refreshes', poster: true },
+    ],
+  },
+  {
     demo: 'demos/element/03-focus.js',
     rows: 14,
     starts: 'name:',
