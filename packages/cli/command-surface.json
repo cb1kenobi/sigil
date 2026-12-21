@@ -79,6 +79,81 @@
           "choices": [],
           "env": [],
           "multiple": false,
+          "name": "name",
+          "required": true,
+          "type": "string"
+        }
+      ],
+      "default": false,
+      "hidden": false,
+      "options": [
+        {
+          "choices": [],
+          "env": [],
+          "hidden": false,
+          "long": [
+            "--comments"
+          ],
+          "multiple": false,
+          "required": false,
+          "short": [],
+          "takesValue": false,
+          "type": "bool"
+        },
+        {
+          "choices": [],
+          "env": [],
+          "hidden": false,
+          "long": [
+            "--dir"
+          ],
+          "multiple": false,
+          "required": false,
+          "short": [],
+          "takesValue": true,
+          "type": "string"
+        },
+        {
+          "choices": [],
+          "env": [],
+          "hidden": false,
+          "long": [
+            "--format"
+          ],
+          "multiple": false,
+          "required": false,
+          "short": [],
+          "takesValue": true,
+          "type": "string"
+        },
+        {
+          "choices": [],
+          "env": [],
+          "hidden": false,
+          "long": [
+            "--json"
+          ],
+          "multiple": false,
+          "required": false,
+          "short": [],
+          "takesValue": false,
+          "type": "bool"
+        }
+      ],
+      "path": [
+        "api"
+      ],
+      "runnable": true,
+      "tokens": [
+        "api"
+      ]
+    },
+    {
+      "args": [
+        {
+          "choices": [],
+          "env": [],
+          "multiple": false,
           "name": "dir",
           "required": false,
           "type": "string"
