@@ -13,18 +13,24 @@ import { diagnostic } from './diagnostic.js';
  * The description a declaration meant.
  *
  * @param desc - What the declaration said: a string, a thunk, or nothing.
- * @param what - What is being described, for the message.
+ * @param what - What is being described, for the message. A function is asked only when
+ *   there is a message to write, so the caller does not build -- and escape -- a string
+ *   on every call for an error that nearly never comes (SIG-1337).
  * @returns The description, or nothing.
  * @throws If it is neither a string nor a function, or a function answers
  *   something that is not a string.
  */
-export function resolveDesc(desc: unknown, what: string): string | undefined {
+export function resolveDesc(desc: unknown, what: string | (() => string)): string | undefined {
   if (desc === undefined || typeof desc === 'string') {
     return desc;
   }
 
   if (typeof desc !== 'function') {
-    throw diagnostic(TypeError, 'SIGIL_DECLARATION_TYPE', descTypeMessage(what));
+    throw diagnostic(
+      TypeError,
+      'SIGIL_DECLARATION_TYPE',
+      descTypeMessage(typeof what === 'function' ? what() : what)
+    );
   }
 
   const text: unknown = (desc as () => unknown)();
@@ -36,7 +42,11 @@ export function resolveDesc(desc: unknown, what: string): string | undefined {
   // about the same shape and is entitled to be, since what it answers is
   // interpolated into a string and coerces
   if (typeof text !== 'string') {
-    throw diagnostic(TypeError, 'SIGIL_DECLARATION_TYPE', descReturnMessage(what));
+    throw diagnostic(
+      TypeError,
+      'SIGIL_DECLARATION_TYPE',
+      descReturnMessage(typeof what === 'function' ? what() : what)
+    );
   }
 
   return text;

@@ -10,5 +10,11 @@ export function camelCase(str = ''): string {
   // is ASCII and `i` is the only letter that differs, so an en-US CI never sees
   // it. A destination is a JavaScript identifier, not prose, and identifiers do
   // not have a language
+  // a name with no separator in it is its own destination, which is nearly every one: no
+  // pass of a global pattern over it, and no copy (SIG-1337)
+  if (!str.includes('-') && !str.includes('_') && !str.includes(' ')) {
+    return str;
+  }
+
   return str.replace(dashCharRegExp, (s, m) => m.toUpperCase());
 }

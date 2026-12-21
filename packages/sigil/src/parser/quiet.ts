@@ -72,10 +72,7 @@ export interface QuietHandles {
  * @param quiet - What the schema said about wanting the flag.
  * @returns What was added, so a parse can recognize it later.
  */
-export async function registerQuiet(
-  root: InternalCommand,
-  quiet: boolean | undefined
-): Promise<QuietHandles> {
+export function registerQuiet(root: InternalCommand, quiet: boolean | undefined): QuietHandles {
   if (quiet === false) {
     return {};
   }
@@ -92,7 +89,7 @@ export async function registerQuiet(
   // asks instead is `resolveOutput()`, which is the resolved answer rather than
   // one of its four sources -- a mount told `quiet: false` would make
   // `argv.quiet` a lie
-  const option = await addFreeFlag(root[Internal].options, {
+  const option = addFreeFlag(root[Internal].options, {
     desc: () => __`Suppress progress, not results`,
     name: 'quiet',
     short: 'q',

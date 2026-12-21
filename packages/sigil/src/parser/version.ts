@@ -54,10 +54,10 @@ export interface VersionHandles {
  * @param version - What the schema said the version is.
  * @returns What was added, so a parse can recognize it later.
  */
-export async function registerVersion(
+export function registerVersion(
   root: InternalCommand,
   version: string | (() => string) | undefined
-): Promise<VersionHandles> {
+): VersionHandles {
   if (version === undefined) {
     return {};
   }
@@ -65,7 +65,7 @@ export async function registerVersion(
   const handles: VersionHandles = {};
 
   // nothing over a spelling or a name the app already holds; see `addFreeFlag()`
-  const option = await addFreeFlag(root[Internal].options, {
+  const option = addFreeFlag(root[Internal].options, {
     desc: () => __`Print the version`,
     name: 'version',
     short: 'v',
