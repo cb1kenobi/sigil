@@ -16,10 +16,14 @@ import {
   writeRun,
 } from './run.mjs';
 import { summarize } from './stats.mjs';
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
+
+const benchmarks = fileURLToPath(new URL('..', import.meta.url));
 
 const dirs = [];
 afterEach(() => {
@@ -357,6 +361,18 @@ describe('runSuites', () => {
 
     await expect(failed).rejects.toThrow('smoke broke No suite had finished');
     expect(readdirSync(dir)).toStrictEqual([]);
+  });
+
+  it('should keep the progress file out of git status, so it does not mark the run dirty', () => {
+    // the baseline is written into a tracked directory, and an untracked file there made every
+    // result after the first suite say `dirty: true` (review of #1294)
+    for (const dir of ['baseline', 'results']) {
+      const file = progressPath(join(benchmarks, dir, '2026-01-02-abcd1234.json'));
+      const ignored = spawnSync('git', ['check-ignore', '--quiet', '--no-index', file], {
+        cwd: benchmarks,
+      });
+      expect(ignored.status, file).toBe(0);
+    }
   });
 
   it('should name the progress file after the run', () => {
