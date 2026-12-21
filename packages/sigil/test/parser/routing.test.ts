@@ -3,6 +3,7 @@ import {
   isPrivateRoute,
   readRoutes,
   resolveRoutes,
+  routeErrorPath,
 } from '../../src/parser/command/routes.js';
 import { parse } from '../../src/parser/parse.js';
 import { Internal } from '../../src/types.js';
@@ -1342,6 +1343,80 @@ describe('filesystem routing', () => {
         expect(readRoutes(path.join(dir, 'db'))?.routes.map((route) => route.name)).to.deep.equal([
           'list',
         ]);
+      });
+
+      it('should refuse a package whose manifest is called index, scoped or not (SIG-1350)', async () => {
+        // the directory is `tools`, so the directory refusal never asks: the name
+        // came from the manifest, and `@acme/index` registered a command called
+        // `index` beside the directory's own
+        for (const name of ['index', '@acme/index']) {
+          const dir = app({ 'db/list.mjs': mod, ...pkgFiles('db/tools', name) });
+          const refused = parse({ argv: ['db'], schema: { commands: dir } });
+          await expect(refused).rejects.toThrow(/Cannot route the package ".*db.tools"/);
+          await expect(refused).rejects.toThrow(/SIGIL_COMMAND_NAME_INVALID/);
+          expect(() => readRoutes(path.join(dir, 'db'))).toThrow(
+            new RegExp(`package.json name is "${name}"`)
+          );
+        }
+      });
+
+      it('should say which directory a refusal is about, as data (SIG-1350)', () => {
+        const dir = app({ 'db/index/create.mjs': mod, ...pkgFiles('pkgs/tools', '@acme/index') });
+        for (const [level, child] of [
+          ['db', 'index'],
+          ['pkgs', 'tools'],
+        ] as const) {
+          let caught: unknown;
+          try {
+            readRoutes(path.join(dir, level));
+          } catch (error) {
+            caught = error;
+          }
+          expect(routeErrorPath(caught)).to.equal(path.join(dir, level, child));
+        }
+        expect(routeErrorPath(new Error('no path'))).to.equal(undefined);
+        expect(routeErrorPath(undefined)).to.equal(undefined);
+      });
+
+      it('should still take a package of any other name, and a declaration may name a package index', async () => {
+        const dir = app(pkgFiles('tools', '@acme/deploy'));
+        expect(readRoutes(dir)?.routes.map((route) => route.name)).to.deep.equal(['deploy']);
+
+        // a package a declaration points at is in no directory whose own command
+        // `index` would be, so it is not the walk's to refuse
+        const named = app(pkgFiles('pkg', 'index'));
+        const result = await parse({
+          argv: ['index'],
+          schema: { commands: { x: path.join(named, 'pkg') } },
+        });
+        expect(result.cmd?.name).to.equal('index');
+      });
+
+      it('should not read a directory called index.mjs as the index module (SIG-1350)', async () => {
+        // `indexEntry()` asked only about the name, so a directory was the
+        // directory's own command *and* a route called `index.mjs`
+        const dir = app({
+          'db/index.mjs/run.mjs': mod,
+          'db/list.mjs': mod,
+          'only/index.mjs/run.mjs': mod,
+        });
+        for (const level of ['db', 'only']) {
+          expect(readRoutes(path.join(dir, level))?.index).to.equal(undefined);
+        }
+        expect(readRoutes(path.join(dir, 'db'))?.routes.map((route) => route.name)).to.deep.equal([
+          'index.mjs',
+          'list',
+        ]);
+
+        // and it is the directory's own command when a real module is there too,
+        // rather than two index modules
+        const both = app({ 'db/index.mjs': mod, 'db/index.cjs/run.mjs': mod });
+        expect(readRoutes(path.join(both, 'db'))?.index).to.equal(
+          path.join(both, 'db', 'index.mjs')
+        );
+
+        const result = await parse({ argv: ['db', 'index.mjs', 'run'], schema: { commands: dir } });
+        expect(result.cmd?.name).to.equal('run');
       });
 
       it('should refuse a file that a path names on its own, by the same rule', async () => {

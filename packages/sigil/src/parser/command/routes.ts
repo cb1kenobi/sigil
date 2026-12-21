@@ -217,6 +217,29 @@ export function isPrivateRoute(name: string): boolean {
   return name.startsWith('.') || name.startsWith('_');
 }
 
+/** Where an error raised by a walk says the problem is, for a report that locates it. */
+const ROUTE_ERROR_PATH = Symbol('routeErrorPath');
+
+/**
+ * The path a refusal from the walk is about, when it names one.
+ *
+ * `sigil check` reports a diagnostic at a file, and the walk is asked about the
+ * whole commands directory, so without this every refusal was located at that
+ * directory however deep the cause was. The message carries the path as well;
+ * this is the same answer as data (SIG-1350).
+ *
+ * @param error - Whatever was thrown.
+ * @returns The path, or `undefined` when the error names none.
+ */
+export function routeErrorPath(error: unknown): string | undefined {
+  if (typeof error !== 'object' || error === null) {
+    return undefined;
+  }
+
+  const path = (error as { [ROUTE_ERROR_PATH]?: unknown })[ROUTE_ERROR_PATH];
+  return typeof path === 'string' ? path : undefined;
+}
+
 /**
  * Reads a directory, or answers `undefined` for anything that is not one.
  *
@@ -321,8 +344,15 @@ export function indexEntry(dir: string, entries: Dirent[]): string | undefined {
   // command is a route like any other -- so the prefix has to take it too, or
   // `_` would hide a module from the listing and then load it as the
   // directory itself
+  //
+  // a directory is never a module, whatever it is called: `index.mjs/` is a
+  // route named `index.mjs` and was also being read as the directory's own
+  // command, so one entry was two routes (SIG-1350)
   const found = entries.filter(
-    (entry) => !isPrivateRoute(entry.name) && moduleName(entry.name) === INDEX_NAME
+    (entry) =>
+      !isPrivateRoute(entry.name) &&
+      moduleName(entry.name) === INDEX_NAME &&
+      !isDirectoryEntry(entry, dir)
   );
 
   // two of them is the ambiguity two routes of one name already is, said about
@@ -998,12 +1028,16 @@ function entryRoute(dir: string, entry: Dirent): Route | undefined {
   // it quietly lost the whole subtree with no word from `sigil check`, so it is
   // refused the way two routes claiming one name are (SIG-1284)
   if (isDir && name === INDEX_NAME) {
-    throw diagnostic(
-      Error,
-      'SIGIL_COMMAND_NAME_INVALID',
-      `Cannot route the directory "${escapeControls(join(dir, entry.name))}": ` +
-        `"${INDEX_NAME}" is the name of a directory's own command, so a directory cannot be called it ` +
-        'and what is inside would be unreachable. Rename the directory'
+    const path = join(dir, entry.name);
+    throw Object.assign(
+      diagnostic(
+        Error,
+        'SIGIL_COMMAND_NAME_INVALID',
+        `Cannot route the directory "${escapeControls(path)}": ` +
+          `"${INDEX_NAME}" is the name of a directory's own command, so a directory cannot be called it ` +
+          'and what is inside would be unreachable. Rename the directory'
+      ),
+      { [ROUTE_ERROR_PATH]: path }
     );
   }
 
@@ -1035,12 +1069,31 @@ function entryRoute(dir: string, entry: Dirent): Route | undefined {
   // the module still waits for a match
   const pkg = readPackage(path);
   if (pkg) {
+    const packageName = packageRouteName(pkg, path);
+
+    // the same refusal as a directory called `index`, for the same reason, said
+    // about the other way a package gets its name: a manifest of `index` or
+    // `@acme/index` registered a command called `index` beside the directory's
+    // own (SIG-1350). Asked here, in the walk, and not in `packageRouteName()`:
+    // a package a declaration points at is not in a directory whose own command
+    // `index` would be
+    if (packageName === INDEX_NAME) {
+      throw Object.assign(
+        diagnostic(
+          Error,
+          'SIGIL_COMMAND_NAME_INVALID',
+          `Cannot route the package "${escapeControls(path)}": its package.json name is ` +
+            `"${escapeControls(String(pkg.name))}", and "${INDEX_NAME}" is the name of a directory's own command, ` +
+            'so a package cannot be called it. Rename the package'
+        ),
+        { [ROUTE_ERROR_PATH]: path }
+      );
+    }
+
     return {
       desc: pkg.description,
       kind: 'package',
-      name:
-        packageRouteName(pkg, path) ??
-        assertRouteName(name, `the package "${escapeControls(path)}"`),
+      name: packageName ?? assertRouteName(name, `the package "${escapeControls(path)}"`),
       path: pkg.entryFile,
     };
   }
