@@ -1251,7 +1251,9 @@ the entry it belongs to.
     and gives the screen back before asking this to say why.
   - `layout-pass.ts` is **`createLayoutPass()`**: sizing an auto canvas from its
     content and arranging into it, and the `resized` set that is cleared at the
-    top of it. Its context is `backend`, `terminal`, the two `auto` flags and
+    top of it. Since SIG-1344 it arranges from what the last frame kept, and sizes the
+    canvas from the measurements that layout left: "A canvas that follows its content is
+    laid out from what the last frame kept" in `src/layout`. Its context is `backend`, `terminal`, the two `auto` flags and
     **`root()`**, which is a function because the tree does not exist when the
     pass is built.
   - `frame-stats.ts` is **`createFrameStats()`**: the frame count, the excluded

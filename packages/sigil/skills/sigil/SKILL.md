@@ -99,7 +99,7 @@ every app, and a built app gets `--version`. Do not declare them by hand.
 - **A file is a command named after the file.** `src/commands/deploy.ts` is
   `mycli deploy`, and nothing is registered by hand. A subdirectory is a command
   whose subcommands are the files inside it, and its `index` module is the
-  directory's own command, never a command called `index`. A directory with no
+  directory's own command, never a command called `index`, and a subdirectory called `index` is refused. A directory with no
   `index` lists what is under it.
 - **The file name routes, and the module cannot.** A module is imported only
   after argv has matched its file, so a `name`, `alias` or `default: true`

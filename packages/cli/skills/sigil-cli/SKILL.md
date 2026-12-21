@@ -1,6 +1,6 @@
 ---
 name: sigil-cli
-description: Explains the sigil toolchain, the `sigil` command from `@ttylabs/cli` - check, build, package, add, reference, new, completion and mcp - for an agent working in an app built on `@ttylabs/sigil`. Covers what each command reads, writes and refuses, how to run each one without a terminal, what `sigil.json` means, and the toolchain behavior that looks like a bug and is deliberate - the build type-checks with the app's own tsconfig, reads modules without running them, empties its output directory, and adds `--version`. Use it before building or packaging an app, ejecting a component with `sigil add`, generating a command reference, editing `sigil.json`, or acting on an error or warning that `sigil check` or `sigil build` printed.
+description: Explains the sigil toolchain, the `sigil` command from `@ttylabs/cli` - check, build, package, add, reference, new, completion, api and mcp - for an agent working in an app built on `@ttylabs/sigil`. Covers what each command reads, writes and refuses, how to run each one without a terminal, what `sigil.json` means, and the toolchain behavior that looks like a bug and is deliberate - the build type-checks with the app's own tsconfig, reads modules without running them, empties its output directory, and adds `--version`. Use it before importing a name from `@ttylabs/sigil` you are not sure of (`sigil api` says which subpath exports it and what it takes), before building or packaging an app, ejecting a component with `sigil add`, generating a command reference, editing `sigil.json`, or acting on an error or warning that `sigil check` or `sigil build` printed.
 ---
 
 # The sigil toolchain
@@ -26,6 +26,7 @@ file is the short version plus the things an agent tends to get wrong.
 | `sigil reference`  | **imports** the app    | stdout, or where `--out` says   | no                              |
 | `sigil new`        | nothing                | a new directory                 | for every choice, unless passed |
 | `sigil completion` | nothing                | stdout when a shell is named    | when no shell is named          |
+| `sigil api`        | the installed runtime  | stdout                          | no                              |
 | `sigil mcp`        | nothing                | nothing: it serves MCP on stdio | no                              |
 
 - `check`, `build`, `package` and `reference` take the app's root as an
@@ -83,6 +84,7 @@ sigil completion zsh                           # a named shell prints the script
 
 | To                                       | Run                                                       | Read                                                                       |
 | ---------------------------------------- | --------------------------------------------------------- | -------------------------------------------------------------------------- |
+| Import a name without guessing           | `sigil api <name>`, before writing the import             | [api](#sigil-api)                                                          |
 | Find out what is wrong without building  | `sigil check`, with `--tree` to see the resolved commands | [check](#sigil-check)                                                      |
 | Build the app                            | `sigil build`                                             | [build](#sigil-build)                                                      |
 | Make it a single binary                  | `sigil package --runtime bun`                             | [package](#sigil-package), [README](../../README.md#packaging-a-binary)    |
@@ -611,6 +613,30 @@ layout, colour and alignment (a screen over 20,000 cells is refused, and it take
 
 The tools in full are in the section "Let an agent see a full-screen app" of
 `node_modules/@ttylabs/sigil/docs/agent-friendly.md`.
+
+## `sigil api`
+
+**Run it before guessing an import.** `@ttylabs/sigil` has well over a hundred subpaths, and a
+name imported from the wrong one is a type error at best and a module not found at worst. The
+answer is for the version the app has installed, which the website's is not.
+
+```sh
+sigil api createResource         # the subpath, the signature, the JSDoc, the docs that show it
+sigil api ResourceOptions --json # one JSON document: { ok, name, package, declarations }
+sigil api State --dir ../app     # resolve @ttylabs/sigil from another directory
+```
+
+- It resolves `@ttylabs/sigil` from the working directory as the app's own imports do, and
+  falls back to the toolchain's copy; `package.source` is `project` or `toolchain` and
+  `package.version` is the version that answered. Check it matches what the app depends on.
+- Each declaration lists `imports`: the specifiers to write. A name several subpaths re-export is
+  one declaration with several; two unrelated declarations of one spelling (`Layer`) are two.
+- Types answer as well as values (`kind` is `type` or `value`). The signature is the declaration
+  from the `.d.mts` without the JSDoc of the members; `--comments` keeps them.
+- A name that is not exported exits 1 and names the nearest one -- `Did you mean "createResource"?`
+  -- and in `--json` the report is `{ ok: false, error, suggestion }` with the same exit code. Retry
+  with the suggestion rather than trying another import.
+- `./internal/*` is outside semver and answers nothing. `sigil api` reads files and writes nothing.
 
 ## `sigil completion`
 

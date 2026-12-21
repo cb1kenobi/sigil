@@ -3094,6 +3094,7 @@ export default {
 
       expect(list.map((c) => c.name)).toStrictEqual([
         'add',
+        'api',
         'build',
         'check',
         'mcp',

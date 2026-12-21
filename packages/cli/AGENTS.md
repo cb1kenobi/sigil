@@ -12427,6 +12427,76 @@ is ever seen leaving a child on Windows, that is a new row and this paragraph is
 not covered: `cmd.exe` quoting for a path with a space, which the shell
 case avoids by passing none.
 
+### `sigil api`: an export of the installed runtime, looked up (SIG-1274)
+
+"Which subpath exports `createResource`, and what does it take?" is the question an agent asks
+most, with a hundred and thirty subpaths to ask it of, and the website answers it for whichever
+version the site is on. `sigil api <name> [--json] [--comments] [--dir <dir>]` answers it for the
+`@ttylabs/sigil` the app has: the specifiers that import the name, its signature out of the
+entry's `.d.mts`, its JSDoc, and the sections of the README and `docs/` that show it as code.
+`src/commands/api.ts` is the command and nothing else; `src/api/lookup.ts` is the lookup and
+`src/api/surface.ts` is what reads the package.
+
+- **The reader is one definition, and it moved here from the test.** `test/api-surface.ts` was
+  the only thing that knew how to follow a name through the declaration chunks to the statement
+  that declares it (the emitter writes `export { A, B }` with no `type` on either, so a value is
+  told from a type only there), and how the README's headings, imports and fences say which
+  subpath a name is documented for. The ticket asked for exactly those two facts about an
+  installed package, so they are `src/api/surface.ts` now and the test imports them, binding the
+  workspace's `packages/sigil` where they take a directory. What stayed in the test is what only a
+  test asks -- `runtimeNames()`, which imports the built entry, `registryImports()`, and
+  `isDecided()`/`isTypeDecided()`, which say whether a name is documented, imported by a copied
+  component or allowed with a reason. A function that reads a package takes its directory and
+  nothing there reads the workspace's. `should read the runtime with the reader the surface test
+  uses, and not a copy of it` holds the identity, and the 52 cases of `api-surface.test.ts` and
+  `api-surface-types.test.ts` pass unchanged over the moved code, which is the sabotage that
+  matters: they are what says the move changed no answer.
+- **The documentation half records where a name was found, and does not decide anything new.**
+  `attribute()` takes an optional map and records the section each `add()` came from, which is
+  why `documentedSections()` can only report a name under the subpaths `documentedBySubpath()`
+  already reports it under; `should read the runtime with the reader...` asks it of every pair.
+  A section is the heading's own blocks and not its subsections, with the fence's info string
+  kept (`Block` gained `info`) so a code block comes back as the fence it was. Sections are
+  ordered by how often the name appears in them, a heading that writes it as code (`` `name` `` or `` `name()` ``) or is nothing else counting a hundred, with page
+  order breaking a tie. A heading that merely contains the word does not count: "A text area" is not about `text()`. That is a ranking and not a claim: the attribution under it is the test's
+  heuristic, which reads a README by headings and imports, and a section it did not attribute is
+  one the answer does not list.
+- **Which package answers, and the answer says.** `resolveSigil()` resolves `@ttylabs/sigil` from
+  `--dir` or the working directory with `createRequire()`, so it finds what the app's own imports
+  find, `NODE_PATH` included -- and then from the toolchain's own `import.meta.url`, since the
+  package is the toolchain's peer. `package.source` is `project` or `toolchain` and
+  `package.version` is what that copy's manifest says. The answer for the wrong version is the one
+  failure the reader cannot see, which is the whole reason the version is in the report whatever
+  the format. A test that wants the fallback clears `NODE_PATH`: under `pnpm` it names the
+  workspace's `node_modules` and finds the runtime from any directory.
+- **Values and types, grouped by binding.** The lookup asks every entry's declarations for the
+  name and groups the entries by where the name is _declared_ (`declaredOrigins()`), so `Button`
+  on `./components` and `./components/button` is one declaration with two subpaths, and `Layer`,
+  which `./canvas` and `./style` declare separately, is two answers. A name that is a value and a
+  type of one spelling is a value, as the test reads it. `./internal/*` answers nothing: it is
+  for the toolchain and outside semver, and an agent that imported what it found there would break
+  on the next release. Every public name had a signature when `lookup()` was run over all 1,582 of them, and 167 had no JSDoc: a field that is not known is `null`, as `sigil check`'s report writes it, because the serializer refuses `undefined` and the first version of `--json` failed for exactly those 167 (found by review; `should write null for what a declaration has none of` is the regression test). Thirty exports are declared in the chunk under another name -- the bundler's `run` is exported as `runPrompt` -- and a signature written with the local name under the exported one reads as the function to call, so `declaredAs` says so and the text form repeats it. A one-line JSDoc is trimmed of the space the comment margin leaves.
+- **The signature is the declaration without its comments, unless asked.** An options interface
+  documents every member, and the JSDoc of a type with forty of them is a page. The doc of the
+  declaration itself is its own field, and `--comments` keeps the members' inside the signature.
+  Cut by the parser's comment offsets rather than by a pattern over the text, back to front, so a
+  `/**` in a string literal type is left alone.
+- **A name that is not exported is a failure with an answer.** The text form throws a `CLIError`
+  (exit 1) and a format returns `{ ok: false, error, suggestion }` with `process.exitCode` set,
+  as `check` does for a failed check: a thrown error leaves through the serializer's error form
+  and takes the body with it. The suggestion is `nearMiss()` from `@ttylabs/sigil/suggest` over
+  every public export, so a transposition or a case slip is named, and a name with nothing near
+  gets none rather than a wrong one. The name is echoed through `escapeControls()` because it is argv and a stderr is a terminal.
+- **`--dir` is a request for that directory, and the working directory is not.** From the working directory a miss falls back to the toolchain's copy and the answer says so; a `--dir` that resolves nothing is an error, since it reads as a typo and the fallback would answer for a package nobody named. A package installed without its README or `docs/` answers from its declarations with no sections. A declaration file that cannot be read is a crash and not a `CLIError`: it is the package or the reader that is wrong, and that is what a crash is for.
+- **It is a command first, and one implementation will serve a tool.** `lookup()` takes a
+  directory and a name and returns data, so an `api_lookup` tool in `sigil mcp` is a schema around
+  it. Not built here; the ticket's own order was the command first, and a tool the agent already
+  has a shell for is the cheaper half to wait on.
+- **What it costs.** About 0.37 s on a warm cache for one name: every entry's declarations are
+  read to say who exports it, and the documentation is read to say where it is shown. `oxc-parser`
+  is a native binary, so the command is a placeholder with a `desc` and a `load`, as `check` is,
+  and `sigil --version` pays nothing for it.
+
 ### The compile cache is the build's launcher, off by default (SIG-1347)
 
 `"compileCache": true` in `sigil.json` makes `sigil build` write a launcher as the

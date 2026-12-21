@@ -31,11 +31,34 @@ argument and asks about the rest; [Getting started](https://github.com/cb1kenobi
 | `sigil add`                | Copies a component's source into your app, so you own it                                                                                               |
 | `sigil completion [shell]` | Prints a completion script for bash or zsh, or installs one for the shell you are in — this one is the framework's, and every app it builds has it too |
 | `sigil reference`          | Writes a markdown command reference, or a stable JSON snapshot of the command surface                                                                  |
+| `sigil api <name>`         | Looks an export of the installed `@ttylabs/sigil` up: its subpath, its signature, its JSDoc and the docs that show it                                  |
 | `sigil mcp`                | Serves an MCP server that runs a full-screen app for an agent: start it, press keys, read the screen                                                   |
 
 `build` runs `check`'s pass rather than replacing it, so an app that builds is
 one that checks out, and `package` runs `build`. One pass, three commands that
 cannot disagree about what a valid app is.
+
+## Look an export up: `sigil api`
+
+```sh
+sigil api createResource
+sigil api ResourceOptions --json
+```
+
+"Which subpath exports `createResource`, and what does it take?" for the version the app has
+installed rather than the one the website is on. `sigil api <name>` resolves `@ttylabs/sigil` from
+the working directory (or `--dir`) the way the app's own imports do, falling back to the
+toolchain's copy, and says which version and whose copy answered. It reads that package's
+`exports` map, each entry's `.d.mts`, its README and its `docs/`, and prints the specifiers an app
+imports the name from (more than one where subpaths re-export one binding), the signature, the JSDoc and the sections that
+show the name as code. Interfaces and type aliases answer as well as functions and constants.
+`--comments` keeps the JSDoc of an interface's members inside its signature, which is dropped by default so a large options type stays readable.
+
+`--json` (or `--format json`) writes one document: `{ ok, name, package, declarations }`, each
+declaration `{ kind, imports, subpaths, signature, doc, declaredAs, sections }` (`doc` and `declaredAs` are `null` where there is none) and each section `{ page, trail, text }`.
+A name that is not exported exits `1` with the nearest export from `@ttylabs/sigil/suggest`
+("Did you mean `createResource`?"); in a format that is `{ ok: false, error, suggestion }` and the same
+exit code. `./internal/*` is for this toolchain and outside semver, so it answers nothing.
 
 ## An agent that can see the screen: `sigil mcp`
 

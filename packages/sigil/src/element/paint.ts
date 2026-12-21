@@ -14,7 +14,7 @@
 
 import { intersect } from '../canvas/buffer.js';
 import { ATTR, DEFAULT_COLOR, type Painter, type Style as CellStyle } from '../canvas/index.js';
-import { layoutTreeInto, type Reuse } from '../layout/flex.js';
+import { layoutTreeInto, measureSubtreeIn, type Reuse } from '../layout/flex.js';
 import { LayoutState, relayoutTree } from '../layout/incremental.js';
 import {
   borderCells,
@@ -22,6 +22,7 @@ import {
   type LayoutOptions,
   type LayoutResult,
   layoutTree,
+  type Measurement,
 } from '../layout/index.js';
 import type { Style, Update } from '../style/index.js';
 import { Cascade, Restyler } from '../style/index.js';
@@ -371,6 +372,49 @@ export class Arrangement {
   /** `handlerEpoch()` when `handlers` was last made whole: a hook assigned since is not in it. */
   seen = -1;
   readonly state: LayoutState = new LayoutState();
+}
+
+/**
+ * Whether an arrangement describes this tree at this size, which is what a layout of only the
+ * part of it that changed is valid against (SIG-1344).
+ *
+ * The same test `relayoutTree()` makes before it will lay out part of a tree, asked first by a
+ * caller that would otherwise lay the tree out once at a size it was about to change.
+ *
+ * @param arrangement - What the last call kept.
+ * @param root - The root element.
+ * @param opts - The space available.
+ * @returns Whether the last layout was of this root at exactly this size.
+ */
+export function arrangedAt(arrangement: Arrangement, root: Element, opts: LayoutOptions): boolean {
+  const { state } = arrangement;
+  return (
+    state.root === root &&
+    state.opts !== undefined &&
+    state.opts.width === opts.width &&
+    state.opts.height === opts.height
+  );
+}
+
+/**
+ * What the root would ask for, from the measurements the last arrange kept (SIG-1344).
+ *
+ * `measureSubtree()` from nothing, which is every node of the tree asked every question it has,
+ * answered by what the layout that just ran already asked: a node a change did not reach has
+ * the answer it gave, and one it did has been asked again by that layout. Only valid straight
+ * after an `arrangeChanged()`, which is what leaves the cache true of the tree.
+ *
+ * @param arrangement - What `arrangeChanged()` just kept.
+ * @param root - The root element.
+ * @param width - The width to measure against.
+ * @returns The intrinsic size.
+ */
+export function measureArranged(
+  arrangement: Arrangement,
+  root: Element,
+  width: number
+): Measurement {
+  return measureSubtreeIn(root, width, arrangement.state.cache);
 }
 
 /**
