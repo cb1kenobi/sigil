@@ -59,6 +59,7 @@ import { escapeChunks } from './escape-chunks.ts';
 import { EXTENSION_FILE, SHARED_EXTENSION_FILE } from './extension.ts';
 import { generateBin, generateExtension, specifier, type GenerateBinOptions } from './generate.ts';
 import { nameRestorer } from './keep-names.ts';
+import { appFile, generateLauncher } from './launcher.ts';
 import { carriedAddons, runtimeNeeds } from './native-packages.ts';
 import { MODULE_RE, parses, parseTree } from './parse-module.ts';
 import {
@@ -193,6 +194,18 @@ export interface BundleOptions {
    * anything: a built app is not a source run.
    */
   readonly crashes?: 'message' | 'stack';
+  /**
+   * Whether the executable is a launcher that turns Node's compile cache on and then imports the
+   * bundle, from `"compileCache"` in `sigil.json` (SIG-1347). Off by default, and with it off the
+   * output is the bytes it always was.
+   *
+   * The bundle is then written beside the executable as `<name>.app.mjs`, because the cache
+   * holds only the modules compiled after `enableCompileCache()` is called and the bundle is
+   * compiled before anything in it runs. See `launcher.ts`. Not offered to a bundle that is not
+   * an ES module executable: `form: 'cjs'` is one script a Node single executable embeds, and the
+   * shared form of an extension is a module a host imports.
+   */
+  readonly compileCache?: boolean;
   /**
    * The locale the built app falls back on, from `"locale"` in `sigil.json`.
    *
@@ -582,6 +595,7 @@ async function bundleOnce(options: BundleOptions): Promise<BundleResult> {
     bin,
     binName,
     carryAddons = [],
+    compileCache = false,
     crashes,
     defaultLocale,
     extension = false,
@@ -639,6 +653,14 @@ async function bundleOnce(options: BundleOptions): Promise<BundleResult> {
   // correctly and then failed with an `ENOENT` naming a file the build had
   // never been asked to produce
   const entryFile = `${binName}.${cjs ? 'cjs' : 'mjs'}`;
+
+  // what the executable is a launcher of: the bundle takes another name and the executable is
+  // written after the gates below, so a refused build leaves nothing of it behind (SIG-1347).
+  // Not for an executable of the app's own (`--bin`): once the entry is imported by another
+  // module, `import.meta.main` is false and `import.meta.url` is not `process.argv[1]`, so an
+  // entry that guards on either would run nothing, silently
+  const launched = compileCache && !cjs && !shared && bin === undefined;
+  const bundleFile = launched ? appFile(binName) : entryFile;
 
   // imported here rather than at the top, the way the runtime defers its own
   // heavy modules: rolldown is a native binary, and `sigil check` has no use
@@ -1163,8 +1185,8 @@ async function bundleOnce(options: BundleOptions): Promise<BundleResult> {
           ? SHARED_EXTENSION_FILE
           : generated?.extension
             ? (chunk: { name: string }) =>
-                chunk.name === EXTENSION_ENTRY ? EXTENSION_FILE : entryFile
-            : entryFile,
+                chunk.name === EXTENSION_ENTRY ? EXTENSION_FILE : bundleFile
+            : bundleFile,
         format: cjs ? 'cjs' : 'esm',
         // the framework's components keep their names, so that an owner path on
         // a coded error says `<For>` and not what the minifier called it
@@ -1271,6 +1293,7 @@ async function bundleOnce(options: BundleOptions): Promise<BundleResult> {
     }
 
     const loads = chunkLoads(written.output);
+    const launcher = launched ? generateLauncher(bundleFile) : undefined;
     const chunks = written.output
       .map((chunk) => ({
         loads: loads.get(chunk.fileName) ?? 'dynamic',
@@ -1279,9 +1302,20 @@ async function bundleOnce(options: BundleOptions): Promise<BundleResult> {
           chunk.type === 'chunk' ? chunk.code : (chunk.source as string | Uint8Array)
         ),
       }))
+      .concat(
+        // the executable is written below and is part of what was written
+        launcher === undefined
+          ? []
+          : [{ loads: 'entry' as const, name: entryFile, size: Buffer.byteLength(launcher) }]
+      )
       .sort((one, other) => other.size - one.size);
 
     const executable = join(out, shared ? SHARED_EXTENSION_FILE : entryFile);
+
+    // the launcher takes the executable's name, which the bundle gave up for `bundleFile`
+    if (launcher !== undefined) {
+      writeFileSync(executable, launcher, 'utf-8');
+    }
 
     // the bit, because a shebang without it is a file nobody can run. `0o755`
     // rather than a mask off the umask: what a bin needs is the same everywhere
