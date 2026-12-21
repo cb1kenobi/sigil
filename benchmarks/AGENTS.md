@@ -944,6 +944,28 @@ order a reader meets it.
   so for 89 of its 90 results and was recorded again. Ignoring it rather than teaching the dirty
   check to skip the run's own file keeps that check one `git status`, and keeps an interrupted
   run's partial file from being committed by accident.
+- **A run is written as the formatter leaves it, so recording a baseline and committing it is
+  one step (SIG-1342).** `writeRun()` wrote `JSON.stringify(run, null, 2)`, and oxfmt puts a
+  short array on one line (an object stays as laid out, `objectWrap: preserve`), so a fresh `baseline/*.json` failed `pnpm check`'s format
+  step and #1294 needed a second commit that only ran the formatter. `writeRun()` now passes the
+  text through the repository's own oxfmt (`lib/format.mjs`), by standard input with
+  `--stdin-filepath` and the root `.oxfmtrc.json` named explicitly -- no file is written twice,
+  nothing depends on the working directory, and an `--out` outside the repository is formatted by
+  the same rules as one inside it. The other option, putting `baseline/` on the formatter's ignore
+  list, was refused: it leaves a 430 kB committed file that the rules every other JSON file is held
+  to do not cover, and its diffs would be whatever `JSON.stringify` makes of the next run.
+  oxfmt is a devDependency of the root and `benchmarks/` is a pnpm root of its own, but it cannot
+  run without the repository around it (it times the repository's `dist/`), so the formatter is
+  resolved from the repository root and `scripts/run.mjs` calls it once before the first suite:
+  a run is minutes of work and a missing formatter is found out then and not at the end. A
+  formatter that fails after that point (a `pnpm install` in the checkout mid-run) does not
+  throw away the suites: `writeRun()` writes the `JSON.stringify` text with a warning, because an
+  unformatted file costs one `pnpm fmt` and a lost run costs the run. The
+  partial files are formatted too, which costs about 40 ms each and keeps one writer. Pinned
+  two ways in `run.test.mjs`: a written run passes `oxfmt --check`, and every file in
+  `baseline/` read and written back is byte-identical, which is the committed baseline
+  agreeing with `writeRun()` and not only with itself. `writeResult()`'s per-scenario files
+  are still `JSON.stringify`, because `results/` is git-ignored and nothing checks them.
 - **The file name is the date and a hardware hash, and a part of a run does not take the whole
   run's name.** `hostHash()` is the first eight hex digits of a SHA-256 over the OS, the
   architecture, the CPU, the cores and the memory, which are the fields the file prints anyway. The

@@ -13,9 +13,11 @@
  * fails or is stopped keeps them; the whole run replaces it at the end.
  *
  * It refuses before it starts when a package the benchmarks link has a `dist/` that is missing
- * or older than its `src/`, and when the file it would write, or its `.partial.json`, is already there.
+ * or older than its `src/`, when the repository's formatter is not installed, and when the file it
+ * would write, or its `.partial.json`, is already there.
  */
 import { assertBuildsCurrent } from '../lib/build-check.mjs';
+import { formatJson } from '../lib/format.mjs';
 import { describeMachine, hostHash } from '../lib/machine.mjs';
 import { formatResult, resultsDir } from '../lib/results.mjs';
 import { orderSuites, progressPath, runPath, runSuites } from '../lib/run.mjs';
@@ -68,6 +70,9 @@ const available = readdirSync(suitesDir, { withFileTypes: true })
 const suites = orderSuites(available, asked);
 
 assertBuildsCurrent();
+// the file is formatted when it is written, which is minutes from now: a formatter that cannot run
+// is found out here and not then
+formatJson('{}\n');
 
 const startedAt = new Date().toISOString();
 // the name is worked out before the first suite, from the machine as it is now, so that one
