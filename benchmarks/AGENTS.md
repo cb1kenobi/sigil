@@ -86,6 +86,92 @@ devDependency, and not by way of the workspace either.
   bug in -- and they run on Linux only, which is a decision to revisit if one turns
   out to be platform-specific.
 
+  **A test is within half of its timeout, or it is given more, and a wall-clock assertion
+  is a ratio or a floor and not a number of milliseconds (SIG-1331).** The job runs on
+  every pull request that touches a package and has no retry, so a flaky test in it costs
+  every open pull request a rerun. Measured from the logs of the 44 finished runs of the
+  job between #1293 merging (2026-12-20 21:29Z) and 2026-12-21 07:30Z, read through the
+  API with nothing pushed for it (cancelled runs have no test output and were left out):
+  the test step was 152 s to 289 s, median 209 s, against a job timeout of 15 minutes.
+  Vitest prints the duration of every test over 300 ms, so each figure below is the
+  slowest of 44:
+
+  | test                                                                  | timeout          | median  | slowest | slowest / timeout |
+  | --------------------------------------------------------------------- | ---------------- | ------- | ------- | ----------------- |
+  | tui, a valid result for every scenario                                | 180 s, now 450 s | 107.0 s | 150.7 s | 84%, now 33%      |
+  | startup, a valid result for each scenario                             | 240 s, now 400 s | 93.9 s  | 130.4 s | 54%, now 33%      |
+  | startup, all sixty commands in every app                              | 180 s            | 52.0 s  | 76.7 s  | 43%               |
+  | components, eighteen valid results                                    | 300 s            | 74.7 s  | 96.7 s  | 32%               |
+  | footprint, every stack installed                                      | 600 s            | 56.9 s  | 81.3 s  | 14%               |
+  | the rest with a timeout of their own (startup, parse, tui, footprint) | 120 s            |         | 18.0 s  | 15%               |
+  | every test with the default 60 s                                      | 60 s             |         | 11.3 s  | 19%               |
+
+  Not in the table, and bounded rather than read: a tui test with 30 s took under a second
+  in every run; the 120 s `beforeAll` of the startup suite and every default 10 s hook print
+  no duration, and the file totals leave at most 2.8 s for the first and 5.1 s for all the
+  hooks of the largest file. The medians are of 44 runs, so the mean of the two middle ones.
+
+  The ticket's own figure for the tui test was 116 s, and a later run of it took 150.7 s.
+  Two tests were past half of their timeout and are the two that were raised, to **three
+  times the slowest** and not to a round number: a timeout is what ends a hung run, so
+  it is the longest wait a failure costs, and 450 s plus the rest of the step is still
+  inside the job's 900. **The tui test was not made smaller**, which the ticket offered
+  as the other option. It runs the whole suite at `quick`, which is 2 rounds of 40
+  frames per child process, so what it costs is the processes it starts and not the
+  frames: timed by section on a laptop (a separate run at a load average of 28 to 63, which
+  summed to 80.9 s against the 60 s the whole test took in the runs below, so the sections
+  are proportions and not durations): 8.3 s of `verify()`, 7.5 s of the static render, 38.4 s of the stress frame, 12.6 s of the update, 6.9 s of the scroll and 7.2 s of the
+  first frame, and fewer frames in a child that has already started saves almost
+  nothing. Taking a scenario or a round out would stop it saying that every scenario
+  produces a valid result. The workflow is unchanged.
+
+  The four assertions, each decided on what it needs to say:
+
+  - **`stress frame's timer`, "outside the timer" (`tui.test.mjs`): was `median < 4`
+    ms, is a ratio.** It says the effects a write runs are not in the frame's timer when
+    `timeWrites` is off, and a number of milliseconds says it only while a frame is
+    cheap. The effect is 25 ms now and not 5, and the test takes the median of the same
+    workload with the effect inside the timer, a moment later and under the same load,
+    and asks for less than half of it. The test above it, which says the effect is
+    inside, asks for `>= 0.8 * 25` and is a floor: a loaded machine can only raise it, so
+    it needed no more room and was only moved with the constant. Measured on this
+    machine, outside over inside was 0.006 to 0.016 in 20 runs, against the limit of
+    0.5. Sabotaged both ways -- `timeWrites` forced on fails the ratio at 25.2 ms
+    against a limit of 12.6, and forced off fails the floor at 0.22 ms against 20.
+  - **`lib/spawn.test.mjs`, a grandchild that holds the pipes: was `elapsed < 3000`
+    ms, is no clock.** What it asks is whether `runOnce()` came back while the
+    grandchild was still holding the pipes, and 3000 against a grandchild that lives 4000
+    was a gap of one second on a loaded runner. The grandchild lives for as long as a
+    file exists, which the test removes when it ends, and the call is raced against a
+    20 s deadline whose only job is to turn the old behaviour, which hangs, into a failure
+    that says "still waiting for the pipes". A pass takes 0.3 s: the child's own 300 ms
+    timeout, measured at 302 to 305 ms in 20 runs under load. Sabotaged by taking
+    the two `destroy()` calls out of `runOnce()`: it fails after the 20 s with the symbol
+    and nothing is left running.
+  - **`lib/bench.test.mjs`, `slow.median > fast.median * 5`: kept, and no more room was
+    needed.** It says the harness tells a function that takes 50 us from one that takes
+    nothing. The slow one spins until 50 us have passed, so its median is at least 0.05
+    ms whatever the load, and the fast one's was 0.000041 ms with a 95th percentile of
+    0.000042 in 20 runs under load, a ratio of about 1,200 against 5. The threshold would
+    break only if the empty function's median reached 10 us, which a median over a round's
+    samples does not do on a busy machine, since a descheduled sample is one sample.
+  - **`lib/bench.test.mjs`, `slow.timing.n < 20`: kept, and a load cannot break it.**
+    It says a function slower than the budget is given the budget's time and not 64
+    iterations (the defect it names). The function spins for at least 10 ms and the
+    budget is 100 ms, so the count is at most 10 and a slow machine only lowers it: it
+    was 10 in all 20 runs. An upper bound on a count of something that takes at least a
+    fixed time is not a wall-clock assertion that load can move.
+
+  **Run under load, as the ticket asked.** Six node busy loops started for the purpose
+  (`timeout 900 node -e 'while(true){}'`, killed by pid afterwards) on an 18-core machine
+  that other jobs were also using, `uptime` load averages of 13.6 to 22.8 over the runs:
+  `lib/spawn.test.mjs` and `lib/bench.test.mjs` together 20 times, 20 passes (89 s);
+  `suites/tui/tui.test.mjs -t "stress frame's timer"` 20 times, 20 passes (35 s). The
+  tui test over the whole suite twice, at load averages of 18 and then 52 to 66 as the
+  other work on the machine rose: 60.1 s and 59.1 s, which is 13% of the new timeout and
+  below the 107.0 s median of a four-core hosted runner, so a laptop is no evidence of the
+  runner's duration and the CI figures above are the evidence.
+
 ### The runner is tinybench driven by hand, and not `vitest bench`
 
 The epic proposed `vitest bench` and said to measure first. Measured on the smoke
@@ -161,6 +247,22 @@ holds them.
 - **Benchmarks are not a CI gate.** SIG-1275's rule. Regressions stay guarded by the
   ceilings in the suite. The rule is about timings: the correctness tests are gated,
   by the `benchmarks` job (SIG-1330), and no number a benchmark measures is.
+- **A mean is held inside `[min, max]`, and the validator already said it must be
+  (SIG-1332).** `summarize()` added the samples in order and divided, and a sum
+  rounds: ten samples of `0.1` are `0.9999999999999999` before the division, so the
+  mean was `0.09999999999999999` -- below the minimum -- and three of them
+  `0.10000000000000002`, above the maximum. A figure that is the same every round
+  (a byte count, a memory reading) is exactly this case. The mean is clamped to the
+  range of the sorted samples, which is exact when every sample is equal because
+  `min === max` is the sample, and which costs one comparison each way. It also hides a sum that overflowed to
+  `Infinity`, which only samples near `1e308 / n` reach and no time or byte count does. Neumaier
+  summation was the other answer and was not taken: it narrows the error but does
+  not guarantee the range, so the clamp would still be needed, and then it is the
+  whole of the fix. `validateResult()` already refused a mean outside that range
+  (in `results.mjs`); that was untested and has a test now, so
+  the two halves are pinned separately. The recorded baseline holds 587 summaries
+  and none has a mean outside its range, so it does not need re-recording on this
+  account.
 
 ### The spawn harness reads memory from runs that are not timed
 
@@ -737,6 +839,26 @@ work, so what differs has to be said.
   refuses an empty `multiselect`, so the teardown picks one before Enter. Each
   library draws different things and the figures include that: they are the cost of the
   prompt, not of an agreed picture, and the first-frame bytes are not compared.
+- **A note is a claim about how sigil works, and it was read against `main` after SIG-1338
+  and SIG-1339 (SIG-1343).** Those two builders were told not to edit `benchmarks/`, so the
+  notes were left as they were. Read one by one: the progress note said sigil `paints a frame
+  on every update`, and since SIG-1338 an update that would draw what is drawn is not a frame
+  (`appearance()` in `progress.ts`), so it, `progress.mjs`'s header and the README's "what the
+  suite has found" bullet say what is true now -- a frame when what it would draw (the label, the cells, the percentage, the
+  rate and time left, which this scenario does not show) differs, 120 updates of a thousand wrote anything for a forty-cell bar, measured
+  by counting writes after each `current` assignment (121 frames with the one the constructor
+  draws, which is fewer than the "about a hundred and forty" `progress.ts` and the runtime's
+  SIG-1338 entry say -- not touched here, outside `benchmarks/`). The bytes and the writes the notes
+  quote (1,833 in 126) are the same on both sides of that change, which SIG-1338 checked, so no
+  figure moved. The spinner notes stay: a spinner still draws every update, and the ticket's
+  paint-only `setText` is about layout, which no note mentions. No note in this suite says a
+  `select()` draws hidden rows -- the prompt notes describe the keys and the choices, and the
+  only sentence near it, `past a page of any library's list`, is still right -- so SIG-1339
+  changed nothing a note says. The baseline holds the old progress note, and `bench:report` prints it; it is not
+  re-recorded in this ticket, because a note is a claim and not a measurement and the
+  README's table quotes figures and not notes. The table's timings for the spinner, the bar and
+  `select` are from before SIG-1338 and SIG-1339 and are stale until the next recording;
+  the bytes and the writes it quotes are not.
 - **Import cost is the entry a README names, from an ES module.** sigil is imported by
   the component's subpath, which is how `sigil add` copies and how an app imports one,
   and not through the root. `@inquirer/prompts` is the umbrella package its README leads
@@ -844,7 +966,7 @@ order a reader meets it.
   fairness rule says whatever it costs. The default is unchanged, so the budget's numbers
   are, and the option needs a workload that splits `step()` into `produce()` and
   `apply()`, which `createStress()` now does. `should time the effects a reading runs, and
-  not only the frame it causes` pins it with an effect that takes 5 ms, and fails if
+  not only the frame it causes` pins it with an effect that takes 25 ms (5 until SIG-1331), and fails if
   `t0` is taken after the write.
 - **`incremental-update`: sigil holds a `State` per row, Ink memoizes the rows.** One
   counter changes in one row in view, at the 21st of 500, in a box that clips. React
@@ -928,6 +1050,28 @@ order a reader meets it.
   so for 89 of its 90 results and was recorded again. Ignoring it rather than teaching the dirty
   check to skip the run's own file keeps that check one `git status`, and keeps an interrupted
   run's partial file from being committed by accident.
+- **A run is written as the formatter leaves it, so recording a baseline and committing it is
+  one step (SIG-1342).** `writeRun()` wrote `JSON.stringify(run, null, 2)`, and oxfmt puts a
+  short array on one line (an object stays as laid out, `objectWrap: preserve`), so a fresh `baseline/*.json` failed `pnpm check`'s format
+  step and #1294 needed a second commit that only ran the formatter. `writeRun()` now passes the
+  text through the repository's own oxfmt (`lib/format.mjs`), by standard input with
+  `--stdin-filepath` and the root `.oxfmtrc.json` named explicitly -- no file is written twice,
+  nothing depends on the working directory, and an `--out` outside the repository is formatted by
+  the same rules as one inside it. The other option, putting `baseline/` on the formatter's ignore
+  list, was refused: it leaves a 430 kB committed file that the rules every other JSON file is held
+  to do not cover, and its diffs would be whatever `JSON.stringify` makes of the next run.
+  oxfmt is a devDependency of the root and `benchmarks/` is a pnpm root of its own, but it cannot
+  run without the repository around it (it times the repository's `dist/`), so the formatter is
+  resolved from the repository root and `scripts/run.mjs` calls it once before the first suite:
+  a run is minutes of work and a missing formatter is found out then and not at the end. A
+  formatter that fails after that point (a `pnpm install` in the checkout mid-run) does not
+  throw away the suites: `writeRun()` writes the `JSON.stringify` text with a warning, because an
+  unformatted file costs one `pnpm fmt` and a lost run costs the run. The
+  partial files are formatted too, which costs about 40 ms each and keeps one writer. Pinned
+  two ways in `run.test.mjs`: a written run passes `oxfmt --check`, and every file in
+  `baseline/` read and written back is byte-identical, which is the committed baseline
+  agreeing with `writeRun()` and not only with itself. `writeResult()`'s per-scenario files
+  are still `JSON.stringify`, because `results/` is git-ignored and nothing checks them.
 - **The file name is the date and a hardware hash, and a part of a run does not take the whole
   run's name.** `hostHash()` is the first eight hex digits of a SHA-256 over the OS, the
   architecture, the CPU, the cores and the memory, which are the fields the file prints anyway. The

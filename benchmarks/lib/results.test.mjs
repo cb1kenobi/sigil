@@ -78,6 +78,25 @@ describe('validateResult', () => {
     ]);
   });
 
+  it('should refuse a mean outside min and max, which no measurement can produce', () => {
+    const result = sample();
+    // what summing ten samples of 0.1 in order used to report as the mean
+    result.competitors[0].timing = {
+      n: 10,
+      min: 0.1,
+      median: 0.1,
+      mean: 0.09999999999999999,
+      p95: 0.1,
+      max: 0.1,
+    };
+
+    expect(validateResult(result)).toStrictEqual([
+      expect.stringContaining(
+        'competitors[0].timing must satisfy min <= median <= p95 <= max, and min <= mean <= max'
+      ),
+    ]);
+  });
+
   it('should refuse memory on a result that was not spawned', () => {
     const result = sample();
     result.competitors[0].rss = summarize([1, 2]);

@@ -241,8 +241,11 @@ describe('the first frame', () => {
 });
 
 describe("the stress frame's timer", () => {
-  // a workload whose write runs an effect that takes 5 ms: the effect is part of what a
-  // reading costs, so a timer that starts after it has run does not see it
+  // a workload whose write runs an effect that takes 25 ms: the effect is part of what a
+  // reading costs, so a timer that starts after it has run does not see it. It is long next to
+  // a frame so that the two timers are an order of magnitude apart whatever else the machine
+  // is doing, and the test compares them with each other and not with a number of milliseconds
+  const EFFECT_MS = 25;
   const slow = () => {
     const n = new State(0);
     let reading = 0;
@@ -251,7 +254,7 @@ describe("the stress frame's timer", () => {
         // an effect, which runs on a microtask after the write and not in the frame
         effect(() => {
           n.get();
-          const until = performance.now() + 5;
+          const until = performance.now() + EFFECT_MS;
           while (performance.now() < until) {
             // the effect's work
           }
@@ -273,21 +276,26 @@ describe("the stress frame's timer", () => {
       workload: slow(),
     });
 
-    expect(Math.min(...ms)).toBeGreaterThanOrEqual(4);
+    // a floor, which a busy machine can only raise: the effect cannot take less than it spins
+    expect(Math.min(...ms)).toBeGreaterThanOrEqual(EFFECT_MS * 0.8);
   });
 
   it('should leave the effects outside the timer when it is asked for the frame alone', async () => {
     // the other direction, so that the test above is a test of the timer and not of the effect
-    const { ms } = await sigil.measureStress({
+    const outside = await sigil.measureStress({
       frames: 8,
       warmup: 2,
       timeWrites: false,
       workload: slow(),
     });
+    const inside = await sigil.measureStress({ frames: 8, warmup: 2, workload: slow() });
 
-    // the median, so that one frame a GC pause or a busy scheduler held past 4 ms is not read as
-    // the 5 ms effect inside the timer: that would put every frame past it
-    expect(summarize(ms).median).toBeLessThan(4);
+    // the two medians, taken one after the other under the same load: with the effect outside
+    // the timer a frame is a fraction of it, and with the effect inside it is the effect. The
+    // median, so that one frame a GC pause or a busy scheduler held is not read as the effect
+    // inside the timer, which would put every frame past it. It was `< 4` ms, which is a
+    // number a loaded 4-vCPU runner can pass over
+    expect(summarize(outside.ms).median).toBeLessThan(summarize(inside.ms).median / 2);
   });
 });
 
@@ -305,6 +313,9 @@ describe("sigil's timed frames", () => {
 });
 
 describe('the tui suite', () => {
+  // 450 s: the slowest of 44 runs of the CI job was 151 s, and the timeout is three times that
+  // (AGENTS.md, SIG-1331). It is a test of every scenario at its smallest, so it is mostly the
+  // processes it starts, and a hosted runner shares four cores between them.
   it('should produce a valid result for every scenario, written to disk', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'sigil-bench-tui-'));
     dirs.push(dir);
@@ -351,5 +362,5 @@ describe('the tui suite', () => {
     );
     expect(results[4].kind).toBe('spawn');
     expect(results[4].competitors.every((c) => c.rss !== undefined)).toBe(true);
-  }, 180_000);
+  }, 450_000);
 });

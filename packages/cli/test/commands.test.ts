@@ -27,8 +27,17 @@ function routes(): string[] {
 }
 
 describe('the command directory', () => {
-  it('should be the seven commands and nothing else', () => {
-    expect(routes()).toStrictEqual(['add', 'build', 'check', 'mcp', 'new', 'package', 'reference']);
+  it('should be the eight commands and nothing else', () => {
+    expect(routes()).toStrictEqual([
+      'add',
+      'api',
+      'build',
+      'check',
+      'mcp',
+      'new',
+      'package',
+      'reference',
+    ]);
   });
 
   it('should keep the shared pass out of the routes', () => {
