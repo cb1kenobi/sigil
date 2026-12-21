@@ -262,8 +262,8 @@ export interface SigilConfig {
    *
    * A section of its own rather than keys under `build`, because the one thing
    * in it that has no default -- the runtime -- is a statement about what the
-   * app ships on rather than about how it is bundled. `out` is the exception
-   * and falls back to `build.out`, since the package is the build plus a step.
+   * app ships on rather than about how it is bundled. `out` does **not** fall back
+   * to `build.out`: see `PackageConfig.out`.
    */
   readonly package?: PackageConfig;
   /**

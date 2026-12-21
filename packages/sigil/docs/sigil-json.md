@@ -36,7 +36,7 @@ A few rules hold for every key:
 - **A key the toolchain does not know is ignored, not reported.** That holds at the top level and inside a section, so a misspelled key silently does nothing. Check the spelling against this page.
 - **Values are checked when they are read.** A string where a boolean was declared is coerced the way an option's value is, so `"sourcemap": "off"` is `false` and `"sourcemap": "nope"` is an error naming the setting. A list is an array of non-empty strings. A name or a path may not be `""`, except `updateCheck.prefix`, where an empty string is an answer.
 - **A flag beats the file, and the file beats the default.** See [Flags and the file](#flags-and-the-file) for the places where that is subtler than it sounds.
-- **Every command reads the file through one reader**, so `sigil check` refuses what `sigil build` or `sigil package` would refuse, naming the file and the key, before anything is built.
+- **Every command reads the file through one reader**, so `sigil check` refuses a file that `sigil build` or `sigil package` would refuse for its shape or its values, naming the file and the key, before anything is built. What only a command can know stays with it: `sigil package` refuses an app that declares `build.external`, which `sigil check` does not.
 - **It is read, never run.** The file is data. Nothing in it is computed, so an app that needs a value worked out passes it on the command line.
 
 ## The top-level keys
@@ -112,7 +112,7 @@ What the built executable is called. It is only needed when `package.json` publi
 
 Type: `string`. Default: `dist`. Read by: `sigil build` and `sigil check`.
 
-Where the bundle goes, relative to the app. `sigil build` empties it before writing, so `sigil check` asks whether the directory is one a build may empty, and refuses one that it must not. `sigil package` does not read it: its binaries go to `package.out`.
+Where the bundle goes, relative to the app. `sigil build` empties it before writing, so `sigil check` asks whether the directory is one a build may empty, and refuses one that it must not. `sigil package` does not write there, since its binaries go to `package.out`, though it reads this key to keep the style shake from reading an earlier build's output as source.
 
 ### `build.safelist`
 
@@ -191,7 +191,7 @@ Each kind of check takes its own keys, and a key under the wrong kind is refused
 
 ### `updateCheck.type`
 
-Type: `"custom"`, `"github"`, `"none"` or `"npm"`. Default: none, and it is required whenever the section is there. Read by: `sigil build` and `sigil package`.
+Type: `"custom"`, `"github"`, `"none"` or `"npm"`. Default: none, and it is required whenever the section holds any of its keys. Read by: `sigil build` and `sigil package`.
 
 Which kind of check this is. There is no default between the four, and a section with keys and no kind is refused rather than quietly becoming the npm check, which is what an app gets for declaring nothing at all. `none` is a declaration rather than an absence: it is how an app says it checks nothing, or that it passes a `checker` to `check()` in its own source, which beats whatever is baked in.
 
@@ -241,18 +241,18 @@ A prefix to strip off the tag or version, as `v` is off `v1.2.3`. For `github`, 
 
 A flag says what one invocation wants and the file says what the app is always built with, so the flag wins. Two details are worth knowing, because both come from a flag having a default.
 
-| Flag                           | Beats                                 | How                                                                                                                                                                                            |
-| ------------------------------ | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--out` (`build`)              | `build.out`                           | Only when it is not `dist`: the flag's own default is `dist`, so `--out dist` cannot beat a different file.                                                                                    |
-| `--out` (`package`)            | `package.out`                         | The same, with `release`.                                                                                                                                                                      |
-| `--name`                       | `build.name`                          | Always.                                                                                                                                                                                        |
-| `--external`                   | `build.external`                      | It replaces the list; it does not add to it.                                                                                                                                                   |
-| `--no-shake`, `--no-sourcemap` | `build.shake`, `build.sourcemap`      | In the off direction only. A flag that is declared always has a value, so asking for either explicitly is indistinguishable from the default and cannot turn back on what the file turned off. |
-| `--runtime`, `--target`        | `package.runtime`, `package.target`   | Always.                                                                                                                                                                                        |
-| `--out` (`reference`)          | `reference.out`, `reference.snapshot` | Always. An absolute one is taken as given.                                                                                                                                                     |
-| `--dir` (`add`)                | `components`                          | Always.                                                                                                                                                                                        |
+| Flag                           | Beats                                 | How                                                                                                                                                                                                   |
+| ------------------------------ | ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--out` (`build`)              | `build.out`                           | Only when it is not `dist`: the flag's own default is `dist`, so `--out dist` cannot beat a different file.                                                                                           |
+| `--out` (`package`)            | `package.out`                         | The same, with `release`.                                                                                                                                                                             |
+| `--name`                       | `build.name`                          | Always.                                                                                                                                                                                               |
+| `--external`                   | `build.external`                      | It replaces the list; it does not add to it.                                                                                                                                                          |
+| `--no-shake`, `--no-sourcemap` | `build.shake`, `build.sourcemap`      | In the off direction only. A flag that is declared always has a value, so asking for either one on explicitly is indistinguishable from the default and cannot turn back on what the file turned off. |
+| `--runtime`, `--target`        | `package.runtime`, `package.target`   | Always.                                                                                                                                                                                               |
+| `--out` (`reference`)          | `reference.out`, `reference.snapshot` | Always. An absolute one is taken as given.                                                                                                                                                            |
+| `--dir` (`add`)                | `components`                          | Always.                                                                                                                                                                                               |
 
-Nothing on the command line sets `compileCache`, `crashes`, `locale` or `updateCheck`: each is a fact about the app, and a single invocation has no business changing it.
+Some keys have no flag: `compileCache`, `crashes`, `locale` and `updateCheck`, which are facts about the app that a single invocation has no business changing, and `build.addons` and `build.safelist`, which are lists about the app's own source and dependencies and are kept in the file where they can be reviewed.
 
 ## What the shake reads
 

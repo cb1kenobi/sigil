@@ -12582,13 +12582,17 @@ reference lists flags only -- so a setting that is not a flag was on no page of 
   and not the other is accepted by half of the reader. Then the page has to have one `###` section
   headed by each key as written in the file and no other, each section's `Type:` has to be the
   schema's (`boolean`, `string`, `string[]`, or the choices), and each says a `Default:` and a
-  `Read by:` naming only commands that read the file. Every `jsonc` block has to be a file the reader
-  accepts, every dotted name in a code span has to be a key, and every `--flag` in one a flag the
-  commands declare. It is read, not run: what a key _does_ is pinned by the tests of the command that
-  reads it, and the page's prose about it is held by review. Sabotaged five ways, each failing the
-  assertion that names it: a key added to the schema and `FIELDS` and not the page, one added to the
-  schema only, `compileCache`'s heading removed, `build.shake`'s type changed to `string`, and a
-  misspelled key in a sentence.
+  `Read by:` naming the commands the test's own table says read it (written out from the command code,
+  so a page that names another reader fails against it). Every `jsonc` block has to be a file the
+  reader accepts with every leaf a known key -- the reader drops an unknown one silently, which is
+  what the page warns about -- and with a runtime, targets and update check the commands accept.
+  Every dotted name in a code span has to be a key, and every `--flag` in one a flag the commands
+  declare. It is read, not run: what a key _does_ is pinned by the tests of the command that reads
+  it, and the page's prose about it is held by review. Sabotaged eight ways, each failing the
+  assertion that names it: a key added to the schema and `FIELDS` and not the page, one added to
+  the schema only, `compileCache`'s heading removed, `build.shake`'s type changed to `string`, a
+  misspelled key in a sentence, a misspelled key and a runtime of `deno` in an example, and a wrong
+  reader on a section.
 - **`sigil build` and `sigil package` point at it from their own examples**, through
   `SIGIL_JSON_GUIDE` in `_inspect.ts`, which is `NATIVE_ADDONS_GUIDE`'s shape and for its reason: the
   site address is whole at 80 columns where the repository's is not, and the generated reference

@@ -1,4 +1,7 @@
+import { parseTarget } from '../src/build/compile.ts';
 import { appFile } from '../src/build/launcher.ts';
+import { parseSpec } from '../src/build/runtimes.ts';
+import { bakedUpdateCheck } from '../src/build/update-check.ts';
 import { SIGIL_JSON_GUIDE } from '../src/commands/_inspect.ts';
 import add from '../src/commands/add.ts';
 import build from '../src/commands/build.ts';
@@ -8,6 +11,7 @@ import { CONFIG_SCHEMA, FIELDS, readSigilConfig } from '../src/config.ts';
 import { SITE_URL } from '../src/scaffold/agents.ts';
 import { blocks } from './guides.ts';
 import { tempDir } from './temp.ts';
+import { json } from '@ttylabs/sigil/config';
 import { spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -46,14 +50,39 @@ const GUIDE = join(repo, 'packages', 'sigil', 'docs', 'sigil-json.md');
 /** The page, with LF line endings, which a Windows checkout does not have. */
 const guide = readFileSync(GUIDE, 'utf-8').replace(/\r\n/g, '\n');
 
-/** The commands that read `sigil.json`, which a section's "Read by" may name. */
-const READERS: ReadonlySet<string> = new Set([
-  'sigil add',
-  'sigil build',
-  'sigil check',
-  'sigil package',
-  'sigil reference',
-]);
+/**
+ * Which commands read each key, as the command code has it (SIG-1359): `build.ts` and
+ * `package.ts` read their sections, `checkConfig()` asks `build.out` of the output guard, `add`
+ * reads `components` and `reference` reads its two. Written out here rather than derived, so a page
+ * that says another command reads a key fails against what somebody read in the code, and the
+ * answer for a key whose reader changes is an edit to this table and the page together.
+ */
+const READERS: Readonly<Record<string, readonly string[]>> = {
+  'build.addons': ['sigil build'],
+  'build.external': ['sigil build', 'sigil package'],
+  'build.name': ['sigil build', 'sigil package'],
+  'build.out': ['sigil build', 'sigil check'],
+  'build.safelist': ['sigil build', 'sigil package'],
+  'build.shake': ['sigil build', 'sigil package'],
+  'build.sourcemap': ['sigil build'],
+  compileCache: ['sigil build'],
+  components: ['sigil add'],
+  crashes: ['sigil build', 'sigil package'],
+  locale: ['sigil build', 'sigil package'],
+  'package.out': ['sigil package'],
+  'package.runtime': ['sigil package'],
+  'package.target': ['sigil package'],
+  'reference.out': ['sigil reference'],
+  'reference.snapshot': ['sigil reference'],
+  'updateCheck.distTag': ['sigil build', 'sigil package'],
+  'updateCheck.package': ['sigil build', 'sigil package'],
+  'updateCheck.path': ['sigil build', 'sigil package'],
+  'updateCheck.prefix': ['sigil build', 'sigil package'],
+  'updateCheck.registry': ['sigil build', 'sigil package'],
+  'updateCheck.repo': ['sigil build', 'sigil package'],
+  'updateCheck.type': ['sigil build', 'sigil package'],
+  'updateCheck.url': ['sigil build', 'sigil package'],
+};
 
 /** One `###` section of the page: the key it is headed by and what it says. */
 interface Section {
@@ -186,7 +215,7 @@ describe('the sigil.json guide', () => {
     }
   });
 
-  it('should say a default and which commands read each key', () => {
+  it('should say a default, and the commands that read each key are the ones that do', () => {
     for (const { body, key } of sections(guide)) {
       const said = claim(body, 'Type')!;
 
@@ -195,23 +224,46 @@ describe('the sigil.json guide', () => {
 
       const readers = spans(said.split('Read by:')[1]!.split('Kind:')[0]!);
 
-      expect(readers.length, key).toBeGreaterThan(0);
-      for (const reader of readers) {
-        expect(READERS, `${key}: ${reader}`).toContain(reader);
-      }
+      expect(readers, key).toEqual(READERS[key]);
     }
   });
 
-  it('should show only files the reader accepts', () => {
+  it('should show only files the reader accepts, with no key it would drop and no value a command refuses', () => {
     const files = blocks(guide).filter((block) => block.info === 'jsonc');
 
     expect(files.length).toBeGreaterThan(0);
 
     for (const { body } of files) {
       const root = tempDir('sigil-json-guide-');
+      const file = join(root, 'sigil.json');
 
-      writeFileSync(join(root, 'sigil.json'), body);
-      expect(Object.keys(readSigilConfig(root)).length, body).toBeGreaterThan(0);
+      writeFileSync(file, body);
+
+      // the reader drops a key it does not know, which is the mistake the page warns about, so
+      // every leaf of the example has to be one it knows
+      const written = json(file).readSync().value as Record<string, unknown>;
+      const leaves = Object.entries(written).flatMap(([key, value]) =>
+        value !== null && typeof value === 'object' && !Array.isArray(value)
+          ? Object.keys(value).map((field) => `${key}.${field}`)
+          : [key]
+      );
+
+      expect(leaves.length, body).toBeGreaterThan(0);
+      for (const leaf of leaves) {
+        expect(KEYS, `${leaf} in ${body}`).toContain(leaf);
+      }
+
+      // and what the reader leaves to the commands, which `sigil check` asks the same functions
+      const config = readSigilConfig(root);
+
+      expect(Object.keys(config).length, body).toBeGreaterThan(0);
+      if (config.package?.runtime) {
+        parseSpec(config.package.runtime);
+      }
+      for (const target of config.package?.target ?? []) {
+        parseTarget(target);
+      }
+      bakedUpdateCheck({ compiled: false, config, packageName: 'mycli' });
     }
   });
 
