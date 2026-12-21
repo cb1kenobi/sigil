@@ -22,17 +22,17 @@ argument and asks about the rest; [Getting started](https://github.com/cb1kenobi
 
 ## Commands
 
-| Command                    | What it does                                                                                                                                           |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `sigil new`                | Scaffolds an app                                                                                                                                       |
-| `sigil check`              | Reads an app and reports what is wrong, without building it                                                                                            |
-| `sigil build`              | Bundles it into one executable plus a chunk per command                                                                                                |
-| `sigil package`            | Builds it and compiles the result into a single binary with a runtime embedded, for users who have no Node                                             |
-| `sigil add`                | Copies a component's source into your app, so you own it                                                                                               |
-| `sigil completion [shell]` | Prints a completion script for bash or zsh, or installs one for the shell you are in — this one is the framework's, and every app it builds has it too |
-| `sigil reference`          | Writes a markdown command reference, or a stable JSON snapshot of the command surface                                                                  |
-| `sigil api <name>`         | Looks an export of the installed `@ttylabs/sigil` up: its subpath, its signature, its JSDoc and the docs that show it                                  |
-| `sigil mcp`                | Serves an MCP server that runs a full-screen app for an agent: start it, press keys, read the screen                                                   |
+| Command                    | What it does                                                                                                                                                     |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sigil new`                | Scaffolds an app                                                                                                                                                 |
+| `sigil check`              | Reads an app and reports what is wrong, without building it                                                                                                      |
+| `sigil build`              | Bundles it into one executable plus a chunk per command                                                                                                          |
+| `sigil package`            | Builds it and compiles the result into a single binary with a runtime embedded, for users who have no Node                                                       |
+| `sigil add`                | Copies a component's source into your app, so you own it                                                                                                         |
+| `sigil completion [shell]` | Prints a completion script for bash or zsh, or installs one for the shell you are in — this one is the framework's, and every app it builds has it too           |
+| `sigil reference`          | Writes a markdown command reference, or a stable JSON snapshot of the command surface                                                                            |
+| `sigil api <name>`         | Looks an export of the installed `@ttylabs/sigil` up, or lists what a subpath such as `./components` exports: its signature, its JSDoc and the docs that show it |
+| `sigil mcp`                | Serves an MCP server that runs a full-screen app for an agent: start it, press keys, read the screen                                                             |
 
 `build` runs `check`'s pass rather than replacing it, so an app that builds is
 one that checks out, and `package` runs `build`. One pass, three commands that
@@ -43,6 +43,7 @@ cannot disagree about what a valid app is.
 ```sh
 sigil api createResource
 sigil api ResourceOptions --json
+sigil api ./components          # what a subpath exports, a line each
 ```
 
 "Which subpath exports `createResource`, and what does it take?" for the version the app has
@@ -60,6 +61,11 @@ A name that is not exported exits `1` with the nearest export from `@ttylabs/sig
 ("Did you mean `createResource`?"); in a format that is `{ ok: false, error, suggestion }` and the same
 exit code. `./internal/*` is for this toolchain and outside semver, so it answers nothing.
 
+An argument that starts with `.` or `@` is a subpath (`./components`, `@ttylabs/sigil/signals`, `.` for
+the root) and answers with a listing instead: `{ ok, subpath, import, exports, package }`, each export
+`{ name, kind, summary }` with the first sentence of its JSDoc. A signature names the type the
+declaration bundler renamed (`Element`, not `Element$1`) where nothing else in the chunk has the name.
+
 ## An agent that can see the screen: `sigil mcp`
 
 ```sh
@@ -69,7 +75,7 @@ claude mcp add sigil -- npx sigil mcp
 An MCP server over stdio whose tools start a program under a pseudo-terminal, press
 keys, wait for text or for the output to go quiet, resize, and read the screen back
 as text -- `app_start`, `app_keys`, `app_type`, `app_screen`, `app_wait`,
-`app_resize`, `app_stop` and `app_list`. The sessions live between calls, which is what
+`app_resize`, `app_stop` and `app_list`, and `api_lookup`, which is `sigil api` as a tool. The sessions live between calls, which is what
 `mcpCommand()` in `@ttylabs/mcp` (a fresh process per call) cannot give. Keys are
 spelled as a key binding is, the screen comes with the cursor and title and, on
 request, the colours and styles or a PNG, and every program is killed when the server ends.

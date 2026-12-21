@@ -1,12 +1,12 @@
 ---
 title: "sigil api"
 path: ["api"]
-description: "Look an export of the installed @ttylabs/sigil up: its subpath, signature and docs"
+description: "Look an export of the installed @ttylabs/sigil up, or list a subpath: its subpath, signature and docs"
 ---
 
 # `sigil api`
 
-Look an export of the installed @ttylabs/sigil up: its subpath, signature and docs
+Look an export of the installed @ttylabs/sigil up, or list a subpath: its subpath, signature and docs
 
 ## Usage
 
@@ -20,7 +20,7 @@ Read-only: it changes nothing. Idempotent: running it again with the same input 
 
 | Argument | Type | Description |
 | --- | --- | --- |
-| `<name>` | `string` | An export of @ttylabs/sigil: a function, a constant, an interface or a type alias |
+| `<name>` | `string` | An export of @ttylabs/sigil (a function, a constant, an interface or a type alias), or a subpath such as ./components to list what it exports |
 
 ## Options
 

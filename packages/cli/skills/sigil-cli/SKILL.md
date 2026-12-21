@@ -567,7 +567,8 @@ The tools are `app_start` (a `command`, `args`, `cwd`, `env`, `cols`, `rows`; an
 a session id), `app_keys` (`keys` in the spelling a key binding is written in: `down enter ctrl+c`),
 `app_type` (`text`), `app_screen`, `app_wait` (`text`, `idle_ms` or `exit`, and a
 `timeout_ms`), `app_resize`, `app_stop` and `app_list` (the sessions, running and ended, for when an id is lost -- it
-takes nothing). `app_keys`, `app_type` and `app_resize` answer
+takes nothing). `api_lookup` (`name`, `comments`) is not about a session: it is `sigil api` below as a
+tool, so an agent connected to this server can look an import up without a shell. `app_keys`, `app_type` and `app_resize` answer
 with the screen once the output has gone quiet; `format: "styled"` on any of the
 screen-returning ones adds the runs of cells that are bold, coloured or highlighted,
 which is where a focus shows. `app_screen` alone takes `format: "png"`: an image of
@@ -625,6 +626,8 @@ answer is for the version the app has installed, which the website's is not.
 sigil api createResource         # the subpath, the signature, the JSDoc, the docs that show it
 sigil api ResourceOptions --json # one JSON document: { ok, name, package, declarations }
 sigil api State --dir ../app     # resolve @ttylabs/sigil from another directory
+sigil api ./components           # a subpath: what it exports, a line each (kind and first sentence)
+sigil api ./components --json    # { ok, subpath, import, exports: [{ name, kind, summary }], package }
 ```
 
 - It resolves `@ttylabs/sigil` from the working directory as the app's own imports do, and
@@ -637,7 +640,15 @@ sigil api State --dir ../app     # resolve @ttylabs/sigil from another directory
 - A name that is not exported exits 1 and names the nearest one -- `Did you mean "createResource"?`
   -- and in `--json` the report is `{ ok: false, error, suggestion }` with the same exit code. Retry
   with the suggestion rather than trying another import.
+- An argument that starts with `.` or `@` is a **subpath** (`./components`, `@ttylabs/sigil/signals`, `.` for the
+  root), and lists its exports. A name never starts with either. A subpath that does not exist exits 1 and
+  names the nearest one, as a name does.
+- A signature says `Element`, not `Element$1`: the declaration bundler suffixes a name where two of one
+  spelling meet in a chunk, and the display drops the suffix only where the bare name is nothing else
+  there. `HostProps$1`, `Style$1` and `type Element = Element$1` keep theirs, because dropping it would
+  make two types read as one.
 - `./internal/*` is outside semver and answers nothing. `sigil api` reads files and writes nothing.
+- The `api_lookup` tool of `sigil mcp` answers the same, with the text and the document as structured content.
 
 ## `sigil completion`
 
