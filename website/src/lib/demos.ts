@@ -39,6 +39,12 @@ export const FOLDERS: readonly Folder[] = [
       'Prompts, progress, tables, charts and the full-screen widgets, each run the way an app calls it.',
   },
   {
+    slug: 'guides',
+    title: 'Task guides',
+    blurb:
+      'The code of the task guides: a list with a detail pane, a form that saves, a table that loads, a command that prompts and shows progress, settings in a file, a confirm, a test of a screen and an update check.',
+  },
+  {
     slug: 'element',
     title: 'The element tree',
     blurb:

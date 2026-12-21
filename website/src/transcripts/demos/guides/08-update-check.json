@@ -1,0 +1,4 @@
+{
+  "code": 0,
+  "screen": "--- tool status\nall is well\n    (no stderr, because stderr is not a terminal: nothing was fetched either)\n\n--- what a user would read once a release is found\ntool 1.3.0 is out (you have 1.2.3). Run: brew upgrade tool"
+}
