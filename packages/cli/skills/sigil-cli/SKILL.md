@@ -386,6 +386,12 @@ examples is in the README's [Configuration](../../README.md#configuration).
   with a literal in a branch and a literal on either side of `||` or `??` are
   read, but `.concat()`, `.join()`, `&&`, a helper call and any other computed
   class need the safelist.
+- `"compileCache": true` is off by default and for `sigil build` only: the executable becomes a
+  launcher that turns on Node's compile cache and imports the bundle, which moves to
+  `<name>.app.mjs` beside it. The cache is Node's own, in its default directory under the
+  system's temporary one; `NODE_COMPILE_CACHE` and `NODE_DISABLE_COMPILE_CACHE` still apply.
+  `sigil package` ignores it. Any test or probe that runs such an app sets one of those two, or
+  points `TMPDIR` at a directory it removes.
 - `package.runtime` is the one field with no default. `package.out` defaults
   to `release` and does not follow `build.out`.
 - `components` is where `sigil add` writes. `reference.out` and

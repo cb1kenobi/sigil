@@ -137,6 +137,7 @@ export {
   wantsExtension,
   wantsShared,
 } from './extension.ts';
+export { appFile, generateLauncher } from './launcher.ts';
 export { checkMainSettings, mainSettingsIn, type MainSettingsCall } from './main-settings.ts';
 export {
   checkRelativeExtensions,

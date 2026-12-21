@@ -408,6 +408,7 @@ to say so in the name; both at once is an error.
 
 ```jsonc
 {
+  "compileCache": false,
   "components": "src/components",
   "locale": "de",
   "reference": {
@@ -505,6 +506,24 @@ otherwise the executable is named after the one it publishes.
 `build.out`: a binary and a bundle are different artifacts, and putting them in
 one directory meant each command deleted the other's output.
 `package.target` defaults to the machine the build runs on.
+
+`compileCache` turns on Node's on-disk compile cache for the **built** app, and is off by default
+(SIG-1347). Node keeps the compiled form of each module it loads and reuses it on the next
+start, which measured about 1 ms off `--version` and about 3 ms off a root `--help` of a sixty-command
+app. It has to be the build's doing and not a setting `main()` reads: the cache holds only the
+modules compiled **after** `module.enableCompileCache()` is called, and by the time `main()` runs the
+bundle has been compiled. So with it on, `<name>.mjs` is a three-statement launcher that makes
+the call and then imports the bundle, which is written beside it as `<name>.app.mjs` (and
+`<name>.app.mjs.map`); the manifest's `bin` still names the launcher. Off, the build's output is the
+bytes it always was.
+
+The call names no directory, so the cache is Node's own: a per-user directory under the system's
+temporary one, and `NODE_COMPILE_CACHE` and `NODE_DISABLE_COMPILE_CACHE` keep working. Nothing is
+removed from it -- Node never prunes the cache, and a temporary directory is at least one an
+operating system sweeps. The first run after a build writes it and costs a few milliseconds more.
+A cache that cannot be written leaves an app that starts as it did. `sigil package` ignores the
+setting: a compiled binary has its own runtime, and a Node single executable embeds one script
+and cannot import a second.
 
 `locale` is the locale your app falls back on, written into the schema the build
 generates. It sits at the **bottom** of the locale chain — `SIGIL_LOCALE`,

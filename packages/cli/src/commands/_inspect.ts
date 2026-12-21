@@ -22,6 +22,7 @@
  */
 
 import {
+  appFile,
   appKeys,
   bakedUpdateCheck,
   checkExtension,
@@ -1506,10 +1507,16 @@ export function assertNoBundledModule(
  * bundle `package` embeds for Node is CommonJS.
  *
  * @param name - What the built executable is called, from `binName()`.
+ * @param compileCache - Whether the executable is a launcher, which moves the bundle to
+ *   `<name>.app.mjs` (SIG-1347).
  * @returns The names.
  */
-export function bundleWrites(name: string): readonly string[] {
-  return [...['mjs', 'cjs'].flatMap((ext) => [`${name}.${ext}`, `${name}.${ext}.map`]), 'chunks'];
+export function bundleWrites(name: string, compileCache = false): readonly string[] {
+  return [
+    ...['mjs', 'cjs'].flatMap((ext) => [`${name}.${ext}`, `${name}.${ext}.map`]),
+    ...(compileCache ? [appFile(name), `${appFile(name)}.map`] : []),
+    'chunks',
+  ];
 }
 
 /**
