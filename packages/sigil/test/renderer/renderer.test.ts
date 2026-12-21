@@ -5752,3 +5752,158 @@ describe('trackedRaw() measure', () => {
     expect(count.get()).toBe(0);
   });
 });
+
+describe('an element edited while it was out of the tree (SIG-1339)', () => {
+  // an element out of a tree records nothing when it is written, so what a restyler
+  // knows about it is that it was taken out and put back -- and put back under the
+  // parent it had is no change of place that a child list shows
+  const sheet = parseStylesheet('.hot { color: red } .hot .deep { text-transform: uppercase }');
+
+  function mount() {
+    const h = harness();
+    let moved: Element | undefined;
+    let root: Element | undefined;
+    const view = render(
+      () => {
+        const deep = text('x', { class: 'deep' });
+        moved = box({}, deep);
+        root = box({}, moved, text('other'));
+        return root;
+      },
+      {
+        backend: h.backend,
+        cascade: new Cascade([sheet]),
+        colorLevel: 3,
+        effects,
+        terminal: h.terminal,
+      }
+    );
+    return {
+      deep: moved?.children[0] as Element,
+      moved: moved as Element,
+      root: root as Element,
+      view,
+    };
+  }
+
+  it('should restyle a class written to it and to what is under it', () => {
+    const { deep, moved, root, view } = mount();
+    expect(moved.style.color).toBe(-1);
+
+    moved.remove();
+    moved.setProps({ class: 'hot' });
+    root.insertBefore(moved, root.children[0]);
+    view.frame();
+
+    expect(moved.style.color).toBe(1);
+    expect(deep.style.textTransform).toBe('uppercase');
+    view.dispose();
+  });
+
+  it('should restyle a prop written to it, and resolve a child added to it', () => {
+    const { moved, root, view } = mount();
+
+    moved.remove();
+    moved.setProp('color', 'red');
+    const added = text('new', { color: 'red' });
+    moved.append(added);
+    root.insertBefore(moved, root.children[0]);
+    view.frame();
+
+    expect(moved.style.color).toBe(1);
+    expect(added.style.color).toBe(1);
+    view.dispose();
+  });
+});
+
+describe('an element taken out where nothing recorded it (SIG-1339)', () => {
+  // a child taken out of a parent that is itself out of every tree is recorded nowhere, and
+  // so is one written while it was out. What says it moved is how many times it was attached
+  const sheet = parseStylesheet('.hot { color: red }');
+
+  function mount(build: () => Element) {
+    const h = harness();
+    return render(build, {
+      backend: h.backend,
+      cascade: new Cascade([sheet]),
+      colorLevel: 3,
+      effects,
+      terminal: h.terminal,
+    });
+  }
+
+  it('should restyle a child taken out with its parent, the parent put back in the same frame', () => {
+    let list!: Element;
+    let row!: Element;
+    let root!: Element;
+    const view = mount(() => {
+      row = text('x');
+      list = box({}, row);
+      root = box({}, list, text('other'));
+      return root;
+    });
+    view.frame();
+    list.remove();
+    row.remove();
+    root.append(list);
+    view.frame();
+    row.setProps({ class: 'hot' });
+    list.append(row);
+    view.frame();
+
+    expect(row.style.color).toBe(1);
+    view.dispose();
+  });
+
+  it('should restyle a child put back after its parent was out of the tree for a frame', () => {
+    let list!: Element;
+    let row!: Element;
+    let root!: Element;
+    const view = mount(() => {
+      row = text('x');
+      list = box({}, row);
+      root = box({}, list, text('other'));
+      return root;
+    });
+    view.frame();
+    list.remove();
+    row.remove();
+    view.frame();
+    root.append(list);
+    view.frame();
+    row.setProps({ class: 'hot' });
+    list.append(row);
+    view.frame();
+
+    expect(row.style.color).toBe(1);
+    view.dispose();
+  });
+
+  it('should restyle a child edited in another tree and put back under its first parent', () => {
+    let parent!: Element;
+    let row!: Element;
+    let elsewhere!: Element;
+    const first = mount(() => {
+      row = text('x');
+      parent = box({}, row, text('other'));
+      return box({}, parent);
+    });
+    const second = mount(() => {
+      elsewhere = box({});
+      return box({}, elsewhere);
+    });
+    first.frame();
+    second.frame();
+    elsewhere.append(row);
+    first.frame();
+    second.frame();
+    row.setProps({ class: 'hot' });
+    parent.append(row);
+    first.frame();
+    second.frame();
+
+    expect(row.style.color).toBe(1);
+    first.dispose();
+    second.dispose();
+  });
+});

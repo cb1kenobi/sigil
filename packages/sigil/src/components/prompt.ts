@@ -2712,10 +2712,10 @@ export function confirm(opts: ConfirmOptions): Promise<boolean> {
 interface ChoiceRow {
   /** Whether the row can never be ticked or highlighted. */
   disabled: boolean;
-  hint: Element;
   kind: Item<unknown>['kind'];
   label: Element;
-  mark: Element;
+  /** The tick box, which a list that cannot tick has no element for. */
+  mark: Element | undefined;
   pointer: Element;
   row: Element;
 }
@@ -2832,9 +2832,11 @@ function choiceRow<T>(item: Item<T>, boxes: boolean): ChoiceRow {
   // space, and reserving it with the same glyph is what keeps the column the
   // cursor's own width rather than a guess at it.
   const pointer = textNode(SYMBOL.cursor, { 'margin-right': 1, visibility: 'hidden' });
-  const mark = textNode(SYMBOL.off, { class: 'sigil-choice-mark', 'margin-right': 1 });
+  const makeMark = (): Element =>
+    textNode(SYMBOL.off, { class: 'sigil-choice-mark', 'margin-right': 1 });
 
   if (item.kind === 'separator') {
+    const mark = makeMark();
     // a heading starts in the cursor's column, over the labels it introduces,
     // where a row of labels is indented past the cursor and the box
     pointer.setProps({ display: 'none' });
@@ -2843,7 +2845,6 @@ function choiceRow<T>(item: Item<T>, boxes: boolean): ChoiceRow {
     const hint = textNode('', { display: 'none' });
     return {
       disabled: true,
-      hint,
       kind: 'separator',
       label,
       mark,
@@ -2860,24 +2861,35 @@ function choiceRow<T>(item: Item<T>, boxes: boolean): ChoiceRow {
         ? __`disabled`
         : choice.hint;
   const label = textNode(choice.label, item.offered ? {} : { class: 'sigil-muted' });
-  const hint = textNode(reason ?? '', {
-    class: 'sigil-choice-hint sigil-muted',
-    display: reason ? 'flex' : 'none',
-    'margin-left': 1,
-  });
 
-  if (!boxes) {
-    mark.setProps({ display: 'none' });
+  // what a row draws and nothing it hides (SIG-1339): a tick box on a list that
+  // cannot tick, and a hint element with no hint, were each a `display: none`
+  // text -- built, restyled and measured on every row of the window, and a
+  // box that takes no room and draws nothing. A row is its cursor, its label
+  // and what it has, which is two elements of the five on a list of plain choices
+  const mark = boxes ? makeMark() : undefined;
+  const parts = [pointer];
+  if (mark) {
+    parts.push(mark);
+  }
+  parts.push(label);
+  if (reason) {
+    parts.push(
+      textNode(reason, {
+        class: 'sigil-choice-hint sigil-muted',
+        display: 'flex',
+        'margin-left': 1,
+      })
+    );
   }
 
   return {
     disabled: !item.offered,
-    hint,
     kind: 'choice',
     label,
     mark,
     pointer,
-    row: box({ class: 'sigil-choice' }, pointer, mark, label, hint),
+    row: box({ class: 'sigil-choice' }, ...parts),
   };
 }
 
@@ -2947,7 +2959,7 @@ function paintChoices(
       class: here ? 'sigil-choice is-active sigil-accent' : 'sigil-choice',
       display: 'flex',
     });
-    if (ticked) {
+    if (ticked && row.mark) {
       const on = ticked.has(i);
       row.mark.setText(on ? SYMBOL.on : SYMBOL.off);
       row.mark.setProps({

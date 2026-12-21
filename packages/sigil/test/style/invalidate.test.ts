@@ -1,3 +1,4 @@
+import { box, createTree, text } from '../../src/element/index.js';
 import {
   Cascade,
   declare,
@@ -1129,4 +1130,219 @@ describe('a tree too deep to recurse over', () => {
 
     expect(restyler.styleOf(as(leaf))).toBeUndefined();
   });
+});
+
+describe('a child added to or taken from a list (SIG-1339)', () => {
+  /** A list of three rows, each holding a text, under a box. */
+  const list = () => {
+    const rows = [0, 1, 2].map(() => el('box.row', [el('text')]));
+    const parent = el('box.list', rows);
+    return { parent, rows };
+  };
+
+  it('should resolve only the child that went in when no sheet reads position', () => {
+    const { parent, rows } = list();
+    const cascade = new Cascade([parseStylesheet('.row { dim: true } .list text { bold: true }')]);
+    const restyler = new Restyler(cascade, { incremental: true });
+    restyler.update(as(parent));
+    expect(cascade.readsPosition()).toBe(false);
+
+    const inserted = el('box.row', [el('text')]);
+    inserted.parent = parent;
+    parent.children.splice(1, 0, inserted);
+    const seen = spy(cascade);
+    restyler.touchChildren(as(parent));
+    const update = restyler.update(as(parent));
+
+    // the new row and the text in it, and not the three rows that were there
+    expect([...seen]).toEqual([inserted, inserted.children[0]]);
+    expect(update.restyled).toBe(2);
+    expect(rows.every((row) => restyler.styleOf(as(row))?.dim === true)).toBe(true);
+    expect(restyler.styleOf(as(inserted))?.dim).toBe(true);
+    expect(restyler.styleOf(as(inserted.children[0] as Node))?.bold).toBe(true);
+  });
+
+  it('should resolve nothing when a child is taken out and no sheet reads position', () => {
+    const { parent, rows } = list();
+    const cascade = new Cascade([parseStylesheet('.row { dim: true }')]);
+    const restyler = new Restyler(cascade, { incremental: true });
+    restyler.update(as(parent));
+
+    // `rows` is the parent's own list, so the row is held before it is taken out of it
+    const [gone] = rows;
+    parent.children.shift();
+    restyler.forget(as(gone as Node));
+    const seen = spy(cascade);
+    restyler.touchChildren(as(parent));
+    const update = restyler.update(as(parent));
+
+    expect([...seen]).toEqual([]);
+    expect(update.restyled).toBe(0);
+  });
+
+  it('should resolve a child that is still there but came from another parent', () => {
+    // moved without a `forget()`, which is what a move is while the element stays
+    // in the tree: its entry says what it was resolved to under the old ancestors
+    const moving = el('text');
+    const here = el('box.here', [moving]);
+    const there = el('box.there');
+    const root = el('box', [here, there]);
+    const cascade = new Cascade([
+      parseStylesheet('.here text { bold: true } .there text { dim: true }'),
+    ]);
+    const restyler = new Restyler(cascade, { incremental: true });
+    restyler.update(as(root));
+    expect(restyler.styleOf(as(moving))?.bold).toBe(true);
+
+    here.children.pop();
+    there.children.push(moving);
+    moving.parent = there;
+    restyler.touchChildren(as(here));
+    restyler.touchChildren(as(there));
+    restyler.update(as(root));
+
+    expect(restyler.styleOf(as(moving))?.bold).toBe(false);
+    expect(restyler.styleOf(as(moving))?.dim).toBe(true);
+  });
+
+  it('should still restyle every row when a sheet reads position', () => {
+    for (const css of [
+      '.row:first-child { bold: true }',
+      '.row:last-child { bold: true }',
+      '.row:nth-child(2) { bold: true }',
+      '.row:not(:first-child) { bold: true }',
+      '.row + .row { bold: true }',
+    ]) {
+      const { parent } = list();
+      const cascade = new Cascade([parseStylesheet(css)]);
+      const restyler = new Restyler(cascade, { incremental: true });
+      restyler.update(as(parent));
+      expect(cascade.readsPosition(), css).toBe(true);
+
+      const inserted = el('box.row');
+      inserted.parent = parent;
+      parent.children.unshift(inserted);
+      restyler.touchChildren(as(parent));
+      const update = restyler.update(as(parent));
+
+      // the list, the new row and the three it moved along, and the text in each of those
+      expect(update.restyled, css).toBe(8);
+    }
+  });
+
+  it('should read the position of a sheet added after the first frame', () => {
+    const cascade = new Cascade([parseStylesheet('.row { dim: true }')]);
+    expect(cascade.readsPosition()).toBe(false);
+    const sheet = parseStylesheet('.row:first-child { bold: true }');
+    cascade.add(sheet);
+    expect(cascade.readsPosition()).toBe(true);
+    cascade.remove(sheet);
+    expect(cascade.readsPosition()).toBe(false);
+  });
+});
+
+describe('the style an element keeps when a resolve says the same thing (SIG-1339)', () => {
+  const sheet = parseStylesheet(`
+    .on { color: red }
+    .also { color: red }
+    .slow { transition-property: color; transition-duration: 1; transition-timing-function: ease-in }
+    .fast { transition-property: color; transition-duration: 1; transition-timing-function: ease-out }
+  `);
+
+  it('should hand back the same object when a class change left every property alone', () => {
+    const target = el('text.on');
+    const root = el('box', [target]);
+    const restyler = new Restyler(new Cascade([sheet]), { incremental: true });
+    restyler.update(as(root));
+    const before = restyler.styleOf(as(target));
+
+    // a different class with the same colour: resolved again, and the same style
+    target.classes = ['also'];
+    restyler.touchClasses(as(target));
+    const update = restyler.update(as(root));
+
+    expect(update.restyled).toBe(1);
+    expect(restyler.styleOf(as(target))).toBe(before);
+    expect(update.settled.has(as(target))).toBe(true);
+  });
+
+  it('should hand back the same object when a prop write left every property alone', () => {
+    const target = el('text.on');
+    target.props = { color: 'red' };
+    const root = el('box', [target]);
+    const restyler = new Restyler(new Cascade([sheet]), { incremental: true });
+    restyler.update(as(root));
+    const before = restyler.styleOf(as(target));
+
+    target.props = { color: 'red' };
+    restyler.touchProps(as(target));
+    restyler.update(as(root));
+
+    expect(restyler.styleOf(as(target))).toBe(before);
+  });
+
+  it('should hand back a new object when a property moved', () => {
+    const target = el('text.on');
+    const root = el('box', [target]);
+    const restyler = new Restyler(new Cascade([sheet]), { incremental: true });
+    restyler.update(as(root));
+    const before = restyler.styleOf(as(target));
+
+    target.classes = [];
+    restyler.touchClasses(as(target));
+    restyler.update(as(root));
+
+    expect(restyler.styleOf(as(target))).not.toBe(before);
+    expect(restyler.styleOf(as(target))?.color).not.toBe(before?.color);
+  });
+
+  it('should hand back a new object when only an easing moved, which difference() cannot see', () => {
+    const target = el('text.slow');
+    const root = el('box', [target]);
+    const restyler = new Restyler(new Cascade([sheet]), { incremental: true });
+    restyler.update(as(root));
+    const before = restyler.styleOf(as(target));
+
+    target.classes = ['fast'];
+    restyler.touchClasses(as(target));
+    restyler.update(as(root));
+    const after = restyler.styleOf(as(target));
+
+    // the premise: the two read as equal to `difference()`, and are not the same
+    expect(difference(before as never, after as never)).toEqual([]);
+    expect(after?.transitionTimingFunction).not.toEqual(before?.transitionTimingFunction);
+    expect(after).not.toBe(before);
+  });
+});
+
+describe('a restyler driven by hand (SIG-1339)', () => {
+  // the drain loop the README and the focus demo show reports a child list and nothing about
+  // a removal, so a restyler has to know on its own that an element left and came back
+  it.each([false, true])(
+    'should restyle an element written to while out and put back under its parent (incremental %s)',
+    (incremental) => {
+      const row = text('x');
+      const root = box({}, row, text('other'));
+      const tree = createTree(root);
+      const restyler = new Restyler(new Cascade([parseStylesheet('.hot { color: red }')]), {
+        incremental,
+      });
+      const draw = () => {
+        const marks = tree.take();
+        for (const element of marks.classes) restyler.touchClasses(element);
+        for (const element of marks.props) restyler.touchProps(element);
+        for (const element of marks.children) restyler.touchChildren(element);
+        restyler.update(root);
+      };
+      draw();
+      expect(restyler.styleOf(row)?.color).toBe(-1);
+
+      row.remove();
+      row.setProps({ class: 'hot' });
+      root.append(row);
+      draw();
+
+      expect(restyler.styleOf(row)?.color).toBe(1);
+    }
+  );
 });
