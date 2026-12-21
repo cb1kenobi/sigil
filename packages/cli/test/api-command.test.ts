@@ -120,9 +120,12 @@ describe('sigil api', () => {
       // the JSDoc is the words and not the comment around them
       expect(found.doc).not.toContain('/**');
       expect(found.doc).not.toMatch(/^\s*\*/m);
-      expect(found.sections.length).toBeGreaterThan(0);
+      // the README and a guide both show it, and a page is named relative to the package
+      expect(found.sections.map((section: { page: string }) => section.page)).toContain(
+        'README.md'
+      );
       for (const section of found.sections) {
-        expect(section.page).toBe('README.md');
+        expect(section.page).toMatch(/^(?:README\.md|docs\/[\w./-]+\.md)$/);
         expect(section.text).toContain('createResource');
       }
     });
