@@ -169,13 +169,17 @@ function diagnostics(output: string): string[] {
  * not have (`IteratorObject`, `BuiltinIteratorReturn`), so it cannot be compiled without
  * `skipLibCheck` by the compiler the peer range starts at -- and is not what an app installs
  * this package for. A declaration of ours that needs `node:fs` still has to find it, so the
- * types are loaded and only their own errors are set aside.
+ * types are loaded and only their own errors are set aside. (`undici-types`, which they pull in, is
+ * not set aside: it compiles on 5.4 today, and a bump that stops it will fail here loudly.)
  *
  * @param diagnostic - One entry of `diagnostics()`.
  * @returns Whether the file it names is under `@types/node`.
  */
 function isNodeTypes(diagnostic: string): boolean {
-  return diagnostic.split('(')[0]!.split(sep).join('/').includes('/@types/node/');
+  // anchored on the compiler's `file(line,col): error` form: a path holding a `(` is read whole, and a
+  // diagnostic with no location, whose message may quote a path, is never set aside
+  const file = /^(.+?)\(\d+,\d+\): error /u.exec(diagnostic)?.[1];
+  return file !== undefined && file.split(sep).join('/').includes('/@types/node/');
 }
 
 describe('the published declarations on the lowest TypeScript', () => {

@@ -277,7 +277,7 @@ describe('what a deferred command shows', () => {
       'values',
       Symbol.iterator,
     ];
-    const leftAlone: Record<string | symbol, string> = {
+    const leftAlone: Record<string | symbol, string> = Object.assign(Object.create(null), {
       clear: 'removes, and hands out nothing',
       constructor: 'is the class',
       delete: 'answers whether it removed one',
@@ -285,10 +285,10 @@ describe('what a deferred command shows', () => {
       keys: 'hands out names, which are not commands',
       size: 'is a number',
       [Symbol.toStringTag]: 'is a string',
-    };
+    });
 
     const unclassified = Reflect.ownKeys(Map.prototype).filter(
-      (key) => !overridden.includes(key) && !(key in leftAlone)
+      (key) => !overridden.includes(key) && !Object.hasOwn(leftAlone, key)
     );
     expect(
       unclassified.map(String),
@@ -299,7 +299,7 @@ describe('what a deferred command shows', () => {
     const missing = overridden.filter((key) => !Object.hasOwn(CommandRegistry.prototype, key));
     expect(missing.map(String)).toEqual([]);
     // and a member left alone is one the registry does not write, or its reason is stale
-    const written = Object.keys(leftAlone).filter(
+    const written = Reflect.ownKeys(leftAlone).filter(
       (key) => key !== 'constructor' && Object.hasOwn(CommandRegistry.prototype, key)
     );
     expect(written).toEqual([]);
