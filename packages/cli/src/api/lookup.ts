@@ -179,11 +179,6 @@ function written(file: string, local: string, comments: boolean): Written | unde
   return signatures.length === 0 ? undefined : { doc, signature: signatures.join('\n') };
 }
 
-/** Whether one section's place is already in a list. */
-function same(a: DocSection, b: DocSection): boolean {
-  return a.page === b.page && a.trail.join('\n') === b.trail.join('\n');
-}
-
 /**
  * Every public name an installed `@ttylabs/sigil` exports, for "did you mean".
  *
@@ -267,8 +262,10 @@ export function lookup(
     for (const subpath of subpaths) {
       for (const section of documented.get(`${subpath}:${name}`) ?? []) {
         // a heading whose content is all in its subsections is found for the name it names and
-        // has no text of its own, which would rank first and print as an empty excerpt
-        if (section.text.trim() !== '' && !sections.some((have) => same(have, section))) {
+        // has no text of its own, which would rank first and print as an empty excerpt. One
+        // section found under several subpaths is one object, and two whose headings only read
+        // the same are two, so a repeat is found by identity rather than by heading
+        if (section.text.trim() !== '' && !sections.includes(section)) {
           sections.push(section);
         }
       }

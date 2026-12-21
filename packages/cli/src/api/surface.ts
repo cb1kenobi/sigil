@@ -1165,6 +1165,9 @@ function trailOf(section: Section): string[] {
  * It is the same pass, so a name is here under exactly the subpaths it is documented for
  * there.
  *
+ * One section found under several subpaths is one object under each of them, so a caller
+ * tells sections apart by identity: two sections whose headings read the same are two.
+ *
  * @param pkg - The package directory.
  * @returns Sections, by `subpath:name`, in page order.
  */
@@ -1176,10 +1179,16 @@ export function documentedSections(pkg: string): Map<string, DocSection[]> {
     const where = new Map<string, Section[]>();
     attribute(root, [], new Set(), new Map(), where);
     const name = relative(pkg, page).split(sep).join('/');
+    const made = new Map<Section, DocSection>();
     for (const [at, list] of where) {
       const into = found.get(at) ?? found.set(at, []).get(at)!;
       for (const section of list) {
-        into.push({ page: name, text: sectionText(section), trail: trailOf(section) });
+        let doc = made.get(section);
+        if (!doc) {
+          doc = { page: name, text: sectionText(section), trail: trailOf(section) };
+          made.set(section, doc);
+        }
+        into.push(doc);
       }
     }
   }

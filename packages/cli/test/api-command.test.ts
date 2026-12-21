@@ -405,6 +405,51 @@ describe('sigil api', () => {
       expect(found?.sections[0]?.text).toContain('createResource();');
     });
 
+    it('should list two sections whose headings read the same, and one found twice once', () => {
+      // two `#### Example` under one heading are two sections; the import under each makes
+      // both of them found for `createResource`
+      const installed = installSigil(join(temp(), 'node_modules'));
+      const example = (call: string): string[] => [
+        '#### Example',
+        '',
+        '```ts',
+        "import { createResource } from '@ttylabs/sigil/renderer';",
+        call,
+        '```',
+        '',
+      ];
+      writeFileSync(
+        join(installed, 'README.md'),
+        [
+          '## `@ttylabs/sigil/renderer`',
+          '',
+          ...example('createResource(first);'),
+          ...example('createResource(second);'),
+          // and one section found for `ARC` on both of the subpaths that export it, which is
+          // one section and is listed once
+          '## Spinners',
+          '',
+          '```ts',
+          "import { ARC } from '@ttylabs/sigil/components';",
+          "import { ARC as SAME } from '@ttylabs/sigil/components/spinner';",
+          'spin(ARC, SAME);',
+          '```',
+          '',
+        ].join('\n'),
+        'utf-8'
+      );
+      rmSync(join(installed, 'docs'), { force: true, recursive: true });
+      const [found] = lookup(installed, 'createResource');
+      const texts = found?.sections.map((section) => section.text) ?? [];
+
+      expect(texts.filter((text) => text.includes('createResource(first)'))).toHaveLength(1);
+      expect(texts.filter((text) => text.includes('createResource(second)'))).toHaveLength(1);
+      const [arc] = lookup(installed, 'ARC');
+
+      expect(arc?.subpaths).toEqual(['./components', './components/spinner']);
+      expect(arc?.sections.map((section) => section.trail)).toEqual([['Spinners']]);
+    });
+
     it('should answer the workspace in process as the command does', () => {
       const [found] = lookup(pkg, 'createResource');
 
