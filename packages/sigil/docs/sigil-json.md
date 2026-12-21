@@ -1,0 +1,278 @@
+# `sigil.json`: the toolchain's settings
+
+`sigil.json` is where an app tells the sigil toolchain how it is built, packaged and documented, so that every `sigil build` and every CI step agrees without repeating a flag. Every key is optional, and a flag on the command line beats the file. This page is the reference for all of them: what each one does, its type and default, and which command reads it.
+
+The page is held to the code that reads the file. `packages/cli/test/sigil-json-guide.test.ts` fails when a key the reader accepts has no section here, when a section names a key it does not accept, when a type here is not the one the reader declares, or when a `jsonc` example here is a file the reader refuses.
+
+## The file
+
+`sigil.json` sits beside your `package.json`, and `sigil new` writes one. `sigil.jsonc` is read too, for a project that prefers to say so in the name. Having both is an error that names them, because with both there, one would be picked by an order nobody wrote down and the other would do nothing.
+
+Either name is read as JSONC, so comments and trailing commas are fine in `sigil.json` and nothing has to be renamed to annotate it.
+
+```jsonc
+{
+  // where `sigil add` puts a component
+  "components": "src/components",
+  "locale": "de",
+  "build": {
+    "external": ["some-native-package"],
+    "sourcemap": false,
+  },
+  "package": {
+    "runtime": "bun",
+    "target": ["darwin-arm64", "linux-x64", "windows-x64"],
+  },
+  "updateCheck": {
+    "type": "github",
+    "repo": "acme/mycli",
+  },
+}
+```
+
+A few rules hold for every key:
+
+- **Keys are grouped.** `build`, `package`, `reference` and `updateCheck` are sections, each an object holding the keys listed under it below. `compileCache`, `components`, `crashes` and `locale` are top level, because each is a fact about the app rather than a bundler setting.
+- **A key the toolchain does not know is ignored, not reported.** That holds at the top level and inside a section, so a misspelled key silently does nothing. Check the spelling against this page.
+- **Values are checked when they are read.** A string where a boolean was declared is coerced the way an option's value is, so `"sourcemap": "off"` is `false` and `"sourcemap": "nope"` is an error naming the setting. A list is an array of non-empty strings. A name or a path may not be `""`, except `updateCheck.prefix`, where an empty string is an answer.
+- **A flag beats the file, and the file beats the default.** See [Flags and the file](#flags-and-the-file) for the places where that is subtler than it sounds.
+- **Every command reads the file through one reader**, so `sigil check` refuses what `sigil build` or `sigil package` would refuse, naming the file and the key, before anything is built.
+- **It is read, never run.** The file is data. Nothing in it is computed, so an app that needs a value worked out passes it on the command line.
+
+## The top-level keys
+
+### `compileCache`
+
+Type: `boolean`. Default: off. Read by: `sigil build`.
+
+Turns on Node's on-disk compile cache for the **built** app, so that the second and later starts load the compiled form of each module instead of compiling it again. On the startup suite's built app, with a warm cache, that measured about 1 ms off `mycli --version` and about 3 ms off `mycli --help` of a sixty-command app. It is off by default because the first run after a build writes the cache and costs a few milliseconds more, and because it keeps files outside the app.
+
+It is a setting of the build and not something `main()` reads, because the cache holds only the modules compiled **after** `module.enableCompileCache()` is called, and by the time `main()` runs the app's bundle has been compiled. So with it on, `sigil build` writes the executable as a three-statement launcher that makes the call and then imports the bundle, and the bundle is written beside it as `<name>.app.mjs` (and `<name>.app.mjs.map`). The manifest's `bin` still names the launcher, `<name>.mjs`. With it off, the build's output is the bytes it always was.
+
+The call names no directory, so the cache is Node's own: a per-user directory under the system's temporary one, `node-compile-cache`. Two environment variables keep working and belong to the person running the app:
+
+- `NODE_COMPILE_CACHE=<directory>` puts the cache somewhere else.
+- `NODE_DISABLE_COMPILE_CACHE=1` turns it off, whatever the build wrote.
+
+Nothing is removed from the cache, because Node never prunes it and the temporary directory is at least one an operating system sweeps. A cache that cannot be written leaves an app that starts exactly as it did without one.
+
+Where it does not apply: `sigil package` ignores it, since a compiled binary has its own runtime and a Node single executable embeds one script and cannot import a second. A build with `--bin`, which bundles an executable of your own, ignores it too, because an entry that another module imports is not the entry any more, and one that checks `import.meta.main` would run nothing.
+
+### `components`
+
+Type: `string`. Default: `src/components` when the app has a `src/` directory, otherwise `components`. Read by: `sigil add`.
+
+Where `sigil add` copies an ejected component, relative to the app. An absolute path is an error, since the file is committed and every machine reads it. `sigil add` prints which directory it chose and whether `sigil.json` said so. `--dir` beats it for one run.
+
+### `crashes`
+
+Type: `"message"` or `"stack"`. Default: `"message"`, in the built app. Read by: `sigil build` and `sigil package`.
+
+What a crash prints in the built app. A crash is an error the program did not mean to report: anything that is not a `CLIError`, a usage error or a system error, such as a `TypeError` out of a command's `run()`. A run from source prints the error with its stack, styled. A built app prints one generic line and no stack, which is the answer for nearly everyone, and `sigil build` bakes `"message"` in. This key is the override: `"stack"` gives a built app the stack a source run prints, for a tool whose users are developers.
+
+It is baked into the generated entry and not read at run time. A `crashes` that the app's own schema declares in `settings` wins over it. An app that bundles an entry of its own, with `--bin`, is not generated for, so says it in its schema.
+
+### `locale`
+
+Type: `string`. Default: left out. Read by: `sigil build` and `sigil package`.
+
+The locale the built app falls back on, written into the schema the build generates as `defaultLocale`. It is the **bottom** of the locale chain: `SIGIL_LOCALE`, `LC_ALL`, `LC_MESSAGES` and `LANG` all beat it, and it beats English. So it says what the app ships in, and does not override the person running it.
+
+It reaches the **built** app only, because the runtime does not read a config file at startup. An app whose unbundled runs should match writes `defaultLocale` in its schema too. The value is not checked as a locale tag, since the runtime normalizes it and a tag no catalog is keyed by reads as English.
+
+## `build`
+
+What `sigil build` bundles and writes. `sigil package` reads the keys marked below, because a binary is the bundle plus a step.
+
+### `build.addons`
+
+Type: `string[]`. Default: none. Read by: `sigil build`.
+
+Packages whose **native addons** the build carries. A package that loads a `.node` file is left as an import unless it is listed here, and a listed package is inlined like any other, with each `.node` file it reaches copied to `addons/` beside the entry and loaded from there. The names are the packages the app depends on (`@node-rs/xxhash`), not the platform package one of them picks at run time.
+
+The addon carried is the one for the machine that built it, so what is written runs on that operating system, architecture and C library only. The [native addons guide](native-addons.md#carry-the-addon-with-buildaddons) is the full account. `sigil package` carries every addon it reaches for each target whatever this list says, so an app can list its addons for `sigil build` and package it too.
+
+A name that is also in `build.external` is an error, from `sigil check` too: a package is carried or left as an import, not both.
+
+### `build.external`
+
+Type: `string[]`. Default: none. Read by: `sigil build` and `sigil package`.
+
+Packages to import rather than inline. Nothing inlines a `.node` file, so a package carrying a **native binding** has to be imported, or its JavaScript would be bundled and then look for a binary that is no longer beside it. `sigil build` already does that for a package whose addon the bundle can see, and says so in a note. List one here to say it up front, or for a package that finds its addon by listing a directory, which `build.addons` cannot help. Anything listed has to be installed where the app runs, and the build says so when it finishes.
+
+`--external` on the command line replaces the list rather than adding to it. `sigil package` refuses an app that declares any external package, because a binary has nothing installed beside it to import from.
+
+### `build.name`
+
+Type: `string`. Default: the `bin` the manifest publishes, or the package name without its scope. Read by: `sigil build` and `sigil package`.
+
+What the built executable is called. It is only needed when `package.json` publishes more than one `bin`. `--name` beats it.
+
+### `build.out`
+
+Type: `string`. Default: `dist`. Read by: `sigil build` and `sigil check`.
+
+Where the bundle goes, relative to the app. `sigil build` empties it before writing, so `sigil check` asks whether the directory is one a build may empty, and refuses one that it must not. `sigil package` does not read it: its binaries go to `package.out`.
+
+### `build.safelist`
+
+Type: `string[]`. Default: none. Read by: `sigil build` and `sigil package`.
+
+Utility classes to keep whatever the source says. The shake reads your source for the classes it names, and a class assembled out of values that never appear as literals is invisible to it and its rule is dropped. This is how to keep one anyway. See [What the shake reads](#what-the-shake-reads) for which spellings are seen.
+
+### `build.shake`
+
+Type: `boolean`. Default: on. Read by: `sigil build` and `sigil package`.
+
+Whether the utility stylesheet is cut down to the classes your source can name. It only affects an app that calls `utilitySheet()`, and the build says what it came to, such as `25 of 383 utility rules`. Off keeps every rule, and also drops the utility _variants_ (`focus:border-green`, `md:flex-row`), which are generated only for classes the shake finds. `--no-shake` turns it off for one build.
+
+### `build.sourcemap`
+
+Type: `boolean`. Default: on. Read by: `sigil build`.
+
+Whether the build writes `.map` files beside the bundle, which are several times the size of the code. `sigil package` never writes them. `--no-sourcemap` turns them off for one build.
+
+## `package`
+
+What `sigil package` embeds, and what it builds for. It is a section of its own because its one key with no default, the runtime, is a statement about what the app ships on rather than how it is bundled.
+
+### `package.out`
+
+Type: `string`. Default: `release`. Read by: `sigil package`.
+
+Where the binaries go, relative to the app. It deliberately does **not** fall back to `build.out`: a binary and a bundle are different artifacts, and putting them in one directory meant each command deleted the other's output. `--out` beats it.
+
+### `package.runtime`
+
+Type: `string`. Default: none. Read by: `sigil package`.
+
+Which runtime the binary embeds: `bun` or `node`, either with an optional version (`bun@1.3.14`, `node@26.12.1`). This is the one key with no default, because which runtime an app ships on is a fact about the app. Left out, `sigil package` asks at a terminal, and everywhere else, including whenever `--json` or `--format` is given, it stops and tells you to choose. When the file chose, `sigil package` says so, so a run that did not prompt is explained. `--runtime` beats it.
+
+### `package.target`
+
+Type: `string[]`. Default: the machine the build runs on. Read by: `sigil package`.
+
+The `<platform>-<arch>` targets to build for, such as `darwin-arm64`, `linux-x64` and `windows-x64`. A target that is not one is refused with the list of every target. Only Bun can build for more than one, because a Node single executable is made by injecting a blob into the host's own `node`. `--target` beats it, and is repeatable.
+
+## `reference`
+
+Where `sigil reference` writes. The section says **where**, not whether: with nowhere to put anything, `sigil reference` prints one document to stdout. Naming a destination here says it once instead of in every invocation and every CI step. It is a section of the file, and not part of `build`, because `sigil build` does not write a reference: an option lives only inside the module that declares it, so a reference means importing the app, which the build refuses to do.
+
+Both keys are relative to the app. A reference is a committed artifact, so an absolute path would be one machine's answer written into a file every machine reads. An absolute `--out` on the command line is taken as given.
+
+### `reference.out`
+
+Type: `string`. Default: none. Read by: `sigil reference`.
+
+The directory the markdown pages go to. Used when no `--out` is given and the format is markdown.
+
+### `reference.snapshot`
+
+Type: `string`. Default: none. Read by: `sigil reference`.
+
+The file the JSON snapshot of the command surface goes to. Used when no `--out` is given and the format is `--json`.
+
+## `updateCheck`
+
+Where `@ttylabs/sigil/updates` looks, baked into what `sigil build` and `sigil package` emit. The runtime cannot read this file, so the build carries it.
+
+Left out, an app that still needs a runtime installed asks npm about its own package, and a single-file executable checks nothing. That asymmetry is the point: npm is the right answer for something somebody installed and a guess for a binary somebody downloaded. So `sigil package` refuses to build a binary from an app that switches the check on, in its schema or by importing the module, and has declared nothing here, unless the schema's `updateCheck` names a checker of its own, which beats this. The build reads that from the schema's source, so it has to be written there: a checker built elsewhere and passed in by name is not seen.
+
+This section says where to look. Whether to look at all is `updateCheck: true` on the app's schema, and a binary needs both.
+
+Each kind of check takes its own keys, and a key under the wrong kind is refused by name. A `repo` under `"type": "npm"` is almost always a kind that changed and a field left behind, and baking it would be a check that looks at something the author stopped meaning.
+
+| `type`   | Keys it takes                    |
+| -------- | -------------------------------- |
+| `npm`    | `package`, `distTag`, `registry` |
+| `github` | `repo`, `prefix`                 |
+| `custom` | `url`, `path`, `prefix`          |
+| `none`   | none                             |
+
+### `updateCheck.type`
+
+Type: `"custom"`, `"github"`, `"none"` or `"npm"`. Default: none, and it is required whenever the section is there. Read by: `sigil build` and `sigil package`.
+
+Which kind of check this is. There is no default between the four, and a section with keys and no kind is refused rather than quietly becoming the npm check, which is what an app gets for declaring nothing at all. `none` is a declaration rather than an absence: it is how an app says it checks nothing, or that it passes a `checker` to `check()` in its own source, which beats whatever is baked in.
+
+### `updateCheck.package`
+
+Type: `string`. Default: the app's manifest name. Read by: `sigil build` and `sigil package`. Kind: `npm`.
+
+The package to ask the registry about. An npm check with no name here and no name in the manifest is an error.
+
+### `updateCheck.distTag`
+
+Type: `string`. Default: `latest`. Read by: `sigil build` and `sigil package`. Kind: `npm`.
+
+The dist tag whose version is the newest.
+
+### `updateCheck.registry`
+
+Type: `string`. Default: npm's. Read by: `sigil build` and `sigil package`. Kind: `npm`.
+
+The registry to ask: an absolute `https://` URL with a host, and no credentials, query or fragment.
+
+### `updateCheck.repo`
+
+Type: `string`. Default: none, and required for a `github` check. Read by: `sigil build` and `sigil package`. Kind: `github`.
+
+The repository as `owner/name`, in the characters GitHub allows. A release's tag is read as the version.
+
+### `updateCheck.url`
+
+Type: `string`. Default: none, and required for a `custom` check. Read by: `sigil build` and `sigil package`. Kind: `custom`.
+
+The `https://` URL to GET, with a host and no credentials or fragment. It may carry a query. There is no `headers` key: a header value is often a credential and this file is committed, so an endpoint that needs one is `customChecker({ headers })` in the app's own source, passed as `checker`.
+
+### `updateCheck.path`
+
+Type: `string[]`. Default: none, and required for a `custom` check. Read by: `sigil build` and `sigil package`. Kind: `custom`.
+
+Where the version sits in the JSON the endpoint returns, as a list of keys.
+
+### `updateCheck.prefix`
+
+Type: `string`. Default: `v` for a `github` check, and nothing stripped for a `custom` one. Read by: `sigil build` and `sigil package`. Kind: `github` or `custom`.
+
+A prefix to strip off the tag or version, as `v` is off `v1.2.3`. For `github`, `""` is how a check says the tag is already the version. A `custom` check refuses an empty one.
+
+## Flags and the file
+
+A flag says what one invocation wants and the file says what the app is always built with, so the flag wins. Two details are worth knowing, because both come from a flag having a default.
+
+| Flag                           | Beats                                 | How                                                                                                                                                                                            |
+| ------------------------------ | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--out` (`build`)              | `build.out`                           | Only when it is not `dist`: the flag's own default is `dist`, so `--out dist` cannot beat a different file.                                                                                    |
+| `--out` (`package`)            | `package.out`                         | The same, with `release`.                                                                                                                                                                      |
+| `--name`                       | `build.name`                          | Always.                                                                                                                                                                                        |
+| `--external`                   | `build.external`                      | It replaces the list; it does not add to it.                                                                                                                                                   |
+| `--no-shake`, `--no-sourcemap` | `build.shake`, `build.sourcemap`      | In the off direction only. A flag that is declared always has a value, so asking for either explicitly is indistinguishable from the default and cannot turn back on what the file turned off. |
+| `--runtime`, `--target`        | `package.runtime`, `package.target`   | Always.                                                                                                                                                                                        |
+| `--out` (`reference`)          | `reference.out`, `reference.snapshot` | Always. An absolute one is taken as given.                                                                                                                                                     |
+| `--dir` (`add`)                | `components`                          | Always.                                                                                                                                                                                        |
+
+Nothing on the command line sets `compileCache`, `crashes`, `locale` or `updateCheck`: each is a fact about the app, and a single invocation has no business changing it.
+
+## What the shake reads
+
+The shake reads every string literal and template quasi in your own source, so `class="p-2"` and ``class={`text-${colour}`}`` are both seen: the first names one class, the second keeps every `text-*` rule. A string your source builds is read where it is written out. Besides a literal and a template, it reads a `+` chain, a `+=`, a `?:` with a literal in a branch (`(dark ? 'text-' : 'bg-') + colour` keeps every `text-*` and `bg-*` rule, and `'p-' + (wide ? '2' : '4') + x` keeps `p-2*` and `p-4*` rather than every `p-*`), a `||` or `??` whose left side is a literal (`('text-' || x) + colour`), and one whose right side is (`(x || 'text-') + colour` keeps `text-*` as well as whatever `x` is, which is not known).
+
+It does **not** read these, and they need `build.safelist` or `--no-shake`:
+
+- a `?:` with no literal in any branch: `(dark ? prefix : theme) + colour`
+- `&&`: `(dark && 'text-') + colour`
+- `.concat()`: `'text-'.concat(colour)`
+- `.join()`: `['text', colour].join('-')`
+- a call to your own helper: `cx('text-', colour)`
+- a class held in a variable and joined later, or read from JSON, a file or the environment
+
+A utility _variant_ is shipped when your source names it, and is counted after the base rules (`25 of 383 utility rules, plus 2 variant rules`). Two limits come with that. An app run from source, or built with `--no-shake`, has the base set only, so a variant matches nothing there. And a variant and its utility in two separate literals joined where the shake cannot see it (`['md', 'flex-row'].join(':')`) leave no evidence for `md:flex-row`, so name it in `build.safelist`.
+
+If the shake drops _everything_, the build says so rather than leaving you to notice. A file whose brackets nest more than 512 deep is not parsed at all, because the parser cannot be trusted with it. It is read as though every word in it could be a class, which keeps more rules than it names, and both `sigil build` and `sigil package` say so, with one note per file. Flatten the file or move its data out of the source tree; `--no-shake` keeps every rule.
+
+## Where next
+
+- [Getting started](getting-started.md#build-it) builds an app and shows what `sigil build` wrote.
+- [Native addons](native-addons.md) is the full account of `build.addons` and `build.external` for a package that loads a `.node` file.
+- The command reference for `sigil build`, `sigil package`, `sigil reference` and `sigil add` lists every flag.

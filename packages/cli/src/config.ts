@@ -98,7 +98,7 @@ export interface BuildConfig {
    * That includes `.concat()` and `.join()`, a `?:` with no literal in any
    * branch, `&&`, and a call to the app's own helper; the shake reads a `?:`
    * with a literal in a branch and a literal on either side of `||` or `??`.
-   * The list is in the README under "What the shake reads".
+   * The list is in the sigil.json guide under "What the shake reads".
    */
   readonly safelist?: readonly string[];
   /**
@@ -296,13 +296,20 @@ export interface SigilConfig {
   readonly updateCheck?: UpdateCheckConfig;
 }
 
-/** The fields each section may hold, as the one list `readSection()` picks by. */
-const FIELDS = {
+/**
+ * The fields each section may hold, as the one list `readSection()` picks by.
+ *
+ * Exported for `sigil-json-guide.test.ts`, which holds it and `CONFIG_SCHEMA` to each other and to
+ * the guide, so that a key added to one of the three and not the others fails (SIG-1359).
+ */
+export const FIELDS: Readonly<
+  Record<'build' | 'package' | 'reference' | 'updateCheck', readonly string[]>
+> = {
   build: ['addons', 'external', 'name', 'out', 'safelist', 'shake', 'sourcemap'],
   package: ['out', 'runtime', 'target'],
   reference: ['out', 'snapshot'],
   updateCheck: ['distTag', 'package', 'path', 'prefix', 'registry', 'repo', 'type', 'url'],
-} as const satisfies Record<string, readonly string[]>;
+};
 
 /**
  * What the file may hold, in the parser's own type vocabulary.

@@ -38,6 +38,12 @@ sigil build [options] [dir]
 
 ## Examples
 
+A flag beats sigil.json for one build; every key it takes, compileCache included, is in the guide (https://ttylabs.dev/docs/sigil-json)
+
+```
+sigil build --no-sourcemap
+```
+
 Leave a package that loads a native addon as an import; the guide covers carrying it in the build instead (https://ttylabs.dev/docs/native-addons)
 
 ```

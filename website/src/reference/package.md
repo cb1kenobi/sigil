@@ -39,6 +39,12 @@ sigil package [options] [dir]
 
 ## Examples
 
+package.runtime, package.target and package.out in sigil.json stand in for the flags; every key is in the guide (https://ttylabs.dev/docs/sigil-json)
+
+```
+sigil package
+```
+
 Package for another platform; a package with a native addon needs that platform's addon installed first (https://ttylabs.dev/docs/native-addons)
 
 ```

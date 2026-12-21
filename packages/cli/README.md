@@ -423,34 +423,22 @@ and left for you to remove.
 
 ## Configuration
 
-`sigil.json`, beside your `package.json`. Every field is optional, and a
-command-line flag beats the file. Comments and trailing commas are allowed in
-it -- the file is read as JSONC whatever it is called, so you never have to
-rename it to annotate it. `sigil.jsonc` is read too, for a project that prefers
-to say so in the name; both at once is an error.
+`sigil.json`, beside your `package.json`, holds the toolchain's settings: what to leave out of a
+build, where a binary goes, which runtime it embeds, where the update check looks, and whether the
+built app turns on Node's compile cache. Every key is optional, a command-line flag beats the
+file, and comments and trailing commas are allowed in it. `sigil.jsonc` is read too; both at once
+is an error.
 
 ```jsonc
 {
   "compileCache": false,
   "components": "src/components",
-  "locale": "de",
-  "reference": {
-    "out": "docs/reference",
-    "snapshot": "command-surface.json",
-  },
   "build": {
-    "addons": ["@node-rs/xxhash"],
     "external": ["some-native-package"],
-    "name": "mycli",
-    "out": "dist",
-    "safelist": ["text-red"],
-    "shake": true,
     "sourcemap": true,
   },
   "package": {
-    "out": "release",
     "runtime": "bun",
-    "target": ["darwin-arm64", "linux-x64", "windows-x64"],
   },
   "updateCheck": {
     "type": "github",
@@ -459,189 +447,9 @@ to say so in the name; both at once is an error.
 }
 ```
 
-`external` names packages to import rather than inline. Nothing inlines a
-`.node`, so a package carrying a **native binding** has to be imported, or its
-JavaScript would be bundled and then look for a binary that is no longer beside
-it. `sigil build` already does that for a package whose addon the bundle can see,
-and says so in a note; list one here to say it up front, or for a package that
-finds its addon by listing a directory, which `addons` cannot help (see the
-[native addons guide](https://github.com/cb1kenobi/sigil/blob/main/packages/sigil/docs/native-addons.md)).
-Anything listed has to be installed where the app runs, and the build says so
-when it finishes. The build also warns when it inlines a package whose own
-manifest says `"sigil": { "external": ["node"] }`, such as `@ttylabs/pty`, and
-names the `--external` that fixes it.
-
-`addons` names packages whose **native addons** the build carries. The
-[native addons guide](https://github.com/cb1kenobi/sigil/blob/main/packages/sigil/docs/native-addons.md)
-is the full account of it, and of `sigil package`; this is the reference. It is
-the only way `sigil build` carries one: `sigil build` writes a directory of modules, and a package
-that loads a `.node` file -- the napi-rs shape, as in `@node-rs/xxhash` -- is
-left as an import, as if `--external` named it, unless it is listed here. A listed
-package is inlined as any other is, and each `.node` file it reaches is copied to
-`addons/` beside the entry, named by a hash of its bytes
-(`addons/xxhash.darwin-arm64-<hash>.node`), and loaded from there by Node's own
-`require()`: nothing is written to a cache and nothing is checked on the way,
-because the file is the app's own, installed with the rest of the build. List the
-package your app depends on (`@node-rs/xxhash`), not the platform package it picks
-at run time. Nothing is guessed from your source, so a package you did not list is
-never carried, and a package left as an import is named in a note when the build
-ends -- with the line to add -- and has to be in `dependencies`, which the build
-warns about when it is not.
-
-A listed package carries more than the files its code reaches: the `.node` files of
-its **installed dependency tree** are copied too, which is how a platform package
-that a loader picks by a name built at run time -- a `<name>-darwin-arm64` beside
-`<name>-linux-x64` and the rest, imported by nothing -- gets carried. The built app installs a hook on Node's module
-loader (Bun's, under Bun) that answers a lookup that failed with the copy, so the
-package finds its addon where nobody told it to look, and the app runs copied away
-from every `node_modules`.
-
-A package that finds its addon at run time and is **not** listed is inlined all the
-same, and then looks for it from `dist/`, where under pnpm a package's own
-dependencies are not. The build reads the manifests of the packages it inlined, and
-for each name they declare in `dependencies` or `optionalDependencies` that the
-bundle did not inline it installs the same hook: when that name fails to resolve,
-it is looked for again from the installed directory of the package that declares it.
-That needs the package installed where the app runs, which an app that lists it in
-`dependencies` already has. It is not specific to addons, and an app whose inlined
-packages declare nothing the bundle left out installs no hook and pays for none. It
-cannot answer a lookup by file system -- `readdirSync()` of a directory beside the
-file that moved -- since no loader sees one. Under Bun a lookup made with
-`import()` is not answered either, since Bun gives a hook only what `require()`
-and `createRequire()` ask; Node answers both. And the shared form of an extension
-(`extension.shared.mjs`) imports its runtime from the host and gets no hook.
-
-**What is carried is the addon of the machine that built it**: its operating
-system, its architecture and, on Linux, its C library. A build that carries an
-addon runs there and nowhere else, and says so. A build that has to run on several
-platforms leaves the package out of `addons`, so that it is imported and the
-package manager installs the addon for each machine, or is packaged with
-`sigil package`. `sigil package` carries every addon it reaches, for the one
-target it builds, whatever this list says, so an app can list its addons for
-`sigil build` and package it too.
-
-`name` is only needed when your `package.json` publishes more than one `bin`;
-otherwise the executable is named after the one it publishes.
-
-`package.runtime` is the one field with no default — at a terminal
-`sigil package` asks, and otherwise it stops and tells you to choose.
-`package.out` defaults to `release` and deliberately does **not** follow
-`build.out`: a binary and a bundle are different artifacts, and putting them in
-one directory meant each command deleted the other's output.
-`package.target` defaults to the machine the build runs on.
-
-`compileCache` turns on Node's on-disk compile cache for the **built** app, and is off by default
-(SIG-1347). Node keeps the compiled form of each module it loads and reuses it on the next
-start, which measured about 1 ms off `--version` and about 3 ms off a root `--help` of a sixty-command
-app. It has to be the build's doing and not a setting `main()` reads: the cache holds only the
-modules compiled **after** `module.enableCompileCache()` is called, and by the time `main()` runs the
-bundle has been compiled. So with it on, `<name>.mjs` is a three-statement launcher that makes
-the call and then imports the bundle, which is written beside it as `<name>.app.mjs` (and
-`<name>.app.mjs.map`); the manifest's `bin` still names the launcher. Off, the build's output is the
-bytes it always was.
-
-The call names no directory, so the cache is Node's own: a per-user directory under the system's
-temporary one, and `NODE_COMPILE_CACHE` and `NODE_DISABLE_COMPILE_CACHE` keep working. Nothing is
-removed from it -- Node never prunes the cache, and a temporary directory is at least one an
-operating system sweeps. The first run after a build writes it and costs a few milliseconds more.
-A cache that cannot be written leaves an app that starts as it did. `sigil package` ignores the
-setting, as does a build with `--bin`, whose own entry stays the executable: a compiled binary has its own runtime, and a Node single executable embeds one script
-and cannot import a second.
-
-`locale` is the locale your app falls back on, written into the schema the build
-generates. It sits at the **bottom** of the locale chain — `SIGIL_LOCALE`,
-`LC_ALL`, `LC_MESSAGES` and `LANG` all beat it — so it says what the app ships in
-rather than overriding the user. It is here rather than under `build` because it
-is a fact about the app rather than a bundler knob, and the build is simply the
-only thing that can carry it: the runtime does not read a config file at
-startup. It reaches the **built** app only, so an app whose unbundled runs
-should match writes `defaultLocale` in its schema too.
-
-`reference` says **where** the command reference goes, not whether to write one:
-`sigil reference` with nowhere to put anything prints one document to stdout, so
-naming a destination here is how you say it once instead of in every invocation
-and every CI step. Both are relative to the app — a reference is a committed
-artifact, so an absolute path would be one machine's answer written into a file
-every machine reads.
-
-`updateCheck` says where `@ttylabs/sigil/updates` looks, baked into what the
-build emits. An app that still needs a runtime installed asks npm about its own
-package without being told to; a **binary** has no such default, because npm is
-the right answer for something somebody installed and a guess for something
-somebody downloaded. So `sigil package` refuses to build a binary out of an app
-that imports the update check and has not said what it should look at.
-
-`updateCheck` here says where to look. Whether to look at all is
-`updateCheck: true` on the app's schema, and a binary needs both: this tells it
-where, that switches it on. `sigil package` refuses an app that switches the
-check on, in its schema or by importing the module, and has declared nothing
-here — unless the schema's `updateCheck` names a checker of its own, either as
-`{ checker }` or bare (`updateCheck: githubChecker({ repo })`), which beats this.
-The build reads that from the schema's source, so it has to be written there: a
-checker built elsewhere and passed in by name is not seen.
-
-`type` is required and is one of `npm` (with `package`, `distTag`, `registry`),
-`github` (with `repo`, as `owner/name` in the characters GitHub allows, and an optional tag `prefix`, which defaults to `v` and is
-stripped), `custom` (with a `url` and the `path` of keys the version sits under
-in the JSON it returns, and an optional non-empty `prefix` to strip off that
-version, as `v` is off `v1.2.3`), or `none`. A `custom` `url` is an absolute `https://`
-URL with a host and no credentials or fragment, and may carry a query; a
-`registry` is the same without the query. Each is refused by `check`, `build`
-and `package`, naming the key. `none` is a declaration rather than an
-absence: it is how an app says it checks nothing, and also how one that passes
-its own `checker` to `check()` says it has handled it, since a checker passed in
-code beats whatever is declared here. There is no `headers` key: a header value
-is often a credential and this file is committed, so an endpoint that needs one
-is `customChecker({ headers })` in the app's own source, passed as `checker`.
-
-`shake` decides whether the utility stylesheet is cut down to the classes your
-source can actually name. It is on by default, it only affects an app that
-calls `utilitySheet()`, and the build says what it came to — `25 of 383 utility
-rules`. The analysis reads every string literal and template quasi in your own
-source, so `class="p-2"` and ``class={`text-${colour}`}`` are both seen: the
-first names one class, the second keeps every `text-*` rule. What it cannot see
-is a class assembled out of values that are never literals in your source — one
-read from a config file, or joined out of an array that came from elsewhere —
-and `safelist` is how to keep those — if it dropped _everything_, the build
-says so rather than leaving you to notice. `--no-shake` turns it off for one
-build.
-
-The shake is also what ships a utility _variant_. A class like
-`focus:border-green` or `md:flex-row` is generated for the build when your
-source names it, and counted after the base rules — `25 of 383 utility rules,
-plus 2 variant rules` — so a variant costs one rule and not the thousands the
-whole set would. Two limits come with that. An app run from source, or built with
-`--no-shake`, has the base set only, so a variant matches nothing there. And a
-variant and its utility in two separate literals joined where the shake cannot
-see it (`['md', 'flex-row'].join(':')`) leave no evidence for `md:flex-row`, so
-name it in `safelist`.
-
-**What the shake reads, and what it leaves to `safelist`.** A string your source
-builds is read where it is written out. Besides a literal and a template, the
-shake reads a `+` chain, a `+=`, a `?:` with a literal in a branch
-(`(dark ? 'text-' : 'bg-') + colour` keeps every `text-*` and `bg-*` rule,
-`'p-' + (wide ? '2' : '4') + x` keeps `p-2*` and `p-4*` rather than every `p-*`,
-and `(dark ? 'text-' : theme) + colour` keeps `text-*` as well as whatever
-`theme` is, which is not known),
-a `||` or `??` whose left side is a literal (`('text-' || x) + colour`), and one
-whose right side is (`(x || 'text-') + colour` keeps `text-*` as well as whatever
-`x` is, which is not known).
-It does **not** read, and these need `safelist` or `--no-shake`:
-
-- a `?:` with no literal in any branch: `(dark ? prefix : theme) + colour`
-- `&&`: `(dark && 'text-') + colour`
-- `.concat()`: `'text-'.concat(colour)`
-- `.join()`: `['text', colour].join('-')`
-- a call to your own helper: `cx('text-', colour)`
-- a class held in a variable and joined later, or read from JSON, a file or the
-  environment
-
-A file whose brackets nest more than 512 deep is not parsed at all, because the
-parser cannot be trusted with it. It is read as though every word in it could be
-a class, which keeps more rules than it names, and both `sigil build` and
-`sigil package` say so: one note per file, with what that file keeps by itself.
-Flatten the file or move its data out of the source tree; `--no-shake` keeps
-every rule.
+Every key, with its type, its default and the command that reads it, is in
+[the `sigil.json` guide](https://github.com/cb1kenobi/sigil/blob/main/packages/sigil/docs/sigil-json.md)
+(on the website, `/docs/sigil-json`). That page is the one copy; this README does not repeat it.
 
 ## Building this package
 

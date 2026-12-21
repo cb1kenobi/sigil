@@ -3826,7 +3826,7 @@ other is refused with numbers.
     elsewhere -- a shape that works for the one spelling and silently drops the
     next.
   - **The shapes that are not read are listed where an author will find them**,
-    which is `packages/cli/README.md` under "What the shake reads", the
+    which is `packages/sigil/docs/sigil-json.md` under "What the shake reads", the
     `build.safelist` JSDoc in `src/config.ts`, and `skills/sigil-cli/SKILL.md`.
     The message `emptyShakeNotes()` writes is unchanged: it is only printed when
     _everything_ was dropped, and naming the shapes there would say nothing to an
@@ -12557,3 +12557,45 @@ passed by `sigil build` only, and acted on by `bundleOnce()`.
   launched build leaves `<name>.app.mjs` behind, harmless; a refused `--no-clean` build over a
   launched one unwinds the bundle and leaves the old launcher pointing at it. With cleaning on,
   the default, neither arises. Not worked around.
+
+### The `sigil.json` guide is the one copy of the settings reference, and a test holds it to the reader (SIG-1359)
+
+Every key `readSigilConfig()` accepts is documented on one page, `packages/sigil/docs/sigil-json.md`,
+which the website renders at `/docs/sigil-json` (`GUIDE_SLUGS`). Before it the only account was the
+cli README's `## Configuration`, which the site links on GitHub and does not render, and the generated
+reference lists flags only -- so a setting that is not a flag was on no page of the site, `compileCache`
+(SIG-1347) among them.
+
+- **Where it lives is `packages/sigil/docs/`, for the reasons the native addons guide gives
+  (SIG-1264).** That directory is the only one the website reads guides from, `@ttylabs/sigil`
+  ships it, and a skill links only to files its own tarball holds, so the `sigil-cli` skill names
+  the page by its installed path, `node_modules/@ttylabs/sigil/docs/sigil-json.md`. The README's
+  `## Configuration` was about 220 lines and is now a paragraph, a small example and a link: a
+  README that kept the per-key prose would be the second copy this was written to avoid. The one
+  thing in it that was not a key's account, "What the shake reads", moved to the page as a section of
+  its own, and the places that pointed at the README for it (`config.ts`, `shake.ts`, the shake entry
+  of this file) point at the page.
+- **A key added later is kept from being missed by `test/sigil-json-guide.test.ts`.** The reader's
+  keys are `CONFIG_SCHEMA`'s, which it validates against, and `FIELDS`', which picks a section's keys
+  out of the file; `FIELDS` is exported for the test and typed explicitly (isolated declarations
+  refuse an inferred export), and the test holds the two to each other first, because a key in one
+  and not the other is accepted by half of the reader. Then the page has to have one `###` section
+  headed by each key as written in the file and no other, each section's `Type:` has to be the
+  schema's (`boolean`, `string`, `string[]`, or the choices), and each says a `Default:` and a
+  `Read by:` naming only commands that read the file. Every `jsonc` block has to be a file the reader
+  accepts, every dotted name in a code span has to be a key, and every `--flag` in one a flag the
+  commands declare. It is read, not run: what a key _does_ is pinned by the tests of the command that
+  reads it, and the page's prose about it is held by review. Sabotaged five ways, each failing the
+  assertion that names it: a key added to the schema and `FIELDS` and not the page, one added to the
+  schema only, `compileCache`'s heading removed, `build.shake`'s type changed to `string`, and a
+  misspelled key in a sentence.
+- **`sigil build` and `sigil package` point at it from their own examples**, through
+  `SIGIL_JSON_GUIDE` in `_inspect.ts`, which is `NATIVE_ADDONS_GUIDE`'s shape and for its reason: the
+  site address is whole at 80 columns where the repository's is not, and the generated reference
+  turns it into a link on the site. The test runs both help screens at 80 columns. Getting started
+  links the page from "Build it" and "Where next", and `packages/sigil/README.md` lists it.
+- **What the page deliberately leaves to another.** The account of a native addon is
+  `native-addons.md`, and the page names `build.addons` and `build.external` and links it. It does
+  not list every flag of a command, which the reference does, only the flags that beat a key and the
+  two places where a flag cannot (`--out` against its own default, and the off-only pair
+  `--no-shake` and `--no-sourcemap`).

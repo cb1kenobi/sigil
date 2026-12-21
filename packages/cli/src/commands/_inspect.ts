@@ -1298,6 +1298,16 @@ export const DEFAULT_BUILD_OUT = 'dist';
 export const NATIVE_ADDONS_GUIDE: string = `${SITE_URL}/docs/native-addons`;
 
 /**
+ * Where the guide to `sigil.json` is, for the `sigil build` and `sigil package` help to point at
+ * (SIG-1359).
+ *
+ * The site's page and not the file in the repository, for `NATIVE_ADDONS_GUIDE`'s reason: the help
+ * wraps at the terminal's width and a repository address is split mid-word at 80 columns.
+ * `sigil-json-guide.test.ts` holds it to the guide's file and to an 80-column help screen.
+ */
+export const SIGIL_JSON_GUIDE: string = `${SITE_URL}/docs/sigil-json`;
+
+/**
  * The directory `sigil.json` sends a build to, the default included, resolved.
  *
  * What the class-evidence walk leaves out besides the directory being written,
