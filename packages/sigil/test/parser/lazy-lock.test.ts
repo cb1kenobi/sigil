@@ -1,7 +1,10 @@
 import { main } from '../../src/index.js';
 import { initCommand } from '../../src/parser/command/init-command.js';
+import { isUnlocked } from '../../src/parser/command/lock-command.js';
 import { parse } from '../../src/parser/parse.js';
 import {
+  type CommandHookData,
+  type Command,
   Internal,
   type InternalCommand,
   type InternalOption,
@@ -83,16 +86,16 @@ describe('locking a declared child when it is asked for', () => {
     const root = await initCommand({ ...wide(3) });
     const second = held(root, 'cmd1');
 
-    expect(second[Internal].unlocked).toBe(true);
+    expect(isUnlocked(second)).toBe(true);
     expect(Object.getOwnPropertyDescriptor(second, 'options')?.set).toBeUndefined();
 
     const got = root[Internal].commands.get('cmd1');
 
     expect(got).toBe(second);
-    expect(second[Internal].unlocked).toBe(false);
+    expect(isUnlocked(second)).toBe(false);
     expect(lockedProps(second, ['args', 'commands', 'options'])).toEqual([true, true, true]);
     // the neighbour was not asked for
-    expect(held(root, 'cmd2')[Internal].unlocked).toBe(true);
+    expect(isUnlocked(held(root, 'cmd2'))).toBe(true);
   });
 
   it('should lock every command before it hands them all out', async () => {
@@ -184,13 +187,88 @@ describe('locking a declared child when it is asked for', () => {
       commands: {
         child: {
           options: { '--x': 'X' },
-          hooks: { init: ({ cmd }) => void seen.push(lockedProps(cmd, ['options'])) },
+          hooks: {
+            init: ({ cmd }: CommandHookData) => void seen.push(lockedProps(cmd, ['options'])),
+          },
         },
       },
     });
 
     expect(seen).toEqual([[true]]);
-    expect(held(root, 'child')[Internal].unlocked).toBeUndefined();
+    expect(isUnlocked(held(root, 'child'))).toBe(false);
+  });
+});
+
+describe('what a deferred command shows', () => {
+  it('should hand a parse hook the keys an eager command hands it', async () => {
+    const data: string[][] = [];
+    const schema: Schema = {
+      name: 'app',
+      completion: false,
+      schema: false,
+      commands: {
+        lazy: { run: noop, hooks: { parse: (d) => void data.push(Object.keys(d)) } },
+        eager: {
+          run: noop,
+          hooks: { init: noop, parse: (d) => void data.push(Object.keys(d)) },
+        },
+      },
+    };
+
+    await main({ argv: ['lazy'], schema, stderr: { write: noop }, stdout: { write: noop } });
+    await main({ argv: ['eager'], schema, stderr: { write: noop }, stdout: { write: noop } });
+
+    expect(data).toHaveLength(2);
+    expect(data[0]).toEqual(data[1]);
+  });
+
+  it('should name a command as it was named when the lock was made, whatever it is called later', async () => {
+    const root = await initCommand({ ...wide(2) });
+    const cmd = root[Internal].commands.get('cmd1')!;
+
+    cmd.name = 'renamed';
+
+    expect(() => {
+      (cmd as unknown as Record<string, unknown>).options = {};
+    }).toThrow(/on the initialized "cmd1" command/u);
+  });
+
+  it('should lock what getOrInsert and getOrInsertComputed hand out', async () => {
+    const root = await initCommand({ ...wide(2) });
+    const registry = root[Internal].commands;
+
+    const first = registry.getOrInsert('cmd0', held(root, 'cmd1'));
+    const second = registry.getOrInsertComputed('cmd1', () => first);
+
+    expect(first.name).toBe('cmd0');
+    expect(lockedProps(first, ['options'])).toEqual([true]);
+    expect(lockedProps(second, ['options'])).toEqual([true]);
+  });
+
+  it('should lock a command whose init hook arrived while its own children were being built', async () => {
+    const seen: boolean[] = [];
+    // the list form builds from this very object, so a hook written onto it by a grandchild's
+    // own hook is there when the child reaches its turn
+    const child: Command = {
+      name: 'child',
+      options: { '--x': 'X' },
+      commands: {
+        grand: {
+          hooks: {
+            init: () => {
+              child.hooks = {
+                init: ({ cmd }: CommandHookData) =>
+                  void seen.push(lockedProps(cmd, ['options'])[0]!),
+              };
+            },
+          },
+        },
+      },
+    };
+
+    await initCommand({ name: 'app', commands: [child] });
+
+    expect(seen).toEqual([true]);
   });
 });
 

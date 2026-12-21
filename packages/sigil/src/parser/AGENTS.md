@@ -4310,7 +4310,7 @@ written into the name), and each completion rule dropped (the walk, the spec).
   the library made a moment ago. So moving it moves nothing a caller can see, provided
   nobody can hold the object first.
 - **That proviso is the registry.** A command is reachable through the registry that holds
-  it and nothing else, so `CommandRegistry` locks a command on the way out: `get()`,
+  it, by the methods of a `Map` that return one, so `CommandRegistry` locks a command on the way out: `get()`,
   `find()` and the `default` getter lock the one they return, and `values()`, `entries()`,
   `forEach()` and iteration lock every one before they begin. `keys()`, `has()` and `size`
   hand out no command and lock nothing. A hook is handed `{ cmd, ...cmd[Internal] }` and
@@ -4331,8 +4331,22 @@ written into the name), and each completion rule dropped (the walk, the spec).
   properties), which is a handful of properties on a command that has any and none on the
   fifty-command tree; it was left rather than given a second pending list.
 - **No Proxy, and no change to the shapes.** The registry is the same `Map` subclass with
-  six methods overridden. The `Internal` state gains `unlocked`, written only where it is
-  true, so the object an `init` hook is spread from has the keys it always had.
+  its readers overridden. Whether a command is still waiting is a `WeakSet` in
+  `lock-command.ts` and **not** a key on `Internal`: that object is spread into the data of
+  the `init` and `parse` hooks and is a published type, and the first version of this wrote
+  `unlocked` there, which a `parse` hook on a deferred child then saw and one on a
+  child with an `init` hook did not (found in review). A command's locked-property
+  message names it as it was called when the lock was made, as it always did, rather than as
+  it is called when somebody assigns.
+- **Two things the first version missed, found in review.** `Map.prototype.getOrInsert()`
+  and `getOrInsertComputed()`, which exist on node 26 and return the stored value without
+  calling `get()`, are written out on the registry so that they lock what they hand out;
+  `values()`, `entries()`, `forEach()` and the iterator are the others, and the test asks
+  of the override, which exists on every runtime. And an
+  `init` hook that arrived on a declaration while the command's own children were being built
+  -- the list form builds from the caller's object, so a grandchild's hook can write one --
+  was read after `defer` had been decided without it: the command is locked just before the
+  hook is read again, so a hook is always handed a locked command.
 - **Held by `test/parser/lazy-lock.test.ts`**, which counts `lockDerived()` calls by the name
   of what they were made on -- a run naming `cmd7` of ten locks `cmd7` and its three options and no other
   command -- and reads a command as the registry holds it, through `Map.prototype.get`, to say

@@ -33,7 +33,7 @@ import {
   parseName,
 } from './declaration.js';
 import { importModule } from './import-module.js';
-import { lockCommandNow } from './lock-command.js';
+import { deferLock, lockCommand, lockCommandNow } from './lock-command.js';
 import {
   assertRouteName,
   invalidAlias,
@@ -429,9 +429,6 @@ export async function initCommand(
       skippedExtensions,
       extension: (it as { [MOUNTED]?: MountedExtension })[MOUNTED],
       mountChain: mountChains.getStore(),
-      // written only where it is true, so that what an `init` hook is handed -- which a
-      // deferred command never is -- has the keys it always had
-      ...(defer ? { unlocked: true } : {}),
       // the command is not fully initialized until its init hooks have
       // run, so a hook that throws leaves it dirty and it is rebuilt the
       // next time it is initialized rather than silently accepted
@@ -441,7 +438,9 @@ export async function initCommand(
 
   // locked now, or by the registry that holds it when something first asks for it: see
   // `lockCommand()`, which also says what is locked and why
-  if (!defer) {
+  if (defer) {
+    deferLock(cmd);
+  } else {
     lockCommandNow(cmd);
   }
 
@@ -501,7 +500,13 @@ export async function initCommand(
     }
   }
 
-  await decl.hooks?.init?.({ cmd, ...cmd[Internal] });
+  // read again, as it always was, and the command locked first if a hook arrived since it
+  // was asked for at the top: a hook is handed a locked command whatever happened between
+  const init = decl.hooks?.init;
+  if (init !== undefined) {
+    lockCommand(cmd);
+  }
+  await init?.({ cmd, ...cmd[Internal] });
 
   cmd[Internal].state = InternalState.OK;
 

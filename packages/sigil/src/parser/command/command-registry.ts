@@ -4,7 +4,7 @@ import { escapeControls } from '../../util/escape-controls.js';
 import { assertOwnCopy } from '../../util/foreign-internal.js';
 import { assertRegistryEntry } from '../../util/registry-entry.js';
 import { initCommand } from './init-command.js';
-import { lockCommand } from './lock-command.js';
+import { isUnlocked, lockCommand } from './lock-command.js';
 
 export class CommandRegistry extends Map<string, InternalCommand> {
   // null-prototype: a command really can be named `__proto__`, and on a plain
@@ -37,7 +37,7 @@ export class CommandRegistry extends Map<string, InternalCommand> {
    * aliases -- is not what locking is for.
    */
   override set(name: string, cmd: InternalCommand): this {
-    if (cmd[Internal]?.unlocked) {
+    if (isUnlocked(cmd)) {
       this.#unlocked = true;
     }
     return super.set(name, cmd);
@@ -48,6 +48,28 @@ export class CommandRegistry extends Map<string, InternalCommand> {
     if (cmd !== undefined) {
       lockCommand(cmd);
     }
+    return cmd;
+  }
+
+  /**
+   * `Map.prototype.getOrInsert()` and `getOrInsertComputed()`, which newer runtimes have and
+   * which return the stored value without calling `get()`. Written out so that they hand
+   * out nothing unlocked, and so on every runtime, where the inherited ones exist on some.
+   */
+  getOrInsert(name: string, cmd: InternalCommand): InternalCommand {
+    if (this.has(name)) {
+      return this.get(name)!;
+    }
+    this.set(name, cmd);
+    return cmd;
+  }
+
+  getOrInsertComputed(name: string, compute: (name: string) => InternalCommand): InternalCommand {
+    if (this.has(name)) {
+      return this.get(name)!;
+    }
+    const cmd = compute(name);
+    this.set(name, cmd);
     return cmd;
   }
 
