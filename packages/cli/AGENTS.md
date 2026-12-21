@@ -12521,9 +12521,13 @@ the set is checked as a set.
   `@ttylabs/sigil/testing` is for, and the only way the guide's own claim ("this is what runs") is
   true of a screen -- and the commands are run as processes, because each starts its own tour when it
   is imported. That is also why a screen exports `App` and starts itself only when node was told to
-  run the file: `import.meta.main`, which node added in 22.18.0 and `engines` (`>=22.19.0`) covers.
-  The `process.argv[1]` against `import.meta.url` it replaced did nothing through a symlink, which
-  is any `/tmp` path on macOS, and printed nothing at all.
+  run the file: `import.meta.main`. Node added it in 24.2.0 and 22.18.0, so `engines` (`>=22.19.0`)
+  does **not** cover it: on 23.x and 24.0 to 24.1 it is `undefined` and a screen demo draws nothing
+  and exits `0`. CI runs the newest 22, 24 and 26 and cannot see that, so `test-a-screen.md` says
+  which versions the check needs, and points at the `sigil new` split, which works on all of them.
+  `engines` was left alone: tightening it to `^22.19.0 || >=24.2.0` would refuse an install over a
+  demo. The `process.argv[1]` against `import.meta.url` it replaced did nothing through a symlink,
+  which is any `/tmp` path on macOS, and printed nothing at all.
 
 Two choices worth keeping. A **text field takes the letter `q`**, so the form's test leaves with
 Ctrl-C and `130` where the list and the table leave with `q` and `0`; it is the test that said so,

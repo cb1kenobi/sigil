@@ -24,8 +24,12 @@ if (import.meta.main) {
 }
 ```
 
-An app built with `sigil new` has the same split: `src/commands/<name>.ts` runs `runApp()` and the
-component is its own module.
+`import.meta.main` needs Node 22.18 or later on 22, or 24.2 or later on 24. On Node 23 and on 24.0
+and 24.1 it is `undefined`, so the screen never starts: the file draws nothing and exits `0`.
+
+An app built with `sigil new` has the same split without that check, which is the way to write it for
+every Node version sigil runs on: `src/commands/<name>.ts` runs `runApp()` and the component is its
+own module.
 
 ## Mount it on a terminal that is a model
 
