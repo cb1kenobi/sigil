@@ -368,12 +368,22 @@ describe('stripWellFormed() with c1 read as text', () => {
 // SIG-1334: `strip()` asked a regular expression whether there was anything to strip
 // and then built a new one to strip it, and 825 ns for 920 plain characters was the
 // first of those. Both are shared now, behind a guard that names the characters a
-// sequence can open with, so the guard is a claim about the grammar: the general path
-// is what it is checked against, here, rather than a number
+// sequence can open with, so the guard is a claim about the grammar: the general path,
+// with the grammar as it was, is what it is checked against, here, rather than a number
 describe('the fast path of strip()', () => {
   const C1 = (code: number): string => String.fromCharCode(code);
-  /** What `strip()` was before the guard: the general path, run over every string. */
-  const general = (str: string): string => str.replace(matcher(), '');
+  /**
+   * What `strip()` was before the guard: the general path, run over every string,
+   * with the grammar as it stood before SIG-1334 moved CSI to the front. It is
+   * frozen as text rather than built by `matcher()`, because a reference built from
+   * `grammar()` moves with it: a reorder that changed what is stripped would change
+   * both sides and pass. A deliberate change to the grammar changes this too.
+   */
+  const before = new RegExp(
+    String.raw`(?:\u001B\]|\u009D)[^\u0007\u0018\u001A\u001B\u009C]*(?:\u0007|\u001B\\|\u009C|\u0018|\u001A|)|(?:\u001B[P^_X]|[\u0090\u0098\u009E\u009F])[^\u0007\u0018\u001A\u001B\u009C]*(?:\u0007|\u001B\\|\u009C|\u0018|\u001A|)|(?:\u001B\[|\u009B)[0-?]*[ -/]*(?:[@-~]|$)|\u001B[ -/]*[0-~]?`,
+    'g'
+  );
+  const general = (str: string): string => str.replace(before, '');
   /** What `hasIntroducer()` was: an ESC, or any single-byte C1 character. */
   const oldGuard = (str: string): boolean => {
     if (str.includes(ESC)) {

@@ -65,18 +65,23 @@ the entry it belongs to.
   shapes open with different characters after the `ESC` (`[`, `]`, `P`/`X`/`^`/`_`)
   and the generic form is last, so no two can match the same text and the order
   chooses nothing. It is the one place this entry touches the grammar, and the
-  equivalence test below is what says the order stays free.
+  equivalence test below is what holds it there: its reference is the grammar as it
+  was before this entry, frozen as text, so a later reorder that changed what is
+  stripped fails it. A reference built by `matcher()` could not, because it is
+  built from the same `grammar()` and moves with it -- the first version of the
+  test was exactly that, and a review caught it.
 - **What pins it is the general path, kept in the test.** `the fast path of
-  strip()` in `test/ansi/strip.test.ts` runs `strip()` and `str.replace(matcher(),
-  '')` over a corpus of every shape (SGR, CSI, OSC with both terminators, DCS, APC,
+  strip()` in `test/ansi/strip.test.ts` runs `strip()` and a `replace()` with the
+  pre-SIG-1334 pattern over a corpus of every shape (SGR, CSI, OSC with both terminators, DCS, APC,
   PM, SOS, an unended string, a string ended by `CAN`, `SUB` or a stray `ESC`, each
   C1 introducer, the C1 characters that open nothing, every C0), over every code
   unit from U+0000 to U+FFFF alone and in text, and over 20,000 seeded strings
   drawn from the characters that matter, asserting identical output; and holds
   `hasIntroducer()` to the old `includes()`-and-loop answer over the same code
   units. Sabotaged by narrowing `starters` to end at U+009E (a lone U+009F then
-  survives `strip()`), which failed ten tests, and by dropping `lowC1` from
-  `hasIntroducer()`, which failed seven. There is no timing assertion: the suite
+  survives `strip()`), which failed ten tests, by dropping `lowC1` from
+  `hasIntroducer()`, which failed seven, and by moving the generic form ahead of
+  CSI in `grammar()`, which failed eighteen, the three equivalence tests among them. There is no timing assertion: the suite
   runs under load and the figures below are the record.
 - **The figures, as of SIG-1334.** One process, `tinybench`, the base build's
   `dist/` interleaved with this one over the primitives suite's own inputs, medians
