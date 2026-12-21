@@ -640,7 +640,7 @@ sigil api ./components --json    # { ok, subpath, import, exports: [{ name, kind
 - A name that is not exported exits 1 and names the nearest one -- `Did you mean "createResource"?`
   -- and in `--json` the report is `{ ok: false, error, suggestion }` with the same exit code. Retry
   with the suggestion rather than trying another import.
-- An argument that is `.`, starts with `./`, or is `@ttylabs/sigil` or starts with `@ttylabs/sigil/` is a **subpath**
+- An argument that is `.`, starts with `./`, or is an import specifier of the package itself is a **subpath**
   (`./components`, `@ttylabs/sigil/signals`, `.` for the root), and lists its exports. A subpath that does not exist exits 1 and
   names the nearest one, as a name does.
 - A signature says `Element`, not `Element$1`: the declaration bundler suffixes a name where two of one
