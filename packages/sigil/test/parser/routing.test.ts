@@ -1333,8 +1333,10 @@ describe('filesystem routing', () => {
         expect(() => readRoutes(path.join(dir, 'db'))).toThrow(/Cannot route the directory/);
       });
 
-      it('should still take an index module, and a directory that only holds one', async () => {
+      it('should still take an index module, and skip a private _index directory', async () => {
         const dir = app({ 'db/index.mjs': mod, 'db/list.mjs': mod, 'ix/_index/x.mjs': mod });
+        // `_index/` is private, so it is skipped before the refusal is asked
+        expect(readRoutes(path.join(dir, 'ix'))?.routes).to.deep.equal([]);
         const result = await parse({ argv: ['db', 'list'], schema: { commands: dir } });
         expect(result.cmd?.name).to.equal('list');
         expect(readRoutes(path.join(dir, 'db'))?.routes.map((route) => route.name)).to.deep.equal([

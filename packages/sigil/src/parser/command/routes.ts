@@ -1002,8 +1002,8 @@ function entryRoute(dir: string, entry: Dirent): Route | undefined {
       Error,
       'SIGIL_COMMAND_NAME_INVALID',
       `Cannot route the directory "${escapeControls(join(dir, entry.name))}": ` +
-        `"${INDEX_NAME}" is the name of a directory's own command, so nothing inside it could be ` +
-        'reached. Rename the directory'
+        `"${INDEX_NAME}" is the name of a directory's own command, so a directory cannot be called it ` +
+        'and what is inside would be unreachable. Rename the directory'
     );
   }
 
