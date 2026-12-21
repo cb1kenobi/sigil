@@ -96,15 +96,20 @@ devDependency, and not by way of the workspace either.
   Vitest prints the duration of every test over 300 ms, so each figure below is the
   slowest of 44:
 
-  | test                                                       | timeout          | median  | slowest | slowest / timeout |
-  | ---------------------------------------------------------- | ---------------- | ------- | ------- | ----------------- |
-  | tui, a valid result for every scenario                     | 180 s, now 450 s | 107.6 s | 150.7 s | 84%, now 33%      |
-  | startup, a valid result for each scenario                  | 240 s, now 400 s | 94.3 s  | 130.4 s | 54%, now 33%      |
-  | startup, all sixty commands in every app                   | 180 s            | 52.1 s  | 76.7 s  | 43%               |
-  | components, eighteen valid results                         | 300 s            | 75.1 s  | 96.7 s  | 32%               |
-  | footprint, every stack installed                           | 600 s            | 56.9 s  | 81.3 s  | 14%               |
-  | the rest with a timeout of their own (startup, parse, tui) | 120 s            |         | 18.0 s  | 15%               |
-  | every test with the default 60 s                           | 60 s             |         | 11.3 s  | 19%               |
+  | test                                                                  | timeout          | median  | slowest | slowest / timeout |
+  | --------------------------------------------------------------------- | ---------------- | ------- | ------- | ----------------- |
+  | tui, a valid result for every scenario                                | 180 s, now 450 s | 107.0 s | 150.7 s | 84%, now 33%      |
+  | startup, a valid result for each scenario                             | 240 s, now 400 s | 93.9 s  | 130.4 s | 54%, now 33%      |
+  | startup, all sixty commands in every app                              | 180 s            | 52.0 s  | 76.7 s  | 43%               |
+  | components, eighteen valid results                                    | 300 s            | 74.7 s  | 96.7 s  | 32%               |
+  | footprint, every stack installed                                      | 600 s            | 56.9 s  | 81.3 s  | 14%               |
+  | the rest with a timeout of their own (startup, parse, tui, footprint) | 120 s            |         | 18.0 s  | 15%               |
+  | every test with the default 60 s                                      | 60 s             |         | 11.3 s  | 19%               |
+
+  Not in the table, and bounded rather than read: a tui test with 30 s took under a second
+  in every run; the 120 s `beforeAll` of the startup suite and every default 10 s hook print
+  no duration, and the file totals leave at most 2.8 s for the first and 5.1 s for all the
+  hooks of the largest file. The medians are of 44 runs, so the mean of the two middle ones.
 
   The ticket's own figure for the tui test was 116 s, and a later run of it took 150.7 s.
   Two tests were past half of their timeout and are the two that were raised, to **three
@@ -113,8 +118,9 @@ devDependency, and not by way of the workspace either.
   inside the job's 900. **The tui test was not made smaller**, which the ticket offered
   as the other option. It runs the whole suite at `quick`, which is 2 rounds of 40
   frames per child process, so what it costs is the processes it starts and not the
-  frames: timed by section on a laptop, 8.3 s of `verify()`, 7.5 s of the static render,
-  38.4 s of the stress frame, 12.6 s of the update, 6.9 s of the scroll and 7.2 s of the
+  frames: timed by section on a laptop (a separate run at a load average of 28 to 63, which
+  summed to 80.9 s against the 60 s the whole test took in the runs below, so the sections
+  are proportions and not durations): 8.3 s of `verify()`, 7.5 s of the static render, 38.4 s of the stress frame, 12.6 s of the update, 6.9 s of the scroll and 7.2 s of the
   first frame, and fewer frames in a child that has already started saves almost
   nothing. Taking a scenario or a round out would stop it saying that every scenario
   produces a valid result. The workflow is unchanged.
@@ -152,7 +158,7 @@ devDependency, and not by way of the workspace either.
   - **`lib/bench.test.mjs`, `slow.timing.n < 20`: kept, and a load cannot break it.**
     It says a function slower than the budget is given the budget's time and not 64
     iterations (the defect it names). The function spins for at least 10 ms and the
-    budget is 100 ms, so the count is at most 11 and a slow machine only lowers it: it
+    budget is 100 ms, so the count is at most 10 and a slow machine only lowers it: it
     was 10 in all 20 runs. An upper bound on a count of something that takes at least a
     fixed time is not a wall-clock assertion that load can move.
 
@@ -163,7 +169,7 @@ devDependency, and not by way of the workspace either.
   `suites/tui/tui.test.mjs -t "stress frame's timer"` 20 times, 20 passes (35 s). The
   tui test over the whole suite twice, at load averages of 18 and then 52 to 66 as the
   other work on the machine rose: 60.1 s and 59.1 s, which is 13% of the new timeout and
-  below the 107.6 s median of a four-core hosted runner, so a laptop is no evidence of the
+  below the 107.0 s median of a four-core hosted runner, so a laptop is no evidence of the
   runner's duration and the CI figures above are the evidence.
 
 ### The runner is tinybench driven by hand, and not `vitest bench`
@@ -960,7 +966,7 @@ order a reader meets it.
   fairness rule says whatever it costs. The default is unchanged, so the budget's numbers
   are, and the option needs a workload that splits `step()` into `produce()` and
   `apply()`, which `createStress()` now does. `should time the effects a reading runs, and
-  not only the frame it causes` pins it with an effect that takes 5 ms, and fails if
+  not only the frame it causes` pins it with an effect that takes 25 ms (5 until SIG-1331), and fails if
   `t0` is taken after the write.
 - **`incremental-update`: sigil holds a `State` per row, Ink memoizes the rows.** One
   counter changes in one row in view, at the 21st of 500, in a box that clips. React
