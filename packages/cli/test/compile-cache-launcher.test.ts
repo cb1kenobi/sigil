@@ -1,9 +1,10 @@
 import { appFile, generateLauncher } from '../src/build/launcher.ts';
+import { bundleWrites } from '../src/commands/_inspect.ts';
 import { linkedFixture } from './copy-fixture.ts';
 import { run as spawnNode } from './spawned.ts';
 import { tempDir } from './temp.ts';
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 
@@ -138,7 +139,7 @@ describe('a built app with the compile cache on', () => {
 });
 
 describe('a built app with the setting off', () => {
-  it('should write the bytes it always did, whether the key is absent or false', async () => {
+  it('should write no launcher, whether the key is absent or false, and the same files both ways', async () => {
     const app = linkedFixture(fixture, 'sigil-cache-bytes-');
     const bin = join(app, 'dist', `${NAME}.mjs`);
     const env = { NODE_DISABLE_COMPILE_CACHE: '1' };
@@ -176,5 +177,66 @@ describe('the launcher', () => {
     expect(source).toContain('module.enableCompileCache?.();');
     expect(source).not.toMatch(/enableCompileCache\?\.\(\s*[^\s)]/);
     expect(source).not.toMatch(/=\s*module\.enableCompileCache/);
+  });
+});
+
+describe('what a build with it on is reported to have written', () => {
+  it('should list the launcher beside the bundle, as the executable', async () => {
+    const app = linkedFixture(fixture, 'sigil-cache-report-');
+    writeFileSync(join(app, 'sigil.json'), '{ "compileCache": true }\n');
+    const ran = await spawnNode(cli, app, ['build', '--json'], { NODE_DISABLE_COMPILE_CACHE: '1' });
+
+    expect(ran.code, ran.stderr).toBe(0);
+    const report = JSON.parse(ran.stdout) as {
+      bin: string;
+      files: { file: string; loads: string }[];
+    };
+    const names = report.files.map((file) => basename(file.file));
+
+    expect(basename(report.bin)).toBe(`${NAME}.mjs`);
+    expect(names).toContain(`${NAME}.mjs`);
+    expect(names).toContain(appFile(NAME));
+  }, 120_000);
+});
+
+describe("an executable of the app's own, with it on", () => {
+  it('should stay the bundle, because a module that is imported is not the main one', async () => {
+    const app = linkedFixture(fixture, 'sigil-cache-bin-');
+    // an own executable is refused beside a directory of commands
+    rmSync(join(app, 'src', 'commands'), { force: true, recursive: true });
+    writeFileSync(
+      join(app, 'src', 'index.ts'),
+      "export default { name: 'own', version: '1.0.0', commands: { hi: { desc: 'Say hi', run() {} } } };\n"
+    );
+    writeFileSync(join(app, 'sigil.json'), '{ "compileCache": true }\n');
+    writeFileSync(
+      join(app, 'src', 'bin.ts'),
+      `import { main } from '@ttylabs/sigil';\nif (import.meta.main) {\n  await main({ schema: { name: 'own', version: '1.0.0', run() { console.log('ran'); } } });\n}\n`
+    );
+    const ran = await spawnNode(cli, app, ['build', '--quiet', '--bin', 'src/bin.ts'], {
+      NODE_DISABLE_COMPILE_CACHE: '1',
+    });
+
+    expect(ran.code, ran.stderr).toBe(0);
+    expect(existsSync(join(app, 'dist', appFile(NAME)))).toBe(false);
+    expect(readFileSync(join(app, 'dist', `${NAME}.mjs`), 'utf-8')).not.toContain(
+      'enableCompileCache'
+    );
+
+    // and it still runs, which a launcher would have stopped it doing
+    const own = await spawnNode(join(app, 'dist', `${NAME}.mjs`), app, [], {
+      NODE_DISABLE_COMPILE_CACHE: '1',
+    });
+
+    expect(own.stdout.trim()).toBe('ran');
+  }, 120_000);
+});
+
+describe('the names a build writes', () => {
+  it('should include the bundle only when a launcher moved it', () => {
+    expect(bundleWrites('tool')).not.toContain(appFile('tool'));
+    expect(bundleWrites('tool', true)).toStrictEqual(
+      expect.arrayContaining([appFile('tool'), `${appFile('tool')}.map`])
+    );
   });
 });

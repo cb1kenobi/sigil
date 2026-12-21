@@ -12475,6 +12475,15 @@ passed by `sigil build` only, and acted on by `bundleOnce()`.
   outside, which is the best the cache can do. The first run after a
   build writes the cache and costs about 3 to 7 ms more (`--help`, 41 to 45-48 ms, three runs).
 - **Every test and probe that runs a built app with it on points `TMPDIR`, `TEMP` and `TMP`
-  at a `tempDir()`**, takes `NODE_DISABLE_COMPILE_CACHE` away where it means to test the
-  cache (the suite sets it to `1`, SIG-422) and says so in its first line. The leaks job
-  is what notices one that does not.
+  at a `tempDir()`**, and takes `NODE_DISABLE_COMPILE_CACHE` away where it means to test the
+  cache (the suite sets it to `1`, SIG-422); `cacheEnv()` in `compile-cache-launcher.test.ts` is
+  that, with the reason. The leaks job is what notices one that does not.
+- **An executable of the app's own (`--bin`) is never a launcher.** Its entry would be imported
+  by another module, so `import.meta.main` is false and `import.meta.url` is not
+  `process.argv[1]`: an entry that guards on either runs nothing and exits 0. The setting is
+  ignored for it, silently, like it is for `sigil package`. The executable is in the build's
+  file list (`BundleResult.chunks`, `--json` `files`) as the launcher, beside the bundle.
+- **`--no-clean` leaves what an earlier build wrote.** Turning the setting off over an earlier
+  launched build leaves `<name>.app.mjs` behind, harmless; a refused `--no-clean` build over a
+  launched one unwinds the bundle and leaves the old launcher pointing at it. With cleaning on,
+  the default, neither arises. Not worked around.

@@ -522,7 +522,7 @@ temporary one, and `NODE_COMPILE_CACHE` and `NODE_DISABLE_COMPILE_CACHE` keep wo
 removed from it -- Node never prunes the cache, and a temporary directory is at least one an
 operating system sweeps. The first run after a build writes it and costs a few milliseconds more.
 A cache that cannot be written leaves an app that starts as it did. `sigil package` ignores the
-setting: a compiled binary has its own runtime, and a Node single executable embeds one script
+setting, as does a build with `--bin`, whose own entry stays the executable: a compiled binary has its own runtime, and a Node single executable embeds one script
 and cannot import a second.
 
 `locale` is the locale your app falls back on, written into the schema the build

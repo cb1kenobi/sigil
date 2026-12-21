@@ -655,8 +655,11 @@ async function bundleOnce(options: BundleOptions): Promise<BundleResult> {
   const entryFile = `${binName}.${cjs ? 'cjs' : 'mjs'}`;
 
   // what the executable is a launcher of: the bundle takes another name and the executable is
-  // written after the gates below, so a refused build leaves nothing of it behind (SIG-1347)
-  const launched = compileCache && !cjs && !shared;
+  // written after the gates below, so a refused build leaves nothing of it behind (SIG-1347).
+  // Not for an executable of the app's own (`--bin`): once the entry is imported by another
+  // module, `import.meta.main` is false and `import.meta.url` is not `process.argv[1]`, so an
+  // entry that guards on either would run nothing, silently
+  const launched = compileCache && !cjs && !shared && bin === undefined;
   const bundleFile = launched ? appFile(binName) : entryFile;
 
   // imported here rather than at the top, the way the runtime defers its own
@@ -1290,6 +1293,7 @@ async function bundleOnce(options: BundleOptions): Promise<BundleResult> {
     }
 
     const loads = chunkLoads(written.output);
+    const launcher = launched ? generateLauncher(bundleFile) : undefined;
     const chunks = written.output
       .map((chunk) => ({
         loads: loads.get(chunk.fileName) ?? 'dynamic',
@@ -1298,13 +1302,19 @@ async function bundleOnce(options: BundleOptions): Promise<BundleResult> {
           chunk.type === 'chunk' ? chunk.code : (chunk.source as string | Uint8Array)
         ),
       }))
+      .concat(
+        // the executable is written below and is part of what was written
+        launcher === undefined
+          ? []
+          : [{ loads: 'entry' as const, name: entryFile, size: Buffer.byteLength(launcher) }]
+      )
       .sort((one, other) => other.size - one.size);
 
     const executable = join(out, shared ? SHARED_EXTENSION_FILE : entryFile);
 
     // the launcher takes the executable's name, which the bundle gave up for `bundleFile`
-    if (launched) {
-      writeFileSync(executable, generateLauncher(bundleFile), 'utf-8');
+    if (launcher !== undefined) {
+      writeFileSync(executable, launcher, 'utf-8');
     }
 
     // the bit, because a shebang without it is a file nobody can run. `0o755`
