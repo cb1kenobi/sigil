@@ -671,8 +671,10 @@ baseline run (SIG-1283) and are not quoted here.
   off; its default borders are a second row in the same result.
 - **cli-progress cannot be made to paint on every update.** It records the value and
   paints from a timer at ten frames a second, so a loop that never yields draws the
-  first frame and the last. sigil paints every update, so the two do different work by
-  design: 313 bytes in 13 writes against 1,833 in 126 for a thousand updates.
+  first frame and the last. sigil asks for a frame whenever what the bar would draw
+  changes, which is 120 of the 1,000 updates for a forty-cell bar, so the two do
+  different work by design: 313 bytes in 13 writes against 1,833 in 126 for a thousand
+  updates.
 - **Where there is no terminal they disagree on purpose.** For a thousand spinner updates
   ora writes two lines (35 bytes) and sigil writes a thousand and two (8,926 bytes);
   for the bar, cli-progress writes nothing unless `noTTYOutput` is on and sigil writes
