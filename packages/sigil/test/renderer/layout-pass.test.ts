@@ -301,19 +301,18 @@ describe('a canvas that follows its content, laid out again after a change (SIG-
       rows.heights[2] = 7;
       pass.layoutInto(row);
       expect(backend.height).toBe(16);
-      expect(told(), 'the frame after a resize was laid out from what was kept').toEqual([
-        'nothing',
-      ]);
+      expect(told(), 'the frame after a resize is laid out from nothing').toEqual(['nothing']);
 
-      // the frame after the one that resized is laid out from nothing and does not
+      // the next frame comes after one that resized, so it is laid out from nothing too, and
+      // keeps the size it came to
       arranged.mockClear();
       pass.layoutInto(row);
       expect(backend.height).toBe(16);
-      expect(told()).toEqual(['nothing']);
+      expect(told(), 'the frame after a resize is laid out from nothing').toEqual(['nothing']);
 
       arranged.mockClear();
       pass.layoutInto(row);
-      expect(told(), 'a canvas that held its size was not laid out from what was kept').toEqual([
+      expect(told(), 'a canvas that held its size is laid out from what was kept').toEqual([
         'changes',
       ]);
     } finally {
