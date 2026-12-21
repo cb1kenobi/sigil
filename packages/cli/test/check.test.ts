@@ -78,6 +78,7 @@ describe('sigil check', () => {
       expect(schema().commands).toBe('./commands');
       expect(routeNames()).toStrictEqual([
         'add',
+        'api',
         'build',
         'check',
         'mcp',
