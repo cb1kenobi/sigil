@@ -266,7 +266,9 @@ export function lookup(
     const sections: DocSection[] = [];
     for (const subpath of subpaths) {
       for (const section of documented.get(`${subpath}:${name}`) ?? []) {
-        if (!sections.some((have) => same(have, section))) {
+        // a heading whose content is all in its subsections is found for the name it names and
+        // has no text of its own, which would rank first and print as an empty excerpt
+        if (section.text.trim() !== '' && !sections.some((have) => same(have, section))) {
           sections.push(section);
         }
       }

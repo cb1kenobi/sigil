@@ -374,6 +374,37 @@ describe('sigil api', () => {
       }
     });
 
+    it('should list no section with nothing under its own heading', () => {
+      // a heading that names the export, with everything it says in a subsection: it is found
+      // for the name, and with the heading's weight it would rank first as an empty excerpt
+      const installed = installSigil(join(temp(), 'node_modules'));
+      writeFileSync(
+        join(installed, 'README.md'),
+        [
+          '## `@ttylabs/sigil/renderer`',
+          '',
+          '### `createResource`',
+          '',
+          '#### Loading',
+          '',
+          '```ts',
+          "import { createResource } from '@ttylabs/sigil/renderer';",
+          'createResource();',
+          '```',
+          '',
+        ].join('\n'),
+        'utf-8'
+      );
+      rmSync(join(installed, 'docs'), { force: true, recursive: true });
+      const [found] = lookup(installed, 'createResource');
+
+      expect(found?.sections.length).toBeGreaterThan(0);
+      for (const section of found?.sections ?? []) {
+        expect(section.text.trim(), section.trail.join(' > ')).not.toBe('');
+      }
+      expect(found?.sections[0]?.text).toContain('createResource();');
+    });
+
     it('should answer the workspace in process as the command does', () => {
       const [found] = lookup(pkg, 'createResource');
 
