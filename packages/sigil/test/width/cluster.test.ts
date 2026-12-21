@@ -60,7 +60,18 @@ function fullWidth(str: string): number {
 }
 
 function expectWalk(text: string): void {
-  expect(walk(text), JSON.stringify(text)).toEqual(segment(text));
+  // compared by hand first, and handed to `expect` only when the two differ: the
+  // walks below ask this over a hundred thousand times, and a deep equality and a
+  // message for each was most of what made one of them time out on a Windows runner
+  const walked = walk(text);
+  const segmented = segment(text);
+  if (
+    !walked ||
+    walked.length !== segmented.length ||
+    walked.some((part, i) => part !== segmented[i])
+  ) {
+    expect(walked, JSON.stringify(text)).toEqual(segmented);
+  }
 }
 
 describe('the cluster table (SIG-1335)', () => {
@@ -157,35 +168,29 @@ describe('clusterEnd()', () => {
     expect(count).toBe(16 + 16 ** 2 + 16 ** 3 + 16 ** 4);
   });
 
-  it('should find the segmenter clusters in the sequences that matter when they are longer', () => {
-    // a joiner reads what came before it and what is after it, and a flag reads
-    // how many indicators there have been, so the long ones are drawn from the
-    // pieces those rules are made of
-    const pieces = [
-      chr(0x1f468),
-      chr(0xa9),
-      '1',
-      chr(0x200d),
-      chr(0x301),
-      chr(0xfe0f),
-      chr(0x1f1ef),
-    ];
-    let count = 0;
-    const walkAll = (prefix: string, depth: number) => {
-      expectWalk(prefix);
-      count++;
-      if (depth === 0) {
-        return;
-      }
-      for (const piece of pieces) {
-        walkAll(prefix + piece, depth - 1);
-      }
-    };
-    for (const piece of pieces) {
-      walkAll(piece, 5);
+  // a joiner reads what came before it and what is after it, and a flag reads
+  // how many indicators there have been, so the long ones are drawn from the
+  // pieces those rules are made of -- one test per piece they open with, so that
+  // each is a seventh of the work under the per-test timeout
+  const pieces = [chr(0x1f468), chr(0xa9), '1', chr(0x200d), chr(0x301), chr(0xfe0f), chr(0x1f1ef)];
+  it.each(pieces.map((piece) => [piece.codePointAt(0)!.toString(16), piece]))(
+    'should find the segmenter clusters in the longer sequences that matter, opening with U+%s',
+    (_, first) => {
+      let count = 0;
+      const walkAll = (prefix: string, depth: number) => {
+        expectWalk(prefix);
+        count++;
+        if (depth === 0) {
+          return;
+        }
+        for (const piece of pieces) {
+          walkAll(prefix + piece, depth - 1);
+        }
+      };
+      walkAll(first, 5);
+      expect(count).toBe(1 + 7 + 7 ** 2 + 7 ** 3 + 7 ** 4 + 7 ** 5);
     }
-    expect(count).toBeGreaterThan(19_000);
-  });
+  );
 
   it('should find the segmenter clusters in seeded random mixtures', () => {
     let seed = 1335;

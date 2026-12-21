@@ -1,5 +1,3 @@
-import { ESC } from './codes.js';
-
 /**
  * The grammar, written once and read two ways.
  *
@@ -25,6 +23,17 @@ import { ESC } from './codes.js';
  */
 function grammar(complete: boolean, escOnly = false): string {
   return [
+    // CSI first, because it is nearly every sequence there is: an alternation is
+    // tried in order, and a log of colored lines read 9% faster with the shape
+    // that matches most of it ahead of the string sequences (SIG-1334). The four
+    // shapes open with different second characters -- `[`, `]`, `P`, `^`, `_`, `X`
+    // and C1 introducers that are each their own -- so none of the three
+    // can match where another does, and the order says nothing about which is taken;
+    // the generic form can match the start of a CSI, which is why it stays last.
+    // CSI -- ESC [ parameters intermediates final. SGR is the one that matters
+    // here, but cursor movement and erase share the shape.
+    `(?:\\u001B\\[${escOnly ? '' : '|\\u009B'})[0-?]*[ -/]*${complete ? '[@-~]' : '(?:[@-~]|$)'}`,
+
     // OSC -- ESC ] ... terminated by BEL or ST. Used for hyperlinks and window
     // titles, and the payload may contain `;` and spaces.
     string(escOnly ? '\\u001B\\]' : '\\u001B\\]|\\u009D', complete, escOnly),
@@ -35,10 +44,6 @@ function grammar(complete: boolean, escOnly = false): string {
       complete,
       escOnly
     ),
-
-    // CSI -- ESC [ parameters intermediates final. SGR is the one that matters
-    // here, but cursor movement and erase share the shape.
-    `(?:\\u001B\\[${escOnly ? '' : '|\\u009B'})[0-?]*[ -/]*${complete ? '[@-~]' : '(?:[@-~]|$)'}`,
 
     // everything else -- ESC, optional intermediates, one final byte. A complete
     // one has its final, and with no intermediate it is not an introducer: `ESC [`,
@@ -111,6 +116,47 @@ export function matcher(): RegExp {
 }
 
 /**
+ * What `strip()` replaces with: the one `g` pattern in this module that is shared.
+ * `matcher()` is fresh per call because a caller can `exec()` or `test()` it, and
+ * those read and write `lastIndex`. `String.prototype.replace` with a global
+ * pattern sets `lastIndex` to 0 before it starts and leaves it there, and nothing
+ * here hands the pattern out, so no call can see another's position.
+ */
+const stripper = new RegExp(sequences, 'g');
+
+/**
+ * The same pattern with no `g`, for the questions `hasAnsi()` asks: a pattern
+ * without the flag keeps no `lastIndex`, so sharing it cannot make one call
+ * answer for the one before.
+ */
+const finder = new RegExp(sequences);
+
+/**
+ * The characters a sequence can start with, and a few that it cannot: `ESC` and
+ * U+0090 to U+009F. Every alternative of `grammar()` opens with `ESC`, U+0090,
+ * U+0098, U+009B, U+009D, U+009E or U+009F, so a string with none of these in it
+ * is one `strip()` hands back, and `test/ansi/strip.test.ts` checks that over
+ * every code unit.
+ *
+ * It is a regular expression and not `includes()` and a loop, and the class is
+ * this narrow, because of what V8 did with the alternatives: this took 45 to 50 ns
+ * on a plain 920-character paragraph, `ESC` with all of U+0080 to U+009F took 300,
+ * and an `includes()` for each introducer 156 (SIG-1334). Why the one is scanned
+ * ahead and the other a character at a time is not something to rely on; the
+ * figures are, and `src/ansi/AGENTS.md` has them. Built from a template with a
+ * substitution, because `no-control-regex` flags a literal, a plain string and a
+ * template with none, and cannot evaluate one that has.
+ */
+const starters = new RegExp(`[${'\\u001B'}\\u0090-\\u009F]`);
+
+/**
+ * The other half of the C1 range, U+0080 to U+008F, which `hasIntroducer()` also
+ * answers for and `strip()` does not need: none of it opens a sequence. A second
+ * class rather than a wider first, for the reason `starters` gives.
+ */
+const lowC1 = new RegExp('[\\u0080-\\u008F]');
+
+/**
  * Removes every escape sequence from a string.
  *
  * This is the first half of measuring a styled string honestly -- a sequence
@@ -124,7 +170,7 @@ export function matcher(): RegExp {
  * @returns The string with no escape sequences left in it.
  */
 export function strip(str: string): string {
-  return hasIntroducer(str) ? str.replace(matcher(), '') : str;
+  return starters.test(str) ? str.replace(stripper, '') : str;
 }
 
 /**
@@ -241,8 +287,9 @@ export function stripWellFormed(
 }
 
 /**
- * Whether a string holds anything `strip()` acts on: an `ESC`, or a single-byte
- * C1 character (U+0080 to U+009F).
+ * Whether a string holds anything `strip()` might act on: an `ESC`, or a single-byte
+ * C1 character (U+0080 to U+009F). That is a superset of what `strip()` removes
+ * for -- U+0080 to U+008F open nothing -- and what `stripWellFormed()` marks.
  *
  * This is not `hasAnsi()`. That asks whether a whole sequence is there, and the
  * answer can change when the string is cut: `\u009b12` is a sequence and
@@ -255,7 +302,7 @@ export function stripWellFormed(
  * @returns `true` when `strip()` may remove something from it or a slice of it.
  */
 export function hasIntroducer(str: string): boolean {
-  return str.includes(ESC) || hasC1(str);
+  return starters.test(str) || lowC1.test(str);
 }
 
 /**
@@ -265,24 +312,5 @@ export function hasIntroducer(str: string): boolean {
  * @returns `true` when at least one sequence is present.
  */
 export function hasAnsi(str: string): boolean {
-  return matcher().test(str);
-}
-
-/**
- * The single-byte C1 introducers, which start a sequence without an `ESC` in
- * front of them. Rare, but `strip()` would otherwise have to run the full
- * matcher over every string to find out, and the common case is a string with
- * no sequences in it at all.
- *
- * @param str - The string to test.
- * @returns `true` when the string contains a C1 introducer.
- */
-function hasC1(str: string): boolean {
-  for (let i = 0; i < str.length; i++) {
-    const code = str.charCodeAt(i);
-    if (code >= 0x80 && code <= 0x9f) {
-      return true;
-    }
-  }
-  return false;
+  return finder.test(str);
 }
