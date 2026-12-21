@@ -3,7 +3,7 @@ import { checkReport, type Inspection } from '../src/commands/_inspect.ts';
 import { run, schema } from '../src/index.js';
 import { linkedFixture } from './copy-fixture.ts';
 import { readRoutes } from '@ttylabs/sigil/internal/routes';
-import { readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -735,6 +735,28 @@ describe('sigil check', () => {
       // `list` repeats its key and `show` repeats the alias its placeholder holds
       expect(err).not.toContain('src/commands/list.ts');
       expect(err).not.toContain('src/commands/show.ts');
+    });
+  });
+
+  describe('a directory called index (SIG-1284)', () => {
+    it('should fail on a routed directory named index, where it used to pass and register nothing under it', async () => {
+      // the same reader as the runtime and the build, so one verdict
+      const dir = linkedFixture(
+        join(fixtures, 'discover', 'route-names'),
+        'sigil-check-index-directory-'
+      );
+      mkdirSync(join(dir, 'src', 'commands', 'db', 'index'), { recursive: true });
+      writeFileSync(
+        join(dir, 'src', 'commands', 'db', 'index', 'create.js'),
+        'export default { run() {} };\n'
+      );
+
+      const { err } = await sigil('check', dir);
+
+      expect(err).toContain('[SIGIL_COMMAND_NAME_INVALID] Cannot route the directory');
+      expect(err).toContain(join('db', 'index'));
+      expect(err).not.toContain('no problems found');
+      expect(process.exitCode).toBe(1);
     });
   });
 

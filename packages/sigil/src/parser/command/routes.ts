@@ -988,11 +988,30 @@ function entryRoute(dir: string, entry: Dirent): Route | undefined {
   const isDir = isDirectoryEntry(entry, dir);
   const name = routeName(entry, dir, isDir);
 
-  // `index` is the directory's own command rather than one inside it. Where
-  // there is no directory command for it to be -- a bare
-  // `commands: './commands'`, whose own command is the schema -- it is
-  // nothing at all, which is why this is one rule rather than two
-  if (!name || name === INDEX_NAME) {
+  if (!name) {
+    return undefined;
+  }
+
+  // `index` is the directory's own command rather than one inside it, so a
+  // **directory** called `index` has no command to be: its children would be
+  // `db index create`, and `index` already means the directory itself. Dropping
+  // it quietly lost the whole subtree with no word from `sigil check`, so it is
+  // refused the way two routes claiming one name are (SIG-1284)
+  if (isDir && name === INDEX_NAME) {
+    throw diagnostic(
+      Error,
+      'SIGIL_COMMAND_NAME_INVALID',
+      `Cannot route the directory "${escapeControls(join(dir, entry.name))}": ` +
+        `"${INDEX_NAME}" is the name of a directory's own command, so a directory cannot be called it ` +
+        'and what is inside would be unreachable. Rename the directory'
+    );
+  }
+
+  // a module called `index` is that directory's command. Where there is no
+  // directory command for it to be -- a bare `commands: './commands'`, whose
+  // own command is the schema -- it is nothing at all, which is why this is one
+  // rule rather than two
+  if (name === INDEX_NAME) {
     return undefined;
   }
 
