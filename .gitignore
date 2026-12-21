@@ -51,6 +51,10 @@ packages/*/.splice-*
 # one machine on one day, so a run's output is not committed by default; the report
 # that quotes results says which ones.
 benchmarks/results/
+# A run in progress keeps the suites finished so far in `<name>.partial.json` beside the run,
+# which is `baseline/` for `pnpm bench:baseline`. Untracked, it made `git status` report the
+# tree dirty, so every result after the first suite recorded `dirty: true` (review of #1294).
+benchmarks/**/*.partial.json
 # The startup suite writes the apps it measures here, at bench time, from one description
 # of the command tree (SIG-1278). About 1,700 generated files, never committed.
 benchmarks/suites/startup/apps/

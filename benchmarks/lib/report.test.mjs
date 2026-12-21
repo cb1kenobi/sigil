@@ -7,7 +7,9 @@ import {
   renderSummary,
   replaceBlock,
 } from './report.mjs';
+import { listRuns, readRun } from './run.mjs';
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 const fixture = () =>
@@ -218,11 +220,16 @@ describe('replaceBlock', () => {
   });
 
   it('should leave a README that the formatter has formatted as it found it', () => {
-    // a placeholder that differs from what this writes would be a README the next
-    // `pnpm bench:summary` changes and `pnpm fmt` changes back
+    // a block that differs from what this writes would be a README the next
+    // `pnpm bench:summary` changes and `pnpm fmt` changes back. Before a baseline is
+    // committed the block is the placeholder; after, it is that run's table, so the
+    // placeholder alone failed on the first branch that committed one (#1294)
     const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+    const runs = listRuns(fileURLToPath(new URL('../baseline', import.meta.url)));
+    const block = runs.length === 0 ? NO_BASELINE : renderSummary(readRun(runs[0]));
 
-    expect(replaceBlock(readme, NO_BASELINE)).toBe(readme);
+    expect(runs.length).toBeLessThan(2);
+    expect(replaceBlock(readme, block)).toBe(readme);
   });
 
   it("should keep a document's line endings", () => {
