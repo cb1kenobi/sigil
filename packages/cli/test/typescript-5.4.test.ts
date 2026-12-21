@@ -1,8 +1,9 @@
+import { publishedDeclarations } from './published-declarations.js';
 import { removeTempDir, tempDir } from './temp.js';
 import { execFile } from 'node:child_process';
 import { copyFileSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 
@@ -29,6 +30,14 @@ import { beforeAll, describe, expect, it } from 'vitest';
  * `transform`'s parameter is handed (SIG-1154). The same file is compiled by the
  * repository's own `tsc` as part of this package's `type-check`, so a probe that is wrong
  * about the types is wrong on both. It needs a build, like everything else in this package.
+ *
+ * That compile has `skipLibCheck` on, which is what an app that never turned it off sees and
+ * says nothing about the declarations themselves. `the published declarations on the lowest
+ * TypeScript` below is the other half (SIG-1355): every entry of every published package,
+ * imported by one consumer and compiled with `skipLibCheck` off, so a declaration that names
+ * something the lowest compiler does not have fails here. `declarations.test.ts` does the same
+ * with TypeScript 7, which has `MapIterator` and every other name a later compiler added, so it
+ * could not have found the one SIG-1345 leaked into `CommandRegistry`.
  */
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -131,5 +140,117 @@ describe('the lowest TypeScript the peer range accepts', () => {
     expect(ran.code).not.toBe(0);
     expect(ran.output).toContain('inference.ts');
     expect(ran.output).toContain('TS2322');
+  }, 120_000);
+});
+
+/**
+ * The diagnostics a compile printed, one string each.
+ *
+ * A diagnostic starts at the left margin and its elaboration is indented under it, so a block is
+ * a line that does not start with a space and the indented lines after it.
+ *
+ * @param output - What the compiler printed.
+ * @returns One entry per diagnostic, elaboration included.
+ */
+function diagnostics(output: string): string[] {
+  const blocks: string[] = [];
+  for (const line of output.split(/\r?\n/u)) {
+    if (line === '') continue;
+    if (/^\s/u.test(line) && blocks.length > 0) blocks[blocks.length - 1] += `\n${line}`;
+    else blocks.push(line);
+  }
+  return blocks;
+}
+
+/**
+ * Whether a diagnostic is about `@types/node`, which is not what this reads.
+ *
+ * `@types/node` is whatever the repository type-checks on, and it uses names TypeScript 5.4 does
+ * not have (`IteratorObject`, `BuiltinIteratorReturn`), so it cannot be compiled without
+ * `skipLibCheck` by the compiler the peer range starts at -- and is not what an app installs
+ * this package for. A declaration of ours that needs `node:fs` still has to find it, so the
+ * types are loaded and only their own errors are set aside.
+ *
+ * @param diagnostic - One entry of `diagnostics()`.
+ * @returns Whether the file it names is under `@types/node`.
+ */
+function isNodeTypes(diagnostic: string): boolean {
+  return diagnostic.split('(')[0]!.split(sep).join('/').includes('/@types/node/');
+}
+
+describe('the published declarations on the lowest TypeScript', () => {
+  /**
+   * A consumer project, written into a fresh directory.
+   *
+   * @param imports - What `app.ts` imports.
+   * @param paths - A `paths` map from specifier to declaration file.
+   * @param extra - Further files, by name.
+   * @returns The directory.
+   */
+  function consumer(
+    imports: readonly string[],
+    paths: Record<string, string[]>,
+    extra: Record<string, string> = {}
+  ): string {
+    const dir = tempDir('sigil-typescript-5-4-declarations-');
+    writeFileSync(
+      join(dir, 'app.ts'),
+      imports.map((specifier, i) => `import * as m${i} from '${specifier}'; void m${i};`).join('\n')
+    );
+    for (const [name, text] of Object.entries(extra)) writeFileSync(join(dir, name), text);
+    writeFileSync(
+      join(dir, 'tsconfig.json'),
+      JSON.stringify({
+        compilerOptions: {
+          lib: ['esnext'],
+          module: 'esnext',
+          moduleResolution: 'bundler',
+          noEmit: true,
+          paths,
+          skipLibCheck: false,
+          strict: true,
+          target: 'esnext',
+          types: ['node'],
+          typeRoots: [dirname(dirname(require.resolve('@types/node/package.json')))],
+        },
+        files: ['app.ts', ...Object.keys(extra)],
+      })
+    );
+    return dir;
+  }
+
+  it('should compile every published entry with skipLibCheck off', async () => {
+    // `MapIterator` is TypeScript 5.6's, and a declaration that names it is a compile error on
+    // 5.4 that the 7.x compile of the same entries cannot see (SIG-1345's second round found
+    // one by hand). The entries are the ones `declarations.test.ts` compiles, from the same function
+    const { paths, specifiers } = publishedDeclarations();
+    expect(specifiers.length).toBeGreaterThan(40);
+    const dir = consumer(specifiers, paths);
+
+    const ran = await compile(dir);
+    await removeTempDir(dir);
+
+    const all = diagnostics(ran.output);
+    expect(all.filter((entry) => !isNodeTypes(entry))).toEqual([]);
+    // a compiler that never ran exits non-zero with nothing to filter, which is not a clean one
+    if (ran.code !== 0) expect(all).not.toEqual([]);
+  }, 120_000);
+
+  it('should report a declaration that names a later name, so a clean compile means something', async () => {
+    // the sabotage kept as a test: `MapIterator` in a declaration the consumer imports. Without it
+    // a compile that read nothing, or that `skipLibCheck` quietly skipped, would be green
+    const dir = consumer(
+      [],
+      {},
+      { 'control.d.ts': 'export declare const control: MapIterator<number>;\n' }
+    );
+
+    const ran = await compile(dir);
+    await removeTempDir(dir);
+
+    const ours = diagnostics(ran.output).filter((entry) => !isNodeTypes(entry));
+    expect(ours).toHaveLength(1);
+    expect(ours[0]).toContain('control.d.ts');
+    expect(ours[0]).toContain('MapIterator');
   }, 120_000);
 });

@@ -4373,6 +4373,25 @@ written into the name), and each completion rule dropped (the walk, the spec).
   -- the list form builds from the caller's object, so a grandchild's hook can write one --
   was read after `defer` had been decided without it: the command is locked just before the
   hook is read again, so a hook is always handed a locked command.
+- **Two guards for the two ways that went unseen (SIG-1355).** The `MapIterator` the registry's
+  overrides named was in the published declaration until a second review round found it by
+  hand: `typescript-5.4.test.ts` compiled with `skipLibCheck` on, and `declarations.test.ts`
+  compiles without it on TypeScript 7, which has `MapIterator`. `the published declarations on
+  the lowest TypeScript` in the first compiles one consumer of every `types` entry of every
+  published package with 5.4.5 and `skipLibCheck` off, over the list `published-declarations.ts`
+  builds and `declarations.test.ts` also reads, so the two cannot disagree about what a consumer
+  can import. **`@types/node` is loaded and its own errors are set aside**: it is what the repository
+  type-checks on and uses `IteratorObject` and `BuiltinIteratorReturn`, which 5.4 does not have, so
+  it fails to compile there whatever this package ships, and our declarations need `node:fs` and
+  `NodeJS` from it. A second compile of a `.d.ts` that names `MapIterator` must report it, so a
+  filter that hid everything would not read as clean. The other is `should say what it does
+  about every member Map.prototype has` in `lazy-lock.test.ts`: every own key of
+  `Map.prototype` is either an override `CommandRegistry` writes or a member left alone with the
+  reason, so a runtime that adds a method fails it, naming the method, on that runtime. Sabotaged
+  both ways the ticket named: `@internal` taken off `values()` fails the 5.4 compile with
+  `TS2552 Cannot find name 'MapIterator'` at the line in `dist/` and leaves the 7.x one green, and a
+  `getFirst` defined on `Map.prototype` fails the list naming it. A new method on a runtime older
+  than the one the list was written on is not asked about, since the list is of what exists.
 - **Held by `test/parser/lazy-lock.test.ts`**, which counts `lockDerived()` calls by the name
   of what they were made on -- a run naming `cmd7` of ten locks `cmd7` and its three options and no other
   command -- and reads a command as the registry holds it, through `Map.prototype.get`, to say
