@@ -86,6 +86,18 @@ const CTRL_END = `${ESC}[1;5F`;
 /** The one mounted now, which `afterEach` quits if the test did not. */
 let running: Mounted | undefined;
 
+// A test here is tens of milliseconds, and on the self-hosted macOS runner two of them
+// each stalled for the whole of the default 5 s, once, with the rest of the file at its
+// usual speed (SIG-1348). The limit is wide enough to ride a stall out, and `until()`
+// below gives up well inside it, so a screen that never comes is a failure that shows
+// the screen and not a bare "Test timed out in 5000ms". See "The two refuse-a-file tests
+// stalled" under the text editor in examples/AGENTS.md.
+vi.setConfig({ testTimeout: 15_000 });
+/** How long `until()` waits for a screen: under the limit above, so that it is what fails. */
+const UNTIL_MS = 10_000;
+/** When the running test began, for the message of an `until()` that gave up. */
+let startedAt = Date.now();
+
 /**
  * Mounts the editor over a directory, and waits for the tree to have read it.
  *
@@ -128,15 +140,18 @@ async function mount(dir: string, opts: { colorLevel?: 0 | 1 } = {}): Promise<Mo
     screen,
     term,
     async until(what) {
-      const deadline = Date.now() + 5000;
+      const began = Date.now();
       for (;;) {
         await frame(app);
         const now = screen();
         if (typeof what === 'string' ? now.includes(what) : what.test(now)) {
           return;
         }
-        if (Date.now() > deadline) {
-          throw new Error(`The screen never showed ${String(what)}:\n${now}`);
+        if (Date.now() - began > UNTIL_MS) {
+          throw new Error(
+            `The screen never showed ${String(what)} in ${UNTIL_MS} ms, ` +
+              `${Date.now() - startedAt} ms into the test:\n${now}`
+          );
         }
         await new Promise((resolve) => setTimeout(resolve, 5));
       }
@@ -200,6 +215,7 @@ function elementsOf(root: Element, name: string): number {
 }
 
 beforeEach(() => {
+  startedAt = Date.now();
   // the borders, the dirty mark and the tree's guides come from
   // `unicodeSupported()`, and a Windows runner says ASCII
   vi.stubEnv('TERM', 'xterm-256color');

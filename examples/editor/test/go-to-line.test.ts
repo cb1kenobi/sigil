@@ -61,6 +61,10 @@ describe('lineCount()', () => {
 /** Forty lines, each saying which it is, so the screen shows which are in view. */
 const FORTY = Array.from({ length: 40 }, (_, i) => `row ${i + 1} here`).join('\n');
 
+// the default 5 s is the whole of a test that stalls once on a loaded runner, and `until()`
+// below gives up inside this one, so what fails is the screen it names (SIG-1348)
+vi.setConfig({ testTimeout: 15_000 });
+
 describe('Go to line', () => {
   let app: RunningApp | undefined;
   let term: TestTerminal;
@@ -81,10 +85,10 @@ describe('Go to line', () => {
 
   /** Paints frames until the screen shows `what`, or fails saying what it showed. */
   const until = async (what: string): Promise<void> => {
-    const deadline = Date.now() + 5000;
+    const deadline = Date.now() + 10_000;
     while (!screen().includes(what)) {
       if (Date.now() > deadline) {
-        throw new Error(`The screen never showed ${what}:\n${screen()}`);
+        throw new Error(`The screen never showed ${what} in 10000 ms:\n${screen()}`);
       }
       await frame(app as RunningApp);
       await new Promise((resolve) => setTimeout(resolve, 5));

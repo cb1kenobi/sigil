@@ -1894,6 +1894,37 @@ below with the measurements.
   preview not asking for a frame fails it. The other examples' tests, which spelled
   the Escape the old way, use the same helper now.
 
+- **The two "refuse a file" tests stalled for the whole of their limit, once each, and
+  the wait that should have said what the screen showed was as long as the limit
+  (SIG-1348).** `should refuse a binary file, and say so` and `should refuse a file
+  that is not UTF-8` each hit vitest's 5000 ms on the self-hosted macOS runner
+  (`yojimbo`), on node 26, on 2026-12-20, and each passed on a re-run. Read from the
+  `test-durations-*` artifacts of the 40 runs then kept: both are 30 to 40 ms at the
+  median on every OS, and **no passing run of either is slower than 132 ms** (macOS
+  node 22 and 24: 116 ms at most; Windows 76; Linux 132) -- so it is a stall of a
+  single test and not a slow tail, and the other tests of the file in the two failing
+  jobs ran at their usual speed (`should show the tab to the right ...` 403 ms against
+  a median of 448). The refusal path is not what stalls: the same `read()` is behind
+  every test that opens a file, and the two throw a `CLIError` that `open()`
+  catches. 25 parallel runs of the whole file under six busy loops on a machine at a
+  load of 23, and 400 mount-and-refuse loops in one process, reproduced nothing, and
+  the screen at the moment of `Enter` is the refusal in the footer. **The cause was not
+  found**, and what is recorded is what the evidence rules out and what it cannot:
+  a stall of a few seconds in a worker on a runner with three job slots
+  is what fits, and a missing "Cannot open" on a screen is not excluded.
+
+  What was wrong and is fixed is that either would have read the same. `until()`
+  waited **5000 ms from its own start**, which is the limit of the test it was in, so
+  a screen that never came ended as `Test timed out in 5000ms` with nothing on it
+  (the `[timed-out test]` line cannot see a body that is only waiting on a promise).
+  The file's limit is 15 s now (`vi.setConfig`, as `examples/chat` does for the same
+  reason), `until()` gives up after 10 s of its own and says how long into the test it
+  was, and the screen. A stall that ends inside 15 s passes; a screen that never comes
+  fails with the screen, which is the finding the next occurrence needs. `go-to-line.test.ts`
+  had the same loop and the same limit and got the same two changes. Sabotaged by
+  making the refusal say something else: the test fails after 10 s naming `Cannot open`,
+  and prints the tree with the cursor on `blob.bin` and the editor's empty panel.
+
 - **Not done:** undo, which the area does not have; a new file, a rename and a
   delete from the tree; a search; and reading a file changed on disk again.
 
