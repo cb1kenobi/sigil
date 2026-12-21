@@ -1,4 +1,5 @@
 import {
+  forgetDeclarations,
   declaredKinds,
   declaredExports,
   declaredOrigins,
@@ -85,6 +86,37 @@ export function resolveSigil(cwd: string, fallback: boolean = true): SigilPackag
   return undefined;
 }
 
+/** The version each package directory had when it was last asked about. */
+const versions = new Map<string, string>();
+
+/** A package's `version`, read from its manifest. */
+function versionOf(directory: string): string {
+  const { version } = JSON.parse(readFileSync(join(directory, 'package.json'), 'utf-8')) as {
+    version?: string;
+  };
+  return version ?? '';
+}
+
+/**
+ * Drops what was read of a package that has been replaced in place.
+ *
+ * An upgrade over the same directory changes its `.d.mts` files as well as its docs, and
+ * the declarations are cached by file, so an answer that named the new version over the
+ * old signature would be the one failure this reader cannot show. Called first by every
+ * question, so a long-lived `sigil mcp` reads the package it says it read.
+ *
+ * @param directory - The package directory.
+ */
+function freshen(directory: string): void {
+  const version = versionOf(directory);
+  const seen = versions.get(directory);
+  versions.set(directory, version);
+  if (seen !== undefined && seen !== version) {
+    parsed.clear();
+    forgetDeclarations();
+  }
+}
+
 /** What `documentedSections()` read, by package directory and version. */
 const documentation = new Map<string, ReturnType<typeof documentedSections>>();
 
@@ -102,10 +134,7 @@ const documentation = new Map<string, ReturnType<typeof documentedSections>>();
  * @returns The sections, by `subpath:name`.
  */
 function sectionsOf(directory: string): ReturnType<typeof documentedSections> {
-  const { version } = JSON.parse(readFileSync(join(directory, 'package.json'), 'utf-8')) as {
-    version?: string;
-  };
-  const key = `${directory}\0${version ?? ''}`;
+  const key = `${directory}\0${versionOf(directory)}`;
   const cached = documentation.get(key);
   if (cached) {
     return cached;
@@ -204,7 +233,10 @@ const BUNDLER_NAME = /(?<![\w$])([A-Za-z_]\w*)\$(\d+)(?![\w$])/g;
  * `HostProps` would be a signature that lies. So a suffix stays where the bare name is
  * declared or imported at the top level of the chunk, where the signature itself uses the
  * bare name (`type Element = Element$1` would read as a type that is itself), and where
- * two suffixes of one name are in it.
+ * two suffixes of one name are in the chunk. A bare name is read as what the chunk's source
+ * called it, which is a global of that spelling if it is one (`Element`, `Error`): the rule
+ * cannot tell, and a chunk whose local type shadows a global is the case to read the
+ * declaration file for.
  *
  * @param text - What to rewrite.
  * @param taken - The names the chunk declares or imports. A suffixed name is the bundler's
@@ -212,12 +244,15 @@ const BUNDLER_NAME = /(?<![\w$])([A-Za-z_]\w*)\$(\d+)(?![\w$])/g;
  * @param deciding - The text the decision is read from, which is `text` unless comments
  *   are kept in it, since a comment that says `Element` is no reason to keep a suffix and
  *   two answers to one question depending on a flag is one more than there should be.
+ * @param keep - A name that is the subject of the signature, whose own spelling is the one
+ *   `declaredAs` reports and is left as it is.
  * @returns `text`, with the suffixes that are safe to drop dropped.
  */
 export function withoutBundlerSuffixes(
   text: string,
   taken: ReadonlySet<string>,
-  deciding: string = text
+  deciding: string = text,
+  keep?: string
 ): string {
   const spellings = new Map<string, Set<string>>();
   for (const [whole, base] of deciding.matchAll(BUNDLER_NAME)) {
@@ -229,9 +264,13 @@ export function withoutBundlerSuffixes(
   }
   const bare = new Set<string>();
   for (const [base, wholes] of spellings) {
+    // two suffixes of one name in the chunk are two types even where no one signature has both
+    const siblings = [...taken].filter((name) => new RegExp(`^${base}\\$\\d+$`).test(name));
     if (
       wholes.size === 1 &&
+      siblings.length === 1 &&
       !taken.has(base) &&
+      siblings[0] !== keep &&
       !new RegExp(`(?<![\\w$])${base}(?![\\w$])`).test(deciding)
     ) {
       bare.add(base);
@@ -294,7 +333,12 @@ function written(file: string, local: string, comments: boolean): Written | unde
   }
   return {
     doc,
-    signature: withoutBundlerSuffixes(signatures.join('\n'), topLevelNames(file), plain.join('\n')),
+    signature: withoutBundlerSuffixes(
+      signatures.join('\n'),
+      topLevelNames(file),
+      plain.join('\n'),
+      local
+    ),
   };
 }
 
@@ -305,6 +349,7 @@ function written(file: string, local: string, comments: boolean): Written | unde
  * @returns The names, sorted, `default` left out.
  */
 export function exportedNames(directory: string): string[] {
+  freshen(directory);
   const names = new Set<string>();
   for (const entry of entries(directory)) {
     if (isInternal(entry.subpath)) {
@@ -348,6 +393,7 @@ export function lookup(
   name: string,
   options: { comments?: boolean } = {}
 ): ApiDeclaration[] {
+  freshen(directory);
   const groups = new Map<string, { kind: Kind; subpaths: string[] }>();
   for (const entry of entries(directory)) {
     if (isInternal(entry.subpath)) {
@@ -481,6 +527,7 @@ export function subpathQuery(query: string): string | undefined {
  * @returns The listing, or `undefined` for a key that is not a public subpath.
  */
 export function listSubpath(directory: string, subpath: string): ApiSubpath | undefined {
+  freshen(directory);
   const entry = entries(directory).find((one) => one.subpath === subpath);
   if (entry === undefined || isInternal(subpath)) {
     return undefined;

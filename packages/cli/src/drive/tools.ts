@@ -731,6 +731,9 @@ export function driveTools(sessions: Sessions): ProtocolTool[] {
       name: 'api_lookup',
       run: async (args) => {
         const query = text(args, 'name');
+        if (query === '') {
+          throw new TypeError('Expected name to be an export or a subpath, and it is empty');
+        }
         const comments = flag(args, 'comments');
         // loaded here and not above: it reads declarations with a native parser, which a
         // server that is only ever asked to drive a program has no reason to start

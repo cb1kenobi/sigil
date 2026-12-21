@@ -85,7 +85,7 @@ export function answer(question: Question): Answer {
   if (sigil === undefined) {
     throw new NoSigilError(
       question.fallback
-        ? 'Cannot find @ttylabs/sigil from here or from the toolchain. Run this in an app that depends on it, or pass --dir.'
+        ? 'Cannot find @ttylabs/sigil from here or from the toolchain. Run this in an app that depends on it.'
         : `Cannot find @ttylabs/sigil from ${escapeControls(question.from)}. Pass the directory of an app that depends on it.`
     );
   }

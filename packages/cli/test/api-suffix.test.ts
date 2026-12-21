@@ -37,6 +37,25 @@ describe('withoutBundlerSuffixes', () => {
     expect(withoutBundlerSuffixes(text, renamed('Style$1', 'Style$2'))).toBe(text);
   });
 
+  it('should keep both where two suffixes of one name are in the chunk, whichever one a signature has', () => {
+    const taken = renamed('Foo$1', 'Foo$2');
+
+    expect(withoutBundlerSuffixes('declare function a(): Foo$1;', taken)).toBe(
+      'declare function a(): Foo$1;'
+    );
+    expect(withoutBundlerSuffixes('declare function b(): Foo$2;', taken)).toBe(
+      'declare function b(): Foo$2;'
+    );
+  });
+
+  it('should keep the name a signature is the declaration of, which declaredAs reports', () => {
+    const text = 'declare function run$1<T>(): X$1;';
+
+    expect(withoutBundlerSuffixes(text, renamed('run$1', 'X$1'), text, 'run$1')).toBe(
+      'declare function run$1<T>(): X;'
+    );
+  });
+
   it('should leave what only looks like a suffix alone', () => {
     // a template literal's placeholder, a price, and a name with a dollar and no digits: none of
     // them is a name the chunk declares or imports

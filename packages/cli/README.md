@@ -61,10 +61,10 @@ A name that is not exported exits `1` with the nearest export from `@ttylabs/sig
 ("Did you mean `createResource`?"); in a format that is `{ ok: false, error, suggestion }` and the same
 exit code. `./internal/*` is for this toolchain and outside semver, so it answers nothing.
 
-An argument that starts with `.` or `@` is a subpath (`./components`, `@ttylabs/sigil/signals`, `.` for
+An argument that is `.`, starts with `./`, or is `@ttylabs/sigil` or starts with `@ttylabs/sigil/` is a subpath (`./components`, `@ttylabs/sigil/signals`, `.` for
 the root) and answers with a listing instead: `{ ok, subpath, import, exports, package }`, each export
 `{ name, kind, summary }` with the first sentence of its JSDoc. A signature names the type the
-declaration bundler renamed (`Element`, not `Element$1`) where nothing else in the chunk has the name.
+declaration bundler renamed (`Element`, not `Element$1`) where the bare name is not something else at the top level of that chunk.
 
 ## An agent that can see the screen: `sigil mcp`
 

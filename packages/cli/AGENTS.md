@@ -12500,7 +12500,7 @@ entry's `.d.mts`, its JSDoc, and the sections of the README and `docs/` that sho
   `oxc-parser`, a native binary a server that only drives programs has no reason to load.
   `should answer for the copy the server was started in, as the command does` in `api-tool.test.ts`
   holds the two to one answer.
-- **An argument that starts with `.` or `@` is a subpath, and a name never does.** `sigil api
+- **An argument that is `.`, starts with `./`, or is `@ttylabs/sigil[/…]` is a subpath, and an export name never is one.** `sigil api
   ./components`, `@ttylabs/sigil/components`, `.` and `@ttylabs/sigil` list what that entry exports:
   each name, whether it is a `value` or a `type`, and the first sentence of its JSDoc, sorted by name.
   The listing is built from the same `declaredExports()`, `declaredOrigins()` and `written()` the name
@@ -12516,7 +12516,10 @@ entry's `.d.mts`, its JSDoc, and the sections of the README and `docs/` that sho
   in `lookup.ts` drops a suffix only for a name the chunk itself declares or imports (so the
   `"US$5"` of a literal type is left alone), and only where the bare name is not also declared or
   imported at the top level of that chunk, is not written in the signature itself, and the signature
-  holds one suffix of it. Of the seven signatures the ticket named, `jsx`, `Children`, `JsxFactory` and
+  the chunk holds one suffix of it (not only this signature: `Foo$1` and `Foo$2` in two signatures are
+  still two types), and never the name the signature is the declaration of, so it agrees with
+  `declaredAs`. A stripped name is read as what the source called it, which is a global if the source
+  spelled a global (`Element`); that is the limit of the rule and not checked. Of the seven signatures the ticket named, `jsx`, `Children`, `JsxFactory` and
   `RefProps` read `Element` now; `HostProps`, `cellStyle` (`Style$1`) and `JSX` (`type Element =
   Element$1`, which would read as an alias of itself) keep theirs, and that is the rule working and not
   a gap. Display only: the declaration file is not rewritten, `declaredAs` is untouched, and the
@@ -12525,7 +12528,11 @@ entry's `.d.mts`, its JSDoc, and the sections of the README and `docs/` that sho
   and `sigil mcp` answers every `api_lookup` from one process. The cache is in `lookup.ts` and not in
   `surface.ts`, whose reader stays pure for the test that holds the runtime to it; the key is the
   directory and the manifest's `version`. A package edited in place is read as it was when the process
-  first asked, which is the staleness a long-lived server accepts; a restart rereads it. The fence item
+  first asked, which is the staleness a long-lived server accepts; a restart rereads it. A package
+  replaced in place at a new `version` is the one case that is not accepted: `freshen()` drops the
+  parsed declarations along with the documentation, since the declaration files change in the same
+  upgrade and an answer that named the new version over the old signature is the failure this reader
+  exists not to show. The fence item
   of SIG-1353 (`~~~` and four-backtick fences) was already done on `main` by #1313:
   `Block` carries `char` and `length` and `sectionText()` writes them back.
 - **What it costs.** About 0.37 s on a warm cache for one name: every entry's declarations are
