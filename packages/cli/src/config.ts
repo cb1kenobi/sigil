@@ -204,6 +204,23 @@ export interface ReferenceConfig {
 export interface SigilConfig {
   readonly build?: BuildConfig;
   /**
+   * Whether the built app turns on Node's on-disk compile cache before it loads its code
+   * (SIG-1347). Off by default, and for `sigil build` only.
+   *
+   * Top level rather than under `build`, for the reason `crashes` is: it is a fact about how
+   * the built app starts rather than a bundler knob. It cannot be a `Settings` flag, because
+   * `module.enableCompileCache()` caches only the modules compiled **after** the call, and by the
+   * time `main()` runs the app's own bundle has been compiled. So the build writes a launcher
+   * as the executable, which makes the call and then imports the bundle, and the bundle is
+   * written beside it as `<name>.app.mjs`. The cache is Node's own, in its default directory
+   * (`NODE_COMPILE_CACHE` and `NODE_DISABLE_COMPILE_CACHE` keep working), and sigil neither
+   * names a directory nor removes anything from it.
+   *
+   * `sigil package` ignores it: a compiled binary has its own runtime, and a Node single
+   * executable embeds one script rather than importing a second.
+   */
+  readonly compileCache?: boolean;
+  /**
    * What a crash prints in the built app: `'stack'` or `'message'`.
    *
    * Top level rather than under `build`, for the reason `locale` is: it is a
@@ -317,6 +334,7 @@ export const CONFIG_SCHEMA: ConfigSchema = {
   'build.safelist': { multiple: true, type: 'string' },
   'build.shake': { type: 'bool' },
   'build.sourcemap': { type: 'bool' },
+  compileCache: { type: 'bool' },
   components: { type: 'string' },
   crashes: { choices: ['message', 'stack'], type: 'string' },
   locale: { type: 'string' },
@@ -417,6 +435,7 @@ export function readSigilConfig(root: string): SigilConfig {
   const file = layer.name;
 
   const build = readSection(config.get('build'), 'build', file);
+  const compileCache = config.get('compileCache') as boolean | undefined;
   const components = readName(config.get('components'), 'components', file);
   const crashes = config.get('crashes') as SigilConfig['crashes'];
   const locale = readName(config.get('locale'), 'locale', file);
@@ -429,6 +448,7 @@ export function readSigilConfig(root: string): SigilConfig {
   // are, and which the old reader distinguished only by returning early
   return {
     ...(build && { build: readBuild(build as BuildConfig, file) }),
+    ...(compileCache !== undefined && { compileCache }),
     ...(components !== undefined && {
       components: readRelative(components, 'components', file),
     }),

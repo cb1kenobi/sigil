@@ -289,3 +289,23 @@ describe('which of the two files it reads', () => {
     expect(readSigilConfig(root)).toStrictEqual({});
   });
 });
+
+describe('compileCache', () => {
+  it('should read it at the top level, where crashes and locale are', () => {
+    expect(withConfig({ compileCache: true })).toStrictEqual({ compileCache: true });
+    expect(withConfig({ compileCache: false })).toStrictEqual({ compileCache: false });
+  });
+
+  it('should coerce a string a boolean can mean, as every other flag in the file does', () => {
+    expect(withConfig({ compileCache: 'on' }).compileCache).toBe(true);
+    expect(withConfig({ compileCache: 'off' }).compileCache).toBe(false);
+  });
+
+  it('should refuse one it cannot', () => {
+    expect(() => withConfig({ compileCache: 'nope' })).toThrow(/Invalid boolean/);
+  });
+
+  it('should be absent when the file does not say', () => {
+    expect(withConfig({ build: { sourcemap: false } })).not.toHaveProperty('compileCache');
+  });
+});
