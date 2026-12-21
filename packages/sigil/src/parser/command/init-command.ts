@@ -1,6 +1,5 @@
 import debug from '../../debug/index.js';
-import { MOUNT_CHAIN, MOUNTED, mountChains, mountExtension } from '../../extensions/extension.js';
-import { normalizeDeclaration } from '../../extensions/manifest.js';
+import { MOUNT_CHAIN, MOUNTED, mountChains } from '../../extensions/chain.js';
 import {
   type AnyCommand,
   Command,
@@ -622,8 +621,20 @@ async function mountExtensions(
   }
   const chain = mountChains.getStore();
   const skipped: SkippedExtension[] = [];
+  const entries = Object.entries(declared as Record<string, unknown>);
 
-  for (const [mountName, value] of Object.entries(declared as Record<string, unknown>)) {
+  if (entries.length === 0) {
+    return undefined;
+  }
+
+  // imported here and nowhere else, so that an app that declares no extension -- which is
+  // nearly every app -- never loads the mount, the manifest reader or what they read (SIG-1349)
+  const [{ mountExtension }, { normalizeDeclaration }] = await Promise.all([
+    import('../../extensions/extension.js'),
+    import('../../extensions/manifest.js'),
+  ]);
+
+  for (const [mountName, value] of entries) {
     // the key is the app's own statement and is held to what a route's name is: a literal,
     // with no name-string syntax, so `'deploy, d'` is refused rather than read as an alias
     const problem = routeNameProblem(mountName);

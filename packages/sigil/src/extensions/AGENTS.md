@@ -648,7 +648,7 @@ right, and the reason the mount recorded was in `cmd[Internal].skippedExtensions
 nowhere.
 
 - **Asked where `Unexpected argument` is thrown, of the contexts the name could have
-  matched in.** `unusableExtension()` in `manifest.ts`, called by `processArgs()` just
+  matched in.** `unusableExtension()` in `error.ts`, called by `processArgs()` just
   before the `UsageError`, and by `resolveCommandPath()` for `help <name>` -- one function,
   so `missing --help` and `help missing` cannot come to say different things. Commands
   resolve against the innermost context, so one a subcommand declared is not a word at the

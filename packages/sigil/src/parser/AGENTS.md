@@ -4255,6 +4255,64 @@ written into the name), and each completion rule dropped (the walk, the spec).
   and never differ between apps, which is the other thing a prebuilt root would
   hold.
 
+### The extension machinery loads when a declaration lists extensions (SIG-1349)
+
+- **Every `main()` loaded the whole of it, for an app that declares none.**
+  `init-command.ts` imported `extension.ts` (the mount) and `manifest.ts` (the
+  manifest reader, with the install-source and download modules it reads) statically,
+  and so did `load-command.ts`, `parse.ts` and `help.ts`, so the parser chunk's
+  static graph carried them -- 37 modules and 113,687 B before, from
+  `staticGraph()` over the chunk `main()` imports. It is 35 modules and 89,765 B
+  now: the mount, the manifest reader and `download.ts` are a dynamic import of
+  their own, taken in `mountExtensions()` only when `extensions` has an entry, and
+  `load-command.ts` is 2.2 kB smaller for what it no longer carries.
+- **What stayed on the path is what every command asks.** Three things are read
+  while building any command, extensions or none, and they are leaves now so that
+  asking costs nothing: `extensions/chain.ts` holds `MOUNT_CHAIN`, `MOUNTED` and
+  `mountChains`, and imports nothing but `node:async_hooks` (`initCommand()`
+  reads `it[MOUNT_CHAIN]` and `mountChains.getStore()` for every command, and
+  `loadCommand()` runs a load in the chain a command was built under);
+  `extensions/error.ts` holds `ExtensionError` and `unusableExtension()`, which
+  the parse and `help <name>` ask where they would otherwise say "unexpected
+  argument", and imports `CLIError`, `escapeControls()` and the `Internal` key only. There is one
+  definition of each: `manifest.ts` imports `ExtensionError` from the leaf rather
+  than re-exporting it, and `@ttylabs/sigil/extensions` exports the same class.
+  `unusableExtension()` reads `skippedExtensions` off the contexts it is given,
+  which an app with no extension never has, so it needs nothing the mount does.
+- **The boundary is `mountExtensions()`, and it is taken after the shape check.**
+  `extensions` not a plain object still throws first, and an empty `extensions: {}`
+  returns without importing. The import is then taken once, before the entries are
+  walked, so an invalid mount name or a declaration `normalizeDeclaration()` refuses
+  loads the mount and then throws the same error, in the same order and with the same
+  message as before -- hoisting a name check above the import would change which
+  error wins when a later entry is bad and an earlier one is not, which is the
+  reason it was not done. A command whose `extensions` is read later -- a loaded
+  module's, a mounted schema's own -- goes through the same function, so there is no
+  second place that loads it. `mountExtensions()` was `async` already, so the import
+  adds no turn of the queue to an app without extensions.
+- **Not moved: the JSONC reader and `commands.json`.** The ticket asked whether
+  reading a `commands.json` counts as extension machinery, and it does not: it is
+  read by `readRoutes()`, which every routed directory goes through, and
+  `jsonc.mjs` is a module the routes need whether or not an extension exists. It
+  stays static, as does everything `routes.ts` reads.
+- **Held by `test/extensions/lazy-mount.test.ts`**, which spawns node over the built
+  package and records every module it resolves with `module.registerHooks()`: a
+  `main()` over a schema with no `extensions` loads no chunk that holds the mount's
+  or the manifest reader's own strings, and one over a schema that lists an extension
+  loads both. It is a spawned process because a test file runs under vite, which loads
+  whatever it is handed and says nothing about what node would; and the second half
+  is there because a test that only asserts absence passes for ever the day a string
+  is renamed. Sabotaged by importing `mountExtension` statically into
+  `init-command.ts` and keeping a reference to it, which fails the first.
+- **Measured** (cold processes: `import` of `dist/index.mjs` and one `main()` of a
+  small three-command app, timed inside the child, medians of 100 interleaved runs
+  each against the base's `dist/`; load average 2.3 to 2.6; the ratio is after over
+  before): `--version` main 7.04 ms to 5.28 ms (0.75), `--help` 17.92 ms to 16.26 ms
+  (0.91), `db up --dry-run` 7.22 ms to 5.45 ms (0.76); the import of the entry is
+  unchanged at 4.4 ms, since the saving is in the parser the first `main()` loads.
+  Whole-process wall time was 0.94 to 0.96. That is more than the 0.5 to 0.8 ms
+  SIG-1340 estimated, which was taken from the help screen alone.
+
 ### Type inference
 
 - **`src/infer.ts` is `initOption()` and `initArg()` written again in the type
