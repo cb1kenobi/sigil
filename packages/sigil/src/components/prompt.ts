@@ -340,7 +340,8 @@ export interface AnsweredByOptions {
    * set through the environment, or a `default` the declaration names, since a
    * default is an answer the author wrote down. A flag's implied `false` is not --
    * nobody said it -- so a `confirm()` answered by `--yes` still asks unless
-   * `--yes`, `--no-yes` or its variable was used.
+   * `--yes` or its variable was used, or `--no-yes` where the command declares
+   * that twin too -- an undeclared `--no-yes` is not read as negation.
    */
   option?: string;
   /** The parse state of the command that is asking, which `option` is read from. */

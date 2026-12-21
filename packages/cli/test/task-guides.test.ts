@@ -445,6 +445,13 @@ describe('the confirm before a destructive command', () => {
     });
   });
 
+  it('should refuse a --no-yes the demo does not declare, as the guide says (SIG-1357)', async () => {
+    // an undeclared `no-` is not read as negation, so this is a bare `clean`
+    const ran = await run(demo, root, ['clean', '--no-yes']);
+    expect(ran.code).toBe(2);
+    expect(ran.stderr).toContain('without a terminal; pass --yes');
+  });
+
   it('should tell an agent that it is destructive, through the schema command', async () => {
     const ran = await run(demo, root, ['schema', 'clean']);
     expect(ran.code).toBe(0);
