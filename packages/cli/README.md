@@ -55,7 +55,7 @@ show the name as code. Interfaces and type aliases answer as well as functions a
 `--comments` keeps the JSDoc of an interface's members inside its signature, which is dropped by default so a large options type stays readable.
 
 `--json` (or `--format json`) writes one document: `{ ok, name, package, declarations }`, each
-declaration `{ kind, imports, subpaths, signature, doc, sections }` and each section `{ page, trail, text }`.
+declaration `{ kind, imports, subpaths, signature, doc, declaredAs, sections }` (`doc` and `declaredAs` are `null` where there is none) and each section `{ page, trail, text }`.
 A name that is not exported exits `1` with the nearest export from `@ttylabs/sigil/suggest`
 ("Did you mean `createResource`?"); in a format that is `{ ok: false, error, suggestion }` and the same
 exit code. `./internal/*` is for this toolchain and outside semver, so it answers nothing.

@@ -4,13 +4,14 @@ import {
   documentedNames as documentedNamesOf,
   filesUnder,
   isInternal,
+  nameOf,
   subpathOf,
   type Entry,
 } from '../src/api/surface.ts';
 import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { parseSync, type ModuleExportName } from 'oxc-parser';
+import { parseSync } from 'oxc-parser';
 
 /**
  * What `@ttylabs/sigil` exports, read three ways, for `api-surface.test.ts`.
@@ -68,11 +69,6 @@ export function documentedBySubpath(): Map<string, Set<string>> {
 export async function runtimeNames(entry: Entry): Promise<string[]> {
   const module = (await import(pathToFileURL(entry.module).href)) as Record<string, unknown>;
   return Object.keys(module).sort();
-}
-
-/** What a module-export name is spelled as: an identifier, or a string literal. */
-function nameOf(name: ModuleExportName): string {
-  return name.type === 'Identifier' ? name.name : name.value;
 }
 
 /** What a copied component takes from the runtime. */

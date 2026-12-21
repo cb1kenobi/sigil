@@ -27,7 +27,7 @@ function routes(): string[] {
 }
 
 describe('the command directory', () => {
-  it('should be the seven commands and nothing else', () => {
+  it('should be the eight commands and nothing else', () => {
     expect(routes()).toStrictEqual([
       'add',
       'api',

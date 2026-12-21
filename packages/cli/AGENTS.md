@@ -12457,8 +12457,8 @@ entry's `.d.mts`, its JSDoc, and the sections of the README and `docs/` that sho
   already reports it under; `should read the runtime with the reader...` asks it of every pair.
   A section is the heading's own blocks and not its subsections, with the fence's info string
   kept (`Block` gained `info`) so a code block comes back as the fence it was. Sections are
-  ordered by how often the name appears in them, a heading naming it counting a hundred, with page
-  order breaking a tie. That is a ranking and not a claim: the attribution under it is the test's
+  ordered by how often the name appears in them, a heading that writes it as code (`` `name` `` or `` `name()` ``) or is nothing else counting a hundred, with page
+  order breaking a tie. A heading that merely contains the word does not count: "A text area" is not about `text()`. That is a ranking and not a claim: the attribution under it is the test's
   heuristic, which reads a README by headings and imports, and a section it did not attribute is
   one the answer does not list.
 - **Which package answers, and the answer says.** `resolveSigil()` resolves `@ttylabs/sigil` from
@@ -12475,7 +12475,7 @@ entry's `.d.mts`, its JSDoc, and the sections of the README and `docs/` that sho
   which `./canvas` and `./style` declare separately, is two answers. A name that is a value and a
   type of one spelling is a value, as the test reads it. `./internal/*` answers nothing: it is
   for the toolchain and outside semver, and an agent that imported what it found there would break
-  on the next release. Every public name had a signature when it was run over all 1,582 of them.
+  on the next release. Every public name had a signature when `lookup()` was run over all 1,582 of them, and 167 had no JSDoc: a field that is not known is `null`, as `sigil check`'s report writes it, because the serializer refuses `undefined` and the first version of `--json` failed for exactly those 167 (found by review; `should write null for what a declaration has none of` is the regression test). Thirty exports are declared in the chunk under another name -- the bundler's `run` is exported as `runPrompt` -- and a signature written with the local name under the exported one reads as the function to call, so `declaredAs` says so and the text form repeats it. A one-line JSDoc is trimmed of the space the comment margin leaves.
 - **The signature is the declaration without its comments, unless asked.** An options interface
   documents every member, and the JSDoc of a type with forty of them is a page. The doc of the
   declaration itself is its own field, and `--comments` keeps the members' inside the signature.
@@ -12486,7 +12486,8 @@ entry's `.d.mts`, its JSDoc, and the sections of the README and `docs/` that sho
   as `check` does for a failed check: a thrown error leaves through the serializer's error form
   and takes the body with it. The suggestion is `nearMiss()` from `@ttylabs/sigil/suggest` over
   every public export, so a transposition or a case slip is named, and a name with nothing near
-  gets none rather than a wrong one.
+  gets none rather than a wrong one. The name is echoed through `escapeControls()` because it is argv and a stderr is a terminal.
+- **`--dir` is a request for that directory, and the working directory is not.** From the working directory a miss falls back to the toolchain's copy and the answer says so; a `--dir` that resolves nothing is an error, since it reads as a typo and the fallback would answer for a package nobody named. A package installed without its README or `docs/` answers from its declarations with no sections. A declaration file that cannot be read is a crash and not a `CLIError`: it is the package or the reader that is wrong, and that is what a crash is for.
 - **It is a command first, and one implementation will serve a tool.** `lookup()` takes a
   directory and a name and returns data, so an `api_lookup` tool in `sigil mcp` is a schema around
   it. Not built here; the ticket's own order was the command first, and a tool the agent already

@@ -39,16 +39,22 @@ export interface SigilPackage {
 
 /** One declaration of a name: everything the exports map reaches that is one binding. */
 export interface ApiDeclaration {
-  /** The JSDoc of the declaration, without its comment markers. */
-  readonly doc: string | undefined;
+  /**
+   * The name the package's own declaration file gives it, where that is not the exported
+   * one: the bundler names a chunk's local `run` and exports it as `runPrompt`. Its
+   * signature is written with the local name, which this says.
+   */
+  readonly declaredAs: string | null;
+  /** The JSDoc of the declaration, without its comment markers. `null` where there is none. */
+  readonly doc: string | null;
   /** The specifiers an app writes to import it, `@ttylabs/sigil/signals` and the like. */
   readonly imports: readonly string[];
   /** `value` for what exists at run time, `type` for an interface or an alias. */
   readonly kind: Kind;
   /** The sections of the README and the guides that show it, the likeliest first. */
   readonly sections: readonly DocSection[];
-  /** The declaration as the `.d.mts` writes it. Absent for a namespace re-export. */
-  readonly signature: string | undefined;
+  /** The declaration as the `.d.mts` writes it. `null` for a namespace re-export. */
+  readonly signature: string | null;
   /** The `exports` keys that carry it: `.` or `./signals`. */
   readonly subpaths: readonly string[];
 }
@@ -58,13 +64,14 @@ export interface ApiDeclaration {
  * toolchain, whose own dependency it is.
  *
  * @param cwd - The directory to resolve from, usually the app's root.
+ * @param fallback - Whether to answer with the toolchain's copy where `cwd` has none.
  * @returns The package, or `undefined` when neither reaches one.
  */
-export function resolveSigil(cwd: string): SigilPackage | undefined {
-  const attempts: [SigilPackage['source'], string][] = [
-    ['project', join(resolve(cwd), 'noop.js')],
-    ['toolchain', import.meta.url],
-  ];
+export function resolveSigil(cwd: string, fallback: boolean = true): SigilPackage | undefined {
+  const attempts: [SigilPackage['source'], string][] = [['project', join(resolve(cwd), 'noop.js')]];
+  if (fallback) {
+    attempts.push(['toolchain', import.meta.url]);
+  }
   for (const [source, from] of attempts) {
     try {
       const manifest = createRequire(from).resolve('@ttylabs/sigil/package.json');
@@ -114,7 +121,7 @@ function cleanDoc(value: string): string {
   while (lines.length > 0 && lines.at(-1) === '') {
     lines.pop();
   }
-  return lines.join('\n');
+  return lines.join('\n').trim();
 }
 
 /** What a declaration is written as, and what its doc says. */
@@ -267,15 +274,20 @@ export function lookup(
     // the section that is about the name is the one that says it most, and a heading that
     // names it counts for more than a use; `toSorted()` is stable, so ties keep page order
     const word = new RegExp(`(?<![\\w$])${name.replaceAll('$', '\\$')}(?![\\w$])`, 'g');
+    // a heading that is about the name writes it as code, or is nothing else: "A text area"
+    // is not about `text()`
+    const escaped = name.replaceAll('$', '\\$');
+    const named = new RegExp(`^\`?${escaped}(?:\\(\\))?\`?$|\`${escaped}(?:\\(\\))?\``);
     const relevance = (section: DocSection): number =>
-      (section.trail.at(-1)?.match(word) ? 100 : 0) + (section.text.match(word)?.length ?? 0);
+      (named.test(section.trail.at(-1) ?? '') ? 100 : 0) + (section.text.match(word)?.length ?? 0);
 
     found.push({
-      doc: text?.doc,
+      declaredAs: text !== undefined && local !== name ? local : null,
+      doc: text?.doc ?? null,
       imports: subpaths.map((subpath) => specifier(subpath)),
       kind,
       sections: sections.toSorted((a, b) => relevance(b) - relevance(a)),
-      signature: text?.signature,
+      signature: text?.signature ?? null,
       subpaths,
     });
   }

@@ -168,6 +168,32 @@ describe('sigil api', () => {
       expect(kept).toContain('Defaults to `Object.is`');
     });
 
+    it('should write null for what a declaration has none of, because JSON has no undefined', () => {
+      // 167 of the runtime's declarations have no JSDoc, and the serializer refuses undefined
+      const { body, code, stderr } = json(app, 'AfterRunHookData');
+
+      expect(stderr).toBe('');
+      expect(code).toBe(0);
+      expect(body.declarations[0].doc).toBeNull();
+      expect(body.declarations[0].declaredAs).toBeNull();
+      expect(body.declarations[0].signature).toContain('AfterRunHookData');
+    });
+
+    it('should hand back a one-line JSDoc without the space the comment margin left', () => {
+      const { body } = json(app, 'ARC');
+
+      expect(body.declarations[0].doc).toBe('A quarter circle that sweeps round.');
+    });
+
+    it('should say when the declaration file names an export something else', () => {
+      // the bundler's chunk declares `run` and exports it as `runPrompt`
+      const [found] = json(app, 'runPrompt').body.declarations;
+
+      expect(found.declaredAs).toBe('run');
+      expect(found.signature).toContain('declare function run<T>(');
+      expect(api(app, 'runPrompt').stdout).toContain('names it `run`');
+    });
+
     it('should write the text form to stdout, whole', () => {
       const { code, stderr, stdout } = api(app, 'createResource');
 
@@ -250,6 +276,30 @@ describe('sigil api', () => {
       expect(body.package.version).toBe('9.9.9');
     });
 
+    it('should refuse the default export, which is a keyword in every example and not a name', () => {
+      expect(json(app, 'default').code).toBe(1);
+    });
+
+    // a control character is not an argument on Windows, and the rule is the parser's
+    it.skipIf(process.platform === 'win32')(
+      'should escape a name that holds a control character where it echoes it',
+      () => {
+        const { code, stderr } = api(app, 'ev\u001b]8;;http://x\u001b\\nm');
+
+        expect(code).toBe(1);
+        expect(stderr).toContain('No export named');
+        expect(stderr).not.toContain('\u001b]8');
+      }
+    );
+
+    it('should say so when --dir has no copy, and not answer for another one', () => {
+      const { code, stderr, stdout } = api(app, 'createResource', '--dir', join(temp(), 'nope'));
+
+      expect(code).toBe(1);
+      expect(stdout).toBe('');
+      expect(stderr).toContain('Cannot find @ttylabs/sigil from');
+    });
+
     it('should suggest nothing where nothing is near', () => {
       const { body, code } = json(app, 'zzzzqqqqxxxx');
 
@@ -259,7 +309,13 @@ describe('sigil api', () => {
     });
 
     it('should not answer for what is only in ./internal/*, which is outside semver', () => {
-      // `loadAddon` is the toolchain's, on `@ttylabs/sigil/internal/addon`
+      // `loadAddon` is the toolchain's, on `@ttylabs/sigil/internal/addon`: the control first,
+      // so that renaming it cannot leave this passing for a name nobody exports
+      const internal = surface.entries(pkg).find((one) => one.subpath === './internal/addon');
+
+      expect(internal && surface.declaredExports(internal.declarations).has('loadAddon')).toBe(
+        true
+      );
       const { body, code } = json(app, 'loadAddon');
 
       expect(code).toBe(1);

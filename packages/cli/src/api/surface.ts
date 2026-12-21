@@ -145,7 +145,7 @@ export function declaredKinds(statement: Statement): { kind: Kind; names: string
 }
 
 /** What a module-export name is spelled as: an identifier, or a string literal. */
-function nameOf(name: ModuleExportName): string {
+export function nameOf(name: ModuleExportName): string {
   return name.type === 'Identifier' ? name.name : name.value;
 }
 
@@ -1023,7 +1023,13 @@ export function codeIdentifiers(markdown: string): Set<string> {
 
 /** The README and the guides, which are what a name has to be written in. */
 function documentationPages(pkg: string): string[] {
-  return [join(pkg, 'README.md'), ...filesUnder(join(pkg, 'docs'), '.md')];
+  // a package installed without its README or `docs/` has fewer pages and no error: the
+  // declarations answer without them
+  const docs = join(pkg, 'docs');
+  return [
+    ...(existsSync(join(pkg, 'README.md')) ? [join(pkg, 'README.md')] : []),
+    ...(existsSync(docs) ? filesUnder(docs, '.md') : []),
+  ];
 }
 
 /**

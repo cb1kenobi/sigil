@@ -33,6 +33,7 @@
 
 import { lookup, resolveSigil, suggestName, type ApiDeclaration } from '../api/lookup.ts';
 import { CLIError, command, type AnyCommand } from '@ttylabs/sigil';
+import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { writeOut } from '@ttylabs/sigil/output';
 
 /** The lines of a section's text the text form shows before pointing at `--json`. */
@@ -46,11 +47,14 @@ function describe(name: string, found: ApiDeclaration): string {
       (specifier, index) => `${index === 0 ? 'import' : '  also'}: ${specifier}`
     ),
   ];
-  if (found.doc !== undefined) {
+  if (found.doc !== null) {
     lines.push('', found.doc);
   }
-  if (found.signature !== undefined) {
+  if (found.signature !== null) {
     lines.push('', found.signature);
+  }
+  if (found.declaredAs !== null) {
+    lines.push('', `(the package's declaration file names it \`${found.declaredAs}\`)`);
   }
   if (found.sections.length > 0) {
     lines.push('', 'Documented in:');
@@ -95,10 +99,14 @@ const api: AnyCommand = command({
 
   run({ argv, format }) {
     const name = String(argv.name);
-    const sigil = resolveSigil(String(argv.dir ?? '.'));
+    // an explicit --dir is a request for that directory's copy, and says so when it has none
+    // rather than answering for another one
+    const sigil = resolveSigil(String(argv.dir ?? '.'), argv.dir === undefined);
     if (sigil === undefined) {
       throw new CLIError(
-        'Cannot find @ttylabs/sigil from here or from the toolchain. Run this in an app that depends on it, or pass --dir.'
+        argv.dir === undefined
+          ? 'Cannot find @ttylabs/sigil from here or from the toolchain. Run this in an app that depends on it, or pass --dir.'
+          : `Cannot find @ttylabs/sigil from ${escapeControls(String(argv.dir))}. Pass the directory of an app that depends on it.`
       );
     }
     const where = {
@@ -109,23 +117,13 @@ const api: AnyCommand = command({
     };
     const from = sigil.source === 'project' ? 'installed' : "the toolchain's";
 
-    let found: ApiDeclaration[];
-    let suggestion: string | undefined;
-    try {
-      found = lookup(sigil.directory, name, { comments: argv.comments === true });
-      suggestion = found.length === 0 ? suggestName(sigil.directory, name) : undefined;
-    } catch (err) {
-      // a declaration file that cannot be read says which one, and it is the package's
-      // fault rather than a crash in this command
-      throw new CLIError(
-        `Cannot read the declarations of @ttylabs/sigil ${sigil.version} (${sigil.directory}): ${
-          err instanceof Error ? err.message : String(err)
-        }`
-      );
-    }
+    const found: ApiDeclaration[] = lookup(sigil.directory, name, {
+      comments: argv.comments === true,
+    });
+    const suggestion = found.length === 0 ? suggestName(sigil.directory, name) : undefined;
 
     if (found.length === 0) {
-      const message = `No export named "${name}" in ${from} @ttylabs/sigil ${sigil.version}.${
+      const message = `No export named "${escapeControls(name)}" in ${from} @ttylabs/sigil ${sigil.version}.${
         suggestion === undefined ? '' : ` Did you mean "${suggestion}"?`
       }`;
       if (format === undefined) {
