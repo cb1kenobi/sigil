@@ -4299,7 +4299,7 @@ written into the name), and each completion rule dropped (the walk, the spec).
   likely `sigil mcp`, measures a real cost.
 - **Only the locking is deferred; everything that can refuse is not.** A command declared
   as a child of another (an inline declaration in a `commands` object or list, which
-  `resolveCommand()` builds; a path to a module or a directory is a placeholder and is built as ever) is built by `initCommand(it, undefined, baseDir, undefined,
+  `resolveCommand()` builds; a string path to a module or a directory is a placeholder and is built as ever; an inline object with `path` or `load` is built lazily like any inline child, and loads and replaces as one) is built by `initCommand(it, undefined, baseDir, undefined,
   true)`. It reads and refuses exactly what it did -- the name, `run` beside `path`, the
   arguments, every option's format, spelling and type, the hooks -- so a bad
   declaration anywhere still throws from every run, including one that names a different

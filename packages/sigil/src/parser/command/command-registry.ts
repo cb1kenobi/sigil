@@ -35,6 +35,12 @@ export class CommandRegistry extends Map<string, InternalCommand> {
    * Inside this class a command is read through `super`, which asks for nothing to be
    * locked, because what the registry reads of its own members -- a name, a set of
    * aliases -- is not what locking is for.
+   *
+   * Every override here is `@internal`, so the declaration an app compiles against stays
+   * `CommandRegistry` as it was: the overrides name `MapIterator`, which TypeScript below
+   * 5.6 does not have, and nothing a caller does differs by seeing them.
+   *
+   * @internal
    */
   override set(name: string, cmd: InternalCommand): this {
     if (isUnlocked(cmd)) {
@@ -43,6 +49,7 @@ export class CommandRegistry extends Map<string, InternalCommand> {
     return super.set(name, cmd);
   }
 
+  /** @internal */
   override get(name: string): InternalCommand | undefined {
     const cmd = super.get(name);
     if (cmd !== undefined) {
@@ -55,6 +62,8 @@ export class CommandRegistry extends Map<string, InternalCommand> {
    * `Map.prototype.getOrInsert()` and `getOrInsertComputed()`, which newer runtimes have and
    * which return the stored value without calling `get()`. Written out so that they hand
    * out nothing unlocked, and so on every runtime, where the inherited ones exist on some.
+   *
+   * @internal
    */
   getOrInsert(name: string, cmd: InternalCommand): InternalCommand {
     if (this.has(name)) {
@@ -64,6 +73,7 @@ export class CommandRegistry extends Map<string, InternalCommand> {
     return cmd;
   }
 
+  /** @internal */
   getOrInsertComputed(name: string, compute: (name: string) => InternalCommand): InternalCommand {
     if (this.has(name)) {
       return this.get(name)!;
@@ -73,21 +83,25 @@ export class CommandRegistry extends Map<string, InternalCommand> {
     return cmd;
   }
 
+  /** @internal */
   override values(): MapIterator<InternalCommand> {
     this.#lockAll();
     return super.values();
   }
 
+  /** @internal */
   override entries(): MapIterator<[string, InternalCommand]> {
     this.#lockAll();
     return super.entries();
   }
 
+  /** @internal */
   override [Symbol.iterator](): MapIterator<[string, InternalCommand]> {
     this.#lockAll();
     return super[Symbol.iterator]();
   }
 
+  /** @internal */
   override forEach(
     callback: (value: InternalCommand, key: string, map: Map<string, InternalCommand>) => void,
     thisArg?: unknown

@@ -170,6 +170,8 @@ describe('locking a declared child when it is asked for', () => {
       hooks: {
         init: async ({ commands }) => {
           await commands.add({ name: 'added', run: noop });
+          // and a child the schema declared, which was built without being locked
+          await commands.get('cmd0')![Internal].options.add({ format: '--late [v]' });
         },
       },
     };
@@ -178,9 +180,10 @@ describe('locking a declared child when it is asked for', () => {
 
     expect([...root[Internal].commands.keys()]).toEqual(['cmd0', 'cmd1', 'cmd2', 'added']);
     expect(root[Internal].commands.get('added')?.name).toBe('added');
+    expect(root[Internal].commands.get('cmd0')![Internal].options.get('late')?.name).toBe('late');
   });
 
-  it('should still build a command with an init hook locked, because the hook is handed it at once', async () => {
+  it('should hand an init hook a locked command', async () => {
     const seen: boolean[][] = [];
     const root = await initCommand({
       name: 'app',
@@ -233,6 +236,17 @@ describe('what a deferred command shows', () => {
     }).toThrow(/on the initialized "cmd1" command/u);
   });
 
+  it('should name an option as it was labelled when the lock was made', async () => {
+    const root = await initCommand({ ...wide(1) });
+    const opt = root[Internal].commands.get('cmd0')![Internal].options.get('b')!;
+
+    opt[Internal].label = 'EVIL';
+
+    expect(() => {
+      (opt as unknown as Record<string, unknown>).name = 'x';
+    }).toThrow(/on the initialized "--b" option/u);
+  });
+
   it('should lock what getOrInsert and getOrInsertComputed hand out', async () => {
     const root = await initCommand({ ...wide(2) });
     const registry = root[Internal].commands;
@@ -273,6 +287,20 @@ describe('what a deferred command shows', () => {
 });
 
 describe('a bad declaration in a command nobody named', () => {
+  it('should still throw for one nested under a command nobody named', async () => {
+    const schema: Schema = {
+      name: 'app',
+      commands: {
+        good: { run: noop },
+        outer: { commands: { inner: { options: { '---nope': 'x' } } } },
+      },
+    };
+
+    await expect(
+      main({ argv: ['good'], schema, settings: { errorHandler: false } })
+    ).rejects.toThrow(/option format/iu);
+  });
+
   const bad: [string, Record<string, unknown>, RegExp][] = [
     ['an option format', { options: { '---nope': 'x' } }, /option format/iu],
     ['a spelling two options share', { options: { '-a, --one': 'x', '-a, --two': 'y' } }, /-a/u],

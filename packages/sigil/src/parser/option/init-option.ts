@@ -368,10 +368,13 @@ export function initOptionSync(
  * @param internal - An option `initOptionSync()` built with `defer`.
  */
 export function lockOption(internal: InternalOption): void {
+  // read now and not when somebody assigns: the label is not a locked property
+  const { label } = internal[Internal];
+
   lockDerived(
     internal,
     ['alias', 'env', 'format', 'name', 'negate'],
     (prop) =>
-      `Cannot set "${prop}" on the initialized "${escapeControls(internal[Internal].label)}" option: it built the option's spellings, destination, and environment fallbacks, so declare another option and add it to the registry instead`
+      `Cannot set "${prop}" on the initialized "${escapeControls(label)}" option: it built the option's spellings, destination, and environment fallbacks, so declare another option and add it to the registry instead`
   );
 }
