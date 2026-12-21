@@ -3538,9 +3538,9 @@ the entry it belongs to.
   measure is unchanged. Whole, from the root, with every untouched subtree handed
   back: an edit that climbs to the root (a wider word, a row appended to a root whose
   size depends on it). Fully cold, as before this entry: the first frame and any
-  `full` layout (a media change), a canvas of another size, an auto-height or
-  auto-width canvas (inline mode, which sizes the canvas from the layout and so
-  lays out more than once), more changes in a frame than the greater of 64 and an eighth of
+  `full` layout (a media change), a canvas of another size, a canvas that follows its
+  content **and had to change size this frame** (an inline canvas laid out from what the last
+  frame kept is "a canvas that follows its content, below", SIG-1344), more changes in a frame than the greater of 64 and an eighth of
   the tree (SIG-1253, below), an `onLayout` or
   `onResize` assigned to an element that was already laid out, a node placed twice
   in one layout (so one record cannot say where it is), and a change to an element
@@ -3676,6 +3676,68 @@ the entry it belongs to.
   never moves them -- so the random differential fails the position check too (19 of the 39 tests
   that cover this, in review), and a displacement that is not taken back was found only by a
   scroll-heavy sweep of 400 seeds, which is why it has a test of its own.
+
+- **A canvas that follows its content is laid out from what the last frame kept, and measured
+  from what that layout left (SIG-1344).** An inline canvas with no height named -- a live
+  region, so every prompt -- is as tall as what it holds, so a frame there was not one layout but
+  a measure of the whole tree from nothing, a resize, and an arrange from nothing, and it ignored
+  what the frame was told changed: a key in a `select()` measured every row of its window again
+  although the cursor was all that moved. The cause was not that the root is auto-height; it was
+  that `layoutInto()` took its auto path before it looked at `changes`, and measured with a
+  `newCache()` that nothing kept. Now, where the canvas is the size the last layout was made at
+  and did **not** change size last frame, the tree is arranged first as it is with
+  `arrangeChanged()` and the canvas is then sized by asking the root what it measures, of the
+  cache that layout left (`measureSubtreeIn()`, internal -- `measureSubtree()` is public and
+  takes no cache). That order is the point: `relayoutTree()` is what drops what a change reached
+  and asks again what it must, so after it the cache is true of the tree and the root's question
+  is a lookup beyond the nodes the change reached. Asked **before** it, the cache is stale and
+  the canvas is sized from rows that are no longer there; that is the sabotage the differential
+  fails. If the measure says the canvas is to be another size, what was laid out is thrown away
+  and the tree is laid out from nothing at the new size, which is what it always was, and the
+  frame after that is laid out from nothing too (`resizing` in `createLayoutPass()`): a canvas
+  that grows every frame -- a log being appended to -- is not made to pay for a layout it
+  discards each time. The canvas still grows to what the arrange reached where that is further
+  than the measure said, by a layout from nothing, and every arrange in that path goes through
+  the same `Arrangement` so that what is kept is always of the last layout and never of one
+  before it. A frame with no `changes` (the first, a `full` one) takes the old shape through the
+  same `Arrangement`. One thing differs that is visible: `resized` is filled by the layout that
+  was thrown away as well as by the one that stands, so on a frame that changes the canvas an
+  `onResize` can be dispatched in another order than a layout from nothing finds. The set of calls
+  per frame is the same, since `settleResized()` asks again what each was told, and the order is
+  not one the hooks entry above promises.
+
+  **What it costs, and what it does not buy.** The first frame laid out from what was kept pays
+  for the root's question once, since a layout from nothing asks the questions of a placement
+  and the canvas is sized by another; every frame after hits. And a key that only moves the
+  cursor was never a layout at all -- it marks paint, not layout -- so what this removes is the
+  frames where a row's text changed: a select's window scrolling. Counted over one answer
+  (every Down of the benchmark's `select` and `multiselect` scripts, 200 choices):
+  `measure()` called 1,493 times and 9,431 times, now 986 and 3,352; of those, a measure that
+  was not a lookup, 1,130 and 7,325, now 534 and 973; nodes placed 231 and 1,255, now 227
+  and 1,050. Timed, interleaved in one process against the base build (load 25 to 35 on 18
+  cores, so the ratio and not the figure): the answer of `multiselect` 0.87 to 0.94 and of
+  `select` 0.93 to 0.98 of what it was, and a scroll box in a full-screen canvas, which never
+  took this path, 0.98 -- nothing. The rest of a scrolling key is style (11%), paint and the
+  diff (13%), and placing the window's rows, which a window that scrolls really does change.
+
+  Pinned by `a canvas that follows its content, laid out again after a change` in
+  `test/renderer/layout-pass.test.ts` (counted measures of fifty rows: one changed, none
+  changed, boxes against a layout from nothing after each of five edits, a growing canvas),
+  and by `a canvas that follows its content, laid out from what the last frame kept` in
+  `test/renderer/incremental-layout.test.ts`: a real inline renderer over random edits made
+  through the element API, the canvas's height against the old algorithm written out in the
+  test (measure, arrange, grow to the extent) and every element's boxes against a layout from
+  nothing, which also counts that frames were partial and that the canvas changed size. Each was
+  sabotaged: never laying out from what was kept fails the two count tests, `resizing` never
+  set fails the one that counts what each layout was told, measuring the canvas at the first width
+  where it came to another fails the auto-width one (the end state is the same, because the extent
+  check grows the canvas back, so that test counts the layouts from nothing), and measuring
+  before the layout fails the differential. A prompt's bytes were held fixed the way SIG-1339's
+  were: every chunk written, with the answer, from the base build and from this one, for
+  `select()` and `multiselect()` over sixty plain choices and a list with a hint that wraps,
+  a disabled choice, a wide label, an emoji and a combining mark, at five terminal sizes from
+  10x5 to 120x40, colour levels 0 and 3, six key scripts and with and without `loop` or
+  `min`: 480 runs, no difference.
 
 - **The driver is its own module, and that is the bundle's decision.** `layoutNode()`'s
   reuse check and the records it writes are in `flex.ts`, where the hot path is;

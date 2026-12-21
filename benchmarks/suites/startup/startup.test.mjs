@@ -196,6 +196,7 @@ describe('the apps', () => {
 });
 
 describe('the suite', () => {
+  // 400 s: the slowest of 44 CI runs was 130 s, and the timeout is three times that (SIG-1331)
   it('should produce a valid result for each scenario, with the floor first', async () => {
     const results = await runSuite({ quick: true });
 
@@ -216,5 +217,5 @@ describe('the suite', () => {
       expect(result.competitors.every((c) => c.timing.n > 0 && c.rss)).toBe(true);
       expect(result.notes?.some((note) => note.startsWith('cac is not measured'))).toBe(true);
     }
-  }, 240_000);
+  }, 400_000);
 });

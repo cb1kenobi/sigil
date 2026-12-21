@@ -2626,6 +2626,32 @@ worst the boolean ever did was the hint. Anything else that names no boolean
   package renaming itself (`route.name`, not the entry's); what is new is that
   the registered name is now the scope-stripped one, so a `deploy.mjs` beside a
   package calling itself `@acme/deploy` is the existing two-routes-one-name error.
+- **A directory called `index` is refused, because `index` already means the
+  directory itself (SIG-1284).** The rule "an `index` is the directory's own
+  command" is about a **module**, and `entryRoute()` applied it to every entry
+  whose name was `index`, a directory included -- so `commands/db/index/create.js`
+  was silently not a route: `db index create` registered nowhere, the cold-start
+  benchmark's tree had 57 commands where it wrote 60, and `sigil check` said
+  nothing. Routing it as a command called `index` was the other answer and is
+  refused, because it would make one name mean two things (the directory's own
+  command, and a child of it) in the one place a reader looks to learn which. So
+  `entryRoute()` throws `SIGIL_COMMAND_NAME_INVALID` for a directory of that
+  name, naming its path -- the way two routes claiming one name are refused rather
+  than left to the file system -- and says to rename it. Asked of every directory
+  entry, a package directory and a symlinked one included, since the name is the
+  directory's and not what is inside; `_index/` and `.index/` are private and are
+  skipped before it is asked, as any other route is. **The limit:** a package
+  whose manifest names itself `index` (`@acme/index`) still registers a command
+  called `index`, as it did before -- the refusal is about a directory's own
+  name, and a manifest's name is asked only for the shape `assertRouteName()`
+  holds every name to. `index` **modules** are
+  untouched: still the directory's command, still nothing at the root of a bare
+  `commands: './commands'`. `readRoutes()` is what throws, so the runtime's walk,
+  `sigil build` and `sigil check` all refuse it with one message at the level that
+  holds it, and `check` exits 1. Pinned by `should refuse a directory called index
+  rather than dropping its subtree` in `routing.test.ts`, and by one test each in
+  `build-command.test.ts` and `check.test.ts`. It is a breaking change only for
+  an app whose `index/` subtree never worked.
 - **A manifest `name` that is not a string is refused, and nothing else is
   rewritten.** `readPackage()` hands over raw JSON, so `{"name": 42}` reached the
   walk as a number: the runtime refused it when `initCommand()` built the command,

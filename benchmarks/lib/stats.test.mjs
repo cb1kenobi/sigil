@@ -23,6 +23,42 @@ describe('summarize', () => {
     expect(samples).toStrictEqual([3, 1, 2]);
   });
 
+  it('should report the sample as the mean of equal samples, and never a mean outside min and max', () => {
+    // each of these summed in order and divided is one rounding step off the sample
+    for (const [value, count] of [
+      [0.1, 3],
+      [0.7, 7],
+      [0.1, 10],
+    ]) {
+      const summary = summarize(Array.from({ length: count }, () => value));
+
+      expect(summary.mean).toBe(value);
+      expect(summary.min).toBe(value);
+      expect(summary.max).toBe(value);
+    }
+  });
+
+  it('should keep min <= mean <= max for random samples, equal runs included', () => {
+    // a small deterministic generator, so a failure is the same failure on every run
+    let seed = 12345;
+    const random = () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 2 ** 32;
+    };
+    for (let round = 0; round < 2000; round++) {
+      const count = 1 + Math.floor(random() * 40);
+      const scale = 10 ** Math.floor(random() * 12 - 4);
+      // half the rounds repeat one value, which is where the sum rounds out of range
+      const equal = round % 2 === 0;
+      const first = random() * scale;
+      const samples = Array.from({ length: count }, () => (equal ? first : random() * scale));
+      const { min, mean, max } = summarize(samples);
+
+      expect(mean).toBeGreaterThanOrEqual(min);
+      expect(mean).toBeLessThanOrEqual(max);
+    }
+  });
+
   it('should refuse no samples, and a sample that is not a number', () => {
     expect(() => summarize([])).toThrow('no samples');
     // one NaN would sort to wherever it liked and quietly move every percentile
