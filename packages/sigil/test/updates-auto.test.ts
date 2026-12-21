@@ -383,7 +383,7 @@ describe('beginUpdateCheck', () => {
     expect(text).toBe('\nmycli: brew upgrade (1.0.0 -> 2.0.0)\n');
   });
 
-  it('should print the line the update-check guide shows, for the schema the guide declares', async () => {
+  it('should print the line the update-check guide shows, for a declaration shaped like the one in the guide', async () => {
     // the guide's demo is quiet where it runs (piped, so nothing is fetched) and prints the
     // message by calling it, so this is the half it cannot show: the same declaration, a
     // seeded cache for the repository it names, and the notice `main()` writes from them

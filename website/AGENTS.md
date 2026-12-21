@@ -72,5 +72,8 @@ constant would have to keep the width of the line it sits in. The script instead
 cast and poster before it empties the directories, and where `said()` -- the comparison
 `test/demo-sessions.test.ts` already makes, with the session's `volatile` text taken out -- finds the
 new recording the same as the committed one, it writes the committed bytes back. A run that changes
-what a demo says still rewrites it. Measured: a full run over the committed tree left `git status`
+what a demo says, or the order of the escape sequences it says it with (the colours), still rewrites
+it. What it does not see, for the two demos with a `volatile` text, is a change that only moves
+where text sits, since `said()` collapses white space and the border; delete the two files to force
+it. Measured: a full run over the committed tree left `git status`
 clean, where before it changed those two files.

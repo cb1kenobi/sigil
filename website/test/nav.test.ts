@@ -113,7 +113,7 @@ describe('the sidebar', () => {
     assert.deepEqual(hrefs('reference'), ['/docs/errors', '/docs/sigil-json', '/docs/parser']);
   });
 
-  it('should place every guide in exactly one group, in the real guide list', () => {
+  it('should place every guide in the real list under one group of the sidebar, and in none twice', () => {
     const everyGuide = GUIDE_SLUGS.map((slug) => ({ label: slug, href: guideHref(slug) }));
     const placed = sidebarSections({ commands: [], guides: everyGuide, parser: [] })
       .filter((section) => ['start', 'guides', 'reference'].includes(section.id))

@@ -103,10 +103,10 @@ export const GUIDE_SLUGS = [
   'testing',
   'telemetry',
   'agent-friendly',
-  'errors',
   'extensions',
   'installing-extensions',
   'native-addons',
+  'errors',
   'sigil-json',
   'parser',
 ] as const;

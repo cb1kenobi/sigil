@@ -152,6 +152,10 @@ const sessions = await recordSessions();
 // is the comparison `test/demo-sessions.test.ts` already makes, so "the same" means what the test
 // means by it
 const kept = new Map<string, { cast: string; poster: string | undefined }>();
+// `said()` takes the escape sequences out of a session that has a `volatile` text, and collapses its
+// white space, so a recording whose colours changed would read as the same: the escape sequences
+// in order are compared as well, which a changing number does not move
+const codes = (cast: string): string => (cast.match(/\\u001b\[[0-9;:?]*[A-Za-z]/gu) ?? []).join('');
 for (const session of SESSIONS) {
   const path = session.demo.replace(/^demos\//u, '').replace(/\.js$/u, '');
   const cast = join(sessionsDir, `${path}.cast`);
@@ -161,7 +165,7 @@ for (const session of SESSIONS) {
     continue;
   }
   const was = readFileSync(cast, 'utf-8');
-  if (said(was, session) === said(now.cast, session)) {
+  if (said(was, session) === said(now.cast, session) && codes(was) === codes(now.cast)) {
     const committed = JSON.parse(readFileSync(json, 'utf-8')) as { poster?: string };
     kept.set(session.demo, { cast: was, poster: committed.poster });
   }

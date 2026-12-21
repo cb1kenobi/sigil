@@ -1939,12 +1939,16 @@ below with the measurements.
   announces it: a `readdir` slower than two frames keeps `running` above zero, and the
   `Loading...` row is on the screen only while it is. The `├` and `└` in `disk-usage`'s
   assertions are read **after** a `settle()`, never waited for. The three `settled: false`
-  mounts in `disk-usage/test/app.test.ts` hold the scan on purpose and wait for the
-  `scanning N files` text the held scan writes, which is the thing each of them is about.
-  The one loop left that gave up by count and not by clock was `selection.test.ts`'s
-  `until()`, two hundred frames however long a frame took, and its own `for` after the Right
-  arrow. Both are one `until()` now, which counts to `startedAt + 4000` from the start of the
-  test as the editor's and `go-to-line.test.ts`'s do, and says the screen when it gives up.
+  mounts in `disk-usage/test/app.test.ts` hold the scan on purpose and wait for what the held or
+  replacement scan writes (`Rescanned N files`, or the counts on the map), which is the thing each
+  of them is about. Only the file manager has a `Loading...` row (a preview note); the visualizer
+  says `Scanning...`. What the audit did find were loops that give up by count and not by clock:
+  `selection.test.ts`'s `until()`, two hundred frames however long a frame took, and its own
+  `for` after the Right arrow, and the two `for` loops left in `go-to-line.test.ts` beside its
+  `until()`. All of them are one wait now, which counts to `startedAt + 4000` from the start of
+  the test as the editor's does, and says the screen when it gives up. The count-bounded loops
+  in `file-manager/test/app.test.ts` (`waited += 5`) wait on a flag the test's own wrapper
+  sets and not on the screen, and fail with `expect(reached)`; they are left.
 
 - **Not done:** undo, which the area does not have; a new file, a rename and a
   delete from the tree; a search; and reading a file changed on disk again.
