@@ -110,7 +110,7 @@ What the built executable is called. It is only needed when `package.json` publi
 
 ### `build.out`
 
-Type: `string`. Default: `dist`. Read by: `sigil build` and `sigil check`.
+Type: `string`. Default: `dist`. Read by: `sigil build`, `sigil package` and `sigil check`.
 
 Where the bundle goes, relative to the app. `sigil build` empties it before writing, so `sigil check` asks whether the directory is one a build may empty, and refuses one that it must not. `sigil package` does not write there, since its binaries go to `package.out`, though it reads this key to keep the style shake from reading an earlier build's output as source.
 

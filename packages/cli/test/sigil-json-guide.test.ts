@@ -61,7 +61,7 @@ const READERS: Readonly<Record<string, readonly string[]>> = {
   'build.addons': ['sigil build'],
   'build.external': ['sigil build', 'sigil package'],
   'build.name': ['sigil build', 'sigil package'],
-  'build.out': ['sigil build', 'sigil check'],
+  'build.out': ['sigil build', 'sigil package', 'sigil check'],
   'build.safelist': ['sigil build', 'sigil package'],
   'build.shake': ['sigil build', 'sigil package'],
   'build.sourcemap': ['sigil build'],
