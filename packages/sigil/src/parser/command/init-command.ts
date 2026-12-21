@@ -14,7 +14,6 @@ import { copyDeclaration } from '../../util/copy-declaration.js';
 import { diagnostic } from '../../util/diagnostic.js';
 import { errorMessage } from '../../util/error-message.js';
 import { escapeControls } from '../../util/escape-controls.js';
-import { lockDerived } from '../../util/lock-derived.js';
 import { refusedHooks } from '../../util/refused-hooks.js';
 import { resolveDesc } from '../../util/resolve-desc.js';
 import { ArgumentList } from '../argument/argument-list.js';
@@ -34,6 +33,7 @@ import {
   parseName,
 } from './declaration.js';
 import { importModule } from './import-module.js';
+import { lockCommandNow } from './lock-command.js';
 import {
   assertRouteName,
   invalidAlias,
@@ -96,13 +96,19 @@ type CommandsLike = AnyCommand | InternalCommand | Schema;
  * string is not the `alias` property and is not held to its rule (SIG-688). A
  * replacement a hook builds from a loaded command is given the loaded command's
  * own aliases the same way, since a spread of it carries them in `alias`.
+ * @param lazy - Whether the command is a declared child of one being built, whose
+ * derived properties may be locked when something first asks for it rather than now
+ * (SIG-1345). Everything is still read and refused here, so a bad declaration throws
+ * from the build whether or not argv names it; only `lockDerived()` waits. Not for a
+ * command with an `init` hook, which is handed the command the moment it is built.
  * @returns A new internal command.
  */
 export async function initCommand(
   it: CommandsLike,
   entryFile?: string,
   baseDir?: string,
-  carried?: ReadonlySet<string>
+  carried?: ReadonlySet<string>,
+  lazy = false
 ): Promise<InternalCommand> {
   if (typeof it === 'object' && Internal in it && it[Internal].state === InternalState.OK) {
     return it as InternalCommand;
@@ -112,10 +118,11 @@ export async function initCommand(
   // built under it -- its subcommands, and what they mount -- is built inside it too
   const ownChain = (it as { [MOUNT_CHAIN]?: readonly string[] })[MOUNT_CHAIN];
   if (ownChain !== undefined && mountChains.getStore() !== ownChain) {
-    return mountChains.run(ownChain, () => initCommand(it, entryFile, baseDir, carried));
+    return mountChains.run(ownChain, () => initCommand(it, entryFile, baseDir, carried, lazy));
   }
 
   const decl = it as Command;
+  const defer = lazy && decl.hooks?.init === undefined;
 
   // what a command that failed to initialize had already accepted, which is not asked again
   // when it is rebuilt from its own declaration
@@ -388,7 +395,7 @@ export async function initCommand(
   // options
   if (decl.options !== undefined) {
     for (const opt of optionDeclarations(decl.options)) {
-      options.addSync(opt, true);
+      options.addSync(opt, true, defer);
     }
   }
 
@@ -422,6 +429,9 @@ export async function initCommand(
       skippedExtensions,
       extension: (it as { [MOUNTED]?: MountedExtension })[MOUNTED],
       mountChain: mountChains.getStore(),
+      // written only where it is true, so that what an `init` hook is handed -- which a
+      // deferred command never is -- has the keys it always had
+      ...(defer ? { unlocked: true } : {}),
       // the command is not fully initialized until its init hooks have
       // run, so a hook that throws leaves it dirty and it is rebuilt the
       // next time it is initialized rather than silently accepted
@@ -429,17 +439,11 @@ export async function initCommand(
     },
   }) as InternalCommand;
 
-  // `cmd.args`, `cmd.commands`, and `cmd.options` echo the declaration; the
-  // parser reads the normalized arguments and the registries on `Internal`,
-  // which are a different shape on purpose — an inline `<arg>` in the name, a
-  // subcommand still waiting on its module, and an option's parsed spellings
-  // only exist on the internal side
-  lockDerived(
-    cmd,
-    ['args', 'commands', 'options'],
-    (prop) =>
-      `Cannot set "${prop}" on the initialized "${escapeControls(parsed.name)}" command: the parser reads cmd[Internal].${prop}, so change that instead`
-  );
+  // locked now, or by the registry that holds it when something first asks for it: see
+  // `lockCommand()`, which also says what is locked and why
+  if (!defer) {
+    lockCommandNow(cmd);
+  }
 
   // `afterRun`, `beforeError` and `help` are fired elsewhere -- by `main()`, by
   // the error path and by the help module -- and are checked here anyway,
@@ -743,7 +747,9 @@ async function resolveCommand({
       await initCommand(
         cmdOrPath.name === undefined ? { ...cmdOrPath, name } : cmdOrPath,
         undefined,
-        baseDir
+        baseDir,
+        undefined,
+        true
       ),
     ];
   }

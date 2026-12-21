@@ -1,0 +1,221 @@
+import { main } from '../../src/index.js';
+import { initCommand } from '../../src/parser/command/init-command.js';
+import { parse } from '../../src/parser/parse.js';
+import {
+  Internal,
+  type InternalCommand,
+  type InternalOption,
+  type Schema,
+} from '../../src/types.js';
+import { lockDerived } from '../../src/util/lock-derived.js';
+import { describe, expect, it, vi } from 'vitest';
+
+/**
+ * SIG-1345: a command declared as a child is built without `lockDerived()`, and locked by
+ * the registry that holds it the first time something asks for it. What is held here is
+ * that this moved when, and not whether: a bad declaration anywhere still throws, and
+ * everything a registry hands out is locked.
+ */
+
+vi.mock('../../src/util/lock-derived.js', async (original) => {
+  const real = await original<typeof import('../../src/util/lock-derived.js')>();
+  return { ...real, lockDerived: vi.fn(real.lockDerived) };
+});
+
+const noop = (): void => {};
+
+/** `count` sibling commands of three options each, named `cmd0` onwards. */
+function wide(count: number): Schema {
+  return {
+    name: 'app',
+    completion: false,
+    schema: false,
+    commands: Object.fromEntries(
+      Array.from({ length: count }, (_, i) => [
+        `cmd${i}`,
+        { options: { '--a': 'A', '--b [b]': 'B', '--c': 'C' }, run: noop },
+      ])
+    ),
+  };
+}
+
+/** The targets `lockDerived()` was called on since the last reset, by name. */
+function locked(): string[] {
+  return vi.mocked(lockDerived).mock.calls.map(([target]) => (target as { name: string }).name);
+}
+
+/** A command as the registry holds it, without asking the registry to lock it. */
+function held(parent: InternalCommand, name: string): InternalCommand {
+  return Map.prototype.get.call(parent[Internal].commands, name) as InternalCommand;
+}
+
+/** Whether assigning each derived property throws the message a locked one does. */
+function lockedProps(target: object, props: string[]): boolean[] {
+  return props.map((prop) => {
+    try {
+      (target as Record<string, unknown>)[prop] = 'x';
+      return false;
+    } catch (e) {
+      return /Cannot set "/u.test((e as Error).message);
+    }
+  });
+}
+
+describe('locking a declared child when it is asked for', () => {
+  it('should lock only the command argv names, and its options', async () => {
+    vi.mocked(lockDerived).mockClear();
+
+    await main({
+      argv: ['cmd7', '--a'],
+      schema: wide(10),
+      stderr: { write: noop },
+      stdout: { write: noop },
+    });
+
+    // every command was built, and one was locked, with its three options. The root and the
+    // parser's own commands are built the ordinary way and are locked as ever
+    const commands = locked().filter((name) => /^cmd\d+$/u.test(name));
+    expect(commands).toEqual(['cmd7']);
+    expect(locked().filter((name) => ['a', 'b', 'c'].includes(name))).toHaveLength(3);
+  });
+
+  it('should leave a command it was not asked for unlocked, and lock it on the first ask', async () => {
+    const root = await initCommand({ ...wide(3) });
+    const second = held(root, 'cmd1');
+
+    expect(second[Internal].unlocked).toBe(true);
+    expect(Object.getOwnPropertyDescriptor(second, 'options')?.set).toBeUndefined();
+
+    const got = root[Internal].commands.get('cmd1');
+
+    expect(got).toBe(second);
+    expect(second[Internal].unlocked).toBe(false);
+    expect(lockedProps(second, ['args', 'commands', 'options'])).toEqual([true, true, true]);
+    // the neighbour was not asked for
+    expect(held(root, 'cmd2')[Internal].unlocked).toBe(true);
+  });
+
+  it('should lock every command before it hands them all out', async () => {
+    for (const read of [
+      (c: InternalCommand) => [...c[Internal].commands.values()],
+      (c: InternalCommand) => [...c[Internal].commands.entries()].map(([, cmd]) => cmd),
+      (c: InternalCommand) => [...c[Internal].commands].map(([, cmd]) => cmd),
+      (c: InternalCommand) => {
+        const all: InternalCommand[] = [];
+        c[Internal].commands.forEach((cmd) => all.push(cmd));
+        return all;
+      },
+    ]) {
+      const root = await initCommand({ ...wide(4) });
+      const all = read(root);
+
+      expect(all).toHaveLength(4);
+      for (const cmd of all) {
+        expect(lockedProps(cmd, ['args', 'commands', 'options']), cmd.name).toEqual([
+          true,
+          true,
+          true,
+        ]);
+        for (const opt of cmd[Internal].options.values() as Iterable<InternalOption>) {
+          expect(lockedProps(opt, ['alias', 'env', 'format', 'name', 'negate']), opt.name).toEqual([
+            true,
+            true,
+            true,
+            true,
+            true,
+          ]);
+        }
+      }
+    }
+  });
+
+  it('should lock a command the registry finds and the default it names', async () => {
+    const root = await initCommand({
+      name: 'app',
+      commands: { a: { default: true, options: { '--x': 'X' } }, b: { options: { '--y': 'Y' } } },
+    });
+
+    const found = root[Internal].commands.find('b')!;
+    expect(lockedProps(found, ['options'])).toEqual([true]);
+
+    const chosen = root[Internal].commands.default!;
+    expect(chosen.name).toBe('a');
+    expect(lockedProps(chosen, ['options'])).toEqual([true]);
+  });
+
+  it('should lock a command a hook is handed through its registries', async () => {
+    const seen: boolean[][] = [];
+    const schema: Schema = {
+      ...wide(3),
+      hooks: {
+        init: ({ commands }) => {
+          for (const cmd of commands.values()) {
+            seen.push(lockedProps(cmd, ['options']));
+          }
+        },
+      },
+    };
+
+    await initCommand({ ...schema });
+
+    expect(seen).toEqual([[true], [true], [true]]);
+  });
+
+  it('should hand a hook the whole tree and let it change it', async () => {
+    const schema: Schema = {
+      ...wide(3),
+      hooks: {
+        init: async ({ commands }) => {
+          await commands.add({ name: 'added', run: noop });
+        },
+      },
+    };
+
+    const root = await initCommand({ ...schema });
+
+    expect([...root[Internal].commands.keys()]).toEqual(['cmd0', 'cmd1', 'cmd2', 'added']);
+    expect(root[Internal].commands.get('added')?.name).toBe('added');
+  });
+
+  it('should still build a command with an init hook locked, because the hook is handed it at once', async () => {
+    const seen: boolean[][] = [];
+    const root = await initCommand({
+      name: 'app',
+      commands: {
+        child: {
+          options: { '--x': 'X' },
+          hooks: { init: ({ cmd }) => void seen.push(lockedProps(cmd, ['options'])) },
+        },
+      },
+    });
+
+    expect(seen).toEqual([[true]]);
+    expect(held(root, 'child')[Internal].unlocked).toBeUndefined();
+  });
+});
+
+describe('a bad declaration in a command nobody named', () => {
+  const bad: [string, Record<string, unknown>, RegExp][] = [
+    ['an option format', { options: { '---nope': 'x' } }, /option format/iu],
+    ['a spelling two options share', { options: { '-a, --one': 'x', '-a, --two': 'y' } }, /-a/u],
+    ['a path beside a run', { path: './x.js', run: noop }, /Cannot combine "path" with "run"/u],
+    ['a hidden that is not a boolean', { hidden: 'yes' }, /hidden/iu],
+    ['an alias that is a sibling', { alias: 'good' }, /sibling/u],
+    ['a non-function init hook', { hooks: { init: 'nope' } }, /init hook to be a function/u],
+  ];
+
+  it.each(bad)(
+    'should still throw for %s, on a run that names another command',
+    async (_, decl, message) => {
+      const schema: Schema = {
+        name: 'app',
+        commands: { good: { run: noop }, broken: { ...decl } as never },
+      };
+
+      await expect(
+        main({ argv: ['good'], schema, settings: { errorHandler: false } })
+      ).rejects.toThrow(message);
+      await expect(parse({ argv: ['good'], schema })).rejects.toThrow(message);
+    }
+  );
+});

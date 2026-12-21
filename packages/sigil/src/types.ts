@@ -468,6 +468,14 @@ export interface InternalCommandBase extends InternalBase {
    * under it is asked before it is made, so that a cycle is refused wherever it closes.
    */
   mountChain?: readonly string[];
+  /**
+   * Whether the properties `lockDerived()` makes read-only -- the command's own three and
+   * each of its options' five -- are still to be locked (SIG-1345). A command built as
+   * a declared child is not locked when it is built but when something first asks the
+   * registry that holds it for it, because nothing can assign to a command nobody
+   * holds. `lockCommand()` is what clears it.
+   */
+  unlocked?: boolean;
 }
 
 /** What marks a command as a mounted extension. */

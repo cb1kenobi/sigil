@@ -4,6 +4,7 @@ import { escapeControls } from '../../util/escape-controls.js';
 import { assertOwnCopy } from '../../util/foreign-internal.js';
 import { assertRegistryEntry } from '../../util/registry-entry.js';
 import { initCommand } from './init-command.js';
+import { lockCommand } from './lock-command.js';
 
 export class CommandRegistry extends Map<string, InternalCommand> {
   // null-prototype: a command really can be named `__proto__`, and on a plain
@@ -13,6 +14,74 @@ export class CommandRegistry extends Map<string, InternalCommand> {
   // read back truthy from a plain object and answered a lookup nothing declared
   #lookup: Record<string, string> = Object.create(null);
   #default: string | undefined;
+  /**
+   * Whether a command that was built without locking has been put in since the last
+   * time every command was locked: a hint that saves a scan, and never a promise that
+   * one is there (SIG-1345).
+   */
+  #unlocked = false;
+
+  /**
+   * Every command that leaves this registry is locked first (SIG-1345).
+   *
+   * A command built as a declared child is built without `lockDerived()`, which is more
+   * than half of what building one costs, and argv names one of fifty. What makes that
+   * safe is that nothing can assign to a command nobody holds, and this registry is the
+   * only way to hold one: `get()`, `find()` and `default` lock the one they return, and
+   * `values()`, `entries()`, `forEach()` and iteration lock every one before they start.
+   * `keys()`, `has()` and `size` hand out no command and lock nothing. A hook is handed
+   * the whole tree and sees the same commands it always saw.
+   *
+   * Inside this class a command is read through `super`, which asks for nothing to be
+   * locked, because what the registry reads of its own members -- a name, a set of
+   * aliases -- is not what locking is for.
+   */
+  override set(name: string, cmd: InternalCommand): this {
+    if (cmd[Internal]?.unlocked) {
+      this.#unlocked = true;
+    }
+    return super.set(name, cmd);
+  }
+
+  override get(name: string): InternalCommand | undefined {
+    const cmd = super.get(name);
+    if (cmd !== undefined) {
+      lockCommand(cmd);
+    }
+    return cmd;
+  }
+
+  override values(): MapIterator<InternalCommand> {
+    this.#lockAll();
+    return super.values();
+  }
+
+  override entries(): MapIterator<[string, InternalCommand]> {
+    this.#lockAll();
+    return super.entries();
+  }
+
+  override [Symbol.iterator](): MapIterator<[string, InternalCommand]> {
+    this.#lockAll();
+    return super[Symbol.iterator]();
+  }
+
+  override forEach(
+    callback: (value: InternalCommand, key: string, map: Map<string, InternalCommand>) => void,
+    thisArg?: unknown
+  ): void {
+    this.#lockAll();
+    super.forEach(callback, thisArg);
+  }
+
+  #lockAll(): void {
+    if (this.#unlocked) {
+      this.#unlocked = false;
+      for (const cmd of super.values()) {
+        lockCommand(cmd);
+      }
+    }
+  }
 
   /**
    * Registers a command.
@@ -107,7 +176,7 @@ export class CommandRegistry extends Map<string, InternalCommand> {
       // a `Map` keeps an existing key where it was
       this.set(to, loaded);
     } else {
-      const entries = [...this];
+      const entries = [...super.entries()];
       this.clear();
       for (const [name, cmd] of entries) {
         if (name === from) {
@@ -147,7 +216,7 @@ export class CommandRegistry extends Map<string, InternalCommand> {
   }
 
   find(name?: string): InternalCommand | undefined {
-    return name ? super.get(this.#lookup[name]) : undefined;
+    return name ? this.get(this.#lookup[name]) : undefined;
   }
 
   /**
@@ -155,7 +224,7 @@ export class CommandRegistry extends Map<string, InternalCommand> {
    * one registered command is marked `default`.
    */
   get default(): InternalCommand | undefined {
-    return this.#default === undefined ? undefined : super.get(this.#default);
+    return this.#default === undefined ? undefined : this.get(this.#default);
   }
 
   #claimDefault(cmd: InternalCommand): void {
@@ -217,16 +286,16 @@ export class CommandRegistry extends Map<string, InternalCommand> {
     // reachable through a rename, since `add()` passes no slot and a command
     // registered under its own name is a replacement rather than a sibling
     if (name !== slot && this.has(name)) {
-      throw renamedOntoName(slot, name, this.get(name)!);
+      throw renamedOntoName(slot, name, super.get(name)!);
     }
 
     for (const alias of cmd[Internal].aliases) {
       if (alias !== name && alias !== slot && this.has(alias)) {
-        throw shadowsName(name, alias, this.get(alias)!);
+        throw shadowsName(name, alias, super.get(alias)!);
       }
     }
 
-    for (const sibling of this.values()) {
+    for (const sibling of super.values()) {
       if (sibling.name !== name && sibling.name !== slot && sibling[Internal].aliases.has(name)) {
         throw shadowsName(sibling.name, name, cmd);
       }
