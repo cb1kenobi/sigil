@@ -9,6 +9,7 @@ await main({
       hidden: { alias: '!ls', load: () => import('./commands/remove.js') },
       comma: { alias: ['a,b'], load: () => import('./commands/remove.js') },
       empty: { alias: [''], load: () => import('./commands/remove.js') },
+      indexed: { alias: 'index', load: () => import('./commands/remove.js') },
       // ...and these are what an alias is
       fine: { alias: ['f', 'a!b', 'a@b'], load: () => import('./commands/remove.js') },
     },

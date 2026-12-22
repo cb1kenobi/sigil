@@ -930,6 +930,24 @@ describe('sigil check', () => {
       expect(process.exitCode).toBe(1);
     });
 
+    it('should fail on a commands.json alias of index, naming the file (SIG-1361)', async () => {
+      // beside an index module is the case the ticket names: `index` is the directory's own
+      const dir = linkedFixture(manifest, 'sigil-check-alias-index-');
+      writeFileSync(join(dir, 'src', 'commands', 'index.js'), 'export default { run() {} };\n');
+      writeFileSync(
+        join(dir, 'src', 'commands', 'commands.json'),
+        JSON.stringify({ list: { alias: 'index' } })
+      );
+
+      const { err } = await sigil('check', dir);
+
+      expect(err).toMatch(
+        /Invalid alias "index" for "list" in .*commands\.json: it is "index", which is the name of a directory's own command/
+      );
+      expect(err).not.toContain('no problems found');
+      expect(process.exitCode).toBe(1);
+    });
+
     it('should fail on a hand-declared alias a route name could not be, with what to do instead (SIG-688)', async () => {
       // the runtime refuses it on every start, so a check that passed it would pass an app
       // that cannot run

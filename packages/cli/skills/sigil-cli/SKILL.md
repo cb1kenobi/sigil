@@ -178,7 +178,7 @@ These are the runtime's routing rules (its skill explains them); this is what
   `/` or a control or format character, or starts with `<`, `[`, `!` or `@`. A route is named exactly as its
   file. Rename it, and alias or hide it in a `commands.json` instead.
 - **Error:** an alias that is empty, has whitespace, a `,` or a `/`, starts
-  with `<`, `[`, `!` or `@`, or holds a control or format character -- in a
+  with `<`, `[`, `!` or `@`, is spelled `index`, or holds a control or format character -- in a
   `commands.json`, or in the `alias` property of a command written in the
   schema. An alias is held to the same rules as a route's name, the error says
   what to write instead (`hidden` rather than a leading `!`), and a
