@@ -51,7 +51,7 @@ A command module that says `feature` only inside itself is gated once it loads, 
 Highest first:
 
 1. **The environment's list**, `DEPLOYER_FEATURES=newShip,-dryRuns`. `name` turns one on, `-name` turns it off, and a name nothing declares is ignored. Nothing else about features is read from the environment.
-   - The variable is the schema's `name` upper-cased, with anything that is not an ASCII letter, a digit or `_` turned into `_`, so `my-deployer` reads `MY_DEPLOYER_FEATURES`, then `_FEATURES`.
+   - The variable is the schema's `name` upper-cased, with anything that is not an ASCII letter, a digit or `_` turned into `_`, then `_FEATURES`, so `my-deployer` reads `MY_DEPLOYER_FEATURES`.
    - Where there is no `name` it is `SIGIL_FEATURES`, which every sigil app reads, so name the app.
    - `settings: { featuresEnv: 'DEPLOYER_ON' }` chooses another variable, and `false` reads none.
 2. **The config** handed to `main({ config })`, at `features.newShip`. That is a `Config`, or anything with a synchronous `get(path)`. A value that is not a boolean is a `CLIError`: a message for the person who wrote the file, with no stack.
