@@ -1044,7 +1044,12 @@ app leaks. Five decisions came with it.
   bare `effect()` from a component body, by design. It calls `defaultScopeEffect()` now, the
   same function without the check. That was the audit's only finding: no other `effect()` or
   `resource()` call in `packages/*/src`, the registry, the examples, the demos or the website is
-  reachable from a component body (the demos that call one are scripts), so nothing else moved.
+  reachable from a component body (the demos that call one are scripts). The audit left out
+  `benchmarks/`, which is its own pnpm root, and CI found the one there: `tui.test.mjs` made the
+  stress timer's slow effect inside `App`. It is made beside the state now, outside the body,
+  because it is the machine's and must run after the write rather than in the frame, which a
+  `createEffect()` does not -- measured, the frame-alone median went from a fraction of the
+  effect to the whole 25 ms of it.
   Cost: one boolean read on a bare `effect()`, and a save, a clear and a restore of it around each
   effect run.
 

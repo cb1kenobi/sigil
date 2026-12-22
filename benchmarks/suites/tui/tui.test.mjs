@@ -249,18 +249,19 @@ describe("the stress frame's timer", () => {
   const slow = () => {
     const n = new State(0);
     let reading = 0;
+    // an effect, which runs on a microtask after the write and not in the frame. It is the
+    // machine's and not the component's, so it is made here rather than in `App`: a bare
+    // `effect()` in a component body throws SIGIL_BARE_EFFECT_IN_COMPONENT (SIG-1382), and the
+    // component's own `createEffect()` runs in the frame, which is the one thing this is not
+    effect(() => {
+      n.get();
+      const until = performance.now() + EFFECT_MS;
+      while (performance.now() < until) {
+        // the effect's work
+      }
+    });
     return {
-      App: () => {
-        // an effect, which runs on a microtask after the write and not in the frame
-        effect(() => {
-          n.get();
-          const until = performance.now() + EFFECT_MS;
-          while (performance.now() < until) {
-            // the effect's work
-          }
-        });
-        return ui`<box><text>${() => String(n.get())}</text></box>`;
-      },
+      App: () => ui`<box><text>${() => String(n.get())}</text></box>`,
       produce: () => ++reading,
       apply: (/** @type {number} */ value) => n.set(value),
       step() {
