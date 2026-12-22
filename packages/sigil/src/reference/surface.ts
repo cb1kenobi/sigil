@@ -71,7 +71,13 @@
 
 import { choiceTokens, listedTokens, segmentFor, tokensFor } from '../completion/spec.js';
 import { defaultFeatures } from '../features/defaults.js';
-import { hasFeatureStore, installFeatures, withFeatures } from '../features/slot.js';
+import { holdsAll } from '../features/defaults.js';
+import {
+  currentFeatures,
+  hasFeatureStore,
+  installFeatures,
+  withFeatures,
+} from '../features/slot.js';
 import { initCommand } from '../parser/command/init-command.js';
 import { GatedOffError, loadCommand } from '../parser/command/load-command.js';
 import type { OptionRegistry } from '../parser/option/option-registry.js';
@@ -608,7 +614,7 @@ export async function commandSurface(
   // `main()` reads the features it resolved
   // and one that is not under a `main()` has no run to read, so it is the defaults, which is what a
   // page is, rather than every declaration there is
-  if (options.gates === 'current' && hasFeatureStore()) {
+  if (options.gates === 'current' && hasFeatureStore() && holdsAll(currentFeatures(), schema)) {
     return surfaceOf(schema, options, false);
   }
 

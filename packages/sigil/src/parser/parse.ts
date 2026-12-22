@@ -1384,6 +1384,24 @@ async function parseArgv(state: ParseState): Promise<void> {
 }
 
 /**
+ * Whether an active option writes a destination. `find()` answers by spelling and by the bare
+ * name, so `dryRun` does not reach an option called `dry-run`; the destination is what
+ * `camelCase()` makes of the name.
+ *
+ * @param options - A context's options.
+ * @param dest - The destination.
+ * @returns Whether one of them writes it.
+ */
+function ownsDestination(options: ReadonlyMap<string, InternalOption>, dest: string): boolean {
+  for (const opt of options.values()) {
+    if (camelCase(opt.name) === dest) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
  * Whether a spelling is one a feature turned off, in a context that would have read it and
  * with no active option in the chain that claims it.
  *
@@ -1404,7 +1422,7 @@ function isDisabledSpelling(
   let disabled = false;
   for (const ctx of contexts) {
     const { options } = ctx[Internal];
-    if (options.find(spelling) !== undefined || options.find(dest) !== undefined) {
+    if (options.find(spelling) !== undefined || ownsDestination(options, dest)) {
       return false;
     }
     disabled ||= options.disabled(spelling, dest);

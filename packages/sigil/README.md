@@ -1271,8 +1271,8 @@ registered when the schema is, so it is for a test and for the code that reads
 
 A schema an extension mounts is outside all of this: its `features` are not read, and a
 `feature` inside it is neither applied nor refused. A command line a REPL or a completion
-popup reads against is gated by the host's answers, or by the declared defaults where there
-is no host.
+popup reads against is gated by the host's answers, or by the declared defaults and the list variable where
+there is no host.
 
 A command module that says `feature` only inside itself is gated once it loads, and
 until then a routed command is listed, so name the gate where it is read before

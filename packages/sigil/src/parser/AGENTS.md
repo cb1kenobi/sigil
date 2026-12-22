@@ -4475,8 +4475,8 @@ every declaration.
   keys in a config path and in a list on the command line. Booleans only: a value with
   more states is ordinary config. `default` is `true` or `false`. `SIGIL_FEATURE_INVALID` covers a malformed declaration, a
   `feature:` that is not a name, and a non-boolean answer from `decideFeatures`; a non-boolean
-  config value is a plain `TypeError` (it is the app's config rather than the schema, and a code
-  links to a guide about the schema); and `SIGIL_FEATURE_UNKNOWN` is a
+  config value is a `CLIError` (the app's config rather than the schema, and a message for the
+  person who wrote it); and `SIGIL_FEATURE_UNKNOWN` is a
   declaration's `feature:` naming nothing declared -- found when the declaration is built,
   so a typo is a failure on every run rather than a command that is quietly always off.
 - **The order is the environment, then the config, then the app's function, then the
@@ -4521,7 +4521,8 @@ every declaration.
   `DEBUG=sigil:features`, and consults neither environment nor config, because a built app
   may have had a feature removed. `setFeature()` is an in-memory override over every
   source; it moves the answer and **not the tree**, so a command gated off when the tree
-  was built stays absent until one is built again (a REPL builds one per line).
+  was built stays absent until one is built again (a REPL's line builds one per line it runs, while its
+  completer's tree is built once when the command line opens).
 - **A disabled option's spelling is refused, never passed through.** `allowUnknownOptions`
   turns `--turbo` into `turbo: true`, which would let a gated option be reached by anyone
   who guessed it; so the registry remembers the spellings it declined (`#disabled`) and
@@ -4566,10 +4567,12 @@ every declaration.
   stores are a follow-up.
 - **What is built with no `main()` call is gated by the declared defaults, and by the host's
   answers when there is a host.** `openCommandLine()` takes the host's store when it declares
-  every name the schema does and `defaultFeatures(schema)` otherwise, and runs its imports in
+  every name the schema does and `environmentFeatures(schema)` -- the defaults with the list
+  variable pinned over them, which is what a line's own `main()` reads -- otherwise, and runs its imports in
   that store so a command loaded later is gated too. `commandSurface(.., { gates: 'current' })`
-  falls back to the defaults outside a call, and the REPL forwards what the host decided to
-  each line's own `main()` through `decideFeatures`. Completion scripts generated outside any
+  falls back to the defaults outside a call or under a store that is not this schema's, and the REPL forwards what the host decided to
+  each line's own `main()` through `decideFeatures`, which ranks below a variable that pins the
+  feature, so a host's `setFeature()` against a pinned variable is not carried to a line. Completion scripts generated outside any
   `main()` still see everything (the toolchain's reading), which is a follow-up.
 - **`currentFeatures()` is the call's own store, else the newest one still live.** Calls end in
   any order, so the fallback is a list a store leaves wherever it stands rather than one

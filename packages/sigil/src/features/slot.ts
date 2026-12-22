@@ -165,19 +165,20 @@ export function gatedOff(feature: unknown, where: () => string): boolean {
     return false;
   }
 
+  // asked before the name is checked, so that what an extension wrote is not the host's to
+  // refuse in words about a feature. A mounted extension declares features of its own, which the host's schema does not and
+  // cannot be made to: its gates are not applied and not refused, since a working app must not
+  // become unmountable, and its `features` are not read
+  if (mountChains.getStore() !== undefined) {
+    return false;
+  }
+
   if (typeof feature !== 'string' || !FEATURE_NAME.test(feature)) {
     throw diagnostic(
       TypeError,
       'SIGIL_FEATURE_INVALID',
       `Expected the feature of ${where()} to be the name of a declared feature, not ${escapeControls(feature)}`
     );
-  }
-
-  // a mounted extension declares features of its own, which the host's schema does not and
-  // cannot be made to: its gates are not applied and not refused, since a working app must not
-  // become unmountable, and its `features` are not read
-  if (mountChains.getStore() !== undefined) {
-    return false;
   }
 
   const store = slots.getStore()?.store;

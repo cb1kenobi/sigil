@@ -1,4 +1,5 @@
 import { openCommandLine } from '../../src/completion/command-line.js';
+import { commandLine } from '../../src/components/command-repl.js';
 import { currentFeatures, installFeatures, withFeatures } from '../../src/features/slot.js';
 import { FeatureStore } from '../../src/features/store.js';
 import { getFeature, listFeatures, setFeature } from '../../src/index.js';
@@ -852,5 +853,90 @@ describe('a module gate that is not the placeholder’s', () => {
 
     expect(off.err).toContain('Unexpected argument "x"');
     expect(on.result).toEqual({ ok: true, value: 'x' });
+  });
+});
+
+describe('an option whose destination another active option shares by a dashed name', () => {
+  it('should read the camel and snake cases of the active one, not refuse them', async () => {
+    vi.stubEnv('DEMO_FEATURES', '');
+    const schema = {
+      commands: { go: { options: { '--dry-run': {} }, run: ({ argv }) => ({ ...argv }) } },
+      features: { f: {} },
+      name: 'demo',
+      options: { '--dry-run': { feature: 'f' } },
+    } as Schema;
+    for (const spelling of ['--dryRun', '--dry_run']) {
+      const out = await runCommand({ argv: ['go', spelling], schema });
+
+      expect(out.code, spelling).toBe(0);
+    }
+  });
+});
+
+describe('a command line a REPL reads', () => {
+  it('should agree with the line it runs, for a list variable and for a host that decided', async () => {
+    vi.stubEnv('DEMO_FEATURES', 'newDeploy');
+    const bare = await commandLine({ schema: gated() });
+    const ranBare = await bare.run('deploy2');
+
+    expect(ranBare.exitCode).toBe(0);
+    expect(await completed(bare)).toContain('deploy2');
+
+    vi.stubEnv('DEMO_FEATURES', '');
+    let hosted: { exitCode: number } | undefined;
+    let offeredByHost: string[] = [];
+    await runCommand({
+      argv: ['probe'],
+      config: { get: (path: string) => (path === 'features.newDeploy' ? true : undefined) },
+      schema: {
+        ...gated(),
+        commands: {
+          ...(gated().commands as Record<string, never>),
+          probe: {
+            async run({ schema }) {
+              const line = await commandLine({ schema });
+              hosted = await line.run('deploy2');
+              offeredByHost = await completed(line);
+            },
+          },
+        },
+      } as Schema,
+    });
+
+    expect(hosted?.exitCode).toBe(0);
+    expect(offeredByHost).toContain('deploy2');
+  });
+});
+
+/** The labels a command line completes at an empty line. */
+async function completed(line: Awaited<ReturnType<typeof commandLine>>): Promise<string[]> {
+  const done = await line.completer('', 0, new AbortController().signal);
+  return (done?.items ?? []).map((one) => (typeof one === 'string' ? one : one.label));
+}
+
+describe('a surface under a store that is not the schema’s', () => {
+  it('should answer the defaults for gates: current, and not throw', async () => {
+    let surface: unknown;
+    await withFeatures(async () => {
+      installFeatures(new FeatureStore(new Map()));
+      surface = await commandSurface(gated(), { gates: 'current' });
+    });
+
+    expect(JSON.stringify(surface)).not.toContain('deploy2');
+  });
+});
+
+describe('an extension whose own declaration is malformed', () => {
+  it('should not put words about a feature in front of the end user', async () => {
+    const dir = sigilPackage('features-bad', {
+      module:
+        "export default { commands: { hello: { feature: 'not a name!', run: () => 'hi' } } };\n",
+    });
+    const out = await runCommand({
+      argv: ['deploy', 'hello'],
+      schema: { extensions: { deploy: dir }, name: 'demo' } as Schema,
+    });
+
+    expect(out.err).not.toMatch(/feature/iu);
   });
 });
