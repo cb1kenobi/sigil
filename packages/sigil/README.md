@@ -4495,8 +4495,12 @@ terminal; pass --region <us|eu>` -- and the code `missing-option` (or
 answers it is what the user supplied: a value in argv, one from the option's
 environment variable, one `main({ input })` passed, or a `default` the declaration
 names. A flag's implied `false` is not an answer -- nobody said it -- so
-`confirm({ option: '--yes' })` still asks unless `--yes`, `--no-yes`, its variable
-or an `input` of `yes` was used. A given value is
+`confirm({ option: '--yes' })` still asks unless `--yes`, its variable or an `input` of
+`yes` was used -- or `--no-yes`, **where the command declares it** (`'--no-yes': {}`),
+which is the negated twin, shares the destination, and answers no. `--yes=false`
+answers no with nothing else declared. Where only `--yes` is declared, `--no-yes` is
+an undeclared option, and an undeclared `no-` is not read as negation, so it answers
+nothing: the prompt still asks, and a schema with `allowUnknownOptions: false` refuses it. A given value is
 held to what a typed one is: `select()` and `multiselect()` refuse a value that is
 not one of the choices on offer, a disabled one included, and `text()` runs its
 `validate`, each as `invalid-value`. `min` and `max` are about what a person ticks
