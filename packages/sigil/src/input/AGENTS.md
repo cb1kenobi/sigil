@@ -936,7 +936,7 @@ structural `FocusSource` rather than a type `/form` imports, which is how the in
 stack stays out of that entry.
 
 - **Called at the commit, with the focus that really moved.** In the `then` step of
-  `moveFocus()`, after `current.set()` and before the scroll into view and before any
+  `moveFocus()`, after `current.set()` and the scroll into view and before any
   `onFocusChange` is told, so a listener reads `current` and finds the new element and
   writes an ordinary state. The previous element is read off `current` before the
   write and **not** off `focus()`'s own `previous`, which is the element a move this
@@ -946,12 +946,22 @@ stack stays out of that entry.
   a move was superseded` fails with `previous` put back.
 - **One call per move, not per frame and not per value.** A `focus()` onto the
   element that already has it returns before anything, as it always did, so it says
-  nothing. A handler of `onFocusChange` that moves the focus on makes a move of its own
+  nothing -- and so does a superseded move that ends where the focus already was
+  (`one -> two`, with the mark callback putting it back on `one`): `was !== element` is
+  asked at the commit, because `focus()`'s own early return compares against the
+  element the open move is writing towards. A handler of `onFocusChange` that moves the focus on makes a move of its own
   and is announced in order.
 - **Every listener is called, and what they threw is raised after.** The scroll into
-  view runs whatever a listener threw, for the reason the three steps of a move each
-  run: a listener's own bug must not leave the focus half-committed. It is raised the
-  way `moveFocus()` raises everything else, once the move is whole.
+  view and `lastIndex` are done first, so that a listener's own bug cannot skip them
+  and a listener that moves the focus leaves the ring's position on what it moved to.
+  What was thrown is raised the way `moveFocus()` raises everything else, once the
+  move is whole.
+- **A listener that moves the focus is a limit, not a feature.** Its move commits and
+  is announced at once, so a listener registered after it hears the nested move before
+  the one it was moved out of, and one that keeps moving the focus round a cycle runs
+  out of stack where `onFocusChange` is bounded by `MAX_TELLS`. A move that has to
+  follow another belongs in an `onFocusChange` handler, which is queued and bounded.
+  `onMove()` is for reading moves, which is all `touchOnLeave()` does with it.
 - **Disposal is the subscriber's.** There is no owner in the input stack to dispose a
   listener, so `onMove()` hands back its unsubscribe, which is what `onCleanup()` is
   given.

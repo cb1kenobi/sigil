@@ -369,9 +369,10 @@ export function createFocusRing(context: FocusContext): FocusState {
             // which never held the focus, where the one that did is the one that was left
             const was = current.get();
             current.set(element);
+            // announced last, in a `finally`: a listener may move the focus, and its move
+            // commits whole -- `lastIndex` and the scroll included -- so what is written
+            // after it would be the old element's over the new one's
             try {
-              current.announce(was, element);
-            } finally {
               if (element) {
                 lastIndex = ringPosition(focusables(root, context.hiddenBySheet), element, root);
                 // and it is brought on screen, unconditionally. The ring already
@@ -382,6 +383,11 @@ export function createFocusRing(context: FocusContext): FocusState {
                 // into a long list moves a highlight nobody can find, which reads as
                 // an app that stopped responding
                 scrollIntoView(element);
+              }
+            } finally {
+              // a superseded move can end where the focus already was, which is not a move
+              if (was !== element) {
+                current.announce(was, element);
               }
             }
           },

@@ -721,7 +721,7 @@ was tested, and the sabotage pass, are in
   `actions: []` until then, because an action could not be disabled and a dialog
   with actions opened on a button. The form's state is made before `openModal()` --
   it is signals, and Sign in has to read it while the body is yet to be built --
-  and the fields and `touchOnLeave()`, which has an effect, are in the `body`
+  and the fields and `touchOnLeave()`, which holds a subscription, are in the `body`
   function (SIG-335), which the dialog's owner disposes with the buttons' own
   effects. Sign in is not marked `default`: the password field's `onSubmit` takes
   Enter first, and is what shows every error on an invalid one. The dialog used to

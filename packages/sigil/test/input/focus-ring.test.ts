@@ -509,6 +509,40 @@ describe('onMove', () => {
     expect(moves).toStrictEqual(['one>three']);
   });
 
+  it('should say nothing for a superseded move that ends where the focus already was', () => {
+    const { first, root, second } = tree();
+    const { focus } = build(root);
+    let marks = -1;
+    createTree(root, () => {
+      if (marks >= 0 && ++marks === 1) {
+        focus.focus(first);
+      }
+    });
+    focus.focus(first);
+    const moves = record(focus);
+    marks = 0;
+    focus.focus(second);
+    expect(focus.current.get()).toBe(first);
+    expect(moves, 'one never left').toStrictEqual([]);
+  });
+
+  it('should leave the ring on what a listener moved the focus to', () => {
+    const { first, root, second, third } = tree();
+    const { focus, reconcile } = build(root);
+    focus.current.onMove((_, next) => {
+      if (next === first) {
+        focus.focus(third);
+      }
+    });
+    focus.focus(second);
+    focus.focus(first);
+    expect(focus.current.get()).toBe(third);
+    third.remove();
+    expect(reconcile()).toBe(true);
+    // the last place in the ring, clamped, which is where third sat -- and not first's
+    expect(focus.current.get()).toBe(second);
+  });
+
   it('should be told of a repair that hands the focus on', () => {
     const { first, root } = tree();
     const { focus, reconcile } = build(root);

@@ -12834,7 +12834,7 @@ tooltip were split off as SIG-213 and SIG-214 and are not here.
   What the settings login does with it: the form's state (`createForm()`, `busy`)
   is made before `openModal()`, since it is signals with no effect in it and the
   action's `disabled` has to read it while the body is yet to be built; the body
-  function holds the fields and `touchOnLeave()`, which is the part with an effect.
+  function holds the fields and `touchOnLeave()`, which is the part with a subscription.
   Sign in is not the `default`: the password field's own `onSubmit` is what shows
   every error on an invalid Enter, which a disabled default could not. The git
   client's and the file manager's `ask()` dialogs and the commit dialog dropped
