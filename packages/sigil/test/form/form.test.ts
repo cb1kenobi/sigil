@@ -352,6 +352,48 @@ describe('touchOnLeave over the router focus (SIG-1371)', () => {
     expect(form.fields.a.touched.get(), 'a stopped listener touches nothing').toBe(false);
   });
 
+  it('should unsubscribe from a source once, when its unsubscribe does not survive a second call (SIG-1375)', () => {
+    const form = createForm({ a: '' });
+    const only = box();
+    type Move = (previous: Element | undefined, next: Element | undefined) => void;
+    const listeners: Move[] = [];
+    let focused: Element | undefined;
+    // the hand-written unsubscribe a custom source is likely to have: called a second time,
+    // `indexOf()` is -1 and `splice(-1, 1)` takes the last listener, whoever that is
+    const source = {
+      get: (): Element | undefined => focused,
+      onMove(listener: Move): () => void {
+        listeners.push(listener);
+        return () => {
+          listeners.splice(listeners.indexOf(listener), 1);
+        };
+      },
+    };
+    const move = (next: Element | undefined): void => {
+      const previous = focused;
+      focused = next;
+      for (const listener of [...listeners]) {
+        listener(previous, next);
+      }
+    };
+    const heard: (Element | undefined)[] = [];
+    source.onMove((previous) => {
+      heard.push(previous);
+    });
+    let dispose = (): void => {};
+    let stop = (): void => {};
+    createRoot((end) => {
+      dispose = end;
+      stop = touchOnLeave(source, form, new Map<Element, 'a'>([[only, 'a']]));
+    });
+    dispose();
+    stop();
+    move(only);
+    move(undefined);
+    expect(heard, 'the other listener heard both moves').toEqual([undefined, only]);
+    expect(form.fields.a.touched.get(), 'a stopped listener touches nothing').toBe(false);
+  });
+
   it('should leave a source with only get() read once per frame, which is a limit and not a promise', () => {
     const form = createForm({ a: '', b: '', c: '' });
     const [first, second, third] = [box(), box(), box()];

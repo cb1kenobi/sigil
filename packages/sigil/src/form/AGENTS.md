@@ -95,18 +95,22 @@ behaviour unchanged and its own tests passing.
   coded diagnostic would have been a second rule for the same situation, and a
   refusal would have broken the test double and the app-owned focus the entry above
   keeps working. Under an owner the owner calls the same function at disposal and
-  the caller needs not; calling it as well is harmless, because both stops are
-  idempotent for sigil's own sources, and `FocusSource.onMove` says its unsubscribe must be.
+  the caller needs not; calling it as well is harmless. `createEffect()`'s disposer is
+  idempotent, and on the `onMove` path `touchOnLeave()` guards the source's unsubscribe with a
+  flag so it is called once, rather than asking every `FocusSource` to survive a second call:
+  the custom sources this subpath is published for are the ones most likely to unsubscribe with
+  `splice(indexOf(fn), 1)`, which on a second call takes the last listener instead.
   One difference is left: a caller's stop on the `onMove` path leaves its closure in the
   owner's cleanups until the owner goes, where `createEffect()`'s disposer takes itself off the
   owner, and only `onCleanup()` could change that. `onCleanup()` itself is **unchanged** and does not say so under
   `DEBUG`: it would reach every caller, `onCleanup()` with no owner is
   the legitimate way a helper written for both situations behaves, and the renderer's
-  AGENTS.md records no decision for a warning there. Pinned by the four
-  tests under `touchOnLeave over the router focus (SIG-1371)`, one per path with no owner and one
-  for stopping twice on each path. The `onMove` one subscribes another listener first and
-  checks it still hears every move after both stops, because a second unsubscribe that goes
-  wrong does so silently: it takes some other listener rather than throwing.
+  AGENTS.md records no decision for a warning there. Pinned by the five
+  tests under `touchOnLeave over the router focus (SIG-1371)`: one per path with no owner, one
+  for stopping twice on each path, and one over a custom source whose unsubscribe does not
+  survive a second call. The `onMove` ones subscribe another listener first and check it
+  still hears every move after both stops, because a second unsubscribe that goes wrong does
+  so silently: it takes some other listener rather than throwing.
 
 - **The error line is the app's, and is not published as an element.** `Problem`
   in the example is one text node over `field.message`, which is already the

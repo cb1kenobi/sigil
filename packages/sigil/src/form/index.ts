@@ -270,8 +270,8 @@ export interface FocusSource {
   get(): Element | undefined;
   /**
    * Calls a function at every move of the focus -- the element that had it and the one that has
-   * it now -- at the moment it moves, and returns what stops it, which may be called more than once: under an owner both the owner and the
-   * caller of `touchOnLeave()` call it. A source without it is read once
+   * it now -- at the moment it moves, and returns what stops it. `touchOnLeave()` calls that at
+   * most once, however many times its own stop is called. A source without it is read once
    * per frame instead, which is every move it sees and not every move there was.
    */
   onMove?(listener: (previous: Element | undefined, next: Element | undefined) => void): () => void;
@@ -308,12 +308,21 @@ export function touchOnLeave<V extends object>(
   fields: ReadonlyMap<Element, keyof V>
 ): () => void {
   if (current.onMove !== undefined) {
-    const stop = current.onMove((previous) => {
+    const unsubscribe = current.onMove((previous) => {
       const left = previous === undefined ? undefined : fields.get(previous);
       if (left !== undefined) {
         form.touch(left);
       }
     });
+    // under an owner both the owner and the caller may stop it, and a source's own unsubscribe
+    // need not survive a second call: `splice(indexOf(fn), 1)` takes some other listener then
+    let stopped = false;
+    const stop = (): void => {
+      if (!stopped) {
+        stopped = true;
+        unsubscribe();
+      }
+    };
     onCleanup(stop);
     return stop;
   }
