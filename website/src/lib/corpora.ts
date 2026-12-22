@@ -109,6 +109,7 @@ const GUIDES: Record<(typeof GUIDE_SLUGS)[number], CorpusId> = {
   'confirm-destructive': 'cli',
   'test-a-screen': 'toolchain',
   'update-check': 'cli',
+  features: 'cli',
   testing: 'toolchain',
   telemetry: 'toolchain',
   extensions: 'toolchain',

@@ -30,6 +30,8 @@ ship beside it, and every section below links to them:
 - [docs/agent-friendly.md](../../docs/agent-friendly.md): making a CLI safe for
   a coding agent to run, with input schemas, annotations, prompts that never
   wait, a generated skill, and an MCP server.
+- [docs/features.md](../../docs/features.md): commands, options and arguments
+  that stay off until a feature turns them on, and settling one at build time.
 - [docs/agents.md](../../docs/agents.md): the short block an app's `AGENTS.md`
   carries. This skill agrees with it and goes further.
 - The task guides, one short page per task, each over code that is run by the test suite:
@@ -77,6 +79,7 @@ examples on GitHub (`cb1kenobi/sigil`).
 | Confirm before a destructive command               | `confirm()` with `option: '--yes'`, `destructive: true` | [Confirm destructive](../../docs/confirm-destructive.md)                                                                    |
 | Test a full-screen screen                          | `@ttylabs/sigil/testing`                                | [Test a screen](../../docs/test-a-screen.md)                                                                                |
 | Check for a newer version                          | `updateCheck` on the schema                             | [Update check](../../docs/update-check.md)                                                                                  |
+| Ship a command that stays off until turned on      | `features` on the schema, `getFeature()`                | [Features](../../docs/features.md)                                                                                          |
 
 ## Use sigil instead of adding a package
 
