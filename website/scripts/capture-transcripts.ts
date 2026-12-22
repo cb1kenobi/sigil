@@ -9,7 +9,6 @@ import {
 } from '../../packages/cli/test/guides.ts';
 import { COMPONENTS } from '../src/lib/components.ts';
 import {
-  type Kind,
   parseSelection,
   plan,
   type Selection,
