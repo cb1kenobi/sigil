@@ -49,7 +49,7 @@ const prompts = [
     ask: (where) => textPrompt({ ...where, message: QUESTION }),
     key: 'text',
     keys: ['Show the diff', KEYS.enter],
-    name: 'text(), which used to cut the answer rather than stack it',
+    name: 'textPrompt(), which used to cut the answer rather than stack it',
   },
   {
     ask: (where) => toggle({ ...where, message: 'Send a notification for every change?' }),
