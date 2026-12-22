@@ -349,7 +349,16 @@ export function foldDeclarations(
       !parent.computed &&
       parents.get(parent)?.type === 'ObjectExpression'
     ) {
-      doom(parents.get(parent) as ObjectExpression, parent);
+      // only a `commands` map's entry is deleted: a map the build cannot place may be an
+      // `options` map, whose entry deleted would free a spelling the app refuses from source
+      if (heldBy(parents.get(parent)!) === 'commands') {
+        doom(parents.get(parent) as ObjectExpression, parent);
+        return;
+      }
+      fail(
+        object.start,
+        `this declaration names "${shown}", which is settled off, and is a value in an object the build cannot tell is a \`commands\` map or an \`options\` map, so it cannot tell whether to delete it or keep its spelling refused; write the map in the declaration it belongs to, as \`commands: { ... }\` or \`options: { ... }\``
+      );
       return;
     }
 
@@ -482,19 +491,8 @@ export function foldDeclarations(
       parent?.type === 'Property' &&
       parent.value === node &&
       parents.get(parent)?.type === 'ObjectExpression' &&
-      (() => {
-        const map = parents.get(parent)!;
-        let holder: Node | undefined = parents.get(map);
-        while (holder && ERASED.has(holder.type)) {
-          holder = parents.get(holder);
-        }
-        return (
-          (holder?.type === 'Property' &&
-            !holder.computed &&
-            propertyKey(holder as Property) === 'options') ||
-          (!parent.computed && (propertyKey(parent as Property) ?? '').startsWith('-'))
-        );
-      })();
+      (heldBy(parents.get(parent)!) === 'options' ||
+        (!parent.computed && (propertyKey(parent as Property) ?? '').startsWith('-')));
 
     const added =
       parent?.type === 'CallExpression' &&
@@ -535,6 +533,23 @@ export function foldDeclarations(
       .map((member) => source.slice(member.start, member.end));
 
     return { node: object, text: `{ ${[...carried, 'feature: false'].join(', ')} }` };
+  }
+
+  /**
+   * The name of the property an object literal is the value of, through `as const` and the
+   * like, or `undefined` where it is held by anything else: a variable, a call, an array.
+   *
+   * @param map - The object literal.
+   * @returns `commands` for `commands: { ... }`, and so on.
+   */
+  function heldBy(map: Node): string | undefined {
+    let holder = parents.get(map);
+    while (holder && ERASED.has(holder.type)) {
+      holder = parents.get(holder);
+    }
+    return holder?.type === 'Property' && !holder.computed
+      ? propertyKey(holder as Property)
+      : undefined;
   }
 
   /** Whether a call registers a declaration: `options.add({ ... })`, `args.push({ ... })`. */

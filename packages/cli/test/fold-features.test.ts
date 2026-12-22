@@ -445,6 +445,30 @@ export default {
     expect(code).toContain(`options.add({ name: 'turbo', feature: false })`);
   });
 
+  it('should refuse an entry of a map it cannot tell is commands or options, rather than delete it', () => {
+    // deleting `turbo` would free `--turbo`, which `allowUnknownOptions` then reads as a value
+    for (const source of [
+      `const opts = { turbo: { desc: 'T', feature: 'off' } };\nexport default { options: opts };`,
+      `export default { options: defineOptions({ turbo: { desc: 'T', feature: 'off' } }) };`,
+      `const cmds = { gone: { feature: 'off', run() {} } };\nexport default { commands: cmds };`,
+    ]) {
+      const { code, failures } = declarations(source);
+
+      expect(failures, source).toHaveLength(1);
+      expect(failures[0]!.message).toContain('cannot tell is a `commands` map or an `options` map');
+      expect(code, source).toBe(source);
+    }
+  });
+
+  it('should still delete an entry of a commands map, through the type syntax around it', () => {
+    const { code, failures } = declarations(
+      `export default { commands: { keep: {}, gone: { feature: 'off' } } as const };`
+    );
+
+    expect(failures).toEqual([]);
+    expect(code).toBe(`export default { commands: { keep: {} } as const };`);
+  });
+
   it('should refuse a declaration it would delete from among several arguments of a call', () => {
     const { code, failures } = declarations(
       `export default { hook({ args }) { args.push('[entry]', { name: 'x', feature: 'off' }); } };`

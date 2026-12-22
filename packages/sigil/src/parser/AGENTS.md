@@ -4655,10 +4655,12 @@ every declaration.
   - **A declaration a settled feature gates is rewritten where it is written
     (`fold-declarations.ts`).** Settled on, the `feature` property is removed -- the declaration
     is an ordinary one. Settled off, a command or an argument is deleted whole, an inline `run`
-    included, from the array, the object or the `add()`/`push()` call it is an item of (a
+    included, from the array, the `commands: { ... }` map or the `add()`/`push()` call it is an item of (a
     `command({ ... })` or a TypeScript wrapper is climbed through; any other call is not, since it may
     do something besides carry the literal, and an `add()` or a `push()` given several arguments is
-    refused rather than voided whole). A call taken out is written as `void 0`, so only where nothing
+    refused rather than voided whole). An entry of a map held by anything else -- a variable, a helper call --
+    fails the build, because the build cannot tell a `commands` map from an `options` map there, and
+    deleting an option frees its spelling. A call taken out is written as `void 0`, so only where nothing
     reads what it returns -- a statement of its own, the operand of an `await` that is one, or an
     arrow function's body that is a `.forEach()` callback. Anywhere else (`.then(done)`, a `const`, a
     length, a `.map()` callback) the build fails naming
