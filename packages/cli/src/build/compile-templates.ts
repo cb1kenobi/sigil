@@ -70,8 +70,7 @@ import { parseModule } from './parse-module.ts';
 import { TAG_MODULE, templatesIn, type FoundTemplate, type TemplatesOptions } from './templates.ts';
 import { CLIError } from '@ttylabs/sigil';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
-import { Expr, splitDiagnostic } from '@ttylabs/sigil/internal/toolchain';
-import { parse, type IRNode } from '@ttylabs/sigil/template';
+import { Expr, type IRNode, parse, splitDiagnostic } from '@ttylabs/sigil/internal/toolchain';
 import MagicString from 'magic-string';
 
 /** What compiling a module's templates produced. */

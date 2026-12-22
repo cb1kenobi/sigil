@@ -15,7 +15,7 @@
  *
  * function App() {
  *   const app = useApp();
- *   app.input?.bind((event) => {
+ *   app.input.bind((event) => {
  *     if (event.key.name === 'enter') {
  *       event.stop();
  *       app.exit(); // 0
@@ -570,11 +570,16 @@ export const AppContext: Context<App | undefined> = createContext<App | undefine
  * button.onKey = () => app.exit();
  * ```
  *
+ * `input` is an `InputRouter` here and `InputRouter | undefined` on the `App` that
+ * `runApp()` returns (SIG-1270): a component's body runs only inside an app that
+ * started, and one that refused to start (no terminal) never calls it, so there is
+ * nothing to guard. The narrowing is type-only.
+ *
  * @returns The app.
  * @throws Outside `runApp()`, rather than answering `undefined` and leaving every
  *   caller to guard -- a component that can do without one reads `AppContext`.
  */
-export function useApp(): App {
+export function useApp(): App & { readonly input: InputRouter } {
   const app = useContext(AppContext);
   if (app === undefined) {
     throw diagnostic(
@@ -583,7 +588,10 @@ export function useApp(): App {
       'useApp() was called outside runApp(): read it in a component body under one'
     );
   }
-  return app;
+  // the one provider in this repository is `runApp()`, which provides `app` after the
+  // refusal has returned, so an `app` that is here is one whose `input` was built. An
+  // embedder that provides `AppContext` with an app of its own is on its own for that
+  return app as App & { readonly input: InputRouter };
 }
 
 /**

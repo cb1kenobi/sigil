@@ -326,6 +326,110 @@ describe('sigil api', () => {
     });
   });
 
+  describe('a subpath', () => {
+    it('should list what a subpath exports, with the kind and the first sentence of each doc', () => {
+      const { body, code, stderr } = json(app, './renderer');
+
+      expect(code).toBe(0);
+      expect(stderr).toBe('');
+      expect(body.ok).toBe(true);
+      expect(body.subpath).toBe('./renderer');
+      expect(body.import).toBe('@ttylabs/sigil/renderer');
+      expect(body.package.version).toBe('9.9.9');
+
+      const names = body.exports.map((one: { name: string }) => one.name);
+      expect(names).toEqual([...names].sort());
+      const found = (name: string) =>
+        body.exports.find((one: { name: string }) => one.name === name);
+      expect(found('createResource')).toMatchObject({ kind: 'value' });
+      expect(found('createResource').summary).toContain('Loads a value from a key');
+      // a first sentence, and not the paragraph that follows it
+      expect(found('createResource').summary).not.toContain('\n');
+      expect(found('Component')).toMatchObject({ kind: 'type' });
+    });
+
+    it('should read the same listing from the specifier an app writes, and from the root', () => {
+      const bare = json(app, './renderer').body;
+
+      expect(json(app, '@ttylabs/sigil/renderer').body.exports).toEqual(bare.exports);
+      expect(json(app, './renderer/').body.exports).toEqual(bare.exports);
+      for (const root of ['.', '@ttylabs/sigil']) {
+        const { body, code } = json(app, root);
+        expect(code, root).toBe(0);
+        expect(body.subpath, root).toBe('.');
+        expect(body.import, root).toBe('@ttylabs/sigil');
+        expect(body.exports.some((one: { name: string }) => one.name === 'main')).toBe(true);
+      }
+    });
+
+    it('should write one line a name in the text form', () => {
+      const { code, stderr, stdout } = api(app, './renderer');
+
+      expect(code).toBe(0);
+      expect(stderr).toBe('');
+      expect(stdout).toContain('./renderer (');
+      expect(stdout).toContain('import: @ttylabs/sigil/renderer');
+      expect(stdout).toMatch(/^createResource +value +Loads a value from a key/m);
+      expect(stdout).toMatch(/^Component +type +A component/m);
+    });
+
+    it('should not list a default export, which is not a name an app imports by', () => {
+      for (const { subpath, exports } of [json(app, './renderer').body, json(app, '.').body]) {
+        expect(
+          exports.some((one: { name: string }) => one.name === 'default'),
+          subpath
+        ).toBe(false);
+      }
+    });
+
+    it('should suggest the nearest subpath for one that is not, and exit non-zero', () => {
+      const { code, stderr, stdout } = api(app, './compnents');
+
+      expect(code).toBe(1);
+      expect(stdout).toBe('');
+      expect(stderr).toContain('No subpath "./compnents" in installed @ttylabs/sigil 9.9.9.');
+      expect(stderr).toContain('Did you mean "./components"?');
+
+      const { body, code: formatted } = json(app, './compnents');
+      expect(formatted).toBe(1);
+      expect(body).toMatchObject({ ok: false, suggestion: './components' });
+    });
+
+    it('should not list ./internal/*, which is outside semver', () => {
+      const { body, code } = json(app, './internal/addon');
+
+      expect(code).toBe(1);
+      expect(body.ok).toBe(false);
+    });
+  });
+
+  describe('a signature', () => {
+    it('should name the type the bundler renamed, where nothing else has the name', () => {
+      // `Element$1` is the element chunk's `Element`, renamed in the runtime chunk because the
+      // chunk's `namespace JSX` declares an `Element` of its own
+      const entry = surface.entries(pkg).find((one) => one.subpath === './jsx-runtime')!;
+      const chunk = surface.declaredOrigins(entry.declarations).get('jsx')!.split('#')[0]!;
+      expect(readFileSync(chunk, 'utf-8')).toContain('import { t as Element$1 }');
+
+      for (const name of ['jsx', 'Children', 'JsxFactory', 'RefProps']) {
+        const signature = json(app, name).body.declarations[0].signature as string;
+        expect(signature, name).not.toContain('Element$1');
+        expect(signature, name).toContain('Element');
+      }
+      expect(json(app, 'jsx').body.declarations[0].signature).toContain(
+        'key?: number | string): Element;'
+      );
+    });
+
+    it('should keep a suffix where the bare name is something else in the same file', () => {
+      // `HostProps$1` and `HostProps` are two types in one chunk, and `type Element = Element$1`
+      // would read as an alias of itself: each is the bundler telling the two apart
+      expect(json(app, 'HostProps').body.declarations[0].signature).toContain('HostProps$1 &');
+      expect(json(app, 'JSX').body.declarations[0].signature).toContain('type Element = Element$1');
+      expect(json(app, 'cellStyle').body.declarations[0].signature).toContain('): Style$1;');
+    });
+  });
+
   describe('the skill', () => {
     const skill = readFileSync(join(root, 'skills', 'sigil-cli', 'SKILL.md'), 'utf-8');
 

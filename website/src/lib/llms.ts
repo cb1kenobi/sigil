@@ -145,7 +145,7 @@ const SUMMARY = `${SITE_NAME} is a framework for command-line apps in TypeScript
  * `/llms.txt`, to the llmstxt.org convention: an H1, a blockquote summary,
  * notes, then H2 sections of linked entries.
  *
- * The sections are the docs sidebar's -- Docs, Parser, CLI, Components, and
+ * The sections are the docs sidebar's -- Start here, Guides, Reference, Parser, CLI, Components, Modules and
  * About once it has a page -- and every link is a page's `.md`. A client that
  * follows one is asking for text, and handing it HTML with a navigation sidebar
  * in it is the thing this file exists to avoid.

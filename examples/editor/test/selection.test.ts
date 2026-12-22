@@ -68,7 +68,11 @@ describe('selectedCharacters()', () => {
 });
 
 describe('the editor footer', () => {
+  /** When the running test began: a wait's deadline is counted from it, not from the call (SIG-1348). */
+  let startedAt = Date.now();
+
   beforeEach(() => {
+    startedAt = Date.now();
     // the borders come from `unicodeSupported()`, and a Windows runner says ASCII
     vi.stubEnv('TERM', 'xterm-256color');
     vi.stubEnv('WT_SESSION', '1');
@@ -88,12 +92,20 @@ describe('the editor footer', () => {
       terminal: term.terminal,
     });
     const screen = (): string => term.viewport.join('\n');
-    const until = async (what: string): Promise<void> => {
-      for (let i = 0; i < 200 && !screen().includes(what); i++) {
+    // counted from the start of the test, and inside its 5 s limit, so that a wait that never
+    // ends fails with the screen and not as a bare timeout (SIG-1348). It was two hundred frames
+    // however long they took, which is a limit on how many and not on how long
+    const until = async (what: string, absent = false): Promise<void> => {
+      const deadline = startedAt + 4000;
+      while (screen().includes(what) === absent) {
+        if (Date.now() > deadline) {
+          throw new Error(
+            `The screen ${absent ? 'still showed' : 'never showed'} ${what} 4000 ms into the test:\n${screen()}`
+          );
+        }
         await frame(app);
         await new Promise((resolve) => setTimeout(resolve, 5));
       }
-      expect(screen()).toContain(what);
     };
     try {
       await until('a.txt');
@@ -108,10 +120,7 @@ describe('the editor footer', () => {
       await until('Ln 2, Col 3 (6 selected)');
       // an arrow over a selection lands on the end it points at, one place
       await term.press(KEYS.right);
-      for (let i = 0; i < 200 && screen().includes('selected)'); i++) {
-        await frame(app);
-        await new Promise((resolve) => setTimeout(resolve, 5));
-      }
+      await until('selected)', true);
       expect(screen()).toContain('Ln 2, Col 3');
       expect(screen()).not.toContain('selected)');
     } finally {

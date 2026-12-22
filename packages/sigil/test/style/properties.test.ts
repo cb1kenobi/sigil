@@ -1,30 +1,20 @@
 import { DEFAULT_COLOR, palette, rgb } from '../../src/canvas/index.js';
 import { longhandsFor } from '../../src/style/declaration.js';
+import { declare, isKnownProperty, readDeclarations } from '../../src/style/declare.js';
+import { type PropertyName, StyleError } from '../../src/style/index.js';
 import {
-  AUTO,
-  cells,
   COLOR_PROPERTIES,
-  declare,
-  expandShorthand,
   INHERITED,
   inheritFrom,
   initialStyle,
-  isKnownProperty,
-  isShorthand,
   kebab,
   LAYOUT_PROPERTIES,
-  NONE,
-  parseColor,
   parseDeclaration,
-  parseLength,
-  percent,
   PROPERTIES,
   PROPERTY_NAMES,
-  type PropertyName,
-  readDeclarations,
-  SHORTHAND_NAMES,
-  StyleError,
-} from '../../src/style/index.js';
+} from '../../src/style/properties.js';
+import { expandShorthand, isShorthand, SHORTHAND_NAMES } from '../../src/style/shorthand.js';
+import { AUTO, cells, NONE, parseColor, parseLength, percent } from '../../src/style/value.js';
 import { describe, expect, it } from 'vitest';
 
 describe('the property table', () => {

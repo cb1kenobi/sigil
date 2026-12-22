@@ -51,11 +51,11 @@ export function App(): Element {
     return row;
   });
 
-  app.input?.bind('up', () => app.input?.focus.previous());
-  app.input?.bind('down', () => app.input?.focus.next());
-  app.input?.bind('q', () => app.exit());
+  app.input.bind('up', () => app.input.focus.previous());
+  app.input.bind('down', () => app.input.focus.next());
+  app.input.bind('q', () => app.exit());
 
-  onMount(() => app.input?.focus.focus(rows[0]));
+  onMount(() => app.input.focus.focus(rows[0]));
 
   return ui`
     <box class="app">

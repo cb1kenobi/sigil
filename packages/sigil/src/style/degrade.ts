@@ -6,7 +6,7 @@
  * all, and the author writes it once.
  *
  * ```js
- * import { degradeColor } from '@ttylabs/sigil/style';
+ * import { degradeColor } from './degrade.js';
  *
  * degradeColor(rgb(255, 95, 95), 2);  // the nearest xterm cube entry
  * degradeColor(rgb(255, 95, 95), 1);  // the nearest of the basic sixteen

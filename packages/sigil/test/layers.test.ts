@@ -337,6 +337,68 @@ describe('the layers', () => {
     }
   });
 
+  it("should not export the stylesheet engine's own parts, which nothing outside the runtime imports (SIG-1272)", () => {
+    // the parsers and tables the entry used to list beside `parseStylesheet()`: the selector,
+    // declaration, shorthand and value readers, the origin and layer tables, the colour and
+    // easing helpers, and the property plumbing. The tests that read them import the module that
+    // defines them; the toolchain's own are on `internal/toolchain`
+    const engine = [
+      'ANIMATABLE_PROPERTIES',
+      'AUTO',
+      'cells',
+      'COLOR_PROPERTIES',
+      'compareSpecificity',
+      'degradeColor',
+      'degradeStyle',
+      'difference',
+      'ease',
+      'expandShorthand',
+      'forcedMotion',
+      'getQuiet',
+      'inheritFrom',
+      'INHERITED',
+      'initialStyle',
+      'INTERPOLATION',
+      'interpolate',
+      'isKnownProperty',
+      'isProperty',
+      'isShorthand',
+      'kebab',
+      'LAYERS',
+      'LAYOUT_PROPERTIES',
+      'LINEAR',
+      'luminance',
+      'matches',
+      'matchesMedia',
+      'mixColors',
+      'NONE',
+      'ORIGINS',
+      'parseBoolean',
+      'parseColor',
+      'parseDeclaration',
+      'parseEasing',
+      'parseInteger',
+      'parseIterations',
+      'parseLength',
+      'parseMediaQueryList',
+      'parseSelector',
+      'parseSelectorList',
+      'parseTime',
+      'percent',
+      'PROPERTIES',
+      'PROPERTY_NAMES',
+      'readDeclarations',
+      'resolveMotion',
+      'schemeForBackground',
+      'SHORTHAND_NAMES',
+      'STATES',
+    ];
+
+    for (const name of engine) {
+      expect(Object.keys(style), `${name} is exported from style`).not.toContain(name);
+    }
+  });
+
   it('should still export what the layers are driven with by hand', () => {
     // the other half of the one above: the names demos/element/01-tree.js and
     // @ttylabs/screenshot import, which the unexporting must not have taken
@@ -354,6 +416,7 @@ describe('the layers', () => {
     });
     expect(style).toMatchObject({
       Cascade: expect.any(Function),
+      declare: expect.any(Function),
       parseStylesheet: expect.any(Function),
       Restyler: expect.any(Function),
       StyleError: expect.any(Function),

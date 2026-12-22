@@ -15,7 +15,7 @@
  * refines what this answers rather than replacing it.
  *
  * ```js
- * import { schemeFromEnv, schemeForBackground } from '@ttylabs/sigil/style';
+ * import { schemeFromEnv, schemeForBackground } from './scheme.js';
  *
  * schemeFromEnv(); // 'light', 'dark', or undefined when nothing said
  * schemeForBackground(255, 255, 255); // 'light'

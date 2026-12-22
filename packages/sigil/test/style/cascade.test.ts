@@ -1,10 +1,8 @@
 import { palette } from '../../src/canvas/index.js';
+import { declare } from '../../src/style/declare.js';
 import {
   applyProps,
   Cascade,
-  cells,
-  declare,
-  initialStyle,
   parseStylesheet,
   type Style,
   type StyleNode,
@@ -12,6 +10,8 @@ import {
   type Stylesheet,
   type StylesheetOptions,
 } from '../../src/style/index.js';
+import { initialStyle } from '../../src/style/properties.js';
+import { cells } from '../../src/style/value.js';
 import { describe, expect, it } from 'vitest';
 
 const sheet = (source: string, opts?: StylesheetOptions): Stylesheet =>

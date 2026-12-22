@@ -15,8 +15,9 @@
  *
  * Two files rather than one because there is no third option. A single module
  * that both exports a schema and calls `main()` when executed would need
- * `import.meta.main`, which is node 24 and the floor here is 22.19. The dev
- * runner is deliberately *not* called `src/cli.ts`: `cli` is one of the names
+ * `import.meta.main`, which node added in 22.18.0 and 24.2.0 and which is absent
+ * on 23 and on 24.0 to 24.1, so the floor here (`>=22.19.0`) does not cover it.
+ * The dev runner is deliberately *not* called `src/cli.ts`: `cli` is one of the names
  * discovery looks for, and a second entry candidate sitting beside the real one
  * is an ambiguity waiting for somebody to delete the wrong file.
  *

@@ -1931,6 +1931,25 @@ below with the measurements.
   the race. `selection.test.ts` has a third `until()` that asserts at the end and fails with
   the screen already.
 
+  **The audit of the other examples' tree tests found no second race, and
+  `selection.test.ts` took the deadline (SIG-1358).** The file manager and the disk usage
+  visualizer do not wait for a glyph at all. Their `mount()` and `press()` end in a
+  `settle()` that counts every call to the file system (`Files`, `Disk`) in flight and waits
+  for three quiet frames in a row, so what they wait for is the read and not the row that
+  announces it: a `readdir` slower than two frames keeps `running` above zero, and the
+  `Loading...` row is on the screen only while it is. The `├` and `└` in `disk-usage`'s
+  assertions are read **after** a `settle()`, never waited for. The three `settled: false`
+  mounts in `disk-usage/test/app.test.ts` hold the scan on purpose and wait for what the held or
+  replacement scan writes (`Rescanned N files`, or the counts on the map), which is the thing each
+  of them is about. Only the file manager has a `Loading...` row (a preview note); the visualizer
+  says `Scanning...`. What the audit did find were loops that give up by count and not by clock:
+  `selection.test.ts`'s `until()`, two hundred frames however long a frame took, and its own
+  `for` after the Right arrow, and the two `for` loops left in `go-to-line.test.ts` beside its
+  `until()`. All of them are one wait now, which counts to `startedAt + 4000` from the start of
+  the test as the editor's does, and says the screen when it gives up. The count-bounded loops
+  in `file-manager/test/app.test.ts` (`waited += 5`) wait on a flag the test's own wrapper
+  sets and not on the screen, and fail with `expect(reached)`; they are left.
+
 - **Not done:** undo, which the area does not have; a new file, a rename and a
   delete from the tree; a search; and reading a file changed on disk again.
 
@@ -3440,12 +3459,12 @@ throwing `Error` for everything and leaving the class to the one place it matter
   today. It is there because the message is for them and because a copy of the code that lets one
   escape then prints right. The file manager's `Refused` stays a plain `Error` subclass: it is
   only ever thrown inside `act()` and is how a warning is told from an error there.
-- **A plain `Error`, on purpose.** Every `The <app> needs keys: run it with runApp() on a
-  terminal`: `useApp().input` is `undefined` only when `runApp()` refused to start, and it
-  refuses **before** the component is called, with a `CLIError` of its own. So the guard is
-  unreachable under `runApp()`; what reaches it is a component run some other way -- one given an `AppContext` with
-  no `input`, as a test or an embedder can -- which is the program being wrong, and a stack is the
-  thing for that. The dashboard's `DataTable() returned an element it has no control for` is an
+- **A plain `Error`, on purpose.** There used to be a `The <app> needs keys: run it with
+  runApp() on a terminal` guard in every example, over `useApp().input`, and SIG-1270 took them
+  out: `runApp()` refuses to start before the component is called, with a `CLIError` of its own,
+  and `useApp()` is typed to say so, so a body has a router and the guard was dead code that the
+  type no longer asked for. What is left that throws a plain `Error` is the two `measure` scripts,
+  which read `app.input` off the handle `runApp()` _returns_ and so still check it. The dashboard's `DataTable() returned an element it has no control for` is an
   invariant. The two `measure` scripts (`log-browser/scripts/measure.ts`,
   `system-monitor/stress/measure.js`) are run by hand by the person changing the app.
 - **Pinned by `a file that cannot be read` in `log-browser/test/entry.test.ts`**, which spawns

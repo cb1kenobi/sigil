@@ -36,9 +36,9 @@ import {
   kebab,
   PROPERTIES,
   PROPERTY_NAMES,
-  type PropertyName,
   readDeclarations,
-} from '@ttylabs/sigil/style';
+} from '@ttylabs/sigil/internal/toolchain';
+import type { PropertyName } from '@ttylabs/sigil/style';
 
 /** One generated utility: the class name, and the declarations it stands for. */
 export interface Utility {

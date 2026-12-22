@@ -687,8 +687,8 @@ export function Counter(): Element {
   const app = useApp();
   const count = new State(0);
 
-  app.input?.bind('enter', () => count.set(count.get() + 1));
-  app.input?.bind('q', () => app.exit());
+  app.input.bind('enter', () => count.set(count.get() + 1));
+  app.input.bind('q', () => app.exit());
 
   return ui`
     <box class="counter">

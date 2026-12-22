@@ -263,12 +263,7 @@ export function plain(text: string): string {
  */
 export function useShell(): Shell {
   const app = useApp();
-  // always there under `runApp()`, which refuses to call a component at all
-  // without a terminal to read keys from
   const input = app.input;
-  if (!input) {
-    throw new Error('The shell needs keys: run it with runApp() on a terminal');
-  }
   const env = useContext(EnvironmentContext);
 
   const entries = new State<readonly Entry[]>([]);
@@ -420,7 +415,7 @@ export function useShell(): Shell {
   return {
     attach(given: Parts): void {
       parts = given;
-      app.input?.focus.focus(given.repl);
+      app.input.focus.focus(given.repl);
     },
     completer: async (text, cursor, signal) => (await loading).completer(text, cursor, signal),
     entries,
