@@ -40,7 +40,7 @@ export function App() {
     scrollbar: false,
   });
   // the list has the keys from the first frame, so the arrows work without a Tab
-  onMount(() => app.input?.focus.focus(list));
+  onMount(() => app.input.focus.focus(list));
 
   return ui`
     <box class="app">

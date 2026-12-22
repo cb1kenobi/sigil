@@ -240,12 +240,7 @@ const HISTORY = 20;
  */
 export function useBrowser(): Browser {
   const app = useApp();
-  // always there under `runApp()`, which refuses to call a component at all
-  // without a terminal to read keys from
   const input = app.input;
-  if (!input) {
-    throw new Error('The log browser needs keys: run it with runApp() on a terminal');
-  }
   const env = useContext(EnvironmentContext);
   const owner = getOwner();
 

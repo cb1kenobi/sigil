@@ -339,10 +339,6 @@ export function App()${typed ? ': Element' : ''} {
   // the body, since a handler that runs later has no owner to ask
   const app = useApp();
   const { input } = app;
-  if (input === undefined) {
-    // an app that refused to start has no router, and never builds a component
-    throw new Error('The app has no input router');
-  }
 
   // what Enter chose, and what the status bar says. A component runs once and
   // nothing re-renders: a function in the tree is called again when a signal it

@@ -62,7 +62,7 @@ export function createApp(load) {
       { initial: [] }
     );
 
-    app.input?.bind('r', () => refresh.set(refresh.get() + 1));
+    app.input.bind('r', () => refresh.set(refresh.get() + 1));
 
     return ui`
       <box class="app">
