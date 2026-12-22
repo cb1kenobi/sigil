@@ -4385,13 +4385,11 @@ written into the name), and each completion rule dropped (the walk, the spec).
   The options of a deferred command wait in its `OptionRegistry` (`addSync(it, owned,
   defer)`, `lockPending()`), which only that command's `lockCommand()` reaches.
 - **A command with an `init` hook is never deferred**, because the hook is handed the command
-  the moment it is built, and neither is a root, a placeholder a route walk makes, a mounted
-  extension, a loaded module's merge or what a hook adds with `commands.add(declaration)`:
-  `lazy` is passed from one place. They are the commands whose subtrees are small or
-  whose callers hold the result at once, and each could be moved the same way if it
-  measured. **A deferred command's arguments are locked eagerly** (`initArg()`'s two
-  properties), which is a handful of properties on a command that has any and none on the
-  fifty-command tree; it was left rather than given a second pending list.
+  the moment it is built, and neither is a root, a loaded module's merge or what a hook adds
+  with `commands.add(declaration)`: `lazy` is passed from the places that build a child. A
+  placeholder from a path or a route walk, a mounted extension and a deferred command's arguments
+  were left out of this first change as small, and moved the same way when they measured
+  (SIG-1356, below).
 - **No Proxy, and no change to the shapes.** The registry is the same `Map` subclass with
   its readers overridden. Whether a command is still waiting is a `WeakSet` in
   `lock-command.ts` and **not** a key on `Internal`: that object is spread into the data of
@@ -4455,6 +4453,205 @@ written into the name), and each completion rule dropped (the walk, the spec).
   `subcommands` has fifteen options in a tree of seven commands, and gains what that is worth. The gain is
   therefore the shape SIG-1337 predicted -- up to about a third of `wide-tree`, and more than that
   in the event -- and is nothing for an app of a few commands, which is nearly every app.
+
+### A placeholder, a mounted extension and an argument are locked the same way (SIG-1356)
+
+- **What was decided.** SIG-1345 left three things built eagerly "if they measure", and
+  each was measured in an interleaved A/B before it was taken, over `main()` with
+  `tinybench`: nine rounds of 400 ms, `before` being the base build and `after` this one,
+  medians of each round's p50 and the ratio of the two, with `uptime` load 5.4 to 12.6 and the
+  inline fifty-command tree as the control (0.99). All three were taken, by the same mechanism
+  and with no second one: `deferLock()` and `lockCommand()` in `command/lock-command.ts`.
+
+  | scenario                                         | before | after  | ratio |
+  | ------------------------------------------------ | ------ | ------ | ----- |
+  | `commands: './dir'`, fifty modules, one argv     | 219 us | 191 us | 0.86  |
+  | fifty `commands: { name: './x.mjs' }` paths      | 636 us | 610 us | 0.96  |
+  | twenty mounted extensions                        | 134 us | 122 us | 0.92  |
+  | fifty commands of three arguments each           | 202 us | 138 us | 0.78  |
+  | ten directories of five modules, two levels      | 125 us | 122 us | 0.97  |
+  | fifty inline commands of three options (control) | 198 us | 195 us | 0.99  |
+
+  A routed app already paid little, as the ticket guessed, because a walk is lazy per level:
+  the gain is in `lockDerived()` over every route of a level that is read, which was 9.1 % of
+  self time on the fifty-module directory and is gone after, with `readdir` at 15.6 % of what is
+  left. A path declared by name is dominated by the `stat` calls that decide whether it is a
+  file, a directory or a package, so its 4 % is all the locking was. An extension's cost is
+  the `stat` and the address pattern that read where it is; locking was 7 % of it. Arguments are
+  the large one, 0.78 on a tree of 150, and the ceiling by making `initArg()` skip its
+  `lockDerived()` outright was 0.68.
+
+- **Placeholders and extensions only pass `lazy`.** `resolveCommandPath()`, `commandAtPath()`,
+  `directoryCommand()`, `routeCommand()` (which is also what `loadCommandDir()` builds each level
+  with) and the mount's `initCommand()` pass the flag `resolveCommand()` already did. None of
+  them can carry an `init` hook -- a route's declaration is a name, an alias, a `default`, a
+  `desc` and `hidden` -- so `defer` is always true for them, and each is put in a
+  `CommandRegistry`, which locks on the way out, with one exception that is not one: a mounted
+  extension that is skipped is never registered and nobody holds it. A package a walk found, and
+  a module's own merge, are built from a module's declaration and are still built as ever.
+- **An argument's two properties wait with its command, and only there.**
+  `initArg(it, defer)` records an argument in a `WeakSet` instead of calling `lockDerived()`, and
+  `lockCommand()` locks every argument of the command it locks, through `lockArg()`, which
+  does nothing for one that was locked when it was built. The set is not a key on the argument's
+  `Internal` state, for the reason `lock-command.ts` gives for a command's. `initArgs()` passes
+  the flag through from `initCommand()`, which passes its own `defer`, so an `init` hook, a root
+  and anything a hook pushes with `args.push()` are locked when they are built. The message names an
+  argument as it was named when the lock was made, which is when it is made and not when the build
+  ran -- the name cannot move in between, because the list is only reachable through a command
+  the registry has not yet handed out.
+- **What is not saved, found in review.** A directory command with an `index` module locks every route of its level when it loads, because the merge reads the placeholder's children with `Object.fromEntries()`, which iterates the registry; one without an `index` locks only what is asked for. And the mount's taken-check, `commands.find()`, locks an app command whose spelling an extension collides with. Neither is observable and neither was changed.
+- **Held by `test/parser/lazy-lock-built.test.ts`**, beside and not inside `lazy-lock.test.ts`,
+  whose cases are unchanged: a routed command, one declared by name, a directory command, a level
+  a walk read, a mounted extension and an argument are each unlocked until the registry hands
+  them out and locked after, every way of reading a registry is asked, a run naming one of ten
+  locks that one (and its two arguments) and no other, and a bad route name and a bad argument in a
+  command nobody named still throw. Sabotaged three ways, each failing what it should: the
+  placeholders and the extension built eagerly again (five tests), `defer` not passed to
+  `initArgs()` (the unlocked flag and the count), and `lockCommand()` not locking arguments (those two
+  and the message).
+
+### Features: a boolean the schema declares, and what it gates (SIG-1366)
+
+A feature is a name in `Schema.features` and a `feature: 'name'` on a command, an option or
+an argument, and a declaration whose feature is off is **absent from every place an end
+user can reach**, which is a different thing from filtered: it is never registered, so
+help, completion, "did you mean", the `schema` command, the REPL and the MCP tool list
+read the initialized registries and have nothing to hide. The code is `src/features/` and
+the gate is one question, `gatedOff()`, asked where each registry takes an entry:
+`CommandRegistry.#register`, `OptionRegistry.addSync` and `initArgs()`/`ArgumentList.push`.
+Where there is no feature store open -- the toolchain reading a schema with nobody
+having decided anything -- nothing is gated, so `sigil build` and `sigil check` see
+every declaration.
+
+- **A gate is a string literal, never a predicate.** A build has to read it without
+  running the app, as it reads `desc` and `hidden`, and a function would be a gate no
+  tool can see. Names are identifiers (`/^[A-Za-z_$][\w$]*$/`) because they are also
+  keys in a config path and in a list on the command line. Booleans only: a value with
+  more states is ordinary config. `default` is `true` or `false`. `SIGIL_FEATURE_INVALID` covers a malformed declaration, a
+  `feature:` that is not a name, and a non-boolean answer from `decideFeatures`; a non-boolean
+  config value is a `CLIError` (the app's config rather than the schema, and a message for the
+  person who wrote it); and `SIGIL_FEATURE_UNKNOWN` is a
+  declaration's `feature:` naming nothing declared -- found when the declaration is built,
+  so a typo is a failure on every run rather than a command that is quietly always off.
+- **The order is the environment, then the config, then the app's function, then the
+  default, and the first that has an answer wins** (the owner decided that the environment
+  always wins). The environment is **one list variable**, `<NAME>_FEATURES`, upper-cased
+  from the schema's `name` with anything outside `[A-Z0-9_]` turned into `_`
+  (`SIGIL_FEATURES` with no name, `settings.featuresEnv` for another, `false` for none),
+  read as `a,-b` with exact names and unknown names ignored. There is **no per-feature
+  variable and no `--enable-feature`**: a flag is for the person running a command and a
+  feature is for the person shipping the build, and a list variable cannot collide with a
+  feature that is called `json` or `debug`. The variable's name is the one thing the
+  schema can override, which is what `featuresEnv` is for. An invalid `featuresEnv` reuses
+  `SIGIL_SETTINGS_INVALID`, since it is a setting.
+- **`decideFeatures` is asked once per `main()` call, before argv is walked, and only if
+  something is still undecided.** It is the seam for an account, a remote flag service or a
+  file: it may be async, it returns an object of booleans, and an app whose environment
+  and config already decided every feature never pays for it. A name it answers that is not
+  declared is ignored, one that is not a boolean is `SIGIL_FEATURE_INVALID`.
+- **A per-call slot, found through `AsyncLocalStorage` and a `latest` fallback.** `main()`
+  opens a slot and `parse()` opens its own when none is open, so a test that calls
+  `parse()` directly is a gated parse. Two concurrent `main()` calls do not see each
+  other's answers. `latest` is for a reader that lost its async context -- an event
+  listener in a full-screen app calling `getFeature()` -- and **`gatedOff()` never uses
+  it**: whether a declaration is admitted is decided in the call that is building it or
+  not at all.
+- **The root entry carries the slot and nothing that settles a feature.** `features/slot.ts` is
+  the per-call slot, `gatedOff()` and the three reads, 1,632 B on a path every app takes
+  (`FeatureReader` is the interface it asks of a store, and `NO_FEATURES` is an object literal
+  of it); `FeatureStore`, the list variable, the config read and `decideFeatures` are
+  `features/store.ts` and `features/resolve.ts`, which `parse()` imports only when the schema
+  declares `features`. The types are `features/types.ts` rather than `types.ts`, because the
+  declaration of `@ttylabs/sigil/renderer` reads `FeatureName` and reaching `types.ts` for it
+  put a reference to `NodeJS` in a declaration an app compiles with `types: []`
+  (`should refuse a plain object as a context` in `dist.test.ts` is what caught it). The root
+  entry's ceiling in `dist.test.ts` moved to 34 KiB for the slot and the checks.
+- **Reads are imported calls.** `getFeature()`, `setFeature()` and `listFeatures()` from the
+  root and `useFeature()` from `/renderer`, which answers a read-only `Computed`-shaped
+  cell (never a bare boolean, which would not follow a change, and never a writable
+  `State`, which would be a second way to set one). `run()` is not handed a `features`
+  object: it would have been a second way to ask, and one more thing a test of a command
+  has to build. `getFeature()` on a name nothing declares is `false`, logged under
+  `DEBUG=sigil:features`, and consults neither environment nor config, because a built app
+  may have had a feature removed. `setFeature()` is an in-memory override over every
+  source; it moves the answer and **not the tree**, so a command gated off when the tree
+  was built stays absent until one is built again (a REPL's line builds one per line it runs, while its
+  completer's tree is built once when the command line opens).
+- **A disabled option's spelling is refused, never passed through.** `allowUnknownOptions`
+  turns `--turbo` into `turbo: true`, which would let a gated option be reached by anyone
+  who guessed it; so the registry remembers the spellings it declined (`#disabled`) and
+  `parseUnknownOptions()` throws the ordinary `Unknown option` for one that no active
+  option in the chain claims. It is the same message as for any unknown option, so what
+  the error says cannot be used to learn a feature exists.
+- **Nothing an end user reads names a feature.** The gate is not in help, the `schema`
+  command, the markdown reference, the completion script or an error. `sigil reference`
+  resolves from the declared defaults (`gates: 'defaults'`) and prints no name; the
+  snapshot is the developer's own file and records every declaration with its gate
+  (`gates: 'all'`); the `schema` command and MCP run under the call's own answers
+  (`gates: 'current'`: what an agent reads is what this run's user could type), and MCP forwards
+  them to the nested `main()` it starts, through `decideFeatures`, so a child agrees with
+  its host. A feature that is on shows exactly as it would without a gate.
+- **A gate that only the module declares applies once the module loads, and is warned
+  about.** A routed command's module is not read until argv matches it, so the gate has to
+  be on the placeholder (`feature: 'x'`) or in the `commands.json` entry, where the
+  runtime and `sigil build` read it with `readRoutes()` and bake it. A module that says
+  `feature` and has neither is still gated -- `loadInChain()` throws `GatedOffError`, a
+  `UsageError` with the ordinary `Unexpected argument` message, and completion and
+  `commandSurface()` catch it and skip the command -- but it is listed until then, and
+  `sigil check` and `sigil build` say so. A gated parent gates its subtree; a gated
+  `default` command is not dispatched and the root's `run` or help answers.
+- **`sigil build` keeps gated declarations and records their gates, and settles nothing.**
+  The tree it bakes carries `feature` for a placeholder or an entry (the ninth key of
+  `PLACEHOLDER_KEYS`); the app decides at run time which are on. Removing a gated
+  declaration from the bundle when a build says a feature is off is SIG-1368's, on this
+  contract, and a build-time value is SIG-1367's. `sigil check` also warns about a schema
+  that declares `features` with no `name` and no `settings.featuresEnv` (the variable would
+  be `SIGIL_FEATURES`, which every app reads), and about a `feature` it cannot read as a
+  string literal.
+- **A refused option is refused by its destination too.** `--dryRun` and `--dry_run` write the
+  destination `--dry-run` did, so the registry keeps `camelCase(name)` of each option it
+  declined beside the spellings, and `isDisabledSpelling()` refuses either -- unless an
+  active option in the chain owns the spelling or the destination (`-v, --verbose` beside a
+  gated `--quiet` that shares `verbose`), in which case the active declaration wins.
+- **A mounted extension's gates are not applied, and its `features` are not read.**
+  `gatedOff()` answers `false` inside a mounted extension's build (`mountChains`): the
+  extension's schema declares features the host's does not, so refusing would make a working
+  app unmountable and would print a feature name to the end user, and a host feature of the
+  same name must not silently govern it. Failing open is the documented answer; per-extension
+  stores are a follow-up.
+- **What is built with no `main()` call is gated by the declared defaults, and by the host's
+  answers when there is a host.** `openCommandLine()` takes the host's store when it declares
+  every name the schema does and `environmentFeatures(schema)` -- the defaults with the list
+  variable pinned over them, which is what a line's own `main()` reads -- otherwise, and runs its imports in
+  that store so a command loaded later is gated too. `commandSurface(.., { gates: 'current' })`
+  falls back to the defaults outside a call or under a store that is not this schema's, and the REPL forwards what the host decided to
+  each line's own `main()` through `decideFeatures`, which ranks below a variable that pins the
+  feature, so a host's `setFeature()` against a pinned variable is not carried to a line. Completion scripts generated outside any
+  `main()` still see everything (the toolchain's reading), which is a follow-up.
+- **`currentFeatures()` is the call's own store, else the newest one still live.** Calls end in
+  any order, so the fallback is a list a store leaves wherever it stands rather than one
+  variable restored on exit.
+- **A config value that is not a boolean is a `CLIError`.** It is a message about a file the
+  person running the program may have written, so it is printed without a stack, and exits 1.
+- **A module-only gate differs from a placeholder gate in two places an end user can see.**
+  The command is listed until the module loads, and "Did you mean" and `help <command>` can
+  answer differently for it (the module is read to answer). Put the gate on the placeholder or
+  in `commands.json` where either matters. The module's gate is checked even when the
+  placeholder names a different feature, so such a command is listed by the placeholder's
+  feature and refused by the module's -- listed, then `Unexpected argument`. `sigil build`
+  and `sigil check` warn about that: `RoutedBy.gated` carries the name the placeholder or the
+  entry declares, not only whether there is one, and the warning fires when the module's
+  differs or cannot be read. It was a boolean, which any gate on the route silenced.
+- **Not done, and why.** The type of a `feature:` is `FeatureName`, which is `string` until
+  an app augments the empty `FeatureNames` interface, so a typo is the runtime's
+  `SIGIL_FEATURE_UNKNOWN` and not the compiler's; inferring the names from the sibling
+  `features` literal needs the const-generic work `command()` already does for options and is a
+  follow-up. A nested `main()` inherits the host's answers only through MCP; a command
+  composing another app passes its own `config` and `decideFeatures`. A schema with `features`
+  and no `commands` is not checked for the missing `name` by `sigil check`.
+  `test/features/features.test.ts` pins the behavior; the end to end for a built app,
+  against the source app, is `a command behind a feature is baked with its gate` in
+  `packages/cli/test/build-command.test.ts`.
 
 ### Type inference
 

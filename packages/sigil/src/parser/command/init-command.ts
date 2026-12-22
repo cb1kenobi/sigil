@@ -321,7 +321,7 @@ export async function initCommand(
       throw diagnostic(TypeError, 'SIGIL_DECLARATION_TYPE', 'Expected arguments to be an array');
     }
 
-    args.push(...initArgs(argDecls, `the "${escapeControls(parsed.name)}" command`));
+    args.push(...initArgs(argDecls, `the "${escapeControls(parsed.name)}" command`, defer));
   }
 
   if (parsed.name !== decl.name) {
@@ -670,7 +670,7 @@ async function mountExtensions(
     let built: InternalCommand;
     try {
       const { command } = mountExtension(mountName, entry, baseDir, chain);
-      built = await initCommand(command, undefined, baseDir);
+      built = await initCommand(command, undefined, baseDir, undefined, true);
     } catch (err) {
       note(errorMessage(err));
       continue;
@@ -829,7 +829,10 @@ async function resolveCommandPath({
       {
         name: assertRouteName(filename, `the file "${escapeControls(modulePath)}"`),
       },
-      modulePath
+      modulePath,
+      undefined,
+      undefined,
+      true
     ),
   ];
 }
@@ -877,7 +880,7 @@ async function commandAtPath(modulePath: string, name: string): Promise<Internal
     );
   }
 
-  return initCommand({ name }, modulePath);
+  return initCommand({ name }, modulePath, undefined, undefined, true);
 }
 
 /**
@@ -897,7 +900,7 @@ async function commandAtPath(modulePath: string, name: string): Promise<Internal
  * @returns The command, unwalked.
  */
 async function directoryCommand(dir: string, decl: Command): Promise<InternalCommand> {
-  const cmd = await initCommand(decl);
+  const cmd = await initCommand(decl, undefined, undefined, undefined, true);
 
   // written after the fact for the reason `loadCommand()` writes `label` and
   // `loaded` after the fact: these are what the parser knows about a
@@ -929,6 +932,7 @@ function routeDeclaration(route: Route): Command {
     alias: route.alias && [...route.alias],
     default: route.default,
     desc: route.desc,
+    feature: route.feature,
     hidden: route.hidden,
     name: route.name,
   };
@@ -955,7 +959,7 @@ async function routeCommand(route: Route): Promise<InternalCommand> {
   // says -- what each still waits for is the import, which is `loadCommand()`'s.
   // Which of a package's manifest and a `commands.json` entry describes it is
   // `routes.ts`'s to settle, so that the build reads it the same way
-  return initCommand(routeDeclaration(route), route.path);
+  return initCommand(routeDeclaration(route), route.path, undefined, undefined, true);
 }
 
 /**

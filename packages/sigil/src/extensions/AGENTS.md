@@ -360,6 +360,8 @@ refused**: a working app must not become unmountable for carrying a `version`.
   renderer or a string, and is kept); `beforeParse` and `afterParse`, which fire
   from the schema of the run and so are the host's alone. `alias`, `hidden` and
   `default` go too, for the reason the name entry gives.
+  `features` is not read either, and a `feature` gate inside an extension is neither applied nor
+  refused (see "Features" in `src/parser/AGENTS.md`).
 - **Dropped rather than left on the command.** `Command` has an index signature, so
   a `version` left in place would be harmless to the types -- and several of these
   are read off _any_ command a reader holds: `help` is a renderer there, `default`

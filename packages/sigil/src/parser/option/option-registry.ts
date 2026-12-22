@@ -1,4 +1,6 @@
+import { gatedOff } from '../../features/slot.js';
 import { Internal, InternalOption, Option } from '../../types.js';
+import { camelCase } from '../../util/camel-case.js';
 import { diagnostic } from '../../util/diagnostic.js';
 import { escapeControls } from '../../util/escape-controls.js';
 import { assertOwnCopy } from '../../util/foreign-internal.js';
@@ -29,6 +31,14 @@ export class OptionRegistry extends Map<string, InternalOption> {
   // the `#chars[name] || #lookup[name]` fall-through with something that is
   // truthy and is not a key
   #chars: Record<string, string> = Object.create(null);
+  /**
+   * The spellings of options a feature turned off, which are refused rather than passed
+   * through as undeclared ones. Held beside the registry and not in it, so nothing that
+   * walks the options meets one.
+   */
+  #disabled = new Set<string>();
+  /** The destinations of those options, which another spelling of the same word reaches. */
+  #disabledDests = new Set<string>();
   #lookup: Record<string, string> = Object.create(null);
   /** The options `addSync()` was asked to build without locking, until `lockPending()`. */
   #unlocked: InternalOption[] | undefined;
@@ -70,6 +80,17 @@ export class OptionRegistry extends Map<string, InternalOption> {
         'SIGIL_OPTION_FORMAT_INVALID',
         `Invalid option name: ${escapeControls(JSON.stringify(it.name))}`
       );
+    }
+
+    // an option whose feature is off does not exist, and its spelling is still not free to
+    // be read as an undeclared option: `--dry-run` would otherwise come out as `dryRun: true`
+    // through `allowUnknownOptions`, which is the one way an end user could find it
+    if (gatedOff(opt.feature, () => `the "${escapeControls(opt.name)}" option`)) {
+      for (const spelling of [...opt[Internal].long, ...opt[Internal].short]) {
+        this.#disabled.add(spelling);
+      }
+      this.#disabledDests.add(camelCase(name));
+      return;
     }
 
     const negate = !!opt.negate;
@@ -191,6 +212,19 @@ export class OptionRegistry extends Map<string, InternalOption> {
         holder(alias, this.#lookup[alias]);
       }
     }
+  }
+
+  /**
+   * Whether a spelling belongs to an option a feature turned off.
+   *
+   * @internal
+   * @param spelling - A token as typed, dashes included.
+   * @param dest - The destination that token would write, so that `--dryRun` and
+   *   `--dry_run` are the option `--dry-run` was rather than a way round it.
+   * @returns Whether it was one.
+   */
+  disabled(spelling: string, dest?: string): boolean {
+    return this.#disabled.has(spelling) || (dest !== undefined && this.#disabledDests.has(dest));
   }
 
   find(name?: string): InternalOption | undefined {

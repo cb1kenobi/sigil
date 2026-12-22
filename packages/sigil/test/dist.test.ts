@@ -583,7 +583,16 @@ describe('what importing the package costs', () => {
     // `WeakSet`, `markAsyncModuleError()` and `isAsyncModuleError()` in
     // `import-module.ts` -- which cannot sit in the chunk a single executable loads,
     // because it is asked on every app's path.
-    expect(bytes, `${[...graph].join(', ')}`).toBeLessThan(32 * 1024);
+    //
+    // 33,547 B over twenty-four modules as of SIG-1366, from 31,281 (measured with
+    // `staticGraph()` on both sides), which raised the ceiling to 34 KiB. The 2,266 B is
+    // what a gate costs the path every app takes: the 1,632 B `slot` module -- the per-call
+    // slot, `gatedOff()` and the three reads -- and the check a command, an option and an
+    // argument make as they are registered. It is the registries' own question, so it cannot
+    // sit behind a subpath. What does sit behind one is everything that settles a feature:
+    // `FeatureStore`, the list variable and the config and function reads load only when a
+    // schema declares `features`, which was another 1,560 B on the entry before they moved.
+    expect(bytes, `${[...graph].join(', ')}`).toBeLessThan(34 * 1024);
   });
 
   it('should not drag grapheme segmentation in to suggest a command', () => {

@@ -1,12 +1,48 @@
 import type { CommandDeclaration } from './command-declaration.js';
+import type {
+  FeatureConfig,
+  FeatureDecider,
+  FeatureDeclaration,
+  FeatureInfo,
+  FeatureName,
+  FeatureNames,
+  FeatureSource,
+} from './features/types.js';
 import type { Locales } from './i18n/index.js';
 import type { ArgumentList } from './parser/argument/argument-list.js';
 import { CommandRegistry } from './parser/command/command-registry.js';
 import { OptionRegistry } from './parser/option/option-registry.js';
 import type { UpdateCheckOptions, UpdateChecker } from './updates/index.js';
 
+export type {
+  FeatureConfig,
+  FeatureDecider,
+  FeatureDeclaration,
+  FeatureInfo,
+  FeatureName,
+  FeatureNames,
+  FeatureSource,
+};
+
 export type AppOptions = {
   argv?: string[];
+  /**
+   * Where a feature reads `features.<name>` from, when the user's config is what says: a
+   * `Config`, or anything with a synchronous `get()`. Read once, when the run starts. It
+   * is a feature's second source, after the environment variable and before
+   * `decideFeatures` and the declared `default`. `main()` reads no config of its own.
+   */
+  config?: FeatureConfig;
+  /**
+   * Decides features in code: a function handed the declared features that answers
+   * `{ name: boolean }` for any subset of them, and may be async. Awaited **once per
+   * `main()` call, before argv is walked**, because matching a command depends on the
+   * answer. A name it leaves out falls through to the declared `default`. It runs on every
+   * invocation `--help` and completion included, so cache what is slow. A throw is the
+   * app's error and goes through `errorHandler()` like any crash. It is not called when
+   * the environment variable and `config` have settled every declared feature.
+   */
+  decideFeatures?: FeatureDecider;
   /**
    * Imports a module the app declared, in place of node's own `import()`.
    *
@@ -280,6 +316,11 @@ export interface Argument<In = string | string[]> {
   /** What the argument is for, as help prints it. See {@link DescThunk}. */
   desc?: string | DescThunk;
   env?: string | string[];
+  /**
+   * The feature this argument belongs to. With the feature off the argument is not declared.
+   * See {@link Schema.features}.
+   */
+  feature?: FeatureName;
   multiple?: boolean;
   name: string;
   required?: boolean;
@@ -747,6 +788,12 @@ interface OptionBase {
   group?: string;
   hidden?: boolean;
   hint?: string;
+  /**
+   * The feature this option belongs to. With the feature off the option does not exist:
+   * its spelling is refused rather than passed through `allowUnknownOptions`. See
+   * {@link Schema.features}.
+   */
+  feature?: FeatureName;
   multiple?: boolean;
   name?: string;
   negate?: boolean;
@@ -1050,6 +1097,26 @@ export type ExtensionDeclaration =
 
 export interface Schema {
   args?: (string | Argument)[];
+  /**
+   * The features this program has: names a command, an option or an argument can be gated
+   * by with `feature: 'name'`, each a boolean the user's environment, config or the app's
+   * own code can turn on or off. A feature that is off is **absent** -- the command is an
+   * unknown command, the option is refused, and neither is in help, completion, the
+   * reference or the surface MCP exposes -- where `hidden` only stops a declaration being
+   * listed. An end user is never told a feature exists.
+   *
+   * ```js
+   * features: { newDeploy: { desc: 'The v2 deploy pipeline', default: false } },
+   * commands: { deploy2: { feature: 'newDeploy', run() {} } },
+   * ```
+   *
+   * Read in code with `getFeature('newDeploy')`, and `useFeature('newDeploy')` in a
+   * full-screen app. A value is resolved from the list variable (`MYCLI_FEATURES=newDeploy,-legacy`),
+   * then `features.<name>` in the config handed to `main()`, then `decideFeatures`, then
+   * `default`. A name is an identifier -- a letter, `_` or `$`, then those and digits -- and
+   * is matched exactly.
+   */
+  features?: Record<string, FeatureDeclaration>;
   /**
    * The directory this schema's relative paths resolve against.
    *
@@ -1564,6 +1631,17 @@ export type SchemaHook =
 
 export interface Settings {
   allowExtraArguments?: boolean;
+  /**
+   * The environment variable that holds the feature list, `newDeploy,-legacyAuth`, where a
+   * name turns a feature on and `-name` turns it off. A fixed string, or `false` to read
+   * no variable at all, for an app that must not let its users decide a feature.
+   *
+   * Left out, it is `<NAME>_FEATURES`, from the schema's `name` upper-cased with anything
+   * outside `A-Z`, `0-9` and `_` written `_`, and `SIGIL_FEATURES` for a schema with no name.
+   * The fallback is shared by every nameless app, so give the schema a `name` or this a
+   * value.
+   */
+  featuresEnv?: string | false;
   allowUnexpectedArguments?: boolean;
   allowUnknownOptions?: boolean;
   assertCwd?: boolean;

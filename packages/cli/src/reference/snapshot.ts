@@ -177,6 +177,9 @@ function optionOf(opt: SurfaceOption): Json {
     // fail the check
     choices: ordered(opt.choices),
     hidden: opt.hidden,
+    // only where there is one, so that an app with no features has a snapshot that does not
+    // move when it upgrades; gating one is a change the snapshot sees, since the key appears
+    ...(opt.feature === undefined ? {} : { feature: opt.feature }),
   };
 }
 
@@ -203,6 +206,7 @@ function commandOf(cmd: SurfaceCommand): Json {
     // committed snapshot once for a fact none of them has. Flipping it is still
     // a change the snapshot sees: the key appears or goes (SIG-1031)
     ...(cmd.passthrough ? { passthrough: true } : {}),
+    ...(cmd.feature === undefined ? {} : { feature: cmd.feature }),
     // never sorted: an argument's order is its position, so sorting them would
     // hide the one change a reader most needs to see
     args: cmd.args.map((arg) => ({
@@ -220,6 +224,7 @@ function commandOf(cmd: SurfaceCommand): Json {
       choices: ordered(arg.choices),
       // in declaration order, for the reason an option's is
       env: [...arg.env],
+      ...(arg.feature === undefined ? {} : { feature: arg.feature }),
     })),
     options: [...cmd.options]
       .sort((a, b) => byCodeUnit(spellingKey(a), spellingKey(b)))

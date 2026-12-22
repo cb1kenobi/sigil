@@ -10,6 +10,18 @@ import { writeFileSync } from 'node:fs';
 
 const schema: Schema = {
   commands: {
+    beta: {
+      // behind a feature, so it is a tool only where the run turned the feature on
+      desc: 'Not for everybody yet',
+      feature: 'beta',
+      run: () => ({ beta: true }),
+    },
+    gamma: {
+      // decided by the app's own function and not by the environment
+      desc: 'Decided by the app',
+      feature: 'gamma',
+      run: () => ({ gamma: true }),
+    },
     build: {
       desc: 'Three steps, with a progress bar',
       run() {
@@ -106,6 +118,7 @@ const schema: Schema = {
     },
   },
   desc: 'A fixture app',
+  features: { beta: { desc: 'The beta command' }, gamma: { desc: 'The gamma command' } },
   name: 'fixture',
   version: '1.2.3',
 };

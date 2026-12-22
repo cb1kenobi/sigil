@@ -1,3 +1,4 @@
+import { validFeaturesEnv } from '../features/slot.js';
 import type { Schema, Settings } from '../types.js';
 import { diagnostic } from '../util/diagnostic.js';
 
@@ -25,6 +26,7 @@ const SETTING_KEYS = [
   'assertCwd',
   'crashes',
   'errorHandler',
+  'featuresEnv',
   'helpExitCode',
   'suggestions',
 ] as const satisfies readonly (keyof Settings)[];
@@ -108,6 +110,14 @@ export function resolveSettings(schema: Schema | undefined, call?: Settings): Se
         TypeError,
         'SIGIL_SETTINGS_INVALID',
         'Expected settings.crashes to be "message" or "stack"'
+      );
+    }
+
+    if (key === 'featuresEnv' && value !== undefined && !validFeaturesEnv(value)) {
+      throw diagnostic(
+        TypeError,
+        'SIGIL_SETTINGS_INVALID',
+        'Expected settings.featuresEnv to be false or the name of an environment variable'
       );
     }
 

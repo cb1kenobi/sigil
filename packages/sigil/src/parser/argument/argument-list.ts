@@ -1,7 +1,7 @@
 import type { Argument, InternalArgument } from '../../types.js';
 import { assertOwnCopy } from '../../util/foreign-internal.js';
 import { initArg } from './init-arg.js';
-import { normalizeArgs } from './init-args.js';
+import { admitted, normalizeArgs } from './init-args.js';
 
 /**
  * What a hook may push onto a command's arguments: a name string such as
@@ -52,7 +52,7 @@ export class ArgumentList extends Array<InternalArgument> {
         assertOwnCopy(item, 'argument', item.name);
       }
     }
-    const built = items.map((item) => initArg(item));
+    const built = items.map((item) => initArg(item)).filter((arg) => admitted(arg, this.#where));
     normalizeArgs([...this, ...built], this.#where);
     return super.push(...built);
   }

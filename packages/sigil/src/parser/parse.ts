@@ -1,6 +1,7 @@
 import debug from '../debug/index.js';
 import { attachState, fireBeforeError } from '../error-hooks.js';
 import { unusableExtension } from '../extensions/error.js';
+import { inFeatureSlot, installFeatures, NO_FEATURES, withFeatures } from '../features/slot.js';
 import { outputFormats } from '../format.js';
 import { inEnglish } from '../i18n/engine.js';
 import { __ } from '../i18n/index.js';
@@ -16,6 +17,8 @@ import {
   ParseState,
   Schema,
   Settings,
+  type FeatureConfig,
+  type FeatureDecider,
 } from '../types.js';
 import { camelCase } from '../util/camel-case.js';
 import { diagnostic } from '../util/diagnostic.js';
@@ -80,6 +83,10 @@ export interface ParseOptions {
   cwd?: string;
   /** See `AppOptions.input`. */
   input?: Record<string, unknown>;
+  /** See `AppOptions.config`. */
+  config?: FeatureConfig;
+  /** See `AppOptions.decideFeatures`. */
+  decideFeatures?: FeatureDecider;
   schema?: Schema;
   settings?: Settings;
 }
@@ -98,6 +105,12 @@ export interface ParseOptions {
  * @returns The resolved parse state.
  */
 export async function parse(opts: ParseOptions = {}): Promise<ParseState> {
+  // a parse outside `main()` has no call to keep its features in, so it opens one -- and
+  // that is what makes a declaration's gate mean the same thing under either door
+  if (!inFeatureSlot()) {
+    return withFeatures(() => parse(opts));
+  }
+
   let schema: Schema | undefined;
   let state: ParseState | undefined;
 
@@ -166,6 +179,27 @@ export async function parse(opts: ParseOptions = {}): Promise<ParseState> {
       throw new TypeError('Expected environment option to be an object');
     }
 
+    // the schema's settings and the call's, merged into a new object: see `resolveSettings()`
+    const settings = resolveSettings(schema, opts.settings);
+
+    // before the tree is built, because building it is what admits a declaration or leaves it
+    // out, and before argv is walked, because matching a command depends on the answer. An app
+    // that declares no features reads nothing here, and `decideFeatures` is not called
+    if (schema.features === undefined) {
+      installFeatures(NO_FEATURES);
+    } else {
+      // imported here, and not at the top, because the root entry carries the slot and what
+      // reads it and nothing that settles a feature: an app with none never loads the rest
+      const { resolveFeatures } = await import('../features/resolve.js');
+      await resolveFeatures({
+        config: opts.config,
+        decide: opts.decideFeatures,
+        env,
+        schema,
+        settings,
+      });
+    }
+
     state = {
       $: [],
       $orig: argv || [],
@@ -177,8 +211,7 @@ export async function parse(opts: ParseOptions = {}): Promise<ParseState> {
       contexts: [await initRootCommand(schema)],
       env,
       schema,
-      // the schema's and the call's, merged into a new object: see `resolveSettings()`
-      settings: resolveSettings(schema, opts.settings),
+      settings,
     };
 
     const { handles, quietHandles, versionHandles } = await registerParserOwned(
@@ -1351,6 +1384,53 @@ async function parseArgv(state: ParseState): Promise<void> {
 }
 
 /**
+ * Whether an active option writes a destination. `find()` answers by spelling and by the bare
+ * name, so `dryRun` does not reach an option called `dry-run`; the destination is what
+ * `camelCase()` makes of the name.
+ *
+ * @param options - A context's options.
+ * @param dest - The destination.
+ * @returns Whether one of them writes it.
+ */
+function ownsDestination(options: ReadonlyMap<string, InternalOption>, dest: string): boolean {
+  for (const opt of options.values()) {
+    if (camelCase(opt.name) === dest) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Whether a spelling is one a feature turned off, in a context that would have read it and
+ * with no active option in the chain that claims it.
+ *
+ * Nor is it asked of the spelling alone: `--dryRun` and `--dry_run` write the destination
+ * `--dry-run` did, so an option that was turned off is refused by the destination it had,
+ * unless an active option owns that destination.
+ *
+ * @param spelling - The token, as typed.
+ * @param dest - The destination it would write.
+ * @param contexts - The chain, innermost first.
+ * @returns Whether it is refused.
+ */
+function isDisabledSpelling(
+  spelling: string,
+  dest: string,
+  contexts: readonly InternalCommand[]
+): boolean {
+  let disabled = false;
+  for (const ctx of contexts) {
+    const { options } = ctx[Internal];
+    if (options.find(spelling) !== undefined || ownsDestination(options, dest)) {
+      return false;
+    }
+    disabled ||= options.disabled(spelling, dest);
+  }
+  return disabled;
+}
+
+/**
  * Resolves every option-like token that no context declared. This runs after
  * the context passes so that a token is only called unknown once every command
  * — and with it every option those commands declare — has been discovered.
@@ -1386,7 +1466,10 @@ function parseUnknownOptions(state: ParseState): void {
         continue;
       }
 
-      if (!allowed) {
+      // an option a feature turned off is not declared, and is not an undeclared option
+      // either: it is the one spelling `allowUnknownOptions` does not pass through, and it is
+      // refused as plainly as with the pass-through off -- with nothing to say a feature exists
+      if (!allowed || isDisabledSpelling(m[0], camelCase(m[1] ?? m[2]), state.contexts)) {
         throw new UsageError(
           unknownOption(subject, state.contexts, state.settings),
           'unknown-option'

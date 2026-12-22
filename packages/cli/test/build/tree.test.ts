@@ -239,7 +239,7 @@ describe('a commands.json', () => {
     expect(commands.map((command) => command.name)).to.not.contain('gone');
     expect(diagnostics.map((diagnostic) => diagnostic.message)).to.deep.equal([
       '"gone" names no command in this directory, so its entry is ignored and "g" does not route; key it by a file or subdirectory name here, without the extension, or remove it',
-      '"aliases" on "close" is not something an entry takes, so it is ignored; an entry takes "desc", "hidden", "alias" and "default"',
+      '"aliases" on "close" is not something an entry takes, so it is ignored; an entry takes "desc", "hidden", "alias", "default" and "feature"',
       // each level's own file is checked, not only the root's
       '"seed" names no command in this directory, so its entry is ignored; key it by a file or subdirectory name here, without the extension, or remove it',
     ]);

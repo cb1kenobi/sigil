@@ -29,6 +29,7 @@ const fixtures = join(dirname(fileURLToPath(import.meta.url)), 'fixtures');
 export const PARSER_CLASSES: Record<string, ErrorConstructor> = {
   SIGIL_COMMANDS_MANIFEST_INVALID: TypeError,
   SIGIL_DECLARATION_TYPE: TypeError,
+  SIGIL_FEATURE_INVALID: TypeError,
   SIGIL_FOREIGN_INTERNAL: TypeError,
   SIGIL_OPTION_FORMAT_INVALID: TypeError,
   SIGIL_OUTPUT_FORMAT_INVALID: TypeError,
@@ -117,6 +118,12 @@ export async function parserSites(): Promise<Record<string, { code?: string; err
   // which is a different symbol with the same description
   raised.SIGIL_FOREIGN_INTERNAL = await thrown(() =>
     new OptionRegistry().add({ name: 'region', [Symbol('sigil.internal')]: {} } as never)
+  );
+  raised.SIGIL_FEATURE_INVALID = await thrown(
+    built({ commands: { go: { feature: 'no spaces' as never, run() {} } }, features: { beta: {} } })
+  );
+  raised.SIGIL_FEATURE_UNKNOWN = await thrown(
+    built({ commands: { go: { feature: 'gamma', run() {} } }, features: { beta: {} } })
   );
   raised.SIGIL_HELP_HOOK_RECURSION = await thrown(async () => {
     const state = await parse({

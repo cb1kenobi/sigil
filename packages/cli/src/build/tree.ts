@@ -96,6 +96,14 @@ export interface ResolvedCommand {
    */
   readonly desc?: string;
   /**
+   * The feature that gates it, as its placeholder or its `commands.json` entry
+   * declared, and never its module's: the runtime reads a gate where the command
+   * is registered, before anything is loaded, so a built app's tree has to carry
+   * it for a gated command to be absent from help until then. Recorded and not
+   * settled -- which features are on is for the app that runs.
+   */
+  readonly feature?: string;
+  /**
    * Whether `desc` is a catalog key rather than the description itself. Never
    * set for a package, whose description is prose out of a manifest.
    */
@@ -258,7 +266,7 @@ function warnManifest(found: DirectoryRoutes, diagnostics: Diagnostic[]): void {
   for (const { name, property } of manifest.unknown) {
     diagnostics.push({
       file: manifest.file,
-      message: `"${escapeControls(property)}" on "${escapeControls(name)}" is not something an entry takes, so it is ignored; an entry takes "desc", "hidden", "alias" and "default"`,
+      message: `"${escapeControls(property)}" on "${escapeControls(name)}" is not something an entry takes, so it is ignored; an entry takes "desc", "hidden", "alias", "default" and "feature"`,
       severity: 'warning',
     });
   }
@@ -280,7 +288,7 @@ function warnManifest(found: DirectoryRoutes, diagnostics: Diagnostic[]): void {
 function described(
   route: Route,
   facts: CommandFacts
-): CommandFacts & { alias?: readonly string[]; default?: boolean } {
+): CommandFacts & { alias?: readonly string[]; default?: boolean; feature?: string } {
   const hidden = route.hidden ?? facts.hidden;
   const desc =
     route.desc !== undefined
@@ -292,6 +300,7 @@ function described(
   return {
     ...(route.alias?.length ? { alias: route.alias } : {}),
     ...(route.default !== undefined ? { default: route.default } : {}),
+    ...(route.feature !== undefined ? { feature: route.feature } : {}),
     ...desc,
     ...(hidden !== undefined ? { hidden } : {}),
   };
@@ -309,6 +318,7 @@ function described(
 function walkedBy(route: Route, file: string, index: boolean): RoutedBy {
   return {
     default: route.default === true,
+    gated: route.feature,
     index,
     manifest: { file, key: route.name },
     name: [route.name, ...(route.alias ?? [])].join(', '),
