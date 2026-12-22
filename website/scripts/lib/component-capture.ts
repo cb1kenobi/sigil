@@ -305,11 +305,15 @@ export async function captureComponent(entry: ComponentEntry): Promise<Component
 }
 
 /**
- * Captures every component.
+ * Captures every component, or the ones named.
  *
+ * @param slugs - The components to capture, or every one when it is left out.
  * @returns Each one's capture, by slug.
  */
-export async function captureComponents(): Promise<Record<string, ComponentCapture>> {
-  const all = await inParallel(COMPONENTS, captureComponent);
-  return Object.fromEntries(COMPONENTS.map((entry, at) => [entry.slug, all[at]!]));
+export async function captureComponents(
+  slugs?: readonly string[]
+): Promise<Record<string, ComponentCapture>> {
+  const entries = slugs ? COMPONENTS.filter((entry) => slugs.includes(entry.slug)) : COMPONENTS;
+  const all = await inParallel(entries, captureComponent);
+  return Object.fromEntries(entries.map((entry, at) => [entry.slug, all[at]!]));
 }
