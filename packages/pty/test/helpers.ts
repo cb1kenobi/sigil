@@ -1,4 +1,5 @@
-import type { Pty } from '../src/index.js';
+import type { Pty, PtyExit } from '../src/index.js';
+import { discardsUnreadOutput } from '../src/node.js';
 import { strip } from '@ttylabs/sigil/ansi';
 import { fileURLToPath } from 'node:url';
 
@@ -74,4 +75,21 @@ export function events(text: string): Record<string, unknown>[] {
     .map((line) => line.trim())
     .filter((line) => line.startsWith('{') && line.endsWith('}'))
     .map((line) => JSON.parse(line) as Record<string, unknown>);
+}
+
+/**
+ * An exit with the one field a test about the exit itself has no say over taken off, where
+ * it can legitimately be there (SIG-1365). `outputMayBeIncomplete` is set on macOS when the
+ * terminal did not close by itself, which a host starved of CPU makes true of any run -- 7
+ * of 150 runs of `done.mjs` under 60 busy loops -- and a test of the code or the signal is
+ * not a test of the output. Elsewhere the exit is returned as it is, so the flag showing up
+ * on Linux or Windows still fails the comparison, which is what `discardsUnreadOutput()`
+ * says and what the test of the flag itself pins.
+ */
+export function settled(exit: PtyExit): Omit<PtyExit, 'outputMayBeIncomplete'> {
+  if (!discardsUnreadOutput(process.platform)) {
+    return exit;
+  }
+  const { outputMayBeIncomplete: _flag, ...rest } = exit;
+  return rest;
 }

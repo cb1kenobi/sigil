@@ -724,7 +724,10 @@ describe('sigil build', () => {
     const ran = spawnSync(process.execPath, [join(dist, 'pty-app.mjs'), 'run'], {
       encoding: 'utf-8',
     });
-    expect(ran.stdout, ran.stderr).toBe('{"code":3,"signal":null}\n');
+    // the exit is what is asked about, not the output: macOS under Node adds
+    // outputMayBeIncomplete to an exit that a starved host read late (SIG-1365)
+    expect(ran.stdout, ran.stderr).toMatch(/^\{/);
+    expect(JSON.parse(ran.stdout) as unknown).toMatchObject({ code: 3, signal: null });
   }, 60_000);
 
   it('should take a name for the executable', async () => {
