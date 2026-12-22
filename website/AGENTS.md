@@ -119,3 +119,56 @@ Measured: a full run over the committed tree wrote all 84 components, 132 demos 
 left no staging directory and no deletion, and changed one file, `public/demo-sessions/element/08-scroll.cast`
 -- a recording `said()` read as different from the committed one, which is SIG-1358's comparison
 and not this change's. It was restored rather than committed.
+
+**A narrowed capture run replaces what it captured and touches nothing else (SIG-1386).** Every run
+used to capture all four kinds, so a change to one component re-recorded the recordings that depend
+on the clock too -- a run for six renamed components rewrote `08-scroll`, `03-load-data` and
+`03-animation`, and two of them no longer matched a fresh run. The script takes arguments now:
+
+    node scripts/capture-transcripts.ts [<kind>[:<name>]...]
+
+A kind is `guides`, `home`, `components` or `demos`. `kind:name` is one of it: a guide file
+(`guides:testing.md`, with or without `.md`), a component slug (`components:text-prompt`), or a demo
+as the pages list it (`demos:components/53-settled-answers`, with or without the `demos/` and the
+`.js`). `home` is one file and takes no name. Arguments add up, a kind with and without names is the
+whole kind, and **no argument is every kind whole, exactly as before**. The component test's "run this again" message names the narrow form for the one component it
+found stale (`components:<slug>`); the other tests' messages keep the bare command, which is the
+full run and still right.
+
+What makes "touches nothing else" true is the write, and `scripts/lib/capture-selection.ts`'s
+`store()` is the one place that makes it. A **whole** kind is written beside its directory and swapped
+in (`replacing()`, SIG-1363), which is what makes a component that has gone leave no capture behind --
+that is the part of a swap that must stay for a whole kind and cannot be had for a named one, because
+swapping in a directory deletes everything the run did not hold. A **named** kind writes each of its
+files where it is, with `mkdirSync` and `writeFileSync` and nothing else: it reads no file it did not
+capture, removes none, and leaves no staging directory, so the other eighty-three components, every
+recording and a file somebody put in the directory are byte for byte what they were. The consequence
+worth knowing is that a named run **cannot delete**: a recording or capture whose demo is gone is
+removed by a whole `demos` or `components` run, or by hand. Every capture of a run is made before the
+first file is written, so a capture that throws writes nothing. Writing the files one after another is
+not atomic, and a named demo that has a recording writes its `.json` and its `.cast` as two files; a
+kill between them is the one place a narrowed run can leave a card with the previous recording, and
+rerunning the same argument fixes it.
+
+An argument that names nothing the script captures -- a kind it does not have, a name its kind does
+not have, a name for `home` -- is a `SelectionError`: the message lists the valid kinds or names, the
+script exits **2** and has captured nothing, because the whole line is read before the first capture
+starts. One bad argument among good ones fails the run rather than capturing the good ones. The names
+are read from where they live (`GUIDES`, `COMPONENTS`, `demoFiles()`), so a new component or demo is
+accepted with no list kept here.
+
+SIG-1358's comparison still applies to a named demo that has a recording: the committed cast and
+poster are read first and written back when `said()` finds the new one the same. A recording that
+depends on the clock (`03-animation` counts the frames it painted) can still come back different
+under load, in a run that asked for it -- measured, a named `demos:style/03-animation` run on a
+machine with a load average of 27 rewrote both of its files with different frame counts and a different
+border colour on the focused box. That is what a run that asks for a recording gets; the fix is to ask
+for it when the machine is quiet, and not to ask for it at all when the change was about something
+else, which is what this is for.
+
+`test/capture-selection.test.ts` is the guard: the argument parsing (every error names what was
+accepted, and the script exits 2 with nothing on stdout) and `store()` over a temporary directory --
+a named run replaces the files it was given and every other file, a file nothing captures any more
+and a directory it was not given are byte for byte what they were, and a whole kind still removes
+what is gone. Sabotaged by emptying the directory before a named run writes, which fails the two tests
+that say it must not.

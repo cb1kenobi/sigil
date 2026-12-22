@@ -27,7 +27,7 @@ describe('the components captures', () => {
       assert.deepEqual(
         now[entry.slug],
         componentCapture(entry.slug),
-        `src/transcripts/components/${entry.slug}.json is out of date: run \`node scripts/capture-transcripts.ts\``
+        `src/transcripts/components/${entry.slug}.json is out of date: run \`node scripts/capture-transcripts.ts components:${entry.slug}\``
       );
     }
   });

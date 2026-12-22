@@ -75,7 +75,7 @@ describe('the demos captures', () => {
     assert.deepEqual(
       stale,
       [],
-      'these captures are out of date: run `node scripts/capture-transcripts.ts`'
+      'these captures are out of date: run `node scripts/capture-transcripts.ts demos:<name>` for each, or `demos` for all'
     );
   });
 

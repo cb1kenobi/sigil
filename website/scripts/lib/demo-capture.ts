@@ -176,12 +176,16 @@ export async function captureDemos(): Promise<Record<string, DemoCapture>> {
  * machine stays as it was, which is a smaller claim than "whatever the machine": a demo whose
  * output is a race belongs fixed in the demo, as `67-treemap` was.
  *
+ * @param only - The demos to capture, by the path from the repository root, or every one when it
+ * is left out.
  * @returns Each one's capture, by the path from the repository root.
  */
-export async function captureDemosAlone(): Promise<Record<string, DemoCapture>> {
+export async function captureDemosAlone(
+  only?: readonly string[]
+): Promise<Record<string, DemoCapture>> {
   const settled: Record<string, DemoCapture> = {};
 
-  for (const name of demoFiles()) {
+  for (const name of demoFiles().filter((file) => !only || only.includes(file))) {
     let was = await captureDemo(name);
     let agreed = false;
     for (let attempt = 0; attempt < 5 && !agreed; attempt++) {
@@ -200,13 +204,15 @@ export async function captureDemosAlone(): Promise<Record<string, DemoCapture>> 
 /**
  * Records every demo that needs a terminal, by running it on one and typing its script into it.
  *
+ * @param only - The demos to record, by the path from the repository root, or every one that has a
+ * script when it is left out.
  * @returns Each recording and the screen it is posted on, by the path from the repository root.
  */
-export async function recordSessions(): Promise<Record<string, Recorded>> {
+export async function recordSessions(only?: readonly string[]): Promise<Record<string, Recorded>> {
   // one at a time: a recording waits for the screen to be quiet, and a machine busy with
   // twelve other recordings is a screen that is quiet later
   const recorded: Record<string, Recorded> = {};
-  for (const session of SESSIONS) {
+  for (const session of SESSIONS.filter((one) => !only || only.includes(one.demo))) {
     recorded[session.demo] = await recordSession(session);
   }
   return recorded;
