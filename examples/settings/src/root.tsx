@@ -114,9 +114,6 @@ export const stylesheet = `
 export function App(): Element {
   const app = useApp();
   const input = app.input;
-  if (input === undefined) {
-    throw new Error('The settings screen needs keys: run it with runApp() on a terminal');
-  }
   const account = useContext(AccountContext);
   const form = createForm(account.load(), SETTINGS_CHECKS);
   const section = new State<Section['id'] | undefined>('appearance');

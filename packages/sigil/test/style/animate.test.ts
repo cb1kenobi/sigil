@@ -1,10 +1,8 @@
 import { palette, rgb } from '../../src/canvas/style.js';
 import { Animator } from '../../src/style/animate.js';
+import { declare, type Declarations } from '../../src/style/declare.js';
 import {
   Cascade,
-  cells,
-  declare,
-  type Declarations,
   DEFAULT_MEDIA,
   type MediaContext,
   parseStylesheet,
@@ -12,6 +10,7 @@ import {
   type Style,
   type Stylesheet,
 } from '../../src/style/index.js';
+import { cells } from '../../src/style/value.js';
 import { describe, expect, it } from 'vitest';
 
 /**

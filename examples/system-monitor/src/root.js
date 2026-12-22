@@ -83,12 +83,7 @@ export const stylesheet = `
  */
 export function App() {
   const app = useApp();
-  // always there under `runApp()`, which refuses to call a component at all
-  // without a terminal to read keys from -- typed as possibly missing for that
   const input = app.input;
-  if (!input) {
-    throw new Error('The system monitor needs keys: run it with runApp() on a terminal');
-  }
   const system = useContext(SystemContext);
 
   // -- state ------------------------------------------------------------------

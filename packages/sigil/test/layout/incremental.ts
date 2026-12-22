@@ -1,7 +1,7 @@
 import { layoutTreeInto } from '../../src/layout/flex.js';
 import { LayoutState, relayoutTree } from '../../src/layout/incremental.js';
 import { layoutTree, type LayoutNode, type LayoutResult } from '../../src/layout/index.js';
-import { declare, type Declarations } from '../../src/style/index.js';
+import { declare, type Declarations } from '../../src/style/declare.js';
 import { stringWidth } from '../../src/width/index.js';
 import { wrap } from '../../src/wrap/index.js';
 import { CORPUS_SHAPE, generate, randomDeclarations, randomText, type Spec } from './random.js';

@@ -33,18 +33,12 @@ export interface SectionProps {
 }
 
 /**
- * The router, which every section describes its keys to. Always there under
- * `runApp()`, which refuses to call a component without a terminal to read keys
- * from -- typed as possibly missing for that.
+ * The router, which every section describes its keys to.
  *
  * @returns The router.
  */
 function router(): InputRouter {
-  const { input } = useApp();
-  if (input === undefined) {
-    throw new Error('The settings screen needs keys: run it with runApp() on a terminal');
-  }
-  return input;
+  return useApp().input;
 }
 
 /**

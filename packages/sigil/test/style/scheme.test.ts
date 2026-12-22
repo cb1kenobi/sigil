@@ -6,18 +6,16 @@ import {
   type ColorScheme,
   DEFAULT_MEDIA,
   forcedScheme,
-  luminance,
-  matchesMedia,
   type MediaContext,
-  parseMediaQueryList,
   parseStylesheet,
   Restyler,
-  schemeForBackground,
   schemeFromEnv,
   schemeFromTerminalEnv,
   StyleError,
 } from '../../src/style/index.js';
+import { luminance, schemeForBackground } from '../../src/style/scheme.js';
 import { SCHEME_MIDPOINT } from '../../src/style/scheme.js';
+import { matchesMedia, parseMediaQueryList } from '../../src/style/stylesheet.js';
 import { FRAMEWORK_CSS, themedCascade } from '../../src/theme/index.js';
 import { describe, expect, it } from 'vitest';
 

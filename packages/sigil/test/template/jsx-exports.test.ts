@@ -21,4 +21,19 @@ describe('the template entries', () => {
     expect('applyProps' in template).toBe(false);
     expect('applyProp' in template).toBe(true);
   });
+
+  it('should export the tag and the seven names sigil build writes, and nothing the build emitter alone reads (SIG-1272)', () => {
+    // the compiler's own helpers are on `internal/toolchain`: a name added here is a name
+    // semver now covers, so it argues for itself in this list
+    expect(Object.keys(template).toSorted()).toEqual([
+      'appendValue',
+      'applyProp',
+      'applyRef',
+      'applyText',
+      'rawElement',
+      'rootElement',
+      'runComponent',
+      'ui',
+    ]);
+  });
 });

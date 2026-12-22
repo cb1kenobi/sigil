@@ -469,7 +469,10 @@ function exportsSection(entry: ModuleEntry): string {
   const out: string[] = ['## Exports', ''];
 
   for (const [at, subpath] of entry.subpaths.entries()) {
-    const names = exportsOf(subpath);
+    const all = exportsOf(subpath);
+    // what compiled output calls is listed at the end of the page, under its own heading
+    const names = all.filter(({ name }) => !entry.compiled?.includes(name));
+    const apart = all.length - names.length;
     if (entry.subpaths.length > 1) {
       out.push(`### \`${importPath(subpath)}\``, '');
     }
@@ -483,7 +486,11 @@ function exportsSection(entry: ModuleEntry): string {
     }
 
     out.push(
-      `${names.length} ${names.length === 1 ? 'export' : 'exports'} from \`${importPath(subpath)}\`, types included.`,
+      `${names.length} ${names.length === 1 ? 'export' : 'exports'} from \`${importPath(subpath)}\`, types included.${
+        apart === 0
+          ? ''
+          : ` The ${apart} that compiled output calls are under [Used by compiled output](#used-by-compiled-output), after this table.`
+      }`,
       '',
       '| Export | What it is |',
       '| --- | --- |',
@@ -493,6 +500,40 @@ function exportsSection(entry: ModuleEntry): string {
   }
 
   return out.join('\n');
+}
+
+/** The heading of the README subsection a module page ends with (SIG-1272). */
+const COMPILED_HEADING = 'Used by compiled output';
+
+/**
+ * Takes the "Used by compiled output" subsection out of the parts, to be written after the
+ * exports table.
+ *
+ * It is the README's own last subsection of the module's section, so it runs to the end of the
+ * part that holds it; the README states it once and a page puts it at the end, where an app author
+ * who reads from the top meets the API first.
+ *
+ * @param parts - The README parts of a page, changed in place.
+ * @param slug - The page, for the message.
+ * @returns The subsection, heading included.
+ */
+function takeCompiled(parts: string[], slug: string): string {
+  const heading = `\n## ${COMPILED_HEADING}\n`;
+  const at = parts.findIndex((part) => part.includes(heading));
+  if (at === -1) {
+    throw new Error(`the README section of ${slug} has no "${COMPILED_HEADING}" subsection`);
+  }
+
+  const part = parts[at]!;
+  const start = part.indexOf(heading);
+  const taken = part.slice(start + 1).trim();
+  if (/\n#{2,3} /u.test(taken)) {
+    throw new Error(
+      `"${COMPILED_HEADING}" is not the last subsection of the README section of ${slug}`
+    );
+  }
+  parts[at] = part.slice(0, start).trimEnd();
+  return taken;
 }
 
 /**
@@ -513,6 +554,7 @@ export function modulePage(slug: string): ModulePage | undefined {
   const parts = comment
     ? [commentProse(comment, 2)]
     : entry.readme.map((heading, at) => readmePart(heading, at === 0));
+  const closing = entry.compiled ? takeCompiled(parts, entry.slug) : undefined;
   const source = [
     `# ${title}`,
     '',
@@ -520,6 +562,7 @@ export function modulePage(slug: string): ModulePage | undefined {
     '',
     ...parts.flatMap((part) => [part, '']),
     exportsSection(entry),
+    ...(closing ? ['', closing] : []),
   ]
     .join('\n')
     .replace(/\n{3,}/gu, '\n\n');

@@ -1,7 +1,8 @@
 import { createAnsi } from '../../src/ansi/index.js';
 import { nearestPaletteIndex, paletteRgb } from '../../src/ansi/quantize.js';
 import { palette, rgb } from '../../src/canvas/index.js';
-import { degradeColor, quantizeColor } from '../../src/style/index.js';
+import { degradeColor } from '../../src/style/degrade.js';
+import { quantizeColor } from '../../src/style/index.js';
 import { describe, expect, it } from 'vitest';
 
 const ESC = String.fromCharCode(0x1b);

@@ -134,9 +134,6 @@ function Elsewhere({ label }: { label: () => string }): Element {
 export function App(): Element {
   const app = useApp();
   const input = app.input;
-  if (input === undefined) {
-    throw new Error('The dashboard needs keys: run it with runApp() on a terminal');
-  }
 
   const d = createDashboard({ collapsed: app.terminal.width < NARROW });
 

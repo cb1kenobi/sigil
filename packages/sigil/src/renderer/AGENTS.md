@@ -1568,6 +1568,33 @@ it.
   with a router string, a framework-sheet selector and the runner's own message,
   each absent from `renderer.mjs`'s graph and present in `app.mjs`'s, so neither half
   passes by a rename.
+- **`useApp().input` is an `InputRouter` and `runApp().input` is not (SIG-1270).** The
+  router is `undefined` for one reason only: an app that refused to start, with no
+  terminal on both ends. That app never calls its component, so a body -- which is the
+  only place `useApp()` can be called -- always has one. `useApp()` therefore returns
+  `App & { readonly input: InputRouter }`, a type-only narrowing with one cast behind
+  it, where the one provider of `AppContext` in the repository is the line in `runApp()` that
+  comes after the refusal has returned (`AppContext` is public, and an embedder that provides
+  it with an `App` of its own has made its own promise about `input`). What `runApp()` returns keeps `InputRouter | undefined`,
+  because that is where a refusal shows, and `AppContext` itself stays `App | undefined`
+  for the component that works with or without an app. `app.input?.` still compiles
+  on the narrowed handle, so nothing broke; the examples, demos and docs that used it
+  inside a body lost the `?.`, and so did the guards that threw on `undefined`. The test in
+  `test/renderer/app.test.ts` is a type test, so `pnpm check` is where it fails: it assigns
+  `useApp().input` to an `InputRouter`, and `app.input` from `runApp()` carries an
+  `@ts-expect-error`.
+- **A full-screen app starts from one block of four imports, and nothing re-exports
+  (SIG-1270).** `/app`, `/element`, `/renderer` and `/signals` are four subpaths for the
+  reason SIG-1226 gives -- each export has one home -- and a hello world needs one thing
+  from each. A barrel would be a second home for all of them, so the cost is paid in
+  documentation: the block is written once, in `docs/full-screen-apps.md`. The skill must
+  carry the same text, and what `sigil new --tui` writes and `examples/hello` import must
+  take only the names the block lists, from the subpath it lists them under, wherever they
+  take one from those four (a scaffold also imports `/components/panel`, `/template` and the
+  like, which the block does not cover)
+  (`packages/cli/test/import-block.test.ts`, which reads the block out of the guide rather
+  than carrying a copy of it). A scaffold imports only the names it uses, since an unused
+  import is a lint error, so it is held to the block's names rather than to its text.
 - **Full screen by default, inline with `fullscreen: false`.** An app owns the
   screen and gives it back exactly as it was, which is what the alternate buffer is;
   inline is for the tool that wants its last frame left in the log, and it follows

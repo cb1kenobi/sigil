@@ -303,12 +303,7 @@ export function wholePath(stop: DiffStop<Place>): string {
  */
 export function createModel(): Model {
   const app = useApp();
-  // always there under `runApp()`, which refuses to call a component at all
-  // without a terminal to read keys from -- typed as possibly missing for that
-  const input = app.input as InputRouter;
-  if (!input) {
-    throw new Error('The git client needs keys: run it with runApp() on a terminal');
-  }
+  const input = app.input;
   const git: Git = useContext(GitContext);
   const toastTimeout = useContext(ToastTimeout);
 

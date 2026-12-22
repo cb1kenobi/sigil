@@ -48,12 +48,12 @@ export function App(): Element {
     return row;
   });
 
-  app.input?.bind('up', () => app.input?.focus.previous());
-  app.input?.bind('down', () => app.input?.focus.next());
-  app.input?.bind('q', () => app.exit());
+  app.input.bind('up', () => app.input.focus.previous());
+  app.input.bind('down', () => app.input.focus.next());
+  app.input.bind('q', () => app.exit());
 
   // after the first frame, which is when the ring has something in it
-  onMount(() => app.input?.focus.focus(rows[0]));
+  onMount(() => app.input.focus.focus(rows[0]));
 
   return (
     <box class="app">

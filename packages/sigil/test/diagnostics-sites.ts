@@ -3,10 +3,11 @@ import { box, text } from '../src/element/index.js';
 import { createInput } from '../src/input/index.js';
 import { measureSubtree } from '../src/layout/index.js';
 import { createRoot } from '../src/renderer/index.js';
-import { Cascade, parseStylesheet, readDeclarations } from '../src/style/index.js';
+import { readDeclarations } from '../src/style/declare.js';
+import { Cascade, parseStylesheet } from '../src/style/index.js';
 import { StyleError } from '../src/style/value.js';
-import { parse } from '../src/template/index.js';
 import { emit } from '../src/template/ir.js';
+import { parse } from '../src/template/tag.js';
 import { createTestTerminal } from '../src/testing/index.js';
 
 /**
