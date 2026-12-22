@@ -396,10 +396,10 @@ load 9 to 32:
 the tickets quote the same run to a decimal place less.) The two paragraph rows
 differ because chalk took 41 to 45 ns here for what it takes 22 there and `strip-ansi`
 38 for 17, and both scan with `indexOf()`, a `memchr`; sigil's own class scan was
-30 to 45 ns here and 38 to 48 there. That the x64 machine does `memchr` about twice as fast is
-an inference from those figures and not a measurement, and no x64 machine was
-available to settle it: the rows are a statement about `memchr` and not about the
-guard, and what could not be measured is not claimed.
+30 to 45 ns here and 38 to 48 there. That the x64 machine does `memchr` about twice as fast was
+an inference from those figures when this section was written; it was measured on
+x64 afterwards, and the figures are in "The x64 Linux figures, and the guard that was
+tried for them and not taken" below.
 
 **On one-byte text no alternative guard won, and on two-byte text the `indexOf()`
 forms did.** 64 distinct 920-character strings so that nothing is hoisted,
@@ -427,15 +427,13 @@ about 10% slower than `test()`. `indexOf(ESC)` is the one fast operation and it 
 not answer the question: the C1 introducers are what the class is for, and no check
 for them is cheaper than a scan.
 
-What that says about an x64 machine, if `memchr` is twice as fast there: the guard
-of `strip()` as `indexOf(ESC)` and then the C1 class is about 12 plus 37 against 40,
-still 20% slower; and `render()`'s three `indexOf()` calls are 32 against 40, 20% faster
-there and 60% slower here -- on one machine and one libc, so not a claim about every
-arm64. Neither is taken on a figure that could not be measured, and the C1
+The estimate this section first made for x64 (`strip()`'s `indexOf(ESC)` and
+class 20% slower, `render()`'s three `indexOf()` calls 20% faster) is superseded:
+both forms were measured on x64 afterwards, beside `needsWork` and `starters`, on the
+paragraph and on one with a U+2500 in it, and the figures and the decision are in "The
+x64 Linux figures, and the guard that was tried for them and not taken" below. The C1
 introducers stay handled everywhere they were, since dropping the check for them is
-the other way to a `memchr` guard and changes what is written. What would settle it
-is `needsWork` beside the three-`indexOf()` form on an x64 machine, on the 920-character
-paragraph and on one with a U+2500 in it, before either is changed.
+the other way to a `memchr` guard and changes what is written.
 
 **One short color is at the floor of the design.** A function that does nothing
 but the two concatenations and read `.length` costs 9.9 ns of the 12.4 that the whole
