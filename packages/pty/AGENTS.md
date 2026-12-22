@@ -424,7 +424,8 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
   200 ms around an exit, which is what the flag is for.
 
   **A test of the code or the signal does not compare the flag (SIG-1365).** Every other exact
-  comparison of a `PtyExit` in `spawn.test.ts` goes through `settled()`, which takes
+  comparison of a `PtyExit` in `spawn.test.ts` and `emulator.test.ts` goes through `settled()` (in
+  `test/helpers.ts`), which takes
   `outputMayBeIncomplete` off where `discardsUnreadOutput()` says it can appear and returns the
   exit as it was elsewhere, so a flag on Linux or Windows still fails. The first version of the
   flag made every `toStrictEqual({ code, signal: null })` hold only for a host that read in time,
