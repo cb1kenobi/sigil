@@ -296,3 +296,102 @@ every package), against the baseline's own ratios to chalk: `style-basic-short`
   three-character one is what is fast, on node 24 and 26 alike. If a later Node
   makes it the slow one, the cost is time and not bytes, and the equivalent
   `indexOf()` calls are in the history of this entry.
+
+#### Measured and left alone, as of SIG-1377 and SIG-1378
+
+Two tickets asked for the guards to get cheaper -- `strip-paragraph` within about
+1.2x of `strip-ansi` and `style-basic-paragraph`, `style-basic-short` and
+`style-basic-nested` within about 1.2x of chalk -- from a baseline recorded on an
+x64 Linux machine (SIG-1351). Nothing in `style.ts` or `strip.ts` changed, and this
+is the record of why, so that what was measured is not measured again.
+
+**The gap is not on the machine this was measured on.** One process, the base
+build's `dist/` interleaved with a rebuild of it and with chalk, picocolors and
+`strip-ansi` over the primitives suite's own inputs, medians of 11 rounds, node
+26.15.1, M5 Pro, load 15 (the machine was shared; a ratio is the figure):
+
+| scenario                | sigil / competitor here | the baseline's, x64 Linux |
+| ----------------------- | ----------------------: | ------------------------: |
+| `strip-paragraph`       |    0.77 of `strip-ansi` |                      2.25 |
+| `style-basic-paragraph` |        1.0 to 1.1 chalk |                      2.22 |
+| `style-basic-short`     |        1.5 to 1.6 chalk |                      1.50 |
+| `style-basic-nested`    |               3.2 chalk |                      3.46 |
+| `style-nested-short`    |               1.8 chalk |                      1.97 |
+
+The two rows that differ are the two that are one scan of 920 characters, and
+what moved is the competitor: chalk took 43 ns here for what it takes 22 ns
+for there, and `strip-ansi` 38 ns for 17, while sigil's own regular expression
+took about the same on both (29 ns for `strip()` and 44 for `render()` here, 38 and 48 there). Both competitors
+scan with `indexOf()`, which is a `memchr`, and the competitors' figures read as an x64 machine
+doing that about twice as fast as this one, which is an inference from them and not
+a measurement; a character class is a loop of comparisons on either. So the paragraph rows are a statement about `memchr` and
+not about the guard, and **they could not be measured to a conclusion here**: no
+x64 machine was available, and the benchmarks workflow is not run from a change.
+
+**The alternatives, measured here, all lose.** 64 distinct 920-character one-byte
+strings so that nothing is hoisted, interleaved, medians of 21 rounds, load 11:
+
+| the guard for `strip()`                      | paragraph | 61 characters | with one U+2500 |
+| -------------------------------------------- | --------: | ------------: | --------------: |
+| `starters` (as it is), one class             |     40 ns |       14.8 ns |          256 ns |
+| `indexOf(ESC)` then `[\u0090-\u009F]`        |     60 ns |       19.4 ns |          286 ns |
+| the same, the class first                    |     58 ns |       19.2 ns |          289 ns |
+| `indexOf()` of each of the seven introducers |    141 ns |       36.8 ns |          229 ns |
+| a `charCodeAt()` loop                        |  1,102 ns |       89.7 ns |        1,244 ns |
+| `indexOf(ESC)` alone, which is not a guard   |     23 ns |        8.1 ns |           37 ns |
+
+and for `render()`, `needsWork` (the class of `ESC`, `CSI` and `\n`) 40 ns and
+15 ns against three `indexOf()` calls at 64 and 18. The spelling of the class does not
+matter: `u`, `v`, an alternation and either order of the members were all within
+53 to 57 ns at load 37, and `String.prototype.search()` was 10% slower than
+`test()`. `indexOf(ESC)` is the one fast operation, and it does not answer the
+question: the C1 introducers are what the class is for, and no check for them is
+cheaper than a scan. So on this machine the guard is already the best of the
+alternatives, and on an x64 one the two-scan form would trade a scan it does at
+`memchr` speed for a class it does at the same speed as here -- 20% better
+there if `memchr` is twice as fast, and 60% worse on every arm64 machine, which
+is every Mac and a lot of servers. Not taken on a figure that could not be
+measured, and the C1 introducers stay handled everywhere they were, since
+dropping the check for them is the other way to a `memchr` guard and changes
+what is written. What would settle it is `needsWork` and `starters` timed beside
+the three-`indexOf()` form on an x64 machine, on the 920-character paragraph,
+before either is changed.
+
+**One short colour is at the floor of the design.** A function that does nothing
+but the two concatenations and read `.length` costs 9.9 ns of the 12.4 that the
+whole call path costs with the guard taken out; the rest of `build()`'s closure
+(the level, the rest parameter, `String()`, three tests) is 2.5 ns. Of the 26 ns
+of `style-basic-short`, 13 are that and 13 are the guard on 61 characters, where a
+regular-expression call is 15 ns and an `indexOf()` 8 and three of them 18, so
+there is nothing per call left to take. Taking `String()` out for a string was 5% and
+is not worth a `typeof` in the hot path.
+
+**A nested colour is the parser, and three cuts to it measured as noise.**
+`style-basic-nested` is 3.2x chalk and the profile (`--cpu-prof`, line ticks, the
+source run with its types stripped) has it as the `indexOf()` for the next
+introducer 16%, the character loop about 40% and the `includes('\n')` that follows
+`reopenAll()` 9.5%. Chalk replaces one close code; sigil reads sixteen sequences
+and decides each one, which is about 15 ns a sequence, and a loop that reads a
+character at a time has no floor much below that. Tried, interleaved against the
+unchanged source with 31 rounds at load 26, each of them output-identical:
+
+- **`charCodeAt(at)` without the `at < text.length` test**, since `NaN` fails
+  every comparison below it: 1.03 and 1.00. No change.
+- **A fast path for a sequence of one plain parameter**, which is ten of the
+  sixteen: 1.02.
+- **`includes('\n')` before `reopenAll()` rather than after.** 0.94 as the
+  benchmark times it, and 0.99 when each result is read to the end -- the whole of
+  the difference was that `reopenAll()` returns a concatenation, which `includes()`
+  has to flatten and the benchmark otherwise leaves for whoever writes the string.
+  A saving that moves a cost to the caller is not one.
+
+None reaches the 5% a cut has to buy, and the first two make the loop longer.
+Nothing was kept. `style-basic-nested` stays 3x chalk, which is the 3.00 the
+SIG-1333 entry above gave for it and the reason it gave: reading every sequence is
+the feature, and chalk's reading is none.
+
+**The interleaved control.** The base build against a rebuild of the same source,
+in one process, medians of 11 rounds, every scenario in the two tickets: 0.96 to
+1.07 on `style-*` and 1.00 to 1.06 on `strip-*`, which is what a measurement on
+this machine can tell apart and why no figure above is claimed to a closer
+resolution.
