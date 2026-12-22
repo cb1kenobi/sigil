@@ -56,6 +56,7 @@ import {
   type BundleOptions,
   type BundleResult,
   checkExtension,
+  compileCacheIgnored,
   type BuiltChunk,
   type ChunkLoads,
   type Diagnostic,
@@ -81,6 +82,7 @@ import {
   type CheckReport,
   clean,
   commandsFound,
+  configFile,
   createNotes,
   DEFAULT_BUILD_OUT,
   failure,
@@ -214,6 +216,11 @@ const build: AnyCommand = command({
     };
 
     learn(checkExtension(found.app, out));
+
+    // a setting this build cannot honor, said once and not refused: the file is one for both commands
+    if (sigilConfig.compileCache && bin !== undefined) {
+      learn([compileCacheIgnored(configFile(found.app.root), 'bin')]);
+    }
 
     const name = binName(found, (argv.name as string | undefined) ?? config.name);
 

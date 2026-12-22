@@ -19939,6 +19939,19 @@ and `state`, and `answerOr()` in `prompt.ts` is the whole of it.
   its variables, the twin's included --
   `envValue()` is published on `@ttylabs/sigil/coerce` for this, because an
   ejected prompt may only import what the package exports.
+- **`--no-yes` answers `confirm({ option: '--yes' })` only where the command
+  declares it (SIG-1357).** The README said it answered no, and a command that
+  declared `--yes` alone and was run with `--no-yes` still failed with `pass --yes`.
+  The runtime is right and the sentence was not: `--no-yes` there is an undeclared
+  option, and an undeclared `no-` is **not** read as negation (`docs/parser.md`,
+  "Undeclared options"), so it is `no-yes: true` on a destination nothing describes.
+  Reading it as the negation of a declared `--yes` would be a second rule for the
+  one spelling, and it would be the parser's rule changing for every undeclared
+  `--no-x` beside a declared `--x`, for the sake of one prompt. The declared pair --
+  `'--yes': {}` with `'--no-yes': {}` -- is the negated twin, shares the
+  destination, and `givenAnswer()` counts the typed `--no-yes` as an answer, `false`.
+  So the README, the guide and the `option` docblock say "where declared" rather than
+  the parser being taught a case. Pinned in `prompt-option.test.ts`, both halves.
 - **No terminal and no answer is a `UsageError` that says what to pass**, with
   the codes a missing required option or argument already has. A prompt that
   cannot be answered makes the option it names required for that run, so a second

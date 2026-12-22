@@ -1,9 +1,9 @@
+import { publishedDeclarations } from './published-declarations.js';
 import { tempDir } from './temp.js';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 /**
@@ -29,8 +29,6 @@ import { describe, expect, it } from 'vitest';
  */
 const DECLARATIONS_TEST = 60_000;
 
-const here = dirname(fileURLToPath(import.meta.url));
-const packagesDir = resolve(here, '../..');
 const require = createRequire(import.meta.url);
 
 /**
@@ -43,30 +41,6 @@ const tsc = resolve(dirname(require.resolve('typescript')), 'tsc.js');
 /** Where `types: ['node']` is found. The temp project has no `node_modules`. */
 const typeRoots = dirname(dirname(require.resolve('@types/node/package.json')));
 
-/**
- * Every declaration path an `exports` value names, under `types`.
- *
- * The map nests: a condition holds another, an array is a fallback list, and
- * `types` is the condition this check reads. A string condition is a runtime
- * path and names no declaration.
- */
-function typeTargets(value: unknown): string[] {
-  const found: string[] = [];
-  const visit = (node: unknown): void => {
-    if (Array.isArray(node)) {
-      for (const entry of node) visit(entry);
-      return;
-    }
-    if (!node || typeof node !== 'object') return;
-    for (const [key, child] of Object.entries(node as Record<string, unknown>)) {
-      if (key === 'types' && typeof child === 'string') found.push(child);
-      else visit(child);
-    }
-  };
-  visit(value);
-  return [...new Set(found)];
-}
-
 describe('the published declarations', () => {
   it('should not name a member it omitted', { timeout: DECLARATIONS_TEST }, () => {
     // the other half of stripping: `declare class State<T> implements Producer`
@@ -78,18 +52,7 @@ describe('the published declarations', () => {
     // compiled with the check on, which finds that and any later declaration
     // that refers to a removed member. One compiler run: importing each entry
     // on its own timed out on CI's macOS runners.
-    const published = readdirSync(packagesDir, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => {
-        const dir = join(packagesDir, entry.name);
-        const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as {
-          exports?: unknown;
-          name: string;
-          private?: boolean;
-        };
-        return { dir, manifest, name: manifest.name };
-      })
-      .filter(({ manifest }) => manifest.private !== true);
+    const { published, paths, specifiers, typed } = publishedDeclarations();
     expect(published.map(({ name }) => name).sort()).toEqual([
       '@ttylabs/cli',
       '@ttylabs/config-xml',
@@ -101,36 +64,11 @@ describe('the published declarations', () => {
       '@ttylabs/sigil',
     ]);
 
-    const paths: Record<string, string[]> = {};
-    const specifiers: string[] = [];
-    const typed: string[] = [];
-    for (const { dir, manifest, name } of published) {
-      const exports = manifest.exports;
-      if (!exports || typeof exports !== 'object' || Array.isArray(exports)) continue;
-      let contributed = false;
-      for (const [key, value] of Object.entries(exports)) {
-        if (key !== '.' && !key.startsWith('./')) continue;
-        const targets = typeTargets(value);
-        if (targets.length === 0) continue;
-        // `paths` uses the first file that exists, so a second declaration for
-        // the same specifier would be compiled as if it were not there
-        expect(targets, `${name} ${key}`).toHaveLength(1);
-        const file = join(dir, targets[0]);
-        expect(existsSync(file), `${file} is missing; run \`pnpm build\``).toBe(true);
-        const specifier = key === '.' ? name : `${name}/${key.slice(2)}`;
-        expect(paths[specifier], specifier).toBeUndefined();
-        paths[specifier] = [file];
-        specifiers.push(specifier);
-        contributed = true;
-      }
-      if (contributed) typed.push(name);
-    }
-    specifiers.sort();
     // `@ttylabs/cli` publishes no declarations: its exports name `package.json`
     // and nothing else, so it contributes no specifier. A package that grows
     // one joins `typed` and fails here until the list says so.
     expect(specifiers.length).toBeGreaterThan(40);
-    expect(typed.sort()).toEqual([
+    expect(typed).toEqual([
       '@ttylabs/config-xml',
       '@ttylabs/config-yaml',
       '@ttylabs/highlight-tree-sitter',

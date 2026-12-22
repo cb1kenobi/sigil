@@ -9,7 +9,7 @@ import {
   parseTarget,
   type Target,
 } from '../src/build/compile.ts';
-import { bunTriple, displayPath } from '../src/build/index.ts';
+import { appFile, bunTriple, displayPath } from '../src/build/index.ts';
 import { parseSpec } from '../src/build/runtimes.ts';
 import { CONFIG_FILE } from '../src/config.ts';
 import { run } from '../src/index.js';
@@ -1175,6 +1175,59 @@ describe('sigil package', () => {
   });
 
   describe('the binary', () => {
+    // SIG-1354. `"compileCache"` is the build's launcher, and a Node single executable embeds one
+    // script and cannot import a second -- so `package` writes none, and says it ignored the key
+    it.skipIf(!hasBuildSea)(
+      'should write no launcher for --runtime node when compileCache is on, and say it ignored it',
+      async () => {
+        const app = linkedFixture(join(fixtures, 'buildable'), 'sigil-pkg-cache-');
+        writeFileSync(join(app, CONFIG_FILE), '{ "compileCache": true }\n');
+        const node = ['--runtime', 'node', '--target', label(hostTarget())];
+
+        const { err } = await sigil('package', app, '--out', out, ...node);
+
+        expect(process.exitCode).toBeFalsy();
+        expect(err).toContain(
+          `${CONFIG_FILE}: warning: "compileCache" is ignored by sigil package`
+        );
+        expect(err.match(/"compileCache" is ignored/g)).toHaveLength(1);
+        expect(err).toContain('1 warning');
+
+        // nothing but the binary, and no launcher inside it: a launcher is a file that imports
+        // `buildable.app.mjs`, which a single executable cannot, so it would not start
+        expect(readdirSync(out)).toStrictEqual([BINARY]);
+        const binary = readFileSync(join(out, BINARY), 'latin1');
+        expect(binary.includes(appFile('buildable'))).toBe(false);
+        const cmd = spawnSync(join(out, BINARY), ['greet', 'Ada'], { encoding: 'utf-8' });
+        expect(cmd.status, cmd.stderr).toBe(0);
+        expect(cmd.stdout).toBe('hello Ada\n');
+
+        // and a report that owns the output carries the same warning instead of drawing it
+        // into a directory of its own: `out` holds a binary this test ran, which a Windows
+        // `rmSync()` may not remove the moment after (SIG-1086)
+        const json = await sigil(
+          'package',
+          app,
+          '--out',
+          tempDir('sigil-pkg-cache-json-'),
+          ...node,
+          '--json'
+        );
+        const body = JSON.parse(json.out) as {
+          diagnostics: { message: string; severity: string }[];
+        };
+
+        expect(json.err).not.toContain('compileCache');
+        expect(body.diagnostics).toStrictEqual([
+          expect.objectContaining({
+            message: expect.stringContaining('"compileCache" is ignored by sigil package'),
+            severity: 'warning',
+          }),
+        ]);
+      },
+      180_000
+    );
+
     it.skipIf(!hasBun)(
       'should run, and answer the way the unpackaged app does',
       async () => {

@@ -70,6 +70,7 @@ import {
   parseSpec,
   resolve,
   type BundleResult,
+  compileCacheIgnored,
   type Diagnostic,
   DiagnosticError,
   type Lease,
@@ -97,9 +98,11 @@ import {
   assertNoBundledModule,
   binName,
   buildReads,
+  addCounts,
   bundleFailure,
   clean,
   commandsFound,
+  configFile,
   buildOutDir,
   checkReport,
   type CheckReport,
@@ -114,6 +117,7 @@ import {
   namePackages,
   type Notes,
   reportDiagnostics,
+  reportMore,
   resolveOut,
   SIGIL_JSON_GUIDE,
   tally,
@@ -217,13 +221,21 @@ const pkg: AnyCommand = command({
       entry: argv.entry as string | undefined,
     });
 
-    const counts = data ? tally(found.diagnostics) : reportDiagnostics(found);
+    let counts = data ? tally(found.diagnostics) : reportDiagnostics(found);
     if (counts.fatal) {
       if (data) {
         return packageReport(found, notes.said);
       }
       throw failure(found, counts);
     }
+
+    // what was found after the read, written and counted with the rest, and carried by the
+    // report when a format owns the output -- the way `build.ts` does it
+    const later: Diagnostic[] = [];
+    const learn = (more: readonly Diagnostic[]): void => {
+      later.push(...more);
+      counts = data ? addCounts(counts, more) : reportMore(found, more, counts);
+    };
 
     // a flag beats the file, which beats the default, for the reasons
     // `build.ts` writes out at length -- including the imprecision a declared
@@ -251,6 +263,13 @@ const pkg: AnyCommand = command({
       notes.say(runtimeNote(config.runtime, data));
     }
     const external = (argv.external as string[] | undefined) ?? build.external ?? [];
+
+    // a setting only `sigil build` can honor, said once and not refused: `sigil.json` is one file
+    // for both commands (SIG-1354)
+    if (sigilConfig.compileCache) {
+      learn([compileCacheIgnored(configFile(found.app.root), 'package')]);
+    }
+
     const out = resolveOut(
       found.app.root,
       // `package.out` only, never `build.out`: falling back to the build's
@@ -387,7 +406,7 @@ const pkg: AnyCommand = command({
       });
 
       if (result instanceof DiagnosticError) {
-        return packageReport(found, notes.said, result.diagnostics);
+        return packageReport(found, notes.said, [...later, ...result.diagnostics]);
       }
 
       // the first moment there is an answer: whether the update check is in
@@ -523,7 +542,7 @@ const pkg: AnyCommand = command({
       );
 
       if (data) {
-        return packageReport(found, notes.said, [], { compiled, out, result, runtime });
+        return packageReport(found, notes.said, later, { compiled, out, result, runtime });
       }
     } finally {
       try {

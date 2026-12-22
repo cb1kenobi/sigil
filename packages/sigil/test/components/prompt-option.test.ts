@@ -185,13 +185,28 @@ describe('a prompt answered by an option', () => {
       ).toBe(false);
     });
 
-    it('should take a typed false through the negated twin', async () => {
+    it('should take a typed false through the negated twin, where it is declared', async () => {
       const ui = piped();
       const state = await stateOf(['--no-yes'], { '--no-yes': {}, '--yes': {} });
 
       expect(
         await confirm({ message: 'Sure?', option: '--yes', state, terminal: ui.terminal })
       ).toBe(false);
+    });
+
+    it('should not read an undeclared --no-yes as the answer to --yes (SIG-1357)', async () => {
+      // the README said `--no-yes` answers no, and where only `--yes` is declared it
+      // is an undeclared option, which `no-` is not read as the negation of: the
+      // run still has nobody to ask and is told what to pass
+      const ui = piped();
+      const state = await stateOf(['--no-yes'], { '--yes': {} });
+
+      expect(state.argv).toMatchObject({ noYes: true, yes: false });
+      const err = await rejection(
+        confirm({ message: 'Sure?', option: '--yes', state, terminal: ui.terminal })
+      );
+      expect((err as UsageError).code).toBe('missing-option');
+      expect((err as Error).message).toBe('Cannot ask "Sure?" without a terminal; pass --yes');
     });
   });
 
