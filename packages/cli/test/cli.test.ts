@@ -917,10 +917,14 @@ describe('@ttylabs/cli', () => {
       // machine, and a fork's pull request must never reach a self-hosted one,
       // so the workflow has no trigger but the button (SIG-1351)
       const bench = workflows.find(({ file }) => file === 'benchmarks.yml');
-      // the keys under `on:`, which runs to the next line that starts a top-level key
-      const triggers = bench?.text.split('\non:\n')[1]?.split(/\n(?=\S)/)[0] ?? '';
+      // the keys under `on:`, which run to the next line that starts a top-level key;
+      // split as the reader splits, since a Windows checkout ends each line with \r\n
+      const lines = bench?.text.split(/\r?\n/) ?? [];
+      const from = lines.indexOf('on:') + 1;
+      const to = lines.findIndex((line, at) => at >= from && /^\S/.test(line));
+      const triggers = from > 0 ? lines.slice(from, to === -1 ? undefined : to) : [];
 
-      expect(triggers.split('\n').filter((line) => /^ {2}\w/.test(line))).toStrictEqual([
+      expect(triggers.filter((line) => /^ {2}\w/.test(line))).toStrictEqual([
         '  workflow_dispatch:',
       ]);
       const job = bench?.workflow.jobs.get('bench');
