@@ -1,6 +1,7 @@
 import { Internal, type InternalCommand } from '../../types.js';
 import { escapeControls } from '../../util/escape-controls.js';
 import { lockDerived } from '../../util/lock-derived.js';
+import { lockArg } from '../argument/init-arg.js';
 
 /**
  * The commands that were built without being locked and have not been locked since.
@@ -50,6 +51,10 @@ export function isUnlocked(cmd: InternalCommand): boolean {
 export function lockCommand(cmd: InternalCommand): void {
   if (unlocked.delete(cmd)) {
     lockCommandNow(cmd);
+    // the arguments were built for a command whose locking waited, and wait with it (SIG-1356)
+    for (const arg of cmd[Internal].args) {
+      lockArg(arg);
+    }
   }
 }
 

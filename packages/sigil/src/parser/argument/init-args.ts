@@ -16,14 +16,16 @@ import { argSpelling } from './spelling.js';
  *
  * @param decls - The argument declarations.
  * @param where - What is being built, for the error message.
+ * @param defer - Whether the arguments are locked later, by `lockArg()` (SIG-1356).
  * @returns The initialized arguments.
  */
 export function initArgs(
   decls: (string | Argument | InternalArgument)[],
-  where: string
+  where: string,
+  defer = false
 ): InternalArgument[] {
   return normalizeArgs(
-    decls.map((decl) => initArg(decl)).filter((arg) => admitted(arg, where)),
+    decls.map((decl) => initArg(decl, defer)).filter((arg) => admitted(arg, where)),
     where
   );
 }
