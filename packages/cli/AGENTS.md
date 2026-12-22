@@ -10460,9 +10460,13 @@ addons was needed**.
   `aot` too, rather than writing the JIT's binary under exit 0 for a direct caller.
 - **CI runs it.** `bun-version` in `test.yml` (both places) and `publish.yml` is 1.5.0, from
   1.4.4, so the AOT tests run there; `package-aot.test.ts` fails on CI rather than skipping when
-  there is no Bun of 1.5.0 or newer (`aot-bun.ts`), the rule `bunPty()` follows.
+  there is no Bun of 1.5.0 or newer (`aot-bun.ts`), the rule `bunPty()` follows -- and on Windows
+  too, which `bunPty()` exempts, because AOT is not a pty test: it is a build. No Windows AOT build had
+  been measured when this was written (only darwin-arm64), so the Windows jobs are the first
+  measurement; if one fails for Bun and not for sigil, exempt Windows here rather than retrying.
 - **What was not decided here.** A cross-platform AOT release is Bun's to allow: when
-  `bun compile` can target another platform, `assertAot()`'s second refusal is the line to
+  `bun compile` can target another platform, `assertAotTargets()` (asked by `package` before the runtime picker, by `assertAot()`, and by
+  `compileWithBun()`) is the line to
   relax, with a test of the arguments for a non-host target, which this Mac cannot run.
 
 ### A markdown command reference, and a surface snapshot

@@ -186,7 +186,7 @@ const pkg: AnyCommand = command({
   format: true,
   options: {
     '--aot': {
-      desc: "(Experimental) Compile ahead of time with Bun's `bun compile`: host platform only, Bun 1.5.0 or newer",
+      desc: "(Experimental) Compile ahead of time with Bun's bun compile: host platform only, Bun 1.5.0 or newer",
     },
     '--commands [dir]': {
       desc: "The app's command directory, when its entry does not say",
