@@ -2,6 +2,7 @@ import debug from '../debug/index.js';
 import { mountChains } from '../extensions/chain.js';
 import { diagnostic } from '../util/diagnostic.js';
 import { escapeControls } from '../util/escape-controls.js';
+import { builtWithSettledOff } from './built.js';
 import { FEATURE_NAME } from './list.js';
 import type { FeatureInfo, FeatureName } from './types.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -163,6 +164,16 @@ export function gatedOff(feature: unknown, where: () => string): boolean {
     return false;
   }
 
+  // what a build leaves of a declaration it settled off and had to keep (SIG-1368): closed, with no
+  // name to hold. An option is kept this way because deleting it would free its spelling, and a
+  // spelling that nothing declares is read as an undeclared option -- `--turbo` would arrive as
+  // `turbo: true`, which is the one way an end user could reach what the feature turned off. Asked
+  // before the mount check below because it is the answer of a build and not a gate: an extension
+  // that was built with a feature settled off is built without it wherever it is mounted
+  if (feature === false) {
+    return true;
+  }
+
   // asked before the name is checked, so that what an extension wrote is not the host's to
   // refuse in words about a feature. A mounted extension declares features of its own, which the host's schema does not and
   // cannot be made to: its gates are not applied and not refused, since a working app must not
@@ -185,6 +196,13 @@ export function gatedOff(feature: unknown, where: () => string): boolean {
   }
 
   if (!store.declared.has(feature)) {
+    // a build that settled a feature deleted its entry from `features` when it settled it off, and
+    // a declaration in a module the build did not rewrite may still name it: that is a gate that is
+    // closed, which is what the build would have made it, and not a schema that forgot a name
+    if (builtWithSettledOff()) {
+      return true;
+    }
+
     throw diagnostic(
       Error,
       'SIGIL_FEATURE_UNKNOWN',

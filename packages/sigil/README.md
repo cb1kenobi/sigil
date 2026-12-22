@@ -1211,7 +1211,7 @@ What decides one, highest first: the environment (`DEPLOYER_FEATURES=newShip`, n
 the app; `settings.featuresEnv` picks another variable or `false` for none), the config at
 `features.newShip`, `main({ decideFeatures })`, then the declared `default`. `sigil build`
 and `sigil package` can settle one for the life of a build, from `"features"` in `sigil.json`
-or `--features`.
+or `--features`, and one settled off leaves no recognisable reference to itself in what they write.
 [Features](docs/features.md) is the full account: gating, what decides a feature,
 `getFeature()`, `setFeature()`, `listFeatures()` and `useFeature()`, the types, and settling.
 

@@ -40,7 +40,7 @@ import {
   type AddonExternal,
   type BuiltHookPlan,
 } from './addons.ts';
-import { planExtensions } from './bundled-extensions.ts';
+import { type ExtensionPlan, planExtensions } from './bundled-extensions.ts';
 import {
   compileTemplates,
   TemplateCompileError,
@@ -57,12 +57,14 @@ import {
 import { landsAt, RUNTIME, type DiscoveredApp } from './discover.ts';
 import { escapeChunks } from './escape-chunks.ts';
 import { EXTENSION_FILE, SHARED_EXTENSION_FILE } from './extension.ts';
+import { featurePlugins, type FeaturePlugins } from './feature-plugins.ts';
 import { featuresDefine, settleTree } from './features.ts';
 import { generateBin, generateExtension, specifier, type GenerateBinOptions } from './generate.ts';
 import { nameRestorer } from './keep-names.ts';
 import { appFile, generateLauncher } from './launcher.ts';
 import { carriedAddons, runtimeNeeds } from './native-packages.ts';
 import { MODULE_RE, parses, parseTree } from './parse-module.ts';
+import { schemaModule } from './schema-module.ts';
 import {
   createShaker,
   STYLE_MODULE,
@@ -763,6 +765,20 @@ async function bundleOnce(options: BundleOptions): Promise<BundleResult> {
   let usesUpdateCheck = false;
   let importsCheck = false;
 
+  // what a build that settles a feature does to the code (SIG-1368): two transforms over the
+  // app's own modules, which exist only for a build that settled something, and whose findings
+  // are raised after the bundle with the template compile's
+  const folding: FeaturePlugins | undefined = features?.size
+    ? featurePlugins({
+        own: ownedBy(app.root, plan),
+        schema: schemaModule(app.entry),
+        settled: features,
+      })
+    : undefined;
+  // an off feature leaves a name in nothing, and a source map that carries the source it maps
+  // carries the name too: the maps still resolve against a checked-out tree without it
+  const settledOff = features !== undefined && [...features.values()].includes(false);
+
   // worked out on the first module that turns out to call `utilitySheet()`,
   // and never for an app that does not: the scan walks the app's source tree
   // and the sheet regenerates 383 rules, neither of which an app that has not
@@ -1005,6 +1021,7 @@ async function bundleOnce(options: BundleOptions): Promise<BundleResult> {
           },
         },
       } satisfies Plugin,
+      ...(folding?.plugins ?? []),
       {
         name: 'sigil:component-names',
         /**
@@ -1228,6 +1245,7 @@ async function bundleOnce(options: BundleOptions): Promise<BundleResult> {
         // whoever never opens one -- but several times the size of the code it
         // describes, and a package publishing its `dist` publishes it too
         sourcemap,
+        ...(settledOff && sourcemap && { sourcemapExcludeSources: true }),
       })
       .catch((e: unknown) => {
         // a refusal is thrown as itself, so the user reads the sentence and
@@ -1254,9 +1272,12 @@ async function bundleOnce(options: BundleOptions): Promise<BundleResult> {
     // below: the transform has not run until then. Sorted, since rolldown
     // transforms modules in whatever order it likes and a report that reorders
     // itself between two runs of one app cannot be diffed
-    if (uncompiled.length) {
+    // and what the feature plugins would not rewrite, which is the same kind of finding: the app's
+    // own source says something the build cannot settle, and a bundle built anyway would carry it
+    const unsettled = [...uncompiled, ...(folding?.finish() ?? [])];
+    if (unsettled.length) {
       undo(out, written.output);
-      throw new DiagnosticError(uncompiled.toSorted(byLocation));
+      throw new DiagnosticError(unsettled.toSorted(byLocation));
     }
 
     // asked after the write, which reads backwards and is the only place the
@@ -2323,6 +2344,37 @@ export function undo(out: string, output: readonly { fileName: string }[]): void
       dir = dirname(dir);
     }
   }
+}
+
+/**
+ * Which modules the feature plugins read: the app's own, and not a sigil extension it bundles.
+ *
+ * What an extension declares is its own, however it sits in the tree -- its schema has features the
+ * host's does not, and a settled name that spells one the same is not about it (SIG-1366) -- so the
+ * module a bundled extension is, and the directory of a shared one, are left alone.
+ *
+ * @param root - The app root.
+ * @param plan - What the build bundles, which names the extensions.
+ * @returns Whether a module is one to read.
+ */
+function ownedBy(root: string, plan: ExtensionPlan | undefined): (id: string) => boolean {
+  const app = landsAt(root);
+  const bundled = [
+    ...(plan?.bundled ?? []),
+    ...(plan?.commands ?? []).flatMap((it) => it.sites.flatMap((site) => site.bundled)),
+  ];
+  const modules = new Set(bundled.map((it) => landsAt(it.module)));
+  const scopes = bundled.flatMap((it) => (it.scope === undefined ? [] : [landsAt(it.scope)]));
+
+  return (id) => {
+    // a virtual module is not a file
+    if (!isAbsolute(id)) {
+      return false;
+    }
+
+    const real = landsAt(id);
+    return isAppsOwn(real, app) && !modules.has(real) && !scopes.some((dir) => isInside(dir, real));
+  };
 }
 
 /** `@ttylabs/sigil` and every subpath of it, which is what an extension's shared form imports. */

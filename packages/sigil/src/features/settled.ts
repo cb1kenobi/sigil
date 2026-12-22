@@ -36,7 +36,8 @@ export function settledFeatures(): ReadonlyMap<string, boolean> {
     const parsed: unknown = JSON.parse(__SIGIL_FEATURES__);
     if (parsed !== null && typeof parsed === 'object') {
       for (const [name, value] of Object.entries(parsed)) {
-        if (typeof value === 'boolean') {
+        // the empty name is the build's mark that something was settled off, and is no feature
+        if (name !== '' && typeof value === 'boolean') {
           settled.set(name, value);
         }
       }

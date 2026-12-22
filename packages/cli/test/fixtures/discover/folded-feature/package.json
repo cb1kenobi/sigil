@@ -1,0 +1,7 @@
+{
+  "name": "folded-feature",
+  "type": "module",
+  "dependencies": {
+    "@ttylabs/sigil": "*"
+  }
+}

@@ -76,8 +76,7 @@ import {
   readSettled,
   schemaModule,
   settledNote,
-  settleTree,
-  walkTree,
+  settledOut,
   type Diagnostic,
   DiagnosticError,
   type Lease,
@@ -483,11 +482,7 @@ const pkg: AnyCommand = command({
       // `check()` reads `sigil.json` (SIG-609), and a checker named through a
       // call may not come back from it (SIG-593, SIG-676)
       notes.say(...verdict.notes.map((note) => [note]));
-      const settledSaid = settledNote(
-        settled,
-        [...walkTree(found.commands)].length -
-          [...walkTree(settleTree(found.commands, settled.values))].length
-      );
+      const settledSaid = settledNote(settled, settledOut(found.commands, settled.values));
       notes.say(...(settledSaid === undefined ? [] : [[settledSaid]]));
       // after the refusals above, so an app that is not going to be packaged
       // is not also told what its sheet would have cost

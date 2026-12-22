@@ -28,7 +28,7 @@ export default {
 - `feature` is a string literal and never a function, so a build can read it.
 - A name is an identifier, a letter, `_` or `$` followed by those and digits.
 - A feature is on or off and nothing else.
-- Naming one that is not declared is a mistake, and the schema refuses it with [`SIGIL_FEATURE_UNKNOWN`](errors.md#sigil_feature_unknown).
+- Naming one that is not declared is a mistake, and the schema refuses it with [`SIGIL_FEATURE_UNKNOWN`](errors.md#sigil_feature_unknown). The exception is an app built with a feature settled off, which has no declaration of that feature left: there a gate naming a feature nothing declares is closed rather than refused.
 
 Where a feature is not on, the declaration is not registered. With `newShip` off, `deployer ship` is `Unexpected argument "ship"`. An option gated by a feature that is off, on a command that is there, is `Unknown option` even with `allowUnknownOptions` on: it was never an undeclared option, and an app that passed it through would be answering a question the end user cannot see the answer to.
 
@@ -106,11 +106,20 @@ A feature the environment can turn on is a runtime feature. `sigil build` and `s
 `--features newShip,-dryRuns` on either command does the same for one build, in the list variable's syntax, merged over the file name by name.
 
 - A settled name is not asked of the environment, the config or `decideFeatures`.
-- `getFeature()` answers the settled value, and `setFeature()` refuses the name with [`SIGIL_FEATURE_SETTLED`](errors.md#sigil_feature_settled).
-- A command gated by a settled-off feature is left out of the built app with its subcommands, so its module is not in the bundle. A command gated by a settled-on feature is an ordinary command.
+- **Settled on:** a read of it is the constant `true`, its gates are dropped so what they gated is ordinary, and `setFeature()` refuses the name with [`SIGIL_FEATURE_SETTLED`](errors.md#sigil_feature_settled).
+- **Settled off:** a command or an argument it gates is deleted, inline `run` included, and a routed command it gates is left out with its subcommands, so its module is not in the bundle. An option it gates is kept only as a spelling that is refused, so the spelling itself ships. A read of it is the constant `false` (write `useFeature('x').get()` where it is asked, since a signal kept in a variable is a constant the bundler cannot drop a branch over), and the name is not in the built app at all, so `setFeature()` of it fails with `SIGIL_FEATURE_UNKNOWN`.
 - A name the schema does not declare fails the build, and `sigil check` reports it.
 
-This is **not** yet "no trace". The schema module is bundled whole, so the `features` block, a `feature: 'name'` written in a module and an inline handler are still in the built app.
+A feature settled off leaves no recognisable reference to itself in what the build writes, for the modules of your own app. Where the build cannot read what such a feature touches, it fails and names the file and the place, rather than leaving the name behind. Import what a feature gates **inside** the branch that reads it, so a settled-off branch takes the module with it:
+
+```ts
+if (getFeature('newShip')) {
+  const { ship } = await import('./ship-v2.js');
+  await ship();
+}
+```
+
+The `sigil.json` guide says [what the promise is](sigil-json.md#what-the-promise-is) in full, and [what it does not cover](sigil-json.md#what-the-promise-does-not-cover).
 
 ## Where next
 

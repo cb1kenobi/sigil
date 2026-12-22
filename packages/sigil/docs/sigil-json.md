@@ -104,11 +104,40 @@ A name the file lists is settled, and a name it leaves out stays a runtime featu
 
 What a settled feature does in the build:
 
-- **Settled off:** a command it gates, by `feature` on its placeholder or in its directory's `commands.json`, is left out of the built app with its subcommands, so no `import()` is written for it and the module behind a routed one is not in the bundle.
-- **Settled on:** the gate is dropped, and the command is an ordinary one.
-- **In the built runtime**, `getFeature()` answers the settled value whatever the list variable, the config and `decideFeatures` say, those are not asked, and `setFeature()` refuses the name with `SIGIL_FEATURE_SETTLED`. A gated option or argument is absent for the same reason, since the settled value is what the runtime reads. A feature nobody settled keeps the runtime's rules, and an app run from source is never settled.
+- **Settled off:** a command it gates, by `feature` on its placeholder or in its directory's `commands.json`, is left out of the built app with its subcommands, so no `import()` is written for it and the module behind a routed one is not in the bundle. A command, an argument or an option the app declares with `feature` is rewritten where it is written: a command or an argument is deleted, an inline `run` included, and an option is kept only as a spelling that is refused, so typing it is still an unknown option rather than a value passed through. The feature's entry in `features` is deleted, and a read of it -- `getFeature('x')`, `useFeature('x').get()` -- is a constant, so a branch it guards is dead code the bundler removes. A `useFeature('x')` kept as a signal, rather than `.get()`ted where it is called, is a constant signal: it still answers `false`, and the bundler cannot drop what it guards.
+- **Settled on:** the gate is dropped, and the command is an ordinary one. A read of it is the constant `true`.
+- **In the built runtime**, `getFeature()` answers the settled value whatever the list variable, the config and `decideFeatures` say, those are not asked, and `setFeature()` refuses the name with `SIGIL_FEATURE_SETTLED`. A feature nobody settled keeps the runtime's rules, and an app run from source is never settled. A name settled **off** is not in the built app at all, so `getFeature()` of it reads `false` as any undeclared name does and `setFeature()` of it throws `SIGIL_FEATURE_UNKNOWN`.
 
-What it does **not** do yet: the schema module is bundled whole, so the `features` block, every `feature: 'x'` written in a module, a gated option's declaration and an inline handler are still in the bundle, and so is a gated branch inside a shared module. Do not read a settled-off feature as one that has left no trace of itself; what leaves is the command's module and its subtree, and the next stage of this work is the rest. Put a gated command's gate where the build can see it before its module loads -- on the placeholder or in `commands.json` -- or settling cannot drop it, and `sigil check` says so.
+#### What the promise is
+
+A feature settled off leaves **no recognisable reference to it** in what `sigil build` and `sigil package` write -- not the name, not the declaration it gated, not the module behind a command it gated, and, where the code that needs it is behind a read of the feature, not that code -- in the bundle, the source maps (which are written without `sourcesContent` whenever anything is settled off) or the binary. It holds for the modules of your own app: code in `node_modules` and a bundled extension is not rewritten.
+
+To make that true the build reads your code, and where it cannot read what a settled-off feature touches it **fails the build** and names the file, the line and the column, rather than leaving the name behind. It fails on: a `feature` that is not a string written out (a variable, a call, a getter), or one a later spread may replace; a `features` block that is not an object literal, that has a spread or a computed name, or that the schema writes more than once; a gated declaration the build cannot delete (it is held in a variable, passed to a function, an entry of a map that is not written as `commands: { ... }` or `options: { ... }`, or is a command module's own `export default` -- put the gate on the placeholder or in `commands.json` instead); `getFeature`, `useFeature` or `setFeature` used as a value or re-exported, or the whole package re-exported with `export *`; a `feature` written twice in one declaration; an `add()` or `push()` on a registry not named `commands`, `args` or `options` (`opts.add()` -- call it on the registry by that name); a declaration the build would have to take out of several arguments of one `add()` or `push()`, or out of one whose result is used (`.then()`, a `const`) rather than standing as a statement, awaited or not, or as the body of a `.forEach()` callback; more than one schema that declares `features`; the `@ttylabs/sigil` namespace used as a value or read through a computed key; `require()` or `import()` of `@ttylabs/sigil` in a module that reads a feature; and a call named like one of them that is not the one imported from `@ttylabs/sigil` and is given a feature that is settled off.
+
+Import what a feature gates **inside** the branch that reads it:
+
+```ts
+if (getFeature('legacyAuth')) {
+  const { legacyAuth } = await import('./legacy-auth.js');
+  await legacyAuth();
+}
+```
+
+Settled off, the condition is the constant `false`, the `import()` is in a branch that never runs, and the bundler does not write the module.
+
+#### What the promise does not cover
+
+Each of these is a limit of reading code without running it, and none of them is an error:
+
+- An option a settled-off feature gates keeps its spellings -- its `format`, `name`, `alias` and `negate`, and any spread it carries -- so the build can still refuse them. An option spelled like the feature that gates it ships that spelling, so do not name an option after a feature whose name must not ship.
+- A wrapper: `const isOn = (name) => getFeature(name)` is a read of a variable, and the runtime answers it, `false` for a name settled off. So is `getFeature(variable)` anywhere.
+- Data and strings: the name written in a JSON file, a config file, a message or any string is yours, and stays.
+- A gated implementation imported **statically** from a module that is not gated. The bundler keeps what is statically reachable, whatever branch uses it; use the `import()` form above.
+- What an inline `run` leaves behind when it is deleted: the helpers only it called stay if anything else reaches them.
+- The body of `decideFeatures`, and anything in `node_modules` or a bundled extension.
+- A `feature` carried into a declaration by a spread from another module, in a module that never writes the word `feature` itself.
+- A declaration in a module the build does not rewrite, such as a dependency's, that is gated by the feature: its name stays in that module, and the gate is closed when the app runs.
+- An object of your own that is not a declaration but has a `feature` key naming a settled feature: it is read as one.
 
 An app that is built to be mounted as an extension is the exception to all of it: a host applies no feature gate inside a mounted extension, and the shared form leaves the runtime to the host, so nothing the build baked into it can answer there. Settling edits that app's command tree and nothing else, so do not rely on it for an extension.
 

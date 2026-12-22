@@ -29,14 +29,24 @@ import { visitorKeys } from 'oxc-parser';
  * were dropped and the build said nothing. What reads a tree now reaches as deep
  * as the parser does, which is the limit that matters.
  *
+ * The visitor is also handed the node's parent, which the passes that rewrite a node by what
+ * it sits in need (SIG-1368): a feature's call is only a read where it is not a callee, and a
+ * declaration is deleted by the list it is an item of. It is `undefined` for the node the walk
+ * started from, and a visitor that does not read it is what every other pass is.
+ *
  * @param node - Where to start.
  * @param visit - Called per node; returning `false` skips its children.
  */
-export function walk(node: Node, visit: (node: Node) => boolean): void {
+export function walk(node: Node, visit: (node: Node, parent: Node | undefined) => boolean): void {
   const pending: Node[] = [node];
+  // the parent of each pending node, beside it rather than on a wrapper per node, which would
+  // be an allocation per node for the passes that never read it
+  const parents: (Node | undefined)[] = [undefined];
 
   for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
-    if (!visit(next)) {
+    const parent = parents.pop();
+
+    if (!visit(next, parent)) {
       continue;
     }
 
@@ -62,6 +72,7 @@ export function walk(node: Node, visit: (node: Node) => boolean): void {
 
     for (let at = children.length - 1; at >= 0; at--) {
       pending.push(children[at] as Node);
+      parents.push(next);
     }
   }
 }

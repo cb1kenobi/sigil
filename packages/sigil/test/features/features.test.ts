@@ -179,6 +179,83 @@ describe('an option behind a feature', () => {
   });
 });
 
+describe('an option a build closed', () => {
+  // what `sigil build` leaves of an option whose feature it settled off (SIG-1368): the spelling,
+  // closed, with no name to look up
+  const closed = (): Schema =>
+    ({
+      commands: {
+        deploy: {
+          options: { '--dry-run': { feature: false }, '--keep': { desc: 'Keep' } },
+          run: ({ argv }: { argv: Record<string, unknown> }) => ({ ...argv }),
+        },
+      },
+      name: 'demo',
+    }) as unknown as Schema;
+
+  it('should refuse its spelling, whatever the list variable says, and name no feature', async () => {
+    vi.stubEnv('DEMO_FEATURES', 'anything');
+    const out = await runCommand({ argv: ['deploy', '--dry-run'], schema: closed() });
+
+    expect(out.code).toBe(2);
+    expect(out.err).toContain('Unknown option "--dry-run"');
+    expect(out.err).not.toMatch(/feature/iu);
+  });
+
+  it('should leave the options beside it alone', async () => {
+    const out = await runCommand({ argv: ['deploy', '--keep'], schema: closed() });
+
+    expect(out.result).toMatchObject({ ok: true, value: { keep: true } });
+  });
+
+  it('should be refused with a value attached, and left out of help', async () => {
+    const attached = await runCommand({ argv: ['deploy', '--dry-run=yes'], schema: closed() });
+    const help = await runCommand({ argv: ['deploy', '--help'], schema: closed() });
+
+    expect(attached.err).toContain('Unknown option "--dry-run"');
+    expect(help.out).not.toContain('--dry-run');
+  });
+});
+
+describe('a gate in a built app that names a feature the build settled off', () => {
+  // the build deleted the feature's entry, and a module it did not rewrite still names it (SIG-1368):
+  // a gate that is closed is what the build would have made it, and not a schema that forgot a name
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('should be closed rather than an error, in an app built with something settled', async () => {
+    // the mark the build writes beside what it settled, which names nothing
+    vi.stubGlobal('__SIGIL_FEATURES__', '{"":false}');
+    const out = await runCommand({
+      argv: ['deploy2'],
+      schema: gated({ features: { other: { default: true } } }),
+    });
+
+    expect(out.err).toContain('Unexpected argument "deploy2"');
+    expect(out.err).not.toContain('SIGIL_FEATURE_UNKNOWN');
+  });
+
+  it('should still be an error where the build settled names on and took nothing out', async () => {
+    vi.stubGlobal('__SIGIL_FEATURES__', '{"other":true}');
+    const out = await runCommand({
+      argv: ['deploy2'],
+      schema: gated({ features: { other: { default: true } } }),
+    });
+
+    expect(out.err).toContain('which the schema does not declare');
+  });
+
+  it('should still be an error in an app that was not built with any', async () => {
+    const out = await runCommand({
+      argv: ['deploy2'],
+      schema: gated({ features: { other: { default: true } } }),
+    });
+
+    expect(out.err).toContain('which the schema does not declare');
+  });
+});
+
 describe('an argument behind a feature', () => {
   it('should be undeclared while the feature is off', async () => {
     const off = await ran(['deploy', 'prod']);

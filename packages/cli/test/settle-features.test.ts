@@ -212,7 +212,7 @@ describe('sigil build, settling features', () => {
     );
   }, 60_000);
 
-  it('should answer a gate only the module declares from the settled value, though the command stays in the bundle', async () => {
+  it('should refuse a gate only the module declares when it is settled off, and say where to put it', async () => {
     const gated = linkedFixture(
       join(dirname(fixture), 'placeholder-feature'),
       'sigil-settle-module-gate-'
@@ -220,17 +220,36 @@ describe('sigil build, settling features', () => {
     writeFileSync(join(gated, 'sigil.json'), JSON.stringify({ features: { beta: false } }));
 
     const { err } = await sigil('build', gated, '--out', out, '--no-sourcemap');
+
+    // SIG-1368: the build deletes a declaration a feature settled off, and a module cannot be deleted
+    // from inside itself, so the gate a module alone declares is refused rather than left in
+    expect(process.exitCode).toBe(1);
+    // a diagnostic names the file as the app spells it, with `/` on every platform
+    expect(err).toContain('src/commands/late.js:1:16: error');
+    expect(err).toContain('"beta", which is settled off');
+    expect(err).toContain('declare the gate on the placeholder or in the `commands.json` entry');
+    expect(existsSync(join(out, 'placeholder-feature.mjs'))).toBe(false);
+  }, 60_000);
+
+  it('should leave a gate only the module declares to the settled value when it is settled on', async () => {
+    const gated = linkedFixture(
+      join(dirname(fixture), 'placeholder-feature'),
+      'sigil-settle-module-gate-on-'
+    );
+    writeFileSync(join(gated, 'sigil.json'), JSON.stringify({ features: { beta: true } }));
+
+    const { err } = await sigil('build', gated, '--out', out, '--no-sourcemap');
     const built = join(out, 'placeholder-feature.mjs');
-    const env = { ...process.env, FEATAPP_FEATURES: 'beta' };
+    const env = { ...process.env, FEATAPP_FEATURES: '-beta' };
     const ask = (argv: string[]) =>
       spawnSync(process.execPath, [built, ...argv], { cwd: tmpdir(), encoding: 'utf-8', env });
 
     expect(process.exitCode).toBeFalsy();
     // the build says what it cannot settle: the gate is where the module is read, after argv matched
     expect(err).toContain('"feature" gates this command only once its module is loaded');
-    // the placeholder's gate was settled, the module's is the store's
-    expect(ask(['ship']).stderr).toContain('Unexpected argument "ship"');
-    expect(ask(['late']).stderr).toContain('Unexpected argument "late"');
+    // settled on, so the environment's `-beta` is not asked, and the module's gate is the answer
+    expect(ask(['ship']).stdout).toBe('ship ran\n');
+    expect(ask(['late']).stdout).toBe('late ran\n');
     expect(ask(['plain']).stdout).toBe('plain ran\n');
   }, 60_000);
 

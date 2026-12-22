@@ -376,7 +376,7 @@ setFeature('newDeploy', true); // refused in a build that settled newDeploy
 
 A declaration or a call named a feature the schema does not declare.
 
-A command, an option or an argument is gated by `feature: 'name'`, and `setFeature('name', value)` writes one, and each has to name a feature in the schema's `features`. Reading one is more forgiving: `getFeature('name')` answers `false` for a name nothing declares, because a built app may have removed the feature. [Features](features.md#read-one-in-code) has the calls.
+A command, an option or an argument is gated by `feature: 'name'`, and `setFeature('name', value)` writes one, and each has to name a feature in the schema's `features`. Reading one is more forgiving: `getFeature('name')` answers `false` for a name nothing declares, because a built app may have removed the feature. A built app that had a feature settled off is more forgiving still, since it has no declaration of that feature left: a gate that names one it does not declare is closed there rather than refused, which is what a gate on the feature that was removed has to be. A build that settled nothing off keeps the error. [Features](features.md#read-one-in-code) has the calls.
 
 **Fix.** Declare the feature, or correct the name -- the message quotes it and says what carried it.
 

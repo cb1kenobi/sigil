@@ -4532,7 +4532,9 @@ every declaration.
   config value is a `CLIError` (the app's config rather than the schema, and a message for the
   person who wrote it); and `SIGIL_FEATURE_UNKNOWN` is a
   declaration's `feature:` naming nothing declared -- found when the declaration is built,
-  so a typo is a failure on every run rather than a command that is quietly always off.
+  so a typo is a failure on every run rather than a command that is quietly always off -- except in an
+  app built with a feature settled off, where an undeclared gate is closed ("A gate that names a
+  feature the build took out", below).
 - **The order is the environment, then the config, then the app's function, then the
   default, and the first that has an answer wins** (the owner decided that the environment
   always wins). The environment is **one list variable**, `<NAME>_FEATURES`, upper-cased
@@ -4626,12 +4628,117 @@ every declaration.
     that left `settleTree()` out still answered every read and hid the command from help and
     argv, which was checked by building without it. There is no test of that half, because a
     build cannot be asked to skip it; the settle tests pin what the tree loses instead.
-  - **The map holds settled-off names in this stage**, because the schema module's text still
-    carries them: `compose()` spreads it whole, so the `features` block, every `feature: 'x'`
-    in a module, a gated option's declaration and an inline handler ship. A gated option or
-    argument is absent in the built app because the store says so. **Nothing in the docs or a
-    message may say "no trace"**; SIG-1368 removes both the reads and the names, and removes
-    the names from this map with them.
+  - **The map holds the names settled on and none settled off (SIG-1368).** A name settled off
+    is in no byte of the bundle, and the map is a byte of it, so the define is `{"a":true}`, and
+    `{}` when nothing is settled on, plus an empty name when anything is settled **off**, which no
+    feature can have and which is how a built app knows it was built with one
+    (`builtWithSettledOff()`, in a file of its own so that the root entry does not carry the map's reader). The runtime's rule is unchanged and needs nothing for it: a
+    name the store does not hold is _undeclared_, which reads `false`, and `setFeature()` of it
+    throws `SIGIL_FEATURE_UNKNOWN` -- so a read the build could not fold still answers `false`
+    for a name settled off. **The promise is scoped and the docs say what it is.** `sigil build`
+    and `sigil package` leave no _recognisable reference_ to a feature settled off, and no module
+    behind a settled-off command, in what they write: `bundleOnce()` runs two rolldown transforms
+    over the app's own modules (`sigil:feature-declarations`, `sigil:feature-reads`, built by
+    `featurePlugins()` and selected by id and by the text `feature`, or by a read's name or the package's own, which is how a
+    namespace used as a value is found), and
+    anything neither can read is a build **failure**, never a silent leftover. What it does not
+    cover is written in `sigil-json.md` under "What the promise does not cover" and each item is
+    a decision, not an oversight: a wrapper (`isOn(name)`), `getFeature(variable)` (the runtime
+    answers it, `false`), JSON, config and app strings that name the feature, a gated
+    implementation imported _statically_ from a module that is not gated (the bundler keeps what is
+    statically reachable; write `import()` inside the branch that reads the feature, which the fold
+    leaves dead and the bundler drops), the helpers a deleted inline `run` leaves behind, a
+    `decideFeatures` body, and code in `node_modules` or in a bundled extension, which is not the
+    app's own and is neither rewritten nor read. Nothing scans output bytes: a scan finds a name in
+    a comment or a string and cannot tell a reference from one, so the one byte scan is the fixture
+    test, whose feature name occurs nowhere else in the repository. A fold is handed what the
+    transforms before it wrote -- the template compile, and for the reads fold the declarations
+    fold, which deletes lines -- so a failure's line and column are read back through the map
+    rolldown composes to the file on disk (`source-map.ts`) before they are reported.
+  - **A declaration a settled feature gates is rewritten where it is written
+    (`fold-declarations.ts`).** Settled on, the `feature` property is removed -- the declaration
+    is an ordinary one. Settled off, a command or an argument is deleted whole, an inline `run`
+    included, from the array, the `commands: { ... }` map or the `add()`/`push()` call it is an item of (a
+    `command({ ... })` or a TypeScript wrapper is climbed through; any other call is not, since it may
+    do something besides carry the literal, and an `add()` or a `push()` given several arguments is
+    refused rather than voided whole). An entry of a map held by anything else -- a variable, a helper call --
+    fails the build, because the build cannot tell a `commands` map from an `options` map there, and
+    deleting an option frees its spelling. So does an `add()` or a `push()` on a registry not called
+    `commands` or `args` -- `opts.add()` from `hook({ options: opts })`, a registry in a variable, one a
+    call returns -- for the same reason: the receiver's name is the only thing that says which
+    registry it is. A call taken out is written as `void 0`, so only where nothing
+    reads what it returns -- a statement of its own, the operand of an `await` that is one, or an
+    arrow function's body that is a `.forEach()` callback. Anywhere else (`.then(done)`, a `const`, a
+    length, a `.map()` callback) the build fails naming
+    the place, since a stand-in would build and then throw or be `undefined` when the hook runs, and
+    `(void 0)` opening a statement would continue a line with no semicolon. **An option is the exception: it is kept as `{ feature: false }`**
+    beside what spells it -- `format`, `name`, `alias`, `negate` and any spread, copied as written,
+    since the registry refuses an option's spellings and destination from the whole declaration. An
+    option is a value in an `options` map whatever its key (a bare word declares `--word`), what an
+    `options.add()` is given, and what has a `format`. Deleting one
+    frees its spelling and an undeclared spelling is read as a value -- `--turbo` would arrive as
+    `turbo: true`, the one way an end user could reach what the feature turned off, and the rule
+    SIG-1366 wrote ("a disabled option's spelling is refused") would break in a built app. So
+    `gatedOff()` answers `true` for a `feature` of `false` before it looks at a name or a mount: it
+    is a build's answer and not a gate, and it names nothing. A settled-on feature's entry in
+    `features` is **kept**, because deleting it makes the name undeclared and a read the build could
+    not fold would flip to `false`; a settled-off entry is deleted with the schema's other
+    references, and a name settled off whose entry was in no module the build rewrote is a failure, which is also the
+    answer for a schema that is not a module of the app's own (a re-export from outside its root): left
+    declared, the name would be one the person running the app could switch on. A `feature` in any
+    object literal that names a settled feature is read as a declaration, so a record of the app's own
+    that happens to hold one loses it, or fails the build where it is settled off and cannot be
+    deleted; the name is the app's own and is not a collision that has been found.
+  - **A gate that names a feature the build took out is closed at run time, not an error.** A
+    module the build does not rewrite -- a dependency, a shared helper outside the root -- may still
+    declare `feature: 'x'` for a name this build settled off, and the schema no longer declares it:
+    `gatedOff()` answered `SIGIL_FEATURE_UNKNOWN`, which crashed a command that was open. In an
+    app built with a feature settled **off** (`builtWithSettledOff()`: the define carries an empty
+    name) an undeclared name in a gate is a gate that is closed, which is what the build would have
+    made it. An unbuilt app keeps the error, and so does a typo in a build that settled names on and
+    took none out; a typo in one that did is closed and not reported, which is the price. A
+    hand-written `feature: false` on any declaration reads the same as a build-written one: closed.
+  - **A read of a settled feature is a constant (`fold-reads.ts`).** `getFeature('x')` is the
+    boolean, and so is `useFeature('x').get()` -- a cell is an object no bundler evaluates, so
+    a branch guarded by `.get()` on one kept its `import()` and shipped the module behind it; any
+    other `useFeature('x')` is a `new Computed(() => v)`, imported from
+    `@ttylabs/sigil/signals` under a prefix `choosePrefix()` chose, the way the template compile
+    adds its runtime import, which is still a constant but guards nothing the bundler can drop; `setFeature('off', v)` keeps its call and loses its name
+    (`setFeature('', v)`), so it still throws, still evaluates `v`, and names nothing. A
+    `setFeature` of a name settled **on** is left as written, and the runtime throws
+    `SIGIL_FEATURE_SETTLED` for it as it did. A read is recognised through `importBindings()` and
+    `calleeName()` (the namespace form too), and its literal through `literalString()`, so there
+    is one reader of an import and one of a string in the toolchain.
+  - **What the build cannot read, it refuses, and only while something is settled off.** One
+    `DiagnosticError` after the bundle is written and undone, naming the file, the line and the
+    column: a `feature` that is not a string literal (a variable, a call, an accessor), or one a
+    spread or a computed key after it may replace, or a spread that may carry one into an object
+    that declares a command, an option or an argument; a `features` block that is not an object
+    literal, has a spread or a computed name, is written more than once in the schema (the last
+    runs, and an earlier one the build left would still name what it settled off), or a second
+    schema that declares one; a declaration
+    the build cannot delete (held in a variable, passed to a call, a module's own `export default`);
+    `getFeature`, `useFeature` or `setFeature` used as a value, or re-exported; the sigil
+    namespace used as a value or read through a computed key; `require()` or `import()` of the
+    package in a module that names a read; and a callee the build cannot resolve to the import
+    that is given a literal naming a name settled off. The first selector is textual -- a module
+    that never contains the word `feature` cannot carry a `feature` in from a spread, which is
+    why the spread check is limited to modules that say it. `export * from '@ttylabs/sigil'`, `export * as ns
+    from` it and `export { ns }` of a namespace import are errors too: a call made through a
+    re-export is one the build cannot see. A `feature` written twice in one declaration is, because
+    the later one runs and the build must not take the first.
+  - **A module's own gate cannot be settled off.** A command module whose `export default`
+    carries `feature` is the module the placeholder routes to, and deleting it from inside would
+    leave a placeholder that loads nothing. The build fails and says to put the gate on the
+    placeholder or in the `commands.json` entry, which is the one that deletes the route and its
+    module. Settled **on** it is dropped like any other. This also removes the SIG-1367 behaviour
+    where such a gate was answered from the settled value at run time.
+  - **Only the app's own modules are rewritten or checked** (`ownedBy()` in `bundle.ts`:
+    `isAppsOwn()`, not a bundled extension's module or scope). A dependency's own `feature` key is
+    its data, and a bundled extension's schema declares features of its own.
+  - **Sourcemaps drop `sourcesContent` when anything is settled off.** The map is where the
+    original source -- the name, and the code the fold removed -- would otherwise be embedded
+    (`sourcemapExcludeSources`).
   - **`settleTree()` settles the baked tree and nothing deeper.** A command gated by a feature
     settled off is deleted with its subtree, so no `load: () => import(...)` is printed and
     its module is not in the graph; one settled on loses its `feature`. The gate is the one
@@ -4660,12 +4767,13 @@ every declaration.
     `package` (`featuresIgnored()`, gone), on the reading that `package` consumes the build's output;
     it does not, and an author who settled `legacyAuth` off to be certain of it would have shipped it
     in the binary. `should leave a settled-off routed module out of a CommonJS binary` and its ESM twin
-    in `package-command.test.ts` are the guard, each against a control package that keeps the marker.
+    in `package-command.test.ts` are the guard, each against a control package that keeps the marker;
+    `should fold a settled-off feature out of a CommonJS binary` and its ESM twin hold the SIG-1368
+    half, the name and every marker absent from the binary's bytes.
   - **An extension is not settled, and says nothing.** A host applies no gate inside a mounted
     extension (SIG-1366) and the shared form leaves the runtime external, so the define replaces
     nothing there; settling still edits the tree it bakes, and that is all it does. Documented
-    in `sigil-json.md` and not warned about, because a warning would be one more thing
-    SIG-1368 rewrites; it is a follow-up, with `sigil reference`, which documents the
+    in `sigil-json.md` and not warned about; it is a follow-up, with `sigil reference`, which documents the
     declared defaults and so lists a command this build left out.
   - **`--features` is in the command line, so it reaches turbo's hash with it, and
     `sigil.json` and `sigil.jsonc` were already `inputs` of every task that builds**

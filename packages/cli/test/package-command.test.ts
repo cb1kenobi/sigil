@@ -1321,6 +1321,84 @@ describe('sigil package', () => {
       });
     });
 
+    // SIG-1368. The binary is made from the bundle the build writes, so a feature settled off is
+    // folded out of it by the same two transforms: its name is in no byte of the binary, nor is the
+    // module a settled-off command routes to nor the implementation imported behind a read of it.
+    // Both module systems, because a CommonJS binary is bundled by a second path
+    describe('features the package folds out of the code', () => {
+      const NAME = 'zqVioletRelic9';
+      const MARKERS = ['VIOLET_INLINE_MARKER', 'VIOLET_MODULE_MARKER', 'VIOLET_HEAVY_MARKER'];
+      const foldFixture = join(fixtures, 'discover', 'folded-feature');
+      const BINARY = binaryName('folded-feature', hostTarget());
+
+      const ask = (dir: string, argv: string[], features = '') =>
+        spawnSync(join(dir, BINARY), argv, {
+          cwd: tempDir('sigil-pkg-fold-cwd-'),
+          encoding: 'utf-8',
+          env: { ...process.env, FOLDAPP_FEATURES: features },
+        });
+
+      async function fold(runtime: string[], features: Record<string, boolean> | undefined) {
+        // the first line of every test here that compiles: nothing below may reach a real cache
+        vi.stubEnv('XDG_CACHE_HOME', tempDir('sigil-pkg-fold-xdg-'));
+        vi.stubEnv('BUN_INSTALL_CACHE_DIR', tempDir('sigil-pkg-fold-bun-'));
+        expect(process.env.XDG_CACHE_HOME?.startsWith(tmpdir())).toBe(true);
+        expect(process.env.BUN_INSTALL_CACHE_DIR?.startsWith(tmpdir())).toBe(true);
+
+        const app = linkedFixture(foldFixture, 'sigil-pkg-fold-');
+        if (features) {
+          writeFileSync(join(app, CONFIG_FILE), JSON.stringify({ features }));
+        }
+
+        const dir = tempDir('sigil-pkg-fold-out-');
+        const said = await sigil('package', app, '--out', dir, ...runtime);
+
+        expect(process.exitCode, said.err).toBeFalsy();
+
+        return { dir, binary: readFileSync(join(dir, BINARY), 'latin1') };
+      }
+
+      /** What the binary must say, and what it must not hold, for one runtime. */
+      async function check(runtime: string[]) {
+        const kept = await fold(runtime, undefined);
+
+        // the control: with nothing settled the name and every marker are in the binary
+        expect(kept.binary.includes(NAME)).toBe(true);
+        for (const marker of MARKERS) {
+          expect(kept.binary.includes(marker), marker).toBe(true);
+        }
+
+        const left = await fold(runtime, { [NAME]: false });
+
+        expect(left.binary.includes(NAME)).toBe(false);
+        for (const marker of MARKERS) {
+          expect(left.binary.includes(marker), marker).toBe(false);
+        }
+        // the environment cannot turn it back on, and what the code reads is what was settled
+        expect(ask(left.dir, ['open'], NAME).stdout).toBe(
+          'open ran violet=false named=false amber=true cell=false refused=SIGIL_FEATURE_UNKNOWN\n'
+        );
+        expect(ask(left.dir, ['violet'], NAME).stderr).toContain('Unexpected argument "violet"');
+        expect(ask(left.dir, ['inline'], NAME).stderr).toContain('Unexpected argument "inline"');
+      }
+
+      afterEach(() => {
+        vi.unstubAllEnvs();
+      });
+
+      it.skipIf(!hasBuildSea)(
+        'should fold a settled-off feature out of a CommonJS binary',
+        () => check(['--runtime', 'node', '--target', label(hostTarget())]),
+        360_000
+      );
+
+      it.skipIf(!hasBun)(
+        'should fold a settled-off feature out of an ESM binary',
+        () => check(['--runtime', 'bun']),
+        360_000
+      );
+    });
+
     // SIG-1354. `"compileCache"` is the build's launcher, and a Node single executable embeds one
     // script and cannot import a second -- so `package` writes none, and says it ignored the key
     it.skipIf(!hasBuildSea)(

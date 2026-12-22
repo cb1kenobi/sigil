@@ -126,10 +126,22 @@ export {
   type DiscoverOptions,
 } from './discover.ts';
 export {
+  featurePlugins,
+  type FeaturePlugins,
+  type FeaturePluginsOptions,
+} from './feature-plugins.ts';
+export {
+  foldDeclarations,
+  type DeclarationsFold,
+  type FoldedDeclarations,
+} from './fold-declarations.ts';
+export { foldReads, type FoldedReads, type ReadsFold } from './fold-reads.ts';
+export {
   checkSettled,
   featuresDefine,
   readSettled,
   settledNote,
+  settledOut,
   settleTree,
   type SettledFeatures,
 } from './features.ts';
