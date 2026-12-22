@@ -34,13 +34,19 @@ const clients: McpClient[] = [];
  * otherwise in a string nobody prints, since stderr is collected rather than inherited. A test that
  * passed prints nothing, whatever its servers wrote and however they exited.
  *
+ * It waits for each one it ended to close, because a killed process can still hold its working
+ * directory for a moment, and on Windows a directory a process is in cannot be removed: a test
+ * that starts a server in a temp directory removes that directory after this returns.
+ *
  * Meant for `afterEach(endClients)`: the context is what says whether the test failed.
  */
-export function endClients(context?: TestContext): void {
-  for (const client of started) {
+export async function endClients(context?: TestContext): Promise<void> {
+  const ending = [...started];
+  for (const client of ending) {
     client.child.kill('SIGKILL');
   }
   started.clear();
+  await Promise.all(ending.map((client) => client.exited));
   const failed = context?.task.result?.state === 'fail';
   for (const client of clients.splice(0)) {
     if (failed && client.stderr !== '') {
