@@ -4444,6 +4444,7 @@ written into the name), and each completion rule dropped (the walk, the spec).
   argument as it was named when the lock was made, which is when it is made and not when the build
   ran -- the name cannot move in between, because the list is only reachable through a command
   the registry has not yet handed out.
+- **What is not saved, found in review.** A directory command with an `index` module locks every route of its level when it loads, because the merge reads the placeholder's children with `Object.fromEntries()`, which iterates the registry; one without an `index` locks only what is asked for. And the mount's taken-check, `commands.find()`, locks an app command whose spelling an extension collides with. Neither is observable and neither was changed.
 - **Held by `test/parser/lazy-lock-built.test.ts`**, beside and not inside `lazy-lock.test.ts`,
   whose cases are unchanged: a routed command, one declared by name, a directory command, a level
   a walk read, a mounted extension and an argument are each unlocked until the registry hands

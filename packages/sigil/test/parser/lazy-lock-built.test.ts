@@ -5,6 +5,7 @@ import { isUnlocked } from '../../src/parser/command/lock-command.js';
 import { Internal, type InternalCommand, type Schema } from '../../src/types.js';
 import { lockDerived } from '../../src/util/lock-derived.js';
 import { sigilPackage, tree } from '../extensions/fixtures.js';
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
 /**
@@ -86,7 +87,7 @@ describe('a command built from a path', () => {
     const { dir } = routed(2);
     const root = await initCommand({
       name: 'app',
-      commands: { one: `${dir}/cmd0.mjs`, group: dir },
+      commands: { one: join(dir, 'cmd0.mjs'), group: dir },
     });
 
     expect(isUnlocked(held(root, 'one'))).toBe(true);
@@ -138,7 +139,7 @@ describe('a command built from a path', () => {
         schema: { name: 'app', commands: dir },
         settings: { errorHandler: false },
       })
-    ).rejects.toThrow(/route|name/iu);
+    ).rejects.toThrow(/whitespace|route name/iu);
   });
 });
 
