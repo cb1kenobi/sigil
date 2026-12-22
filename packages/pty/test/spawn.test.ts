@@ -1,6 +1,6 @@
 import { spawn, type PtyExit } from '../src/index.js';
 import { discardsUnreadOutput, endsReadAtHangup, nodeExit, spawnNode } from '../src/node.js';
-import { events, fixture, knownPid, read } from './helpers.js';
+import { events, fixture, knownPid, read, settled } from './helpers.js';
 import { strip } from '@ttylabs/sigil/ansi';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -11,23 +11,6 @@ import { describe, expect, it, vi } from 'vitest';
 const windows = process.platform === 'win32';
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
-
-/**
- * An exit with the one field a test about the exit itself has no say over taken off, where
- * it can legitimately be there (SIG-1365). `outputMayBeIncomplete` is set on macOS when the
- * terminal did not close by itself, which a host starved of CPU makes true of any run -- 7
- * of 150 runs of `done.mjs` under 60 busy loops -- and a test of the code or the signal is
- * not a test of the output. Elsewhere the exit is returned as it is, so the flag showing up
- * on Linux or Windows still fails the comparison, which is what `discardsUnreadOutput()`
- * says and what the test of the flag itself pins.
- */
-function settled(exit: PtyExit): Omit<PtyExit, 'outputMayBeIncomplete'> {
-  if (!discardsUnreadOutput(process.platform)) {
-    return exit;
-  }
-  const { outputMayBeIncomplete: _flag, ...rest } = exit;
-  return rest;
-}
 
 /** Whether a process is still running, asked the way that works on every platform. */
 function alive(pid: number): boolean {
