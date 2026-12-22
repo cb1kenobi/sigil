@@ -228,13 +228,23 @@ describe('a value a refusal quotes', () => {
       expectInert(message);
     });
 
-    it('should be escaped when bun is too old to embed a runtime it was handed', () => {
+    it('should be escaped when bun is too old to keep a binary out of its working directory', () => {
       const exec = dirty('bun-too-old');
       writeExecutable(exec, '#!/bin/sh\necho 1.0.0\n');
 
       const message = refusal(() => bunVersion(exec));
 
-      expect(message).toContain('cannot embed the runtime');
+      expect(message).toContain('Use 1.3.4 or newer');
+      expectInert(message);
+    });
+
+    it('should be escaped when a canary below the floor names a prerelease with a control character', () => {
+      const exec = dirty('bun-canary-dirty');
+      writeExecutable(exec, '#!/bin/sh\nprintf "1.2.0-\\033]0;PWNED\\007+abc\\n"\n');
+
+      const message = refusal(() => bunVersion(exec, { canary: true }));
+
+      expect(message).toContain('Use 1.3.4 or newer');
       expectInert(message);
     });
   });

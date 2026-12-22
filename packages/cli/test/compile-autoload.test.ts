@@ -22,7 +22,8 @@ import { describe, expect, it } from 'vitest';
  * and, before Bun 1.3.4, a `tsconfig.json` and a `package.json` as well. A Node single
  * executable reads none of them. Both compile forms are asserted through a real binary run in
  * a directory holding all four, because the flags are accepted and ignored by a Bun too old
- * to honour them and only a run says whether they took.
+ * to honour them and only a run says whether they took. The last two are off by default from
+ * 1.3.4, so no Bun the floor allows can fail those halves; the invocation tests pin them.
  */
 
 const box = tempDir('sigil-autoload-');
@@ -101,7 +102,7 @@ function run(name: string, embed?: string): string {
 
 describe('what a compiled Bun binary reads from where it is run', () => {
   it.skipIf(!hasBun)(
-    'should read neither a .env, a bunfig.toml, a tsconfig.json nor a package.json, compiled by the CLI',
+    'should read neither a .env nor a bunfig.toml, nor resolve from a tsconfig.json or a package.json, compiled by the CLI',
     () => {
       expect(JSON.parse(run('cli'))).toEqual({ env: null, imports: null, paths: null });
     },
