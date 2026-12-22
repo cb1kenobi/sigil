@@ -341,10 +341,13 @@ const build: AnyCommand = command({
       printSizes(shared ? mergeChunks(result.chunks, shared.chunks) : result.chunks);
       printInlined(result.inlined);
     }
+    // a `--bin` build bakes no tree, so it leaves nothing out whatever it settled
     const settledSaid = settledNote(
       settled,
-      [...walkTree(found.commands)].length -
-        [...walkTree(settleTree(found.commands, settled.values))].length
+      bin === undefined
+        ? [...walkTree(found.commands)].length -
+            [...walkTree(settleTree(found.commands, settled.values))].length
+        : 0
     );
     notes.say(
       ...(settledSaid === undefined ? [] : [[settledSaid]]),

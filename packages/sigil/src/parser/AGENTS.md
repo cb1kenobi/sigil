@@ -4603,6 +4603,12 @@ every declaration.
     environment can turn it back on in. A warning rather than a refusal, for `compileCache`'s
     reason: the file is one for both commands. Settling in a binary is SIG-1368's, on the CommonJS
     path.
+  - **An extension is not settled, and says nothing.** A host applies no gate inside a mounted
+    extension (SIG-1366) and the shared form leaves the runtime external, so the define replaces
+    nothing there; settling still edits the tree it bakes, and that is all it does. Documented
+    in `sigil-json.md` and not warned about, because a warning would be one more thing
+    SIG-1368 rewrites; it is a follow-up, with `sigil reference`, which documents the
+    declared defaults and so lists a command this build left out.
   - **`--features` is in the command line, so it reaches turbo's hash with it, and
     `sigil.json` and `sigil.jsonc` were already `inputs` of every task that builds**
     (`should hash every file a build command reads` in `packages/cli/test/cli.test.ts`).

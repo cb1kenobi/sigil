@@ -110,6 +110,8 @@ What a settled feature does in the build:
 
 What it does **not** do yet: the schema module is bundled whole, so the `features` block, every `feature: 'x'` written in a module, a gated option's declaration and an inline handler are still in the bundle, and so is a gated branch inside a shared module. Do not read a settled-off feature as one that has left no trace of itself; what leaves is the command's module and its subtree, and the next stage of this work is the rest. Put a gated command's gate where the build can see it before its module loads -- on the placeholder or in `commands.json` -- or settling cannot drop it, and `sigil check` says so.
 
+An app that is built to be mounted as an extension is the exception to all of it: a host applies no feature gate inside a mounted extension, and the shared form leaves the runtime to the host, so nothing the build baked into it can answer there. Settling edits that app's command tree and nothing else, so do not rely on it for an extension.
+
 A name that is not in the schema's `features` is an error from `sigil build` and from `sigil check`, because a typo would otherwise ship the feature you meant to remove. So is a `features` block the build cannot read as an object literal, while there is a name to check against it. Only `sigil build` settles: `sigil package` warns that it ignored the key, and a binary keeps the runtime gate.
 
 ### `locale`

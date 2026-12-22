@@ -1,4 +1,11 @@
-import { checkSettled, readSettled, settleTree, type ResolvedCommand } from '../src/build/index.ts';
+import {
+  checkSettled,
+  discoverApp,
+  readDeclaredFeatures,
+  readSettled,
+  settleTree,
+  type ResolvedCommand,
+} from '../src/build/index.ts';
 import { run } from '../src/index.js';
 import { linkedFixture } from './copy-fixture.ts';
 import { tempDir } from './temp.ts';
@@ -12,7 +19,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 /**
  * Settling features at build time (SIG-1367): `"features"` in `sigil.json` and `--features` over
  * it, what a build leaves out of the baked tree, and what the built runtime answers.
- * "Settling features" in `packages/cli/AGENTS.md` records the decisions.
+ * "A build settles a feature" under "Features" in `packages/sigil/src/parser/AGENTS.md` records
+ * the decisions.
  */
 
 const fixture = resolve(
@@ -132,7 +140,11 @@ describe('sigil build, settling features', () => {
       expect(ran.stdout).toBe('');
     }
     // help is what the unsettled build's is, less the command
-    expect(spawn(built, ['--help'], 'zqBeta').stdout).not.toMatch(/secret|zqBeta/u);
+    const help = spawn(built, ['--help'], 'zqBeta');
+
+    expect(help.status).toBe(0);
+    expect(help.stdout).toContain('open');
+    expect(help.stdout).not.toMatch(/secret|zqBeta/u);
   }, 60_000);
 
   it('should drop the gate of a command settled on, though the environment says off', async () => {
@@ -194,6 +206,10 @@ describe('sigil build, settling features', () => {
 
     expect(process.exitCode).toBeFalsy();
     expect(spawn(join(out, 'settled-feature.mjs'), ['secret']).stdout).toContain('secret ran');
+    // `-zqTurbo` is settled off, so the module reads it off though the environment says on
+    expect(spawn(join(out, 'settled-feature.mjs'), ['open'], 'zqTurbo').stdout).toContain(
+      'turboFeature=false'
+    );
   }, 60_000);
 
   it('should answer a gate only the module declares from the settled value, though the command stays in the bundle', async () => {
@@ -343,5 +359,72 @@ describe('readSettled', () => {
       checkSettled(readSettled(undefined, undefined), asked, { config: '', schema: '' })
     ).toEqual([]);
     expect(asked).not.toHaveBeenCalled();
+
+    checkSettled(readSettled({ a: true }, undefined), asked, { config: '', schema: '' });
+
+    expect(asked).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('readDeclaredFeatures', () => {
+  /** An app whose schema module is `source`, as far as the discovery is concerned. */
+  function declared(source: string) {
+    const root = tempDir('sigil-declared-features-');
+
+    writeFileSync(
+      join(root, 'package.json'),
+      JSON.stringify({
+        name: 'declared',
+        type: 'module',
+        main: 'index.js',
+        dependencies: { '@ttylabs/sigil': '*' },
+      })
+    );
+    writeFileSync(join(root, 'index.js'), source);
+
+    return readDeclaredFeatures(discoverApp(root));
+  }
+
+  it('should read the names a literal declares', () => {
+    expect(
+      declared('export default { name: "a", features: { x: {}, y: { desc: "z" } } };')
+    ).toEqual({ names: ['x', 'y'] });
+  });
+
+  it('should say there are none when no schema declares any', () => {
+    expect(declared('export default { name: "a", commands: {} };')).toEqual({ names: [] });
+  });
+
+  it.each([
+    [
+      'a spread that may carry them',
+      'import more from "./more.js"; export default { name: "a", commands: {}, ...more };',
+      'may carry `features`',
+    ],
+    [
+      'a block that is not a literal',
+      'const f = make(); export default { name: "a", features: f };',
+      'is not an object literal',
+    ],
+    [
+      'a spread inside the block',
+      'import more from "./more.js"; export default { name: "a", features: { ...more } };',
+      'spread or a computed key',
+    ],
+    [
+      'a computed name inside the block',
+      'const k = "x"; export default { name: "a", features: { [k]: {} } };',
+      'spread or a computed key',
+    ],
+    [
+      'two schemas that declare them',
+      'const a = { name: "a", features: { x: {} } }; export default { name: "b", features: { y: {} }, commands: { a } };',
+      'schemas in this module',
+    ],
+  ])('should refuse to guess from %s', (_label, source, message) => {
+    const read = declared(source);
+
+    expect(read).toMatchObject({ unreadable: true });
+    expect('diagnostic' in read && read.diagnostic.message).toContain(message);
   });
 });
