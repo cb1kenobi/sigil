@@ -141,20 +141,23 @@ interface Answering {
   answered: number;
   /** Set once the run is over. */
   done: boolean;
+  /** What stopped the answering, which whoever is settling the screen is told, as it was when they answered. */
+  failed?: unknown;
 }
 
 /** How often the child is looked at for a question. */
 const ANSWER_MS = 10;
 
 /**
- * Answers the child's questions as they are asked, for as long as the run lasts.
+ * Answers the child's questions as they are asked, for as long as the run lasts, and stops at the
+ * first thing that goes wrong, which `settled()` throws.
  *
  * A canvas that asks where the cursor is waits `QUERY_TIMEOUT` for the reply, 250 ms, and a mouse
  * report is translated against what it learned: one that gave up has to ask again at the first
  * report, and that report is spent on the asking and lost. The reply used to be made when the screen
  * was next settled, a quiet of 120 ms and then the rest of a busy machine's slowness, so the first
  * wheel notch of `08-scroll.js` was lost on a run that was late and kept on one that was not
- * (SIG-1373). It is made here, within a few milliseconds of the question, and not by whoever happens
+ * (SIG-1373). It is made here, within one poll of the question, and not by whoever happens
  * to be waiting.
  *
  * @param run - The run.
@@ -164,8 +167,8 @@ async function answering(run: TerminalRun, state: Answering): Promise<void> {
   while (!state.done) {
     try {
       state.answered = await answer(run, state.answered);
-    } catch {
-      // the child has gone, which whoever is waiting on it finds out for themselves
+    } catch (error) {
+      state.failed = error;
       return;
     }
     await sleep(ANSWER_MS);
@@ -195,6 +198,9 @@ async function settled(run: TerminalRun, state: Answering, after?: number): Prom
   // and counting it here too would call a screen that settles in time one that never did
   const quietFrom = Date.now();
   for (;;) {
+    if (state.failed !== undefined) {
+      throw state.failed;
+    }
     const seen = run.output.length;
     const told = state.answered;
     await sleep(QUIET_MS);

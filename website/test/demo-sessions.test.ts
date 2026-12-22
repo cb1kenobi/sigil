@@ -111,8 +111,7 @@ describe('the demo recordings', () => {
  * recorder used to answer when the screen was next settled -- so on a busy machine the answer was
  * late, the first wheel notch of `08-scroll.js` was spent asking again, and the film of it was
  * different (SIG-1373). The fixture gives up after 100 ms, which the old answer, made after a quiet
- * of 120, always missed. A screen is also only quiet a whole `QUIET_MS` after an answer, since the
- * child reacts to it and `press()` is done when the bytes are on the pipe.
+ * of 120, always missed.
  */
 describe('a screen that waits on an answer', () => {
   const session: Session = {

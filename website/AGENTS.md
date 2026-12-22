@@ -138,7 +138,7 @@ the second cause. Three things changed in the recorder instead.
   to wait for rather than how long, which is the rule at the top of `demo-session.ts`; the old text was
   what the first frame had _begun_ with. `should wait for the readout, which is on the screen they open
   with` pins it, and checks the committed first frame carries the text.
-- **The child's cursor position question is answered within ten milliseconds, by a pump that runs for
+- **The child's cursor position question is answered within one ten-millisecond poll, by a pump that runs for
   the whole recording.** An inline canvas asks where the cursor is and gives up after
   `QUERY_TIMEOUT`, 250 ms; a mouse report is translated against what it learned, and a canvas that
   gave up asks again **at the first report, which is spent on the asking**. The answer used to be made
@@ -152,8 +152,9 @@ the second cause. Three things changed in the recorder instead.
   answers 400 ms late.
 - **An answer counts as a change in `settled()`**, since `press()` is done when the bytes are on the
   pipe and not when the child has drawn what they let it draw: a window that held an answer is
-  followed by another whole one. The windows themselves are left exactly as they were, and that is
-  a decision rather than a default. A first version measured the quiet back from the last output
+  followed by another whole one. The windows themselves are left as they were, and that is a decision
+  rather than a default (the one difference: a window that finds the screen quiet after `SETTLE_LIMIT_MS`
+  now returns where it used to throw first). A first version measured the quiet back from the last output
   instead, which is the more exact reading, and moved `style/03-animation.cast`'s first frame from
   `24 frames painted` to `counting frames`: the old windows start where the last one found a change
   and wait up to twice `QUIET_MS` for a child that wrote just after they began, and the committed

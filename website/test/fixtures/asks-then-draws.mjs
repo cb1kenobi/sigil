@@ -1,7 +1,7 @@
 /**
  * A program that draws its first screen, asks the terminal where its cursor is, and draws the rest
- * of its first screen a moment after the answer -- as `08-scroll.js` does, for an inline canvas
- * cannot lay out a mouse report until it has been told. A canvas gives up on the question after a
+ * of its first screen a moment after the answer. An inline canvas that asks where the cursor is
+ * gives up on the question after a
  * while, as this does after a tenth of a second, and says so. `test/demo-sessions.test.ts` records it.
  */
 process.stdout.write('first screen\n\u001b[6n');
