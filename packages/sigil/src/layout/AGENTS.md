@@ -3639,8 +3639,10 @@ the entry it belongs to.
   result is handed back where it stands there. A result handed back is then moved by neither
   `placeNode()`'s scroll nor `laidAgain()`'s shift: `shift()` leaves alone, and does not descend
   into, what was handed back, and the walk that writes the layout onto elements still sees it as
-  the object it was. A scroll offset that **changed** still places and moves every node beneath it:
-  the box is marked, and the displacement expected differs from the one stored.
+  the object it was. A scroll offset that **changed** placed and moved every node beneath it, when this
+  was written: the box is marked, and the displacement expected differs from the one stored.
+  It does not now; see "A scroll offset that changed hands back what is beneath it, moved
+  (SIG-1352)", below.
 
   Before and after, the chat example's transcript with the windowing of #1214 undone, 300 pieces
   after 30 to warm up, 100x40 (milliseconds a piece):
@@ -3738,6 +3740,78 @@ the entry it belongs to.
   a disabled choice, a wide label, an emoji and a combining mark, at five terminal sizes from
   10x5 to 120x40, colour levels 0 and 3, six key scripts and with and without `loop` or
   `min`: 480 runs, no difference.
+
+- **A scroll offset that changed hands back what is beneath it, moved (SIG-1352).** The rule
+  above -- "a scroll offset that changed places and moves every node beneath it" -- was true of
+  `layoutNode()`'s reuse check, which compared where a result stood against the asked position plus
+  the displacement now owed, and so laid out again every node under a box whose offset had moved,
+  although each was asked for the same box, containing blocks and limit as before and only stood
+  somewhere else. A scroll frame of a box that holds all its rows (not a windowed list) is
+  exactly that: the box itself is marked, every row is a child of it, and 2,000 rows were placed
+  again to be shifted by one. The check no longer compares where the result stands. It compares
+  the **asked** position, width, height, limit and containing blocks, as it always had, and a
+  result that agrees is handed back after `shift(result, owed - stands, ..., copy)`: every box in
+  it was placed against the same box and so moves by the same amount, the boxes are **copies**
+  (an element's `box` is never mutated under the walk that compares it against the next one, as
+  for any shift for a scroll), and the result is in `reuse.moved` as well as `reuse.reused`, so
+  that the walk that writes the layout back does not skip it and the scroll loop in
+  `placeNode()`, which leaves what was handed back alone, does not move it twice. What is
+  still laid out again is what a change reached: the scrolled box itself (it is marked), an
+  ancestor of any change, and a node whose asked position, size, limit or containing blocks
+  differ -- an offset that changed **inside** a handed-back node marks that node's own box and
+  makes the node an ancestor of a change, so nothing is shifted that contains a different scroll.
+  The one thing the shift assumes is the invariant the old comparison checked: that a result
+  stands at its asked position plus every scroll above it. `position: relative` offsets are
+  added to the asked position by the parent that places a node (`layoutChildren()`), so they
+  are part of it and a relatively positioned row shifts like any other.
+
+  **Where the time was, and is.** `--cpu-prof` of 1,500 scroll frames of a box of 2,000 rows
+  (each a row of two texts), unminified build: `layoutNode` and `placeNode` were 22% self between
+  them, `makeItem`, `makeItems` and `layoutChildren` 18%, `readsHeight` and
+  `holdsWrappingColumn` 9%, the walk that writes the boxes back 6%, and the collector 10%. After:
+  the placement of the rows is gone, and what is left is `makeItem` 17% (the scrolled box still
+  asks its own 2,000 children what they measure, which is a lookup), the walk 17% and `shift` 9%.
+  The virtual list of the TUI suite's `list-scroll` had the same shape on a smaller scale: its
+  window is a scroll box, and every row of it was placed again for a one-row scroll.
+
+  **Measured** (interleaved in one process against the build of the base commit, 5 to 11 rounds of
+  300 frames after 30 of warm-up, 80x30, with the 1-minute load on 18 cores beside each, since
+  other builds were running; the ratio of the two medians, then the median of the paired ratios):
+  a box of 2,000 rows 0.42 and 0.36 / 0.37 (load 19 and 21), of 500 rows 0.49 / 0.44, of 5,000
+  rows 0.41 / 0.41; the TUI suite's 10,000-item `list-scroll` 0.54 (load 19) and 0.57 / 0.59
+  (load 40; 0.16 to 0.09 ms). The same build against itself, as a control, gave 0.82 for the
+  list and 0.94 for the box in rounds of three, which is the noise of the machine. Every frame's
+  bytes were compared frame by frame in the same runs, and are equal.
+
+  **Taken apart, because the ticket named three things and one of them is the whole of it.** Two
+  others were measured by themselves and **not taken**. The `{ ...asked }` copy in `measure()` on
+  a cache hit, written as a lookup that builds the copy only on a miss, allocated 6.8% fewer
+  bytes a frame in the 2,000-row box (18.4 to 17.1 MB) and none fewer in the list, and the time
+  came out at 0.93 to 1.00 of the shifted-layout build in six interleaved runs of 9 to 25
+  rounds, the paired median swinging from 0.93 to 1.00 with the machine -- inside the noise, so
+  it was reverted. Sharing `Style` objects between elements that resolve alike: `resolveSheets()`
+  with `inheritFrom()` and `initialStyle()` inside it was **1.1%** of a list-scroll frame
+  (inclusive, 8,000 frames), and the whole of style settling 8%, which is mostly matching and
+  not the object, so there is less than 1% for a shared object to save and a table lookup per
+  element to pay for it. Neither is a change to take on those figures, and either would be a
+  fresh ticket with a scenario in which it is a measurable share, such as a first frame of many
+  elements.
+
+  Pinned by `test/layout/scroll-shift.test.ts`: the layout after each of 120 random offset
+  changes (jumps, back and forward, sideways, over rows that are plain lines, panes that scroll
+  inside the box with offsets of their own, and random subtrees with relative, absolute and
+  fixed nodes) against `layoutTree()` box for box, for five seeds; a count that every row was
+  handed back and moved, and none placed again; an edit inside one row with the offset also
+  changed; and a real app through `runApp()` over forty random offsets against a fresh app at
+  the same offset, screen for screen. No timing is asserted: the count of results handed back
+  is the proof that the work was skipped. Sabotaged, each failing: handing back with no shift
+  (every differential, the count test and the screen test), a shift of the columns only (the
+  same), and the check put back as it was (the counts, five seeds and the one that every row was
+  handed back). Shifting in place and not marking `moved` fails the differential and the count
+  tests and not the screen test, since the walk's own test of the box object is what moved
+  copies are for. A 10,000-tree sweep of `run()` -- the random edits of
+  `test/layout/incremental.test.ts`, seeds 100 to 499, 25 trees each -- agrees with a layout from
+  nothing as well.
 
 - **The driver is its own module, and that is the bundle's decision.** `layoutNode()`'s
   reuse check and the records it writes are in `flex.ts`, where the hot path is;

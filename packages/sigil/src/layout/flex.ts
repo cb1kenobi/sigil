@@ -2218,19 +2218,25 @@ export function layoutNode(
       before.x === x &&
       before.y === y &&
       before.limit === limit &&
-      // and standing where the scrolls above it put what is asked for here: a result that
-      // stands anywhere else was moved by a scroll that is not this one, and is laid out again
-      // (the scroll loop in `placeNode()` does not move a result that was handed back, so this
-      // is also what makes one that stands at the asked position, with a scroll that is new, be
-      // placed again and not left where it was)
-      before.result.box.x === x + reuse.dx &&
-      before.result.box.y === y + reuse.dy &&
       sameFrames(before.frames, frames)
     ) {
+      // a result stands at the position it was asked for plus every scroll above it, and the
+      // scrolls above it now are `reuse.dx` and `dy`. Where they are not the ones it was
+      // moved by, it is the same result moved on by the difference (SIG-1352): everything in
+      // it was placed against the same box, so it is every box in it that moves, by the one
+      // amount, and it is handed back where the scrolls leave it, which is what the scroll
+      // loop in `placeNode()` needs of a result it does not move itself
+      const { result } = before;
+      const moveX = x + reuse.dx - result.box.x;
+      const moveY = y + reuse.dy - result.box.y;
+      if (moveX !== 0 || moveY !== 0) {
+        shift(result, moveX, moveY, true);
+        reuse.moved.add(result);
+      }
       before.pass = records.pass;
-      reuse.reused.add(before.result);
+      reuse.reused.add(result);
       reuse.count++;
-      return before.result;
+      return result;
     }
   }
   const result = placeNode(node, width, height, x, y, cache, frames, limit);
