@@ -1883,7 +1883,7 @@ describe('sigil package', () => {
           }
         }, 60_000);
 
-        it('should read the bundler once for a run with a target of another platform in it', async () => {
+        it('should compile a target of another platform to bytecode, for a bundler that has it', async () => {
           serveRuntimes();
 
           const [one] = CROSS as [Target];

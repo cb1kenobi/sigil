@@ -173,7 +173,7 @@ describe('a runtime spec', () => {
     // the whole reason the floor exists, in the one message somebody will read
     // while typing the thing that cannot work
     expect(() => parseSpec('node@24.22.1')).toThrow(/cannot package itself/);
-    expect(() => parseSpec('node@24.22.1')).toThrow(/bun@1\.3 is node-compat 24/);
+    expect(() => parseSpec('node@24.22.1')).toThrow(/bun@1\.3\.4 or newer is node-compat 24/);
     expect(() => parseSpec('node@22.23.4')).toThrow(/cannot package itself/);
   });
 

@@ -1352,7 +1352,6 @@ async function bundlerVersion(
 }
 
 /**
- * Says why a Bun binary is compiled without bytecode./**
  * Says why a Bun binary is compiled without bytecode.
  *
  * @param version - The bundler's version.
