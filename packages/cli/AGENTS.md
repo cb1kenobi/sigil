@@ -11815,7 +11815,7 @@ A person at a terminal who wants the question leaves the format off, and the mes
   because the text form still asks at a terminal.
 - **The other commands that prompt take no format, so the rule has nothing to do there.** Of the
   toolchain's commands, `check`, `build` and `package` are the only ones with `format: true`. `sigil new`
-  (`select`, `text` and `confirm` for each unanswered option, `--yes` takes the defaults) and
+  (`select`, `textPrompt` and `confirm` for each unanswered option, `--yes` takes the defaults) and
   `sigil add` (`confirm`, `--yes` writes) prompt and have no `--json`; `sigil completion` asks
   before editing a startup file and has none either. They are out of scope, and a format added to one
   of them later takes this rule with it. `check` and `build` never prompted.
