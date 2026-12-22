@@ -203,13 +203,31 @@ describe('the form that saves', () => {
     await frame(app);
     expect(screen()).toContain('Enter a name');
 
-    await term.press(KEYS.shiftTab, 'Al', KEYS.tab, 'x');
+    // Arriving at a field says nothing about it, so the email is still quiet.
+    expect(screen()).not.toContain('Use name@example.com');
+
+    // A frame after every key that moves the focus: what an effect saw is what the focus was when
+    // it ran, and a frame timer that fires between two keys of one `press()` runs it at that
+    // point (SIG-1362), so a test that presses several and asserts at the end reads a screen
+    // that depends on how long the machine took.
+    //
+    // Going back to the name leaves the email, and leaving is what says it is wrong.
+    await term.press(KEYS.shiftTab);
+    await frame(app);
+    expect(screen()).toContain('Use name@example.com');
+    await term.press('Al');
     await frame(app);
     // and the message goes as the value is fixed
     expect(screen()).not.toContain('Enter a name');
-    expect(screen()).toContain('x');
-    // typing in the email field is not leaving it, so nothing is said yet
-    expect(screen()).not.toContain('Use name@example.com');
+
+    // Once shown, an error follows every key, so a value still wrong still says so
+    await term.press(KEYS.tab);
+    await frame(app);
+    await term.press('x');
+    await frame(app);
+    // the row the letter is on, since an `x` is also in `example`
+    expect(term.viewport).toContainEqual(expect.stringMatching(/^\S x +\S$/));
+    expect(screen()).toContain('Use name@example.com');
 
     // Enter on a form that is not valid is a save the form refuses, and says why everywhere
     await term.press(KEYS.enter);
@@ -217,15 +235,41 @@ describe('the form that saves', () => {
     expect(screen()).toContain('Use name@example.com');
     expect(screen()).not.toContain('Saved');
 
-    await term.press('@b.co', KEYS.enter);
+    await term.press('@b.co');
+    await frame(app);
+    expect(screen()).not.toContain('Use name@example.com');
+    await term.press(KEYS.enter);
     await frame(app);
     expect(screen()).toContain('Saved {"email":"x@b.co","name":"Al"}');
-    expect(screen()).not.toContain('Use name@example.com');
 
     // a text field takes the letter q, so the way out of a form is Ctrl-C, which is 130
     await term.press(ctrl('c'));
     expect(await app.exited).toBe(130);
     expect(term.screen.alternate).toBe(false);
+  });
+
+  it('should say nothing about a field that is typed in and not left', async () => {
+    const { App, stylesheet } = await load<Screen>('02-form-saves.js');
+    const term = createTestTerminal({ columns: 44, rows: 16 });
+    const app = runApp(App, { detect: false, sheets: [stylesheet], terminal: term.terminal });
+    const screen = (): string => term.viewport.join('\n');
+
+    await frame(app);
+    await term.press('Al');
+    await frame(app);
+    // the name was left with something in it, so there is nothing to say about it
+    await term.press(KEYS.tab);
+    await frame(app);
+    // and the email is being typed in, which is not leaving it: a half-written address is not an error yet
+    await term.press('x');
+    await frame(app);
+    // the row the letter is on, since an `x` is also in `example`
+    expect(term.viewport).toContainEqual(expect.stringMatching(/^\S x +\S$/));
+    expect(screen()).not.toContain('Use name@example.com');
+    expect(screen()).not.toContain('Enter a name');
+
+    await term.press(ctrl('c'));
+    await app.exited;
   });
 
   it('should say every error at once when a save is tried over an empty form', async () => {
