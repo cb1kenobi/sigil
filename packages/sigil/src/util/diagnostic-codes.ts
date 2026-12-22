@@ -70,6 +70,7 @@ export const DIAGNOSTICS = {
   // templates, elements and styles" in `src/template/AGENTS.md`
   SIGIL_CASCADE_SHEET_MISSING: 'A stylesheet that is not in the cascade was replaced.',
   SIGIL_ELEMENT_TREE: 'An element was put where the tree does not allow it.',
+  SIGIL_FOCUS_MOVES_UNSETTLED: 'onMove listeners kept moving the focus and did not settle.',
   SIGIL_FOCUS_UNSETTLED: 'Focus kept moving and did not settle.',
   SIGIL_NO_CHILDREN: 'A child was put inside an element that cannot hold one.',
   SIGIL_OWNED_HOOK: 'A component was given a hook that it sets itself.',

@@ -31,12 +31,24 @@ import type { Element } from '../element/index.js';
 import { scrollIntoView } from '../element/scroll.js';
 import { State, untrack } from '../signals/index.js';
 import { raise } from '../signals/raise.js';
+import { diagnostic } from '../util/diagnostic.js';
 
 /**
  * What is told of a move of the focus: the element that had it and the one that has it now,
  * either of which may be nothing.
  */
 export type FocusMove = (previous: Element | undefined, next: Element | undefined) => void;
+
+/**
+ * How many times one go will announce a move to one element before it gives up.
+ *
+ * A listener may move the focus, so a go can announce more than the move that started
+ * it. Counted per element moved to, for the reason `MAX_TELLS` in `src/element/focus.ts`
+ * is counted per element told: a chain that only moves on announces each element once
+ * however long it is, while listeners that keep moving the focus round a cycle announce
+ * the same one again and again.
+ */
+const MAX_ANNOUNCEMENTS = 100;
 
 /**
  * The focused element, and a synchronous call for every move that changes it.
@@ -50,6 +62,9 @@ export type FocusMove = (previous: Element | undefined, next: Element | undefine
  */
 export class FocusSignal extends State<Element | undefined> {
   readonly #listeners = new Set<FocusMove>();
+  /** Moves committed and not yet told, in the order they committed. */
+  readonly #pending: [Element | undefined, Element | undefined][] = [];
+  #announcing = false;
 
   /**
    * Calls a function at every move of the focus, until the returned function is called.
@@ -59,6 +74,11 @@ export class FocusSignal extends State<Element | undefined> {
    * agrees with the signal, and what it writes is an ordinary write. A move that was
    * superseded by one begun inside it is not announced: the move that finished the job is,
    * from the element that really had the focus.
+   *
+   * A listener that moves the focus makes a move of its own, and it is told after this one
+   * has been told to every listener, so every listener hears the moves in the order they
+   * committed. Listeners that keep moving it round a cycle stop at a bound, with an error
+   * coded `SIGIL_FOCUS_MOVES_UNSETTLED`.
    *
    * @param listener - What to call, with the element that had the focus and the one that has it.
    * @returns What stops it.
@@ -70,17 +90,51 @@ export class FocusSignal extends State<Element | undefined> {
     };
   }
 
-  /** @internal */
+  /**
+   * Tells every listener of a move, once whatever is being announced has been.
+   *
+   * @internal
+   */
   announce(previous: Element | undefined, next: Element | undefined): void {
-    // a copy, so a listener that stops itself or another does not change who is called now,
-    // and every listener is called whatever an earlier one threw
+    this.#pending.push([previous, next]);
+    if (this.#announcing) {
+      // a listener moved the focus: its move is told after this one, to every listener,
+      // by the loop that is already running
+      return;
+    }
     const errors: unknown[] = [];
-    for (const listener of Array.from(this.#listeners)) {
-      try {
-        listener(previous, next);
-      } catch (err) {
-        errors.push(err);
+    const tells = new Map<Element | undefined, number>();
+    this.#announcing = true;
+    // released in a `finally`, because a latched queue is silent rather than loud: every
+    // later move would commit and tell nobody
+    try {
+      while (this.#pending.length > 0) {
+        const [was, now] = this.#pending.shift() as [Element | undefined, Element | undefined];
+        const count = tells.get(now) ?? 0;
+        if (count === MAX_ANNOUNCEMENTS) {
+          this.#pending.length = 0;
+          errors.push(
+            diagnostic(
+              Error,
+              'SIGIL_FOCUS_MOVES_UNSETTLED',
+              `Focus moves did not settle: the move to one element was announced ${MAX_ANNOUNCEMENTS} times in one go, which usually means onMove listeners keep moving the focus round a cycle`
+            )
+          );
+          break;
+        }
+        tells.set(now, count + 1);
+        // a copy, so a listener that stops itself or another does not change who is called
+        // now, and every listener is called whatever an earlier one threw
+        for (const listener of Array.from(this.#listeners)) {
+          try {
+            listener(was, now);
+          } catch (err) {
+            errors.push(err);
+          }
+        }
       }
+    } finally {
+      this.#announcing = false;
     }
     raise(errors, 'Errors in onMove');
   }

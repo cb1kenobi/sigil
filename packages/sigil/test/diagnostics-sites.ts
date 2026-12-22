@@ -95,6 +95,26 @@ export function siteRaised(): Record<string, Raised> {
   out.SIGIL_FOCUS_UNSETTLED = caught(() => input.focus.focus(first));
   input.stop();
 
+  // two listeners that hand the focus to each other for ever
+  const left = box({ focusable: true }, text('left'));
+  const right = box({ focusable: true }, text('right'));
+  const cycle = createInput({
+    root: box({}, left, right),
+    terminal: createTestTerminal({ columns: 20, rows: 4 }).terminal,
+  });
+  cycle.focus.current.onMove((_, next) => {
+    if (next === left) {
+      cycle.focus.focus(right);
+    }
+  });
+  cycle.focus.current.onMove((_, next) => {
+    if (next === right) {
+      cycle.focus.focus(left);
+    }
+  });
+  out.SIGIL_FOCUS_MOVES_UNSETTLED = caught(() => cycle.focus.focus(left));
+  cycle.stop();
+
   out.SIGIL_STYLESHEET_SYNTAX = caught(() => parseStylesheet('.a { color: red'));
   out.SIGIL_SELECTOR_SYNTAX = caught(() => parseStylesheet('.a. { color: red }'));
   out.SIGIL_STYLE_VALUE = caught(() => readDeclarations({ color: 'nonsense' }));

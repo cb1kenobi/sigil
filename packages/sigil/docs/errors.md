@@ -544,6 +544,19 @@ parent.insertBefore(parent, undefined); // refused: an element cannot contain it
 parent.insertBefore(child, stranger); // refused: `stranger` is not a child of `parent`
 ```
 
+## SIGIL_FOCUS_MOVES_UNSETTLED
+
+onMove listeners kept moving the focus and did not settle.
+
+`input.focus.current.onMove()` calls a listener for every move of the focus. A listener that moves the focus makes a move of its own, which every listener is told in turn, and when two listeners hand the focus to each other that goes on for ever. sigil gives up when the move to one element has been announced a hundred times in one go, drops the moves still waiting, and raises this error.
+
+**Fix.** Make the listeners agree. A listener that moves the focus should do it for one reason and then stop, usually by checking where the focus already is. The usual cycle is two listeners that each send the focus back.
+
+```js
+input.focus.current.onMove((_, next) => next === first && input.focus.focus(second));
+input.focus.current.onMove((_, next) => next === second && input.focus.focus(first)); // a cycle
+```
+
 ## SIGIL_FOCUS_UNSETTLED
 
 Focus kept moving and did not settle.
