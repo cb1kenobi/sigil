@@ -2640,11 +2640,9 @@ worst the boolean ever did was the hint. Anything else that names no boolean
   than left to the file system -- and says to rename it. Asked of every directory
   entry, a package directory and a symlinked one included, since the name is the
   directory's and not what is inside; `_index/` and `.index/` are private and are
-  skipped before it is asked, as any other route is. **The limit:** a package
-  whose manifest names itself `index` (`@acme/index`) still registers a command
-  called `index`, as it did before -- the refusal is about a directory's own
-  name, and a manifest's name is asked only for the shape `assertRouteName()`
-  holds every name to. `index` **modules** are
+  skipped before it is asked, as any other route is. The limit this first
+  carried -- a package whose manifest names itself `index` -- is closed below
+  (SIG-1350). `index` **modules** are
   untouched: still the directory's command, still nothing at the root of a bare
   `commands: './commands'`. `readRoutes()` is what throws, so the runtime's walk,
   `sigil build` and `sigil check` all refuse it with one message at the level that
@@ -2652,6 +2650,44 @@ worst the boolean ever did was the hint. Anything else that names no boolean
   rather than dropping its subtree` in `routing.test.ts`, and by one test each in
   `build-command.test.ts` and `check.test.ts`. It is a breaking change only for
   an app whose `index/` subtree never worked.
+- **A package called `index` is refused the same way, a directory is never an
+  index module, and `check` locates the refusal at what it is about
+  (SIG-1350).** Three edges SIG-1284's review left, none caused by it.
+  (1) A package's name is its manifest's with the scope off, so `tools/` holding
+  `{"name": "@acme/index"}` registered a command called `index` beside the
+  directory's own command, past the check on the directory's name. `entryRoute()`
+  now asks the resolved name and throws the same `SIGIL_COMMAND_NAME_INVALID`
+  in the same shape ("Cannot route the package ..., its package.json name is
+  ..., and `index` is the name of a directory's own command"). It is asked in
+  the walk and **not** in `packageRouteName()`: that function also names a
+  package a _declaration_ points at, which is in no routed directory whose own
+  command `index` would be, and `commands: { x: './pkg' }` over a package called
+  `index` is a command called `index` as it was -- a declared one may be called
+  anything a name may. Since `readRoutes()` is the one reader, the runtime's walk
+  and `sigil build` and `sigil check` all refuse it. (2) `indexEntry()` asked
+  only about a name, so a **directory** called `index.mjs` was the directory's
+  own module and, as a route, a command called `index.mjs`: one entry as two
+  routes, the first of which `import()` could not read. A directory is never a
+  module, so it is skipped there (symlinked ones included, through the same
+  `isDirectoryEntry()` the routes use) and stays the route it always was.
+  (3) `sigil check` reported every refusal from the walk at the commands
+  directory it had asked about. The refusal now carries the path it is about
+  under a symbol, read by `routeErrorPath()`, which `check` uses as the
+  diagnostic's `file` and falls back from to the commands directory for an
+  error that carries none. The path is the _offending_ directory or package
+  itself -- the thing to rename -- rather than the level that lists it, which
+  the message already says. Only these two refusals carry one: two routes
+  claiming a name, and two index modules, still locate at the commands
+  directory, which is the next thing to do if one is wanted. Unlike SIG-1284's,
+  this is breaking for an app that worked: a package called `index` was a
+  reachable command, and it now fails the whole level that holds it, which is
+  what a directory called `index` does. Not closed, and not this entry's: a
+  `commands.json` `alias` of `index` beside an index module is a third way to the
+  same collision. Pinned by
+  `should refuse a package whose manifest is called index`, `should not read a
+  directory called index.mjs as the index module` and `should say which directory
+  a refusal is about, as data` in `routing.test.ts`, and one test each in
+  `build-command.test.ts` and `check.test.ts`.
 - **A manifest `name` that is not a string is refused, and nothing else is
   rewritten.** `readPackage()` hands over raw JSON, so `{"name": 42}` reached the
   walk as a number: the runtime refused it when `initCommand()` built the command,
@@ -4373,6 +4409,25 @@ written into the name), and each completion rule dropped (the walk, the spec).
   -- the list form builds from the caller's object, so a grandchild's hook can write one --
   was read after `defer` had been decided without it: the command is locked just before the
   hook is read again, so a hook is always handed a locked command.
+- **Two guards for the two ways that went unseen (SIG-1355).** The `MapIterator` the registry's
+  overrides named was in the published declaration until a second review round found it by
+  hand: `typescript-5.4.test.ts` compiled with `skipLibCheck` on, and `declarations.test.ts`
+  compiles without it on TypeScript 7, which has `MapIterator`. `the published declarations on
+  the lowest TypeScript` in the first compiles one consumer of every `types` entry of every
+  published package with 5.4.5 and `skipLibCheck` off, over the list `published-declarations.ts`
+  builds and `declarations.test.ts` also reads, so the two cannot disagree about what a consumer
+  can import. **`@types/node` is loaded and its own errors are set aside**: it is what the repository
+  type-checks on and uses `IteratorObject` and `BuiltinIteratorReturn`, which 5.4 does not have, so
+  it fails to compile there whatever this package ships, and our declarations need `node:fs` and
+  `NodeJS` from it. A second compile of a `.d.ts` that names `MapIterator` must report it, so a
+  filter that hid everything would not read as clean. The other is `should say what it does
+  about every member Map.prototype has` in `lazy-lock.test.ts`: every own key of
+  `Map.prototype` is either an override `CommandRegistry` writes or a member left alone with the
+  reason, so a runtime that adds a method fails it, naming the method, on that runtime. Sabotaged
+  both ways the ticket named: `@internal` taken off `values()` fails the 5.4 compile with
+  `TS2552 Cannot find name 'MapIterator'` at the line in `dist/` and leaves the 7.x one green, and a
+  `getFirst` defined on `Map.prototype` fails the list naming it. A new method on a runtime older
+  than the one the list was written on is not asked about, since the list is of what exists.
 - **Held by `test/parser/lazy-lock.test.ts`**, which counts `lockDerived()` calls by the name
   of what they were made on -- a run naming `cmd7` of ten locks `cmd7` and its three options and no other
   command -- and reads a command as the registry holds it, through `Map.prototype.get`, to say
