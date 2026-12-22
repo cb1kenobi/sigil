@@ -77,6 +77,7 @@ plain JavaScript, with the commands worth trying at the top of every one.
 - [Making a CLI agent-friendly](docs/agent-friendly.md) — input schemas, annotations, prompts that never wait, skills, MCP
 - [Extensions](docs/extensions.md) — mounting a sigil app, a Node program or a binary as a command, and writing, building and debugging one
 - [Letting users install extensions](docs/installing-extensions.md) — `extensionsCommand()`, and what an install checks
+- [Features](docs/features.md) — commands, options and arguments that stay off until a feature turns them on, at run time or for a build
 - [`sigil.json`](docs/sigil-json.md) — every setting the toolchain reads, with its default and the command that reads it
 - [Native addons](docs/native-addons.md) — what `sigil build` and `sigil package` do with a package that loads a `.node` file
 - [The root entry](#the-root-entry) — `main()`, `command()`, `options()`, errors
@@ -1194,113 +1195,22 @@ that names it is **absent** until it is on: out of help, out of completion, out 
 command ships in a build and stays off for everyone until somebody turns it on.
 
 ```js
+import { getFeature } from '@ttylabs/sigil';
+
 export default {
   name: 'deployer',
-  features: {
-    newShip: { desc: 'The v2 pipeline' },
-    dryRuns: { default: true, desc: 'Say what would happen' },
-  },
+  features: { newShip: { desc: 'The v2 pipeline' } },
   commands: {
-    ship: {
-      feature: 'newShip',
-      options: { '--turbo': { desc: 'Skip the checks', feature: 'newShip' } },
-      run() {},
-    },
+    ship: { feature: 'newShip', run: () => console.log('v2 is', getFeature('newShip')) },
   },
 };
 ```
 
-`feature` is a string literal and never a function, so a build can read it. A name is
-an identifier, a feature is on or off and nothing else, and one that is not declared
-is a mistake the schema refuses (`SIGIL_FEATURE_UNKNOWN`). Where it is not on, the
-declaration is not registered: `deployer ship` is `Unexpected argument "ship"`, and
-`--turbo` is `Unknown option` even with `allowUnknownOptions` on, because it was
-never an undeclared option -- an app that passed it through would be answering a
-question the end user cannot see the answer to. Nothing an end user can read names a
-feature, and a feature that is on shows exactly as it would with no gate.
-
-**What decides it**, highest first:
-
-1. the environment's list, `DEPLOYER_FEATURES=newShip,-dryRuns` -- `name` turns one on,
-   `-name` off, a name nothing declares is ignored, and nothing else is read from the
-   environment. The variable is the schema's `name` upper-cased with anything that is
-   not a letter, digit or `_` turned into `_`, then `_FEATURES`: `SIGIL_FEATURES` where
-   there is no `name`, which every sigil app reads, so name the app.
-   `settings: { featuresEnv: 'DEPLOYER_ON' }` chooses another, and `false` reads none.
-2. the config handed to `main({ config })`, at `features.newShip` -- a `Config`, or
-   anything with a synchronous `get(path)`. A value that is not a boolean is a `CLIError`: a
-   message for the person who wrote the file, with no stack.
-3. the app's own function, `main({ decideFeatures })`, called once before argv is read
-   and awaited if it is async: an account, a remote flag service, a file. It returns an
-   object of booleans, and it is not called when the first two have already decided
-   every feature.
-4. the declared `default`, which is `false` where it is not written.
-
-There is no `--enable-feature`: a flag is for the person running one command, and a
-feature is for the person shipping the build.
-
-**Reading one in code** is a call you import, and `run()` is not handed an object of
-them:
-
-```js
-import { getFeature, listFeatures, setFeature } from '@ttylabs/sigil';
-import { useFeature } from '@ttylabs/sigil/renderer';
-
-getFeature('newShip'); // false, and false for a name nothing declares
-setFeature('newShip', true); // for this run, over everything above
-listFeatures(); // [{ name, desc, default, value, source }], for the app's own `features` command
-useFeature('newShip').get(); // a read-only signal, which follows the config
-```
-
-`setFeature()` changes the answer, not what was already built: commands and options are
-registered when the schema is, so it is for a test and for the code that reads
-`getFeature()`. A feature has to be declared to be set, which is the same
-`SIGIL_FEATURE_UNKNOWN`.
-
-**The types**, from `@ttylabs/sigil`:
-
-| Type                 | What it is                                                                                                                       |
-| -------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `FeatureDeclaration` | one value of `features`: `{ desc, default }`                                                                                     |
-| `FeatureName`        | what a `feature` takes: any string, or one of the keys of `FeatureNames` once an app has declared some                           |
-| `FeatureNames`       | an empty interface an app fills in by declaration merging, `interface FeatureNames { newShip: true }`, so a typo is a type error |
-| `FeatureInfo`        | one entry of `listFeatures()`: `name`, `desc`, `default`, `value` and the `source` that answered                                 |
-| `FeatureSource`      | `'settled'`, `'environment'`, `'set'`, `'config'`, `'decided'` or `'default'`                                                    |
-| `FeatureConfig`      | what `main({ config })` takes: a `Config`, or anything with a synchronous `get(path)`                                            |
-| `FeatureDecider`     | `main({ decideFeatures })`: `(declared) => { [name]: boolean }`, or a promise of one                                             |
-
-A schema an extension mounts is outside all of this: its `features` are not read, and a
-`feature` inside it is neither applied nor refused. A command line a REPL or a completion
-popup reads against is gated by the host's answers, or by the declared defaults and the list variable where
-there is no host.
-
-A command module that says `feature` only inside itself is gated once it loads, and
-until then a routed command is listed, so name the gate where it is read before
-anything loads: on the placeholder, or in the `commands.json` entry
-(`{ "ship": { "feature": "newShip" } }`). `sigil check` and `sigil build` warn about
-the one that does not. A gated parent gates everything under it, and a gated `default`
-command leaves the root's `run` or help to answer a bare argv.
-
-`sigil reference` resolves from the declared defaults and prints no feature name, and the
-surface snapshot records every declaration with its gate. `demos/parser/15-features.js` runs all of it.
-
-**Settling one at build time.** A feature the environment can turn on is a runtime feature.
-`sigil build` and `sigil package` can instead fix one for the life of that build, in `sigil.json`:
-
-```jsonc
-{ "features": { "newShip": false, "dryRuns": true } }
-```
-
-or for one build, over the file name by name, with `--features newShip,-dryRuns` on either
-(the list variable's syntax). A settled name is not asked of the environment, the config or
-`decideFeatures`; `getFeature()` answers it and `setFeature()` refuses it
-(`SIGIL_FEATURE_SETTLED`). A command gated by a settled-off feature is left out of the built app
-with its subcommands, so its module is not in the bundle, and one settled on is an ordinary
-command. A name the schema does not declare fails the build, and `sigil check` says so.
-`sigil build` and `sigil package` settle the same way. This is **not** yet "no trace": the schema
-module is bundled whole, so the `features` block, a `feature: 'name'` written in a module and
-an inline handler are still in the built app. The `sigil.json` guide has the full account:
-[`features`](docs/sigil-json.md#features).
+What decides one, highest first: the environment (`DEPLOYER_FEATURES=newShip`), the config
+at `features.newShip`, `main({ decideFeatures })`, then the declared `default`. `sigil build` and `sigil package`
+can settle one for the life of a build, from `"features"` in `sigil.json` or `--features`.
+[Features](docs/features.md) is the full account: gating, what decides a feature,
+`getFeature()`, `setFeature()`, `listFeatures()` and `useFeature()`, the types, and settling.
 
 ---
 
