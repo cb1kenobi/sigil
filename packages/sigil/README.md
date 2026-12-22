@@ -1297,10 +1297,12 @@ or for one build, over the file name by name, with `--features newShip,-dryRuns`
 (`SIGIL_FEATURE_SETTLED`). A command gated by a settled-off feature is left out of the built app
 with its subcommands, so its module is not in the bundle, and one settled on is an ordinary
 command. A name the schema does not declare fails the build, and `sigil check` says so.
-`sigil build` and `sigil package` settle the same way. This is **not** yet "no trace": the schema
-module is bundled whole, so the `features` block, a `feature: 'name'` written in a module and
-an inline handler are still in the built app. The `sigil.json` guide has the full account:
-[`features`](docs/sigil-json.md#features).
+`sigil build` and `sigil package` settle the same way, and a feature settled off leaves no
+recognisable reference to itself in what they write: the declarations it gated are deleted, a read
+of it (`getFeature('x')`, `useFeature('x')`) is a constant, and code `import()`ed inside the branch
+that reads it is not bundled. What the build cannot read as a literal it refuses, naming the file
+and the place, and the guide lists what the promise does not cover. The `sigil.json` guide has the
+full account: [`features`](docs/sigil-json.md#features).
 
 ---
 
