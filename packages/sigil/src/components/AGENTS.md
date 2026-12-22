@@ -2212,6 +2212,16 @@ from `@ttylabs/sigil/components` itself). So the barrel could be trimmed without
 copied component noticing, and every name stays public, documented and importable from
 the subpath that owns it. This is the direction SIG-1226 took for the eight theme names.
 
+- **A component comes in up to five forms, and the rule is a table, not a rename (SIG-1271).**
+  `badge()` returns a string, `badgeView()` an element, `Badge` is the JSX component, `create*()`
+  returns a handle to drive, and `describe*()` hands a router the descriptions of a control's
+  keys. The pattern was consistent and nothing said so, so the README's `sigil/components`
+  section opens with the table and the skill carries it. Nothing was renamed or removed, and
+  the ticket's note that `*View()` "stays in the barrel" is not what is true after SIG-1266: a
+  `*View()` builder, like `describe*()`, is on the component's own subpath and not on the
+  barrel, which the table says. The one rename that came with it is `text()` the prompt to
+  `textPrompt()` (below), because two `text()`s in one vocabulary were the only collision.
+
 - **What the barrel keeps.** Each component's element (`TextField`, `Badge`), the function
   an app calls to use it (`select()`, `createSpinner()`, `table()`, `diff()`, `tree()`),
   the options and props types of those, and the constants an app passes them (`DOTS`,
@@ -5796,9 +5806,14 @@ how the two come to disagree." It is decided, and the answer is no.
   other where its readers look: the canvas `diff()` is `diffCells()` and the text
   `diff()` in `./components` keeps its name; `matches()` in
   `./extensions/install`, which asks whether a download matches its hash, is
-  `matchesIntegrity()` and the selector `matches` in `./style` keeps its own. Both
-  `text` functions stay: the element `text` is written into apps by `sigil build`,
-  and the prompt `text()` is the name a prompt is expected to have.
+  `matchesIntegrity()` and the selector `matches` in `./style` keeps its own. The two `text`
+  functions were left alone then, and SIG-1271 renamed one of them: the element `text` is
+  written into apps by `sigil build` and keeps its name, and the prompt is `textPrompt()`.
+  The other prompts keep their bare names (`password()`, `multiline()`, `confirm()`,
+  `select()`, `multiselect()`), so `textPrompt` is the one prompt with a suffix, which is the
+  cost of the name being taken. There is no alias of the old name, since sigil is before 1.0.
+  Entries in this file that say `text()` for the prompt were written before the rename and mean
+  `textPrompt()`.
 
 ### Prompts and keys
 

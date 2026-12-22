@@ -4,7 +4,7 @@ import {
   multiselect,
   type PromptError,
   select,
-  text,
+  textPrompt,
 } from '../../src/components/prompt.js';
 import { formatKey } from '../../src/input/sequence.js';
 import { alt, createTestTerminal, ctrl, KEYS, tick } from '../../src/testing/terminal.js';
@@ -31,7 +31,7 @@ const ESC = String.fromCharCode(0x1b);
 describe('a prompt over a test terminal', () => {
   it('should answer with what was typed', async () => {
     const ui = createTestTerminal();
-    const answer = text({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
+    const answer = textPrompt({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
 
     await ui.press('chris', KEYS.enter);
 
@@ -40,7 +40,7 @@ describe('a prompt over a test terminal', () => {
 
   it('should read each argument as its own keystroke', async () => {
     const ui = createTestTerminal();
-    const answer = text({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
+    const answer = textPrompt({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
 
     // one argument is one read, which is the distinction a prompt acts on: this
     // is five keystrokes and a backspace, where `press('chris')` is one read
@@ -112,7 +112,7 @@ describe('a prompt over a test terminal', () => {
     // prompt can reject while `press()` is still awaiting, and a promise that
     // rejects with nothing listening is an unhandled rejection -- which vitest
     // reports as an error even when every test passed
-    const settled: Promise<{ error?: PromptError; value?: string }> = text({
+    const settled: Promise<{ error?: PromptError; value?: string }> = textPrompt({
       ansi: ui.ansi,
       message: 'Name?',
       terminal: ui.terminal,
@@ -128,7 +128,7 @@ describe('a prompt over a test terminal', () => {
 
   it('should keep a paste whole rather than reading its newline as Enter', async () => {
     const ui = createTestTerminal();
-    const answer = text({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
+    const answer = textPrompt({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
 
     // a one-line field flattens the break, which is the point of bracketing: a
     // newline inside a paste is content, and a pasted address must not submit
@@ -150,7 +150,7 @@ describe('a prompt over a test terminal', () => {
 
   it('should settle what a key set off, not merely deliver it', async () => {
     const ui = createTestTerminal({ columns: 40 });
-    const answer = text({
+    const answer = textPrompt({
       ansi: ui.ansi,
       message: 'Name?',
       terminal: ui.terminal,
@@ -176,7 +176,7 @@ describe('a prompt over a test terminal', () => {
 
   it('should put raw mode back once the prompt is answered', async () => {
     const ui = createTestTerminal();
-    const answer = text({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
+    const answer = textPrompt({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
     await tick();
 
     expect(ui.stdin.rawMode).toBe(true);
@@ -193,9 +193,9 @@ describe('a prompt over a test terminal', () => {
     // could not reach that branch could not pin it
     const ui = createTestTerminal({ inputTTY: false });
 
-    await expect(text({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal })).rejects.toThrow(
-      /not a terminal/
-    );
+    await expect(
+      textPrompt({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal })
+    ).rejects.toThrow(/not a terminal/);
   });
 });
 
@@ -325,7 +325,7 @@ describe('the fixture itself', () => {
     // -- which is worse, because the assertion after one fails for a reason
     // nobody would guess
     const ui = createTestTerminal();
-    const answer = text({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
+    const answer = textPrompt({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
 
     ui.stdin.write('a');
     await tick(times as number);

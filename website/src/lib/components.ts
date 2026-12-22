@@ -136,9 +136,9 @@ export const COMPONENTS: readonly ComponentEntry[] = [
   // ---------------------------------------------------------------- prompts
   {
     slug: 'text',
-    name: 'text()',
+    name: 'textPrompt()',
     family: 'prompts',
-    exports: ['text'],
+    exports: ['textPrompt'],
     registry: 'prompt',
     description: 'One line of text, with a default, a placeholder and validation.',
     example: { steps: [{ text: 'ledger' }], accessibleSteps: [{ text: 'ledger' }, 'enter'] },

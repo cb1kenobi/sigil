@@ -88,7 +88,7 @@ channel the call arrived on:
   `_meta.progressToken` with it. A bar reports where it is out of its total; a
   spinner, which has no measure, reports its message and a count of its updates.
   Progress is only ever sent growing, which the specification requires.
-- **Questions.** A `text()`, `confirm()`, `select()` or `multiselect()` prompt the
+- **Questions.** A `textPrompt()`, `confirm()`, `select()` or `multiselect()` prompt the
   command reaches becomes an `elicitation/create` request to the client, when the
   client declared the `elicitation` capability. The client's user answers it, and
   the answer is held to the prompt's rules as a typed one is. A decline is a

@@ -9,7 +9,7 @@ import {
   progressView,
   renderBar,
 } from '../../src/components/progress.js';
-import { PromptError, text } from '../../src/components/prompt.js';
+import { PromptError, textPrompt } from '../../src/components/prompt.js';
 import {
   createSpinner,
   spinnerFrames,
@@ -186,7 +186,7 @@ describe('a mask', () => {
   });
 
   it('should be refused by the text prompt, which draws one per column of the answer', async () => {
-    const error = await text({ mask: BELL, message: 'Password' }).catch(
+    const error = await textPrompt({ mask: BELL, message: 'Password' }).catch(
       (caught: unknown) => caught
     );
 

@@ -22,7 +22,7 @@ import {
   selectRow,
   selectTree,
   sort,
-  text,
+  textPrompt,
   toggle,
 } from '../../src/components/index.js';
 import { commandPalette } from '../../src/components/palette.js';
@@ -204,7 +204,8 @@ const prompts = {
     }),
   sort: (ui, signal) =>
     sort({ ansi: ui.ansi, choices: ['a', 'b'], message: 'Q?', signal, terminal: ui.terminal }),
-  text: (ui, signal) => text({ ansi: ui.ansi, message: 'Q?', signal, terminal: ui.terminal }),
+  textPrompt: (ui, signal) =>
+    textPrompt({ ansi: ui.ansi, message: 'Q?', signal, terminal: ui.terminal }),
   toggle: (ui, signal) => toggle({ ansi: ui.ansi, message: 'Q?', signal, terminal: ui.terminal }),
 } satisfies Record<Exclude<PromptName, keyof typeof EXEMPT>, Ask>;
 
@@ -235,7 +236,7 @@ type LineName = {
  * is an entry with a reason, never an omission -- `EXEMPT`'s rule, one table on.
  */
 const DRAWN_ONLY = {
-  // its follow-on questions are text(), select() and multiline() and do go as
+  // its follow-on questions are textPrompt(), select() and multiline() and do go as
   // lines; the list of commands it opens on is a runPrompt() of its own
   commandPalette: 'the command list is drawn; only the questions after a pick are lines',
   editor:
@@ -483,7 +484,7 @@ describe('a prompt given an AbortSignal', () => {
     const ui = screenSetup();
     const controller = new AbortController();
     const answer = settle(
-      text({ ansi: ui.ansi, message: 'Q?', signal: controller.signal, terminal: ui.terminal })
+      textPrompt({ ansi: ui.ansi, message: 'Q?', signal: controller.signal, terminal: ui.terminal })
     );
 
     await tick();
@@ -496,7 +497,7 @@ describe('a prompt given an AbortSignal', () => {
     const ui = screenSetup();
     const controller = new AbortController();
     const answer = settle(
-      text({ ansi: ui.ansi, message: 'Q?', signal: controller.signal, terminal: ui.terminal })
+      textPrompt({ ansi: ui.ansi, message: 'Q?', signal: controller.signal, terminal: ui.terminal })
     );
 
     await tick();
@@ -511,7 +512,7 @@ describe('a prompt given an AbortSignal', () => {
     const ui = screenSetup();
     const controller = new AbortController();
     const answer = settle(
-      text({ ansi: ui.ansi, message: 'Q?', signal: controller.signal, terminal: ui.terminal })
+      textPrompt({ ansi: ui.ansi, message: 'Q?', signal: controller.signal, terminal: ui.terminal })
     );
 
     await tick();
@@ -529,7 +530,7 @@ describe('a prompt given an AbortSignal', () => {
     const ui = screenSetup();
     const { added, controller, removed } = counted();
 
-    const answer = text({
+    const answer = textPrompt({
       ansi: ui.ansi,
       message: 'Q?',
       signal: controller.signal,
@@ -548,14 +549,14 @@ describe('a prompt given an AbortSignal', () => {
     const second = screenSetup();
     const controller = new AbortController();
     const aborted = settle(
-      text({
+      textPrompt({
         ansi: first.ansi,
         message: 'One?',
         signal: controller.signal,
         terminal: first.terminal,
       })
     );
-    const answer = text({ ansi: second.ansi, message: 'Two?', terminal: second.terminal });
+    const answer = textPrompt({ ansi: second.ansi, message: 'Two?', terminal: second.terminal });
 
     await tick();
     controller.abort();
@@ -572,7 +573,7 @@ describe('a prompt given an AbortSignal', () => {
     const router = createInput({ terminal: ui.terminal });
     const controller = new AbortController();
     const answer = settle(
-      text({
+      textPrompt({
         ansi: ui.ansi,
         message: 'Q?',
         router,

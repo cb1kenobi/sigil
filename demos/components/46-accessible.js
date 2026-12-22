@@ -1,4 +1,4 @@
-import { confirm, multiselect, PromptError, select, text } from '@ttylabs/sigil/components';
+import { confirm, multiselect, PromptError, select, textPrompt } from '@ttylabs/sigil/components';
 import { createTestTerminal, KEYS } from '@ttylabs/sigil/testing';
 
 /**
@@ -23,7 +23,7 @@ import { createTestTerminal, KEYS } from '@ttylabs/sigil/testing';
 
 /** The questions, asked against whatever terminal is handed in. */
 async function ask(terminal) {
-  const name = await text({
+  const name = await textPrompt({
     accessible: true,
     default: 'my-app',
     message: 'Project name',

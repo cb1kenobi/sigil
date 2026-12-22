@@ -21,7 +21,7 @@ import {
   type PromptOptions,
   select,
   type SelectOptions,
-  text,
+  textPrompt,
 } from '../../src/components/prompt.js';
 import { selectKey } from '../../src/components/select-key.js';
 import { selectRow } from '../../src/components/select-row.js';
@@ -92,7 +92,7 @@ const rows = [{ name: 'one' }, { name: 'two' }, { name: 'three' }];
  * prompt honouring `value`, not happening to land there.
  */
 const cases: [string, Case][] = [
-  ['text', { answer: () => 'ada', ask: (b) => text({ ...b, message: 'Q?', value: 'ada' }) }],
+  ['text', { answer: () => 'ada', ask: (b) => textPrompt({ ...b, message: 'Q?', value: 'ada' }) }],
   [
     'password',
     { answer: () => 'hunter2', ask: (b) => password({ ...b, message: 'Q?', value: 'hunter2' }) },
@@ -674,7 +674,7 @@ describe('a prompt given back', () => {
 
   it('should not read Alt and a key as Escape', async () => {
     const ui = screenSetup({ columns: 60 });
-    const settled = settle(text({ ...base(ui, true), message: 'Q?' }));
+    const settled = settle(textPrompt({ ...base(ui, true), message: 'Q?' }));
 
     await settleDown();
     // one chunk, so it decodes as Alt-B rather than Escape then b

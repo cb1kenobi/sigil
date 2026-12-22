@@ -104,6 +104,25 @@ Import a component from its own subpath, such as
 `@ttylabs/sigil/components/spinner`, not from the `@ttylabs/sigil/components`
 barrel, which loads every component.
 
+A component comes in up to five forms, and the name says which. Not every component has
+every one: a prompt is only the lowercase function.
+
+| Form                                 | Returns                                          | Use it for                                                                          |
+| ------------------------------------ | ------------------------------------------------ | ----------------------------------------------------------------------------------- |
+| `badge()`, `table()`, `select()`     | A string, or what a prompt was answered with     | A plain CLI: it writes a line, or asks and waits                                    |
+| `Badge`, `Button`, `Tabs`            | An `Element`, built from props                   | A full-screen app, in JSX or the `ui` tag                                           |
+| `badgeView()`, `tableView()`         | An `Element`, built from arguments               | Your own component, or a table cell. On the component's own subpath, not the barrel |
+| `createSpinner()`, `createLog()`     | A handle you drive: it starts, updates and stops | Work whose state changes over time                                                  |
+| `describeButton()`, `describeTabs()` | A function that takes the descriptions back off  | Telling a router what a control's keys do, for a key-help footer                    |
+
+The `*View()` and `describe*()` forms are on the component's own subpath and not on the barrel, for
+example `@ttylabs/sigil/components/badge`, `@ttylabs/sigil/components/spinner`,
+`@ttylabs/sigil/components/log`, `@ttylabs/sigil/components/button`,
+`@ttylabs/sigil/components/tabs` and `@ttylabs/sigil/components/table`.
+
+There are two `text`s. `text()` from `@ttylabs/sigil/element` builds a text node, and the prompt
+that asks for a line is `textPrompt()` from `@ttylabs/sigil/components/prompt`.
+
 `--help`, a `help` command, `completion` and `-q, --quiet` are generated for
 every app, and a built app gets `--version`. Do not declare them by hand.
 
@@ -300,7 +319,7 @@ not "fix" them. The full list is
   answer as an argument or an option too, and prompt only for what is missing:
 
   ```ts
-  const name = argv.name ?? (await text({ message: 'Project name' }));
+  const name = argv.name ?? (await textPrompt({ message: 'Project name' }));
   ```
 
   `canReadKeys()` from `@ttylabs/sigil/input` answers whether a prompt would
@@ -428,6 +447,13 @@ The habits that break here come from React and Ink:
 `@ttylabs/sigil/signals` follows the TC39 Signals proposal: `State`,
 `Computed`, `effect()` and `untrack()`. See
 [`sigil/signals`](../../README.md#sigilsignals).
+
+There are two families, and the difference is who ends them:
+
+| Call                                 | From                      | Lifetime                                                                                |
+| ------------------------------------ | ------------------------- | --------------------------------------------------------------------------------------- |
+| `createEffect()`, `createResource()` | `@ttylabs/sigil/renderer` | Owned by the component, and disposed when it goes. Use these in a body                  |
+| `effect()`, `resource()`             | `@ttylabs/sigil/signals`  | No owner: lives until you call the disposer it returned, or a resource's dispose method |
 
 - **The graph is synchronous.** Writes are coalesced and effects run once per
   burst, on a microtask by default or on the renderer's frame in a full-screen

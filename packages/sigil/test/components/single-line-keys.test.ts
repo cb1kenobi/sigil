@@ -3,7 +3,7 @@ import { list } from '../../src/components/list.js';
 import { number } from '../../src/components/number.js';
 import { commandPalette } from '../../src/components/palette.js';
 import { path } from '../../src/components/path.js';
-import { password, type PromptError, text } from '../../src/components/prompt.js';
+import { password, type PromptError, textPrompt } from '../../src/components/prompt.js';
 import { createInput } from '../../src/input/index.js';
 import { parse } from '../../src/parser/parse.js';
 import type { ParseState } from '../../src/types.js';
@@ -107,9 +107,9 @@ const fields: Record<string, () => Promise<Asked>> = {
     const done = quiet(path({ ansi: ui.ansi, message: 'Pick', terminal: ui.terminal }));
     return Promise.resolve({ done, read: () => after(ui, 'Pick'), ui });
   },
-  text() {
+  textPrompt() {
     const ui = screenSetup({ columns: 60 });
-    const done = quiet(text({ ansi: ui.ansi, message: 'Pick', terminal: ui.terminal }));
+    const done = quiet(textPrompt({ ansi: ui.ansi, message: 'Pick', terminal: ui.terminal }));
     return Promise.resolve({ done, read: () => after(ui, 'Pick'), ui });
   },
 };

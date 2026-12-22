@@ -1,5 +1,5 @@
 import { fakeTerminal } from '../fake-terminal.js';
-import { text } from '@ttylabs/sigil/components';
+import { textPrompt } from '@ttylabs/sigil/components';
 
 export default {
   desc: 'Asks a prompt, whose last frame fails once an event listener has answered it',
@@ -15,7 +15,7 @@ export default {
         }
       },
     });
-    const answer = text({
+    const answer = textPrompt({
       message: 'name?',
       onError: (error) => {
         throw error;

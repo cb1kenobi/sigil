@@ -2,7 +2,7 @@
  * A list prompt: one line, split on a separator, returned as `string[]`.
  *
  * It is what a set of tags or hostnames wants, and a poor fit for `multiselect()`,
- * which needs every option known in advance. The field is the line `text()` draws
+ * which needs every option known in advance. The field is the line `textPrompt()` draws
  * and the answer is that line read as a list, so there is nothing to learn: type
  * `api, web ,, db`, press Enter, and get `['api', 'web', 'db']`.
  *
@@ -208,7 +208,7 @@ export function list(opts: ListOptions): Promise<string[]> {
       setPromptNote(complaint, error);
 
       if (value === '') {
-        // the caret is on screen from the first frame, for `text()`'s reason
+        // the caret is on screen from the first frame, for `textPrompt()`'s reason
         const end = boundary(placeholder, 0, 1);
         before.setText('');
         caret.setText(placeholder.slice(0, end) || ' ');
@@ -258,7 +258,7 @@ export function list(opts: ListOptions): Promise<string[]> {
       settle(answer: string[]): void {
         promptAnswered(mark);
         // the field is `nowrap` and was cut to what the head left it, so the
-        // answer settles in the slot every prompt settles in, `text()`'s reason
+        // answer settles in the slot every prompt settles in, `textPrompt()`'s reason
         field.setProps({ display: 'none' });
         settled.show(answer.join(', '));
         setPromptNote(complaint, undefined);
@@ -270,7 +270,7 @@ export function list(opts: ListOptions): Promise<string[]> {
 }
 
 /**
- * `list()` as a line: `text()`'s, read with `splitList()`.
+ * `list()` as a line: `textPrompt()`'s, read with `splitList()`.
  *
  * The reply is the line the drawn field holds, so it reads the same way, and
  * nothing is said after it: unlike a `2` chosen from a list, a reply of `api, web`

@@ -1,5 +1,5 @@
 import { page } from '../../src/components/pager.js';
-import { text } from '../../src/components/prompt.js';
+import { textPrompt } from '../../src/components/prompt.js';
 import { box } from '../../src/element/index.js';
 import type { InputOptions, InputRouter } from '../../src/input/index.js';
 import { createTestTerminal, KEYS } from '../../src/testing/index.js';
@@ -44,7 +44,7 @@ describe('the routers the built-ins build', () => {
     [
       'a prompt',
       async (ui: ReturnType<typeof createTestTerminal>) => {
-        const done = text({
+        const done = textPrompt({
           frameMs: 0,
           message: 'name',
           terminal: ui.terminal,

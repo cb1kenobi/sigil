@@ -3,7 +3,13 @@
  * skipped; not given with nobody to ask, the run is told what to pass.
  */
 
-import { confirm, multiselect, PromptError, select, text } from '../../src/components/prompt.js';
+import {
+  confirm,
+  multiselect,
+  PromptError,
+  select,
+  textPrompt,
+} from '../../src/components/prompt.js';
 import { parse } from '../../src/parser/parse.js';
 import { runCommand } from '../../src/testing/command.js';
 import type { ParseState, Schema } from '../../src/types.js';
@@ -48,9 +54,9 @@ describe('a prompt answered by an option', () => {
       const ui = piped();
       const state = await stateOf(['--name', 'ada'], { '--name [name]': {} });
 
-      expect(await text({ message: 'Name?', option: '--name', state, terminal: ui.terminal })).toBe(
-        'ada'
-      );
+      expect(
+        await textPrompt({ message: 'Name?', option: '--name', state, terminal: ui.terminal })
+      ).toBe('ada');
       expect(ui.output).toBe('');
     });
 
@@ -64,10 +70,15 @@ describe('a prompt answered by an option', () => {
       const fromDefault = await stateOf([], { '--name [name]': { default: 'cy' } });
 
       expect(
-        await text({ message: 'Name?', option: '--name', state: fromEnv, terminal: ui.terminal })
+        await textPrompt({
+          message: 'Name?',
+          option: '--name',
+          state: fromEnv,
+          terminal: ui.terminal,
+        })
       ).toBe('bo');
       expect(
-        await text({
+        await textPrompt({
           message: 'Name?',
           option: '--name',
           state: fromDefault,
@@ -81,7 +92,7 @@ describe('a prompt answered by an option', () => {
       const state = await stateOf([], { '--name [name]': {} });
 
       const err = await rejection(
-        text({ message: 'Name?', option: '--name', state, terminal: ui.terminal })
+        textPrompt({ message: 'Name?', option: '--name', state, terminal: ui.terminal })
       );
       expect(err).toBeInstanceOf(UsageError);
       expect((err as UsageError).code).toBe('missing-option');
@@ -96,7 +107,7 @@ describe('a prompt answered by an option', () => {
       const state = await stateOf(['--name', 'x'], { '--name [name]': {} });
 
       const err = await rejection(
-        text({
+        textPrompt({
           message: 'Name?',
           option: '--name',
           state,
@@ -112,7 +123,12 @@ describe('a prompt answered by an option', () => {
       const ui = screenSetup();
       const state = await stateOf([], { '--name [name]': {} });
 
-      const asked = text({ message: 'Name?', option: '--name', state, terminal: ui.terminal });
+      const asked = textPrompt({
+        message: 'Name?',
+        option: '--name',
+        state,
+        terminal: ui.terminal,
+      });
       await tick();
       ui.stdin.send('dee\r');
       expect(await asked).toBe('dee');
@@ -301,10 +317,15 @@ describe('a prompt answered by an option', () => {
       );
 
       expect(
-        await text({ message: 'Where?', option: 'target', state: given, terminal: ui.terminal })
+        await textPrompt({
+          message: 'Where?',
+          option: 'target',
+          state: given,
+          terminal: ui.terminal,
+        })
       ).toBe('prod');
       const err = await rejection(
-        text({ message: 'Where?', option: 'target', state: missing, terminal: ui.terminal })
+        textPrompt({ message: 'Where?', option: 'target', state: missing, terminal: ui.terminal })
       );
       expect((err as UsageError).code).toBe('missing-argument');
       expect((err as Error).message).toBe(
@@ -325,7 +346,7 @@ describe('a prompt answered by an option', () => {
       });
 
       expect(
-        await text({ message: 'Profile?', option: '--profile', state, terminal: ui.terminal })
+        await textPrompt({ message: 'Profile?', option: '--profile', state, terminal: ui.terminal })
       ).toBe('work');
     });
 
@@ -350,7 +371,7 @@ describe('a prompt answered by an option', () => {
       const state = await stateOf(['--region', 'eu'], {});
 
       const err = await rejection(
-        text({ message: 'Region?', option: '--region', state, terminal: ui.terminal })
+        textPrompt({ message: 'Region?', option: '--region', state, terminal: ui.terminal })
       );
       expect(err).toBeInstanceOf(PromptError);
       expect((err as Error).message).toBe(
@@ -362,7 +383,7 @@ describe('a prompt answered by an option', () => {
       const ui = piped();
 
       const err = await rejection(
-        text({ message: 'Region?', option: '--region', terminal: ui.terminal })
+        textPrompt({ message: 'Region?', option: '--region', terminal: ui.terminal })
       );
       expect(err).toBeInstanceOf(PromptError);
       expect((err as Error).message).toContain('has no `state` to read it from');

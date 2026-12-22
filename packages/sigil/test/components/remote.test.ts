@@ -12,7 +12,7 @@ import {
   PromptError,
   type RemoteQuestion,
   select,
-  text,
+  textPrompt,
 } from '../../src/components/prompt.js';
 import { createSpinner } from '../../src/components/spinner.js';
 import { observeProgress, type ProgressUpdate } from '../../src/output.js';
@@ -149,7 +149,7 @@ describe('a prompt asked remotely', () => {
     const ui = piped();
 
     await expect(
-      text({
+      textPrompt({
         message: 'Name?',
         terminal: ui.terminal,
         validate: (value) => (value.length < 2 ? 'Too short' : undefined),
@@ -180,7 +180,7 @@ describe('a prompt asked remotely', () => {
     stops.push(askRemotely(() => undefined));
     const ui = piped();
 
-    await expect(text({ message: 'Name?', terminal: ui.terminal })).rejects.toThrow(
+    await expect(textPrompt({ message: 'Name?', terminal: ui.terminal })).rejects.toThrow(
       'because the input is not a terminal'
     );
   });
@@ -189,7 +189,7 @@ describe('a prompt asked remotely', () => {
     const asked = answering('remote');
     const ui = screenSetup();
 
-    const answer = text({ message: 'Name?', terminal: ui.terminal });
+    const answer = textPrompt({ message: 'Name?', terminal: ui.terminal });
     await until(() => expect(ui.output).toContain('Name?'));
     ui.stdin.send('local\r');
     expect(await answer).toBe('local');

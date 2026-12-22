@@ -2,7 +2,7 @@
  * Mounting one of the built-in components, for the imperative API in front of
  * it.
  *
- * `createSpinner()` and `text()` are functions a build script calls, not trees an
+ * `createSpinner()` and `textPrompt()` are functions a build script calls, not trees an
  * app renders, and what they need from the renderer is the same four things
  * every time: a canvas at the bottom of the log, the framework's stylesheet, a
  * way to write a line above the frame, and two ways to finish -- one that leaves

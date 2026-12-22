@@ -19,7 +19,7 @@ import {
   runLinePrompt,
   select,
   separator,
-  text,
+  textPrompt,
 } from '../../src/components/prompt.js';
 import { selectKey } from '../../src/components/select-key.js';
 import { selectRow } from '../../src/components/select-row.js';
@@ -131,7 +131,7 @@ describe('the trigger', () => {
   it('should ask as lines when SIGIL_ACCESSIBLE says so', async () => {
     vi.stubEnv('SIGIL_ACCESSIBLE', '1');
     const ui = lines();
-    const answer = text({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
+    const answer = textPrompt({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
 
     await type(ui.stdin, 'ok', ENTER);
 
@@ -142,7 +142,7 @@ describe('the trigger', () => {
   it('should let the option beat the variable', async () => {
     vi.stubEnv('SIGIL_ACCESSIBLE', '1');
     const ui = lines();
-    const answer = text({
+    const answer = textPrompt({
       accessible: false,
       ansi: ui.ansi,
       message: 'Name?',
@@ -158,7 +158,7 @@ describe('the trigger', () => {
 
   it('should not read a string as on', async () => {
     const ui = lines();
-    const answer = text({
+    const answer = textPrompt({
       // the trap `setQuiet()` records: a truthy reading turns this on
       accessible: 'false' as unknown as boolean,
       ansi: ui.ansi,
@@ -177,7 +177,7 @@ describe('the trigger', () => {
   it('should still refuse a stdin that is not a terminal', async () => {
     const ui = screenSetup({ inputTTY: false });
     const { error } = await settle(
-      text({ accessible: true, message: 'Name?', terminal: ui.terminal })
+      textPrompt({ accessible: true, message: 'Name?', terminal: ui.terminal })
     );
 
     expect(error).toBeInstanceOf(PromptError);
@@ -198,10 +198,10 @@ describe('the trigger', () => {
   });
 });
 
-describe('a line text()', () => {
+describe('a line textPrompt()', () => {
   it('should write the question once and echo what is typed after it', async () => {
     const ui = lines();
-    const answer = text({ accessible: true, message: 'Name?', terminal: ui.terminal });
+    const answer = textPrompt({ accessible: true, message: 'Name?', terminal: ui.terminal });
 
     await type(ui.stdin, 'c', 'h', 'r', 'i', 's', ENTER);
 
@@ -211,7 +211,7 @@ describe('a line text()', () => {
 
   it('should write no escape sequence but the paste markers, so nothing is redrawn', async () => {
     const ui = lines();
-    const answer = text({
+    const answer = textPrompt({
       accessible: true,
       message: 'Name?',
       terminal: ui.terminal,
@@ -229,7 +229,7 @@ describe('a line text()', () => {
   it('should leave stdin as it found it', async () => {
     const ui = lines();
     const before = ui.stdin.listenerCount('data');
-    const answer = text({ accessible: true, message: 'Name?', terminal: ui.terminal });
+    const answer = textPrompt({ accessible: true, message: 'Name?', terminal: ui.terminal });
     await tick();
 
     expect(ui.stdin.rawMode).toBe(true);
@@ -243,7 +243,7 @@ describe('a line text()', () => {
 
   it('should say its default and answer with it on an empty reply', async () => {
     const ui = lines();
-    const answer = text({
+    const answer = textPrompt({
       accessible: true,
       default: 'anonymous',
       message: 'Name?',
@@ -258,7 +258,7 @@ describe('a line text()', () => {
 
   it('should erase with backspace the way a terminal echoes it, by cluster', async () => {
     const ui = lines();
-    const answer = text({ accessible: true, message: 'Q', terminal: ui.terminal });
+    const answer = textPrompt({ accessible: true, message: 'Q', terminal: ui.terminal });
 
     await type(ui.stdin, 'ab', '👍', BACKSPACE, BACKSPACE, ENTER);
 
@@ -270,7 +270,7 @@ describe('a line text()', () => {
 
   it('should clear the reply with ctrl-u', async () => {
     const ui = lines();
-    const answer = text({ accessible: true, message: 'Q', terminal: ui.terminal });
+    const answer = textPrompt({ accessible: true, message: 'Q', terminal: ui.terminal });
 
     await type(ui.stdin, 'throw away', CTRL_U, 'kept', ENTER);
 
@@ -280,7 +280,7 @@ describe('a line text()', () => {
 
   it('should ignore the keys that edit somewhere other than the end', async () => {
     const ui = lines();
-    const answer = text({ accessible: true, message: 'Q', terminal: ui.terminal });
+    const answer = textPrompt({ accessible: true, message: 'Q', terminal: ui.terminal });
 
     await type(ui.stdin, 'ac', LEFT, 'b', ENTER);
 
@@ -289,7 +289,7 @@ describe('a line text()', () => {
 
   it('should take a paste with its line breaks flattened', async () => {
     const ui = lines();
-    const answer = text({ accessible: true, message: 'Q', terminal: ui.terminal });
+    const answer = textPrompt({ accessible: true, message: 'Q', terminal: ui.terminal });
 
     await type(ui.stdin, PASTE_START, 'one\ntwo', PASTE_END, ENTER);
 
@@ -298,7 +298,7 @@ describe('a line text()', () => {
 
   it('should write a refusal under the reply and ask again holding it', async () => {
     const ui = lines();
-    const answer = text({
+    const answer = textPrompt({
       accessible: true,
       message: 'Port',
       terminal: ui.terminal,
@@ -313,7 +313,12 @@ describe('a line text()', () => {
 
   it('should open on a value, editable', async () => {
     const ui = lines();
-    const answer = text({ accessible: true, message: 'Q', terminal: ui.terminal, value: 'abc' });
+    const answer = textPrompt({
+      accessible: true,
+      message: 'Q',
+      terminal: ui.terminal,
+      value: 'abc',
+    });
 
     await type(ui.stdin, BACKSPACE, 'd', ENTER);
 
@@ -323,7 +328,7 @@ describe('a line text()', () => {
 
   it('should cancel on ctrl-c, leave the transcript, and start a fresh line', async () => {
     const ui = lines();
-    const result = settle(text({ accessible: true, message: 'Q', terminal: ui.terminal }));
+    const result = settle(textPrompt({ accessible: true, message: 'Q', terminal: ui.terminal }));
 
     await type(ui.stdin, 'hal', CTRL_C);
     const { error } = await result;
@@ -339,7 +344,12 @@ describe('a line text()', () => {
     const ui = lines();
     const controller = new AbortController();
     const result = settle(
-      text({ accessible: true, message: 'Q', signal: controller.signal, terminal: ui.terminal })
+      textPrompt({
+        accessible: true,
+        message: 'Q',
+        signal: controller.signal,
+        terminal: ui.terminal,
+      })
     );
     await tick();
 
@@ -353,7 +363,7 @@ describe('a line text()', () => {
   it('should go back on Escape only when asked with back', async () => {
     const ui = lines();
     const result = settle(
-      text({ accessible: true, back: true, message: 'Q', terminal: ui.terminal })
+      textPrompt({ accessible: true, back: true, message: 'Q', terminal: ui.terminal })
     );
 
     await type(ui.stdin, ESCAPE);
@@ -365,7 +375,7 @@ describe('a line text()', () => {
 
   it('should reject when input ends', async () => {
     const ui = lines();
-    const result = settle(text({ accessible: true, message: 'Q', terminal: ui.terminal }));
+    const result = settle(textPrompt({ accessible: true, message: 'Q', terminal: ui.terminal }));
     await tick();
 
     ui.stdin.end();
@@ -1798,7 +1808,7 @@ describe('a group asked as lines', () => {
     const ui = lines();
     const answers = group<{ name: string; ok: boolean }>({
       name: (_, step) =>
-        text({ ...step, accessible: true, message: 'Name?', terminal: ui.terminal }),
+        textPrompt({ ...step, accessible: true, message: 'Name?', terminal: ui.terminal }),
       ok: (_, step) =>
         confirm({ ...step, accessible: true, message: 'Ok?', terminal: ui.terminal }),
     });
@@ -2962,9 +2972,9 @@ describe('a line form writes no control character a prompt was handed', () => {
     ]);
   });
 
-  it('should write a text() default, value and refusal without them', async () => {
+  it('should write a textPrompt() default, value and refusal without them', async () => {
     const ui = lines();
-    const answer = text({
+    const answer = textPrompt({
       accessible: true,
       default: `main${OSC}`,
       message: 'Branch',

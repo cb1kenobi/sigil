@@ -188,9 +188,9 @@ describe.skipIf(windows)('restoring in a real process', () => {
     const file = fixture(
       'prompt.mjs',
       `
-      import { text } from ${JSON.stringify(join(root, 'dist', 'components.mjs'))};
+      import { textPrompt } from ${JSON.stringify(join(root, 'dist', 'components.mjs'))};
       try {
-        await text({ message: 'Your name' });
+        await textPrompt({ message: 'Your name' });
         process.stderr.write('RETURNED');
       } catch (err) {
         process.stderr.write(err.name + ': ' + err.message + ' aborted=' + err.aborted);

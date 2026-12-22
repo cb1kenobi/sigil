@@ -14,7 +14,7 @@ import { createDecrypt, decrypt } from '../../src/components/decrypt.js';
 import { mountLevel, mountLive } from '../../src/components/mount.js';
 import { commandPalette } from '../../src/components/palette.js';
 import { createProgress } from '../../src/components/progress.js';
-import { confirm, text as promptText } from '../../src/components/prompt.js';
+import { confirm, textPrompt as promptText } from '../../src/components/prompt.js';
 import { createSpinner } from '../../src/components/spinner.js';
 import { createTypewriter } from '../../src/components/typewriter.js';
 import { box, text as textNode } from '../../src/element/index.js';

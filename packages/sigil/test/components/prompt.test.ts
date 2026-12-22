@@ -8,7 +8,7 @@ import {
   PromptError,
   promptKeys,
   select,
-  text,
+  textPrompt,
 } from '../../src/components/prompt.js';
 import { createInput } from '../../src/input/index.js';
 import { runsOf } from '../runs-of.js';
@@ -94,7 +94,7 @@ describe('the prompt plumbing a second component borrows', () => {
 describe('text()', () => {
   it('should return what was typed', async () => {
     const ui = screenSetup();
-    const answer = text({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
+    const answer = textPrompt({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
 
     await type(ui.stdin, 'c', 'h', 'r', 'i', 's', ENTER);
 
@@ -103,7 +103,7 @@ describe('text()', () => {
 
   it('should read a chunk carrying several characters, as a paste does', async () => {
     const ui = screenSetup();
-    const answer = text({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
+    const answer = textPrompt({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
 
     await type(ui.stdin, 'pasted text', ENTER);
 
@@ -112,7 +112,7 @@ describe('text()', () => {
 
   it('should fall back to the default on an empty answer', async () => {
     const ui = screenSetup();
-    const answer = text({
+    const answer = textPrompt({
       ansi: ui.ansi,
       default: 'anonymous',
       message: 'Name?',
@@ -126,7 +126,7 @@ describe('text()', () => {
 
   it('should erase with backspace', async () => {
     const ui = screenSetup();
-    const answer = text({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
+    const answer = textPrompt({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
 
     await type(ui.stdin, 'a', 'b', 'c', '\u007f', ENTER);
 
@@ -135,7 +135,7 @@ describe('text()', () => {
 
   it('should insert where the cursor is', async () => {
     const ui = screenSetup();
-    const answer = text({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
+    const answer = textPrompt({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
 
     await type(ui.stdin, 'a', 'c', '\u001b[D', 'b', ENTER);
 
@@ -144,7 +144,7 @@ describe('text()', () => {
 
   it('should clear the line with ctrl-u', async () => {
     const ui = screenSetup();
-    const answer = text({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
+    const answer = textPrompt({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
 
     await type(ui.stdin, 'throw away', '\u0015', 'kept', ENTER);
 
@@ -153,7 +153,7 @@ describe('text()', () => {
 
   it('should type a space', async () => {
     const ui = screenSetup();
-    const answer = text({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
+    const answer = textPrompt({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
 
     await type(ui.stdin, 'a', SPACE, 'b', ENTER);
 
@@ -164,7 +164,7 @@ describe('text()', () => {
   // had a display width, and `up`, `tab`, `escape` and `unknown` all do
   it('should not type the name of a key that is not a character', async () => {
     const ui = screenSetup();
-    const answer = text({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
+    const answer = textPrompt({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
 
     await type(ui.stdin, UP, DOWN, TAB, ESCAPE, UNNAMED, 'ok', ENTER);
 
@@ -176,7 +176,7 @@ describe('text()', () => {
   // of it. A one-line field flattens the breaks rather than obeying them
   it('should take a bracketed paste whole, with its line breaks flattened', async () => {
     const ui = screenSetup();
-    const answer = text({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
+    const answer = textPrompt({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
 
     await type(ui.stdin, 'a', PASTE_START, 'one\ntwo', PASTE_END, ENTER);
 
@@ -185,7 +185,7 @@ describe('text()', () => {
 
   it('should drop the control characters a paste carries', async () => {
     const ui = screenSetup();
-    const answer = text({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
+    const answer = textPrompt({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
 
     await type(ui.stdin, PASTE_START, 'a\u0007b', PASTE_END, ENTER);
 
@@ -195,7 +195,7 @@ describe('text()', () => {
   // the same test dropped what has no width, which is every combining mark
   it('should keep a combining mark, as an NFD paste carries', async () => {
     const ui = screenSetup();
-    const answer = text({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
+    const answer = textPrompt({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
 
     await type(ui.stdin, 'cafe', '\u0301', ENTER);
 
@@ -205,7 +205,7 @@ describe('text()', () => {
 
   it('should not type a key held with ctrl or alt', async () => {
     const ui = screenSetup();
-    const answer = text({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
+    const answer = textPrompt({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
 
     // alt-b, then ctrl-b, neither of which this prompt binds
     await type(ui.stdin, 'a', '\u001bb', '\u0002', ENTER);
@@ -217,7 +217,7 @@ describe('text()', () => {
   // left its high surrogate in the value and corrupted every edit after it
   it('should erase a whole astral character with backspace', async () => {
     const ui = screenSetup();
-    const answer = text({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
+    const answer = textPrompt({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
 
     await type(ui.stdin, 'a', '😀', BACKSPACE, 'b', ENTER);
 
@@ -226,7 +226,7 @@ describe('text()', () => {
 
   it('should step over an astral character with the arrows', async () => {
     const ui = screenSetup();
-    const answer = text({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
+    const answer = textPrompt({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
 
     await type(ui.stdin, '😀', 'z', LEFT, LEFT, 'x', RIGHT, 'y', ENTER);
 
@@ -235,7 +235,7 @@ describe('text()', () => {
 
   it('should delete a whole astral character forwards', async () => {
     const ui = screenSetup();
-    const answer = text({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
+    const answer = textPrompt({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
 
     await type(ui.stdin, '😀', 'b', HOME, DELETE, ENTER);
 
@@ -247,7 +247,7 @@ describe('text()', () => {
   // half and left a lone surrogate under the mark
   it('should erase a combining mark with the character it modifies', async () => {
     const ui = screenSetup();
-    const answer = text({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
+    const answer = textPrompt({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
 
     await type(ui.stdin, '😀', '\u0301', BACKSPACE, 'x', ENTER);
 
@@ -259,7 +259,7 @@ describe('text()', () => {
   // it joins that cluster rather than making one of its own
   it('should stay on a boundary when what is typed joins the cluster after it', async () => {
     const ui = screenSetup();
-    const answer = text({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
+    const answer = textPrompt({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
 
     await type(ui.stdin, '\u0301', LEFT, 'a', BACKSPACE, 'ok', ENTER);
 
@@ -272,7 +272,7 @@ describe('text()', () => {
   describe('the caret', () => {
     it('should draw a caret where the next character goes', async () => {
       const ui = screenSetup();
-      const answer = text({ colorLevel: 1, message: 'Name?', terminal: ui.terminal });
+      const answer = textPrompt({ colorLevel: 1, message: 'Name?', terminal: ui.terminal });
 
       // past the last character there is nothing to mark, so the caret is a
       // column of its own
@@ -288,7 +288,7 @@ describe('text()', () => {
 
     it('should repaint when only the cursor moved', async () => {
       const ui = screenSetup();
-      const answer = text({ colorLevel: 1, message: 'Name?', terminal: ui.terminal });
+      const answer = textPrompt({ colorLevel: 1, message: 'Name?', terminal: ui.terminal });
 
       await type(ui.stdin, 'ab');
 
@@ -307,7 +307,7 @@ describe('text()', () => {
     // is reversed over both its columns rather than cut in half
     it('should mark a whole cluster rather than a code unit', async () => {
       const ui = screenSetup();
-      const answer = text({ colorLevel: 1, message: 'Name?', terminal: ui.terminal });
+      const answer = textPrompt({ colorLevel: 1, message: 'Name?', terminal: ui.terminal });
 
       await type(ui.stdin, '\u{1f600}', 'z', HOME);
       expect(caret(ui)).to.equal('\u{1f600}');
@@ -319,7 +319,7 @@ describe('text()', () => {
 
     it('should show a caret before anything has been typed', async () => {
       const ui = screenSetup();
-      const answer = text({
+      const answer = textPrompt({
         colorLevel: 1,
         message: 'Name?',
         placeholder: 'your name',
@@ -335,7 +335,7 @@ describe('text()', () => {
 
     it('should show a caret with nothing to stand in for the answer', async () => {
       const ui = screenSetup();
-      const answer = text({ colorLevel: 1, message: 'Name?', terminal: ui.terminal });
+      const answer = textPrompt({ colorLevel: 1, message: 'Name?', terminal: ui.terminal });
 
       await tick();
       expect(caret(ui)).to.equal(' ');
@@ -350,7 +350,7 @@ describe('text()', () => {
     // the library decided was too important to turn off
     it('should draw no caret at all where there is no styling', async () => {
       const ui = screenSetup();
-      const answer = text({ colorLevel: 0, message: 'Name?', terminal: ui.terminal });
+      const answer = textPrompt({ colorLevel: 0, message: 'Name?', terminal: ui.terminal });
 
       await type(ui.stdin, 'ab');
       expect(ui.output).to.not.contain('\u001b[7m');
@@ -390,7 +390,7 @@ describe('text()', () => {
   describe('validation', () => {
     it('should refuse an answer and say why', async () => {
       const ui = screenSetup();
-      const answer = text({
+      const answer = textPrompt({
         ansi: ui.ansi,
         message: 'Port?',
         terminal: ui.terminal,
@@ -406,7 +406,7 @@ describe('text()', () => {
 
     it('should take an async validator', async () => {
       const ui = screenSetup();
-      const answer = text({
+      const answer = textPrompt({
         ansi: ui.ansi,
         message: 'Name?',
         terminal: ui.terminal,
@@ -422,7 +422,7 @@ describe('text()', () => {
 
   it('should show the placeholder until something is typed', async () => {
     const ui = screenSetup();
-    const answer = text({
+    const answer = textPrompt({
       ansi: ui.ansi,
       message: 'Name?',
       placeholder: 'your name',
@@ -994,7 +994,7 @@ describe('giving up', () => {
     ['ctrl-d', '\u0004'],
   ])('should reject on %s', async (_name, keys) => {
     const ui = screenSetup();
-    const answer = settle(text({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal }));
+    const answer = settle(textPrompt({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal }));
 
     await type(ui.stdin, 'part', keys);
 
@@ -1006,7 +1006,7 @@ describe('giving up', () => {
 
   it('should erase the prompt when it is cancelled', async () => {
     const ui = screenSetup();
-    const answer = settle(text({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal }));
+    const answer = settle(textPrompt({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal }));
 
     await type(ui.stdin, 'x', '\u0003');
     await answer;
@@ -1017,12 +1017,14 @@ describe('giving up', () => {
   it('should leave raw mode however it ends', async () => {
     const ui = screenSetup();
 
-    const answered = text({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
+    const answered = textPrompt({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
     await type(ui.stdin, 'x', ENTER);
     await answered;
     expect(ui.stdin.rawMode).to.equal(false);
 
-    const cancelled = settle(text({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal }));
+    const cancelled = settle(
+      textPrompt({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal })
+    );
     await type(ui.stdin, '\u0003');
     await cancelled;
     expect(ui.stdin.rawMode).to.equal(false);
@@ -1033,9 +1035,9 @@ describe('giving up', () => {
   it('should refuse to prompt when the input is not a terminal', async () => {
     const ui = screenSetup({ inputTTY: false });
 
-    await expect(text({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal })).rejects.toThrow(
-      'Cannot prompt for "Name?" because the input is not a terminal'
-    );
+    await expect(
+      textPrompt({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal })
+    ).rejects.toThrow('Cannot prompt for "Name?" because the input is not a terminal');
   });
 
   it('should refuse to prompt when the output is not a terminal', async () => {
@@ -1049,7 +1051,7 @@ describe('giving up', () => {
   it('should not report a missing terminal as an abort', async () => {
     const ui = screenSetup({ inputTTY: false });
 
-    await text({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal }).catch(
+    await textPrompt({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal }).catch(
       (err: PromptError) => {
         expect(err).toBeInstanceOf(PromptError);
         expect(err.aborted).to.equal(false);
@@ -1059,7 +1061,7 @@ describe('giving up', () => {
 
   it('should reject when stdin ends before an answer', async () => {
     const ui = screenSetup();
-    const answer = text({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
+    const answer = textPrompt({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
 
     await tick();
     ui.stdin.end();
@@ -1076,7 +1078,7 @@ describe('leaving stdin alone', () => {
   // ever read a key
   it('should not destroy stdin when a prompt is answered', async () => {
     const ui = screenSetup();
-    const answer = text({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
+    const answer = textPrompt({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
 
     await type(ui.stdin, 'hi', ENTER);
     await answer;
@@ -1086,7 +1088,7 @@ describe('leaving stdin alone', () => {
 
   it('should not destroy stdin when a prompt is cancelled', async () => {
     const ui = screenSetup();
-    const answer = settle(text({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal }));
+    const answer = settle(textPrompt({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal }));
 
     await type(ui.stdin, '\u0003');
     await answer;
@@ -1098,7 +1100,7 @@ describe('leaving stdin alone', () => {
   it('should ask a second question on the same stdin', async () => {
     const ui = screenSetup();
 
-    const first = text({ ansi: ui.ansi, message: 'One', terminal: ui.terminal });
+    const first = textPrompt({ ansi: ui.ansi, message: 'One', terminal: ui.terminal });
     await type(ui.stdin, 'a', ENTER);
     expect(await first).to.equal('a');
 
@@ -1121,7 +1123,7 @@ describe('leaving stdin alone', () => {
     const ui = screenSetup();
     const before = ui.stdin.listenerCount('data');
 
-    const answer = text({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
+    const answer = textPrompt({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
     await type(ui.stdin, 'x');
     expect(ui.stdin.listenerCount('data')).to.be.greaterThan(before);
 
@@ -1150,7 +1152,7 @@ describe('leaving stdin alone', () => {
 
     it('should hold an unfinished sequence until the rest of it arrives', async () => {
       const ui = screenSetup();
-      const answer = text({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
+      const answer = textPrompt({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
 
       // Left, arriving as `ESC [` and then `D`
       await type(ui.stdin, 'ac', '[', 'D', 'b', ENTER);
@@ -1160,7 +1162,7 @@ describe('leaving stdin alone', () => {
 
     it('should join a lone escape to the character after it', async () => {
       const ui = screenSetup();
-      const answer = text({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
+      const answer = textPrompt({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
 
       // alt-b, which this prompt does not bind -- not Escape and a literal b
       await type(ui.stdin, 'a', ESCAPE, 'b', ENTER);
@@ -1172,7 +1174,7 @@ describe('leaving stdin alone', () => {
     // Escape sends nothing after it, so there is no byte to wait for
     it('should stop waiting once the silence is long enough', async () => {
       const ui = screenSetup();
-      const answer = text({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
+      const answer = textPrompt({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
 
       await type(ui.stdin, ESCAPE);
       vi.advanceTimersByTime(ESCAPE_TIMEOUT);
@@ -1189,7 +1191,7 @@ describe('leaving stdin alone', () => {
     // arrived sequence is the window where that was easiest to do
     it('should still abort on ctrl-c while a sequence is being held', async () => {
       const ui = screenSetup();
-      const answer = settle(text({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal }));
+      const answer = settle(textPrompt({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal }));
 
       await type(ui.stdin, 'x', '[', '');
 
@@ -1201,7 +1203,7 @@ describe('leaving stdin alone', () => {
     // owes the loop the timer back
     it('should not leave a timer behind when the prompt ends', async () => {
       const ui = screenSetup();
-      const answer = settle(text({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal }));
+      const answer = settle(textPrompt({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal }));
 
       await type(ui.stdin, 'x', ESCAPE);
       expect(vi.getTimerCount()).to.equal(1);
@@ -1216,7 +1218,7 @@ describe('leaving stdin alone', () => {
   // a character split across two chunks is one key, not two broken ones
   it('should read a multi-byte character split across chunks', async () => {
     const ui = screenSetup();
-    const answer = text({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
+    const answer = textPrompt({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
 
     const bytes = Buffer.from('日', 'utf8');
     ui.stdin.write(bytes.subarray(0, 1));
@@ -1235,7 +1237,7 @@ describe('a field narrower than what is in it', () => {
   // through
   it('should keep the caret on screen', async () => {
     const ui = screenSetup({ columns: 20 });
-    const answer = text({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
+    const answer = textPrompt({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
 
     await type(ui.stdin, 'abcdefghijklmnop');
 
@@ -1250,7 +1252,7 @@ describe('a field narrower than what is in it', () => {
   // a loop that insisted on making it fit never ended
   it('should not hang where the caret is wider than the room', async () => {
     const ui = screenSetup({ columns: 10 });
-    const answer = text({
+    const answer = textPrompt({
       ansi: ui.ansi,
       message: 'A very long question indeed',
       terminal: ui.terminal,
@@ -1269,7 +1271,7 @@ describe('giving up while something is in flight', () => {
     const ui = screenSetup();
     let release: (() => void) | undefined;
     const answer = settle(
-      text({
+      textPrompt({
         ansi: ui.ansi,
         message: 'Name?',
         terminal: ui.terminal,
@@ -1302,7 +1304,7 @@ describe('a question longer than the room for it', () => {
   // canvas reserved one row with the second line clipped off the bottom
   it('should reserve the rows the layout turned out to need', async () => {
     const ui = screenSetup({ columns: 20 });
-    const answer = text({
+    const answer = textPrompt({
       ansi: ui.ansi,
       message: 'aaaaaaaaaaaaaa bbb',
       terminal: ui.terminal,
@@ -1362,7 +1364,7 @@ describe('a router the app already owns', () => {
     const ui = screenSetup();
     const router = createInput({ terminal: ui.terminal });
 
-    const answer = text({ ansi: ui.ansi, message: 'Name?', router, terminal: ui.terminal });
+    const answer = textPrompt({ ansi: ui.ansi, message: 'Name?', router, terminal: ui.terminal });
     await type(ui.stdin, 'a', 'b', ENTER);
     expect(await answer).to.equal('ab');
 
@@ -1384,7 +1386,7 @@ describe('a router the app already owns', () => {
     const router = createInput({ terminal: ui.terminal });
     const seen: string[] = [];
 
-    const first = text({ ansi: ui.ansi, message: 'One', router, terminal: ui.terminal });
+    const first = textPrompt({ ansi: ui.ansi, message: 'One', router, terminal: ui.terminal });
     await type(ui.stdin, 'x', ENTER);
     expect(await first).to.equal('x');
 

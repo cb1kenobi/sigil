@@ -25,7 +25,7 @@ export {
   separator,
   type Separator,
   type SubmitKey,
-  text,
+  textPrompt,
   type TextOptions,
   tokensOf,
   fieldLayers,
