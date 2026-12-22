@@ -320,9 +320,30 @@ export default {
       `export default { async hook({ commands }) { commands.add({ name: 'x', feature: 'off', run() {} }).then(done); return 2 ** commands.add({ feature: 'off' }); } };`
     );
 
+    // a statement does not open with `(`, which would continue a line with no semicolon
     expect(code).toBe(
-      `export default { async hook({ commands }) { (void 0).then(done); return 2 ** (void 0); } };`
+      `export default { async hook({ commands }) { undefined.then(done); return 2 ** (void 0); } };`
     );
+  });
+
+  it('should join a registering call it took out onto nothing, in an app written without semicolons', () => {
+    const { code } = declarations(
+      [
+        `export default {`,
+        `  async hook({ commands }) {`,
+        `    const done = finish()`,
+        `    commands.add({ name: 'x', feature: 'off', run() {} })`,
+        `    const next = finish()`,
+        `    commands.add({ name: 'y', feature: 'off' }).then(done)`,
+        `    return next`,
+        `  },`,
+        `}`,
+      ].join('\n')
+    );
+
+    // `finish()` then `(void 0)` on the next line would be `finish()(void 0)`: a call of its result
+    expect(code).toContain(`const done = finish()\n    void 0\n`);
+    expect(code).toContain(`const next = finish()\n    undefined.then(done)\n`);
   });
 
   it('should delete an argument settled off from an array and leave the others where they were', () => {

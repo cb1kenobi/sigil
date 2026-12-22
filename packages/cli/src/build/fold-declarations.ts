@@ -355,8 +355,7 @@ export function foldDeclarations(
 
     if (parent?.type === 'CallExpression' && registers(parent)) {
       if (parent.arguments.length === 1) {
-        // parenthesized, since the call may be read from: `void 0.then(done)` does not parse
-        overwritten.push({ end: parent.end, start: parent.start, text: '(void 0)' });
+        overwritten.push({ end: parent.end, start: parent.start, text: emptied(parent) });
         sites++;
         return;
       }
@@ -374,6 +373,36 @@ export function foldDeclarations(
         ? `this module declares a command that is gated by "${shown}", which is settled off, and the build cannot delete a module's own declaration; declare the gate on the placeholder or in the \`commands.json\` entry that routes it, where the build leaves the module out`
         : `this declaration names "${shown}", which is settled off, and the build can delete one only where it is an item of an array, a value in an object literal or the object an \`add()\` is given, and this is not; write it there`
     );
+  }
+
+  /**
+   * What stands in for a registering call the build took out, so that it parses and joins
+   * onto nothing in an app written without semicolons.
+   *
+   * - The whole of a statement is `void 0`. A `(` there would continue a previous line that has
+   *   no semicolon, so `finish()` then `(void 0)` would call what `finish()` returned.
+   * - Where the call is read from, it is `(void 0)`, since `void 0.then(done)` and
+   *   `2 ** void 0` do not parse.
+   * - Where it is read from and also starts a statement, as in `commands.add(...).then(done)`,
+   *   it is `undefined`, which neither of those rules can refuse.
+   *
+   * @param call - The `add()` or `push()` call.
+   * @returns The text to write in its place.
+   */
+  function emptied(call: Node): string {
+    let node = call;
+    let holder = parents.get(node);
+    if (holder?.type === 'ExpressionStatement') {
+      return 'void 0';
+    }
+    // climb while the call is the leftmost part of what holds it
+    while (holder && holder.start === node.start && holder.type !== 'ExpressionStatement') {
+      node = holder;
+      holder = parents.get(node);
+    }
+    return holder?.type === 'ExpressionStatement' && holder.start === node.start
+      ? 'undefined'
+      : '(void 0)';
   }
 
   /** Whether a call is `command(...)` or `something.command(...)`: the one wrapper that is the literal. */
