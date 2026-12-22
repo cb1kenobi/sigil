@@ -42,11 +42,10 @@ import { analyze, compile, renderImports } from '../src/template/index.js';
 import { CORPUS, type CorpusEntry, REFUSALS } from './template-corpus.js';
 import { createCanvas } from '@ttylabs/sigil/canvas';
 import { box, type Element, HANDLER_PROPS, renderToString, text } from '@ttylabs/sigil/element';
-import { splitDiagnostic } from '@ttylabs/sigil/internal/toolchain';
-import { emit, Expr } from '@ttylabs/sigil/internal/toolchain';
+import { emit, Expr, type IRNode, parse, splitDiagnostic } from '@ttylabs/sigil/internal/toolchain';
 import { createEffect, createRoot, For, render, Show } from '@ttylabs/sigil/renderer';
 import { createEffects, flush, State } from '@ttylabs/sigil/signals';
-import { type IRNode, parse, ui } from '@ttylabs/sigil/template';
+import { ui } from '@ttylabs/sigil/template';
 import type { Terminal } from '@ttylabs/sigil/terminal';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -139,7 +138,7 @@ function builder(entry: CorpusEntry, body: string, shadowed: readonly string[]):
  * @returns The module's source.
  */
 function interpretedModule(shadowed: readonly string[]): string {
-  const lines = ["import { parse } from '@ttylabs/sigil/template';", ''];
+  const lines = ["import { parse } from '@ttylabs/sigil/internal/toolchain';", ''];
 
   CORPUS.forEach((entry, at) => {
     const { quasis } = split(entry.template);

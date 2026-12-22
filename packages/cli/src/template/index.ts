@@ -3,13 +3,12 @@
  *
  * Two functions and the type between them. `analyze()` folds the constants out
  * of an IR and hands back an IR; `compile()` prints one as JavaScript. Both
- * take what `parse()` in `@ttylabs/sigil/template` produced, which is the whole
+ * take what `parse()` in `@ttylabs/sigil/internal/toolchain` produced, which is the whole
  * seam: there is one parser and one definition of what a template means, and
  * this is the second thing that reads it.
  *
  * ```js
- * import { Expr } from '@ttylabs/sigil/internal/toolchain';
- * import { parse } from '@ttylabs/sigil/template';
+ * import { Expr, parse } from '@ttylabs/sigil/internal/toolchain';
  * import { analyze, compile, renderImports } from '@ttylabs/cli/template';
  *
  * const found = findTemplates(file, source); // '@ttylabs/cli/build'

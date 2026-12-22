@@ -116,7 +116,7 @@ export interface Relayout {
    * everything outside them is the object it was.
    */
   starts: LayoutResult[];
-  /** What was handed back as it was, for the walk to skip. */
+  /** What was handed back, moved or not, for the walk to skip what was not moved. */
   reuse: Reuse;
 }
 

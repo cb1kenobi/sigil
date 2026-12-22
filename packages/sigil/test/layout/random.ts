@@ -1,4 +1,4 @@
-import type { Declarations } from '../../src/style/index.js';
+import type { Declarations } from '../../src/style/declare.js';
 
 /**
  * Random trees for the layout engine, and a shrinker to cut a failing one down.

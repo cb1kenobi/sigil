@@ -287,6 +287,15 @@ describe('the published surface', () => {
       expect(stale).toEqual([]);
     });
 
+    it('should export from ./template the tag and the build protocol, and nothing the emitter alone reads (SIG-1272)', () => {
+      // the protocol is the seven names above, and the one thing an app writes is `ui`; what
+      // only `emit.ts` reads (`parse()`, `splitRefs()`, `textPart()` and the rest) is on
+      // `./internal/toolchain`, which semver does not cover
+      expect(runtime.get('./template')).toEqual(
+        [...BUILD_PROTOCOL['./template']!, 'ui'].toSorted()
+      );
+    });
+
     it('should keep every name `sigil build` writes exported', () => {
       const missing: string[] = [];
       for (const [subpath, names] of Object.entries(BUILD_PROTOCOL)) {

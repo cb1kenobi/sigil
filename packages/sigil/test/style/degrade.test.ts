@@ -1,11 +1,10 @@
 import { DEFAULT_COLOR, palette, rgb } from '../../src/canvas/index.js';
+import { declare } from '../../src/style/declare.js';
 import { oklab } from '../../src/style/degrade.js';
+import { degradeColor, degradeStyle } from '../../src/style/degrade.js';
 import {
   applyProps,
   Cascade,
-  declare,
-  degradeColor,
-  degradeStyle,
   paletteRgb,
   parseStylesheet,
   quantizeColor,

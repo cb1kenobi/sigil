@@ -9,7 +9,7 @@
  * there is a terminal, so what lives here is the type and the override.
  *
  * ```js
- * import { forcedMotion } from '@ttylabs/sigil/style';
+ * import { forcedMotion } from './motion.js';
  *
  * forcedMotion();  // 'reduce' with SIGIL_REDUCED_MOTION=1, else undefined
  * ```

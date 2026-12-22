@@ -69,7 +69,7 @@ import {
 import { createEffect, trackedRaw } from '../renderer/index.js';
 import { runComponent } from '../renderer/owner.js';
 import { untrack } from '../signals/index.js';
-import { isKnownProperty } from '../style/index.js';
+import { isKnownProperty } from '../style/declare.js';
 import type { DiagnosticCode } from '../util/diagnostic-codes.js';
 import { diagnostic } from '../util/diagnostic.js';
 import { escapeControls } from '../util/escape-controls.js';

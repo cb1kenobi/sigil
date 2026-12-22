@@ -8,7 +8,7 @@
  * function, and writing one by hand is a `setInterval`.
  *
  * ```js
- * import { ease, parseEasing } from '@ttylabs/sigil/style';
+ * import { ease, parseEasing } from './easing.js';
  *
  * ease(parseEasing('steps(4, end)'), 0.5); // 0.5
  * ease(parseEasing('ease-out'), 0.5);      // 0.685...

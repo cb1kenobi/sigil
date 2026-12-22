@@ -1,5 +1,6 @@
 import type { LayoutNode } from '../../src/layout/index.js';
-import type { Declarations, Style } from '../../src/style/index.js';
+import type { Declarations } from '../../src/style/declare.js';
+import type { Style } from '../../src/style/index.js';
 import type { Spec } from './random.js';
 
 /**
