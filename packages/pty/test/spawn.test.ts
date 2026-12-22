@@ -1,8 +1,15 @@
 import { spawn, type PtyExit } from '../src/index.js';
-import { discardsUnreadOutput, endsReadAtHangup, nodeExit, spawnNode } from '../src/node.js';
+import {
+  discardsUnreadOutput,
+  endsReadAtHangup,
+  nodeExit,
+  spawnNode,
+  watchHangup,
+} from '../src/node.js';
 import { events, fixture, knownPid, read, settled } from './helpers.js';
 import { strip } from '@ttylabs/sigil/ansi';
 import { spawnSync } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
@@ -36,6 +43,12 @@ function ended(pid: number): boolean {
     return process.platform === 'linux' && (e as NodeJS.ErrnoException).code === 'ENOENT';
   }
 }
+
+/**
+ * How long node-pty gives a terminal to close by itself once the child has ended, before it
+ * destroys the stream and reports the exit anyway (its `DESTROY_SOCKET_TIMEOUT_MS`).
+ */
+const NODE_PTY_CLOSE_WAIT_MS = 200;
 
 /**
  * Runs a child that writes a line and ends, with the host blocked from the spawn until the
@@ -440,13 +453,24 @@ describe('spawn() under Node', () => {
       // flag keyed to "nothing was delivered" would get wrong. Neither waited on node-pty's
       // 200 ms for a terminal to close, so a host too slow to read for that long is the one
       // thing that could fail this, which is also what the flag is for
+      const began = performance.now();
       const wrote = spawn(process.execPath, [fixture('flood.mjs'), '10']);
       const silent = spawn(process.execPath, ['-e', 'process.exit(0)']);
       const written = read(wrote);
 
-      expect(await wrote.exited).toStrictEqual({ code: 3, signal: null });
+      // absence is asserted where the test can know the terminal closed by itself, which is
+      // when the exit came inside node-pty's wait for that: a child cannot end before the
+      // spawn, so an exit reported sooner than the wait after it never went through the timer
+      const wroteExit = await wrote.exited;
+      const wroteClosed = performance.now() - began < NODE_PTY_CLOSE_WAIT_MS;
+      expect(wroteClosed ? wroteExit : settled(wroteExit)).toStrictEqual({ code: 3, signal: null });
       expect(written.text()).toBe('xxxxxxxxxxEND');
-      expect(await silent.exited).toStrictEqual({ code: 0, signal: null });
+      const silentExit = await silent.exited;
+      const silentClosed = performance.now() - began < NODE_PTY_CLOSE_WAIT_MS;
+      expect(silentClosed ? silentExit : settled(silentExit)).toStrictEqual({
+        code: 0,
+        signal: null,
+      });
     }
   );
 
@@ -796,6 +820,41 @@ describe('endsReadAtHangup()', () => {
     expect(endsReadAtHangup('1.51.0', 'win32')).toBe(false);
     expect(endsReadAtHangup(undefined, 'linux')).toBe(false);
     expect(endsReadAtHangup('', 'linux')).toBe(false);
+  });
+});
+
+describe('watchHangup()', () => {
+  /** A stand-in for node-pty's child: what `watchHangup()` reads of it is its `_socket`. */
+  const childOf = (socket: unknown): Parameters<typeof watchHangup>[0] =>
+    ({ _socket: socket }) as unknown as Parameters<typeof watchHangup>[0];
+
+  it('should say a terminal never closed by itself when the stream saw no end', () => {
+    expect(watchHangup(childOf(new EventEmitter()))()).toBe(true);
+  });
+
+  it('should say nothing was missed when the stream ended, whatever was written before', () => {
+    const socket = new EventEmitter();
+    const never = watchHangup(childOf(socket));
+    socket.emit('end');
+
+    expect(never()).toBe(false);
+  });
+
+  it('should count an error but not EAGAIN as the stream ending', () => {
+    const again = new EventEmitter();
+    const neverAgain = watchHangup(childOf(again));
+    again.emit('error', Object.assign(new Error('again'), { code: 'EAGAIN' }));
+    const broken = new EventEmitter();
+    const neverBroken = watchHangup(childOf(broken));
+    broken.emit('error', Object.assign(new Error('input/output error'), { code: 'EIO' }));
+
+    expect(neverAgain()).toBe(true);
+    expect(neverBroken()).toBe(false);
+  });
+
+  it('should say nothing for a node-pty whose stream it cannot find', () => {
+    expect(watchHangup(childOf(undefined))()).toBe(false);
+    expect(watchHangup(childOf({}))()).toBe(false);
   });
 });
 

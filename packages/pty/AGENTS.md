@@ -434,7 +434,42 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
   printed it 7 times. The same test run 80 times under that load failed 14 times before and 0
   after. What `settled()` leaves alone is the tests whose subject is the flag: the three above,
   `toMatchObject` where it was already used, and the `wrote` and `silent` runs of the third, which
-  assert absence.
+  assert absence -- until SIG-1372, the next paragraph.
+
+  **The absence is asserted where the test can know the terminal closed by itself, and
+  `watchHangup()` is pinned without a host (SIG-1372).** The `wrote` and `silent` checks were
+  strict because their subject is the flag, and a starved host makes the flag true of an
+  ordinary run, so they were the same flake SIG-1365 fixed, one level down. Measured on this
+  Mac (Darwin 27.2.0, 18 cores, Node 26.15.1) at a load average of 190, the exact pair of runs
+  the test makes, 1,000 times in each of eight hosts at `nice -n 20`: **6 of 8,000 failed on the
+  strict check, and 0 of 8,000 on the new one.** Every flagged run in 6,400 more was one that
+  node-pty had reported after its 200 ms wait: **0 of 6,400** runs that exited sooner than that
+  were flagged, and 5 of the others. A loop-lag threshold was measured first and refused: a run
+  flagged with the host's longest stall under 100 ms was seen once in 1,200 pairs, so a host that
+  looks to have kept up can still have missed the end of its terminal.
+
+  What the test can read is the clock. node-pty reports an exit at the terminal's own end or
+  200 ms after the child ended, whichever is first, and a child cannot end before it is
+  spawned, so an exit that was reported **less than 200 ms after the spawn** cannot have gone
+  through the timer, which is exactly a terminal that closed by itself: the flag must be absent,
+  and the assertion is the strict one it was. A slower run goes through `settled()`, as every
+  other exit comparison does, since it is the run a starved host makes and the flag is allowed
+  on it. The threshold is conservative in the direction that matters: the time is read when the
+  test hears of the exit, which is never earlier than the exit, so a run is only ever taken for
+  slower than it was. What it gives up is the strict check on a runner so slow that node alone
+  takes 200 ms to start and end, where it falls back to what `settled()` asserts, and the
+  alternatives were a retry, which the repository refuses, and `settled()` everywhere, which
+  stops the tests asserting the thing their subject is.
+
+  The decision itself, that a stream's `end` or a real error is a terminal that closed and
+  `EAGAIN` or nothing at all is not, is `watchHangup()`, which is exported for the purpose and
+  tested against a stand-in stream: an `end`, an `EAGAIN`, an `EIO`, and a node-pty whose stream
+  is not there. That is the deterministic half of the flag's subject, on every platform, with no
+  race in it. A fixture that holds the terminal open pins the other half already -- the two
+  tests above it, through `afterSpawn` -- and there is no fixture that makes a terminal close
+  by itself on demand, which is why the real runs stay and are read by the clock. Sabotaged:
+  `watchHangup()` answering true always fails the real-run test and two of the four unit tests,
+  and one that does not listen for `end` fails the real-run test and one unit test.
   `sigil mcp` says it in the footer and in `app_stop`: see "A program whose output may be
   incomplete" in `packages/cli/AGENTS.md`.
 
