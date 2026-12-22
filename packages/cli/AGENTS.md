@@ -12685,6 +12685,22 @@ writes is the line `update-check.md` prints. It sits in `packages/sigil/test/` b
 that names the cache file, `cacheFileName()`, is internal and the test imports it from `src/`; it
 is not exported for the sake of one test.
 
+**A test of a screen presses one key and then reads one frame (SIG-1362).** The form guide's test
+once sent `shiftTab, 'Al', tab, 'x'` in one `press()` and read the screen at the end, and
+failed once on macOS under load with the email's error showing before the field had been left.
+The cause was not the input layer: `shiftTab` is one chunk and one write, so no `ESC` was ever
+split from its `[Z`. It was the form. `touchOnLeave()` is an effect on the router's focus, and the
+app's frame loop runs it, so four keys that go email, name, email in the time between two frames
+are seen as the focus never having moved, and the email is never "left". A frame timer that fires
+between two of those keys runs the effect with the focus on the name, touches the email, and the
+next frame draws its message. Measured by pressing `shiftTab` and waiting 100ms of real time
+before the rest of the keys, which fails the old test every time. So the answer for a test is not
+a retry and not a longer wait but the order the guide actually describes: Tab out of the empty
+name, Shift-Tab back (which does leave the email, so it says so), then one key and one `frame()`
+each. "Typing in a field is not leaving it" is its own test, over a form whose email is still
+untouched, because the flow above cannot keep an untouched email once it has been left.
+`ESCAPE_TIMEOUT` was not touched.
+
 ### The `sigil.json` guide is the one copy of the settings reference, and a test holds it to the reader (SIG-1359)
 
 Every key `readSigilConfig()` accepts is documented on one page, `packages/sigil/docs/sigil-json.md`,
