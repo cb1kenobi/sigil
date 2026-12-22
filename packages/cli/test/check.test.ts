@@ -761,6 +761,47 @@ describe('sigil check', () => {
     });
   });
 
+  describe('where a refusal from the route walk is reported (SIG-1350)', () => {
+    /** The route-names fixture with `files` added under `src/commands`. */
+    function appWith(prefix: string, files: Record<string, string>): string {
+      const dir = linkedFixture(join(fixtures, 'discover', 'route-names'), prefix);
+      for (const [name, text] of Object.entries(files)) {
+        mkdirSync(dirname(join(dir, 'src', 'commands', name)), { recursive: true });
+        writeFileSync(join(dir, 'src', 'commands', name), text);
+      }
+      return dir;
+    }
+
+    const mod = 'export default { run() {} };\n';
+
+    it('should locate a directory called index at that directory, not at the commands directory', async () => {
+      const dir = appWith('sigil-check-index-where-', { 'db/index/create.js': mod });
+
+      const { err } = await sigil('check', dir);
+
+      // the message carried the path all along; the position is what was one level up
+      expect(err).toContain(
+        `${displayPath(join('src', 'commands', 'db', 'index'))}: error: [SIGIL_COMMAND_NAME_INVALID]`
+      );
+      expect(process.exitCode).toBe(1);
+    });
+
+    it('should refuse a package whose manifest is called index, and locate it at the package', async () => {
+      const dir = appWith('sigil-check-index-package-', {
+        'db/tools/index.js': mod,
+        'db/tools/package.json': JSON.stringify({ main: 'index.js', name: '@acme/index' }),
+      });
+
+      const { err } = await sigil('check', dir);
+
+      expect(err).toContain(
+        `${displayPath(join('src', 'commands', 'db', 'tools'))}: error: [SIGIL_COMMAND_NAME_INVALID] Cannot route the package`
+      );
+      expect(err).not.toContain('no problems found');
+      expect(process.exitCode).toBe(1);
+    });
+  });
+
   describe('a commands.json', () => {
     // SIG-324. A routed directory's commands.json describes and aliases its
     // commands without loading them; what the runtime ignores in it, `check`

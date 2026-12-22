@@ -206,6 +206,30 @@ describe('sigil build', () => {
     expect(existsSync(join(out, 'route-names.mjs'))).toBe(false);
   }, 60_000);
 
+  it('should refuse a package whose manifest is called index, which the runtime refuses (SIG-1350)', async () => {
+    // `@acme/index` registered a command called `index` beside the directory's own
+    const app = linkedFixture(
+      join(fixtures, 'discover', 'route-names'),
+      'sigil-build-route-index-package-'
+    );
+    mkdirSync(join(app, 'src', 'commands', 'db', 'tools'), { recursive: true });
+    writeFileSync(
+      join(app, 'src', 'commands', 'db', 'tools', 'index.js'),
+      'export default { run() {} };\n'
+    );
+    writeFileSync(
+      join(app, 'src', 'commands', 'db', 'tools', 'package.json'),
+      JSON.stringify({ main: 'index.js', name: '@acme/index' })
+    );
+
+    const { err } = await sigil('build', app, '--out', out);
+
+    expect(err).toContain('[SIGIL_COMMAND_NAME_INVALID] Cannot route the package');
+    expect(err).toContain(join('db', 'tools'));
+    expect(process.exitCode).toBe(1);
+    expect(existsSync(join(out, 'route-names.mjs'))).toBe(false);
+  }, 60_000);
+
   // a control character in a file name cannot be created on Windows
   it.skipIf(process.platform === 'win32')(
     'should print no control character from a diagnostic located at a name that holds one (SIG-443)',
