@@ -1,5 +1,6 @@
 import { ScrollBox } from '../../src/components/scroll-box.js';
-import { box, type Element, text } from '../../src/element/index.js';
+import { box, type Element, scrollIntoView, text } from '../../src/element/index.js';
+import { takeReveal } from '../../src/element/scroll.js';
 import { type App, runApp } from '../../src/renderer/app.js';
 import { createTestTerminal, frame, type TestTerminal } from '../../src/testing/index.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -177,5 +178,22 @@ describe('a focus move that crosses content the same handler changed', () => {
 
     expect(heard).toEqual([8]);
     expect(shown(rows[10] as Element, viewport)).toBe(true);
+  });
+
+  it('should leave no request where the layout it read is current, so no frame is asked for', async () => {
+    const { rows, spacer } = await listing();
+    const tree = (rows[0] as Element).tree;
+    if (!tree) {
+      throw new Error('no tree');
+    }
+    // nothing pending and the row is on screen: the boxes the call read are the ones that
+    // will be drawn, and a request would only be paid by whichever frame laid out next
+    expect(scrollIntoView(rows[1] as Element)).toBe(false);
+    expect(takeReveal(tree)).toBeUndefined();
+
+    // a change that implies a layout is coming, which is the frame that pays it
+    spacer.setProp('height', 10);
+    scrollIntoView(rows[1] as Element);
+    expect(takeReveal(tree)).toBeDefined();
   });
 });

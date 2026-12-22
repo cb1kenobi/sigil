@@ -1126,8 +1126,8 @@ export function render(component: () => Element, opts: RenderOptions = {}): Rend
     //    frame was simply never asked
     const marks = drainMarks();
     // what a `scrollIntoView()` since the last frame left for the layout (SIG-1376). Taken
-    // here, with the marks it came with, so that it is paid by the frame its own paint
-    // mark asked for and by no later one
+    // here, with the marks it came with, so that it is paid by the frame those marks asked
+    // for and by no later one
     const reveal = takeReveal(tree);
     const update = settleStyles(root, restyler);
 

@@ -197,10 +197,29 @@ interface Reveal {
  */
 const owed = new WeakMap<Tree, Reveal>();
 
-/** Records what a `scrollIntoView()` owes the next layout, and asks for the frame that pays it. */
+/**
+ * Records what a `scrollIntoView()` owes the next layout, when there is one coming.
+ *
+ * A layout is coming when the tree holds a change that implies one, and every such change
+ * has already asked for the frame that lays it out -- which is the frame that pays the
+ * request, so asking for a second one here would only add frames. It did: the debug
+ * overlay follows with `scrollIntoView()` and an extra paint per call showed in its own
+ * frame counter. Nothing pending means the boxes the call read are current, and a
+ * request left anyway would be paid by whichever frame happens to lay out next, which
+ * is how a view gets scrolled back to a focus nobody has looked at since.
+ */
 function defer(target: Element, margin: number): void {
   const tree = target.tree;
-  if (!tree) {
+  const pending = tree?.marks;
+  if (
+    !tree ||
+    !pending ||
+    (pending.classes.size === 0 &&
+      pending.children.size === 0 &&
+      pending.layout.size === 0 &&
+      pending.props.size === 0 &&
+      pending.within.size === 0)
+  ) {
     return;
   }
   const seen: { at: Element; x: number; y: number }[] = [];
@@ -210,10 +229,6 @@ function defer(target: Element, margin: number): void {
     }
   }
   owed.set(tree, { margin, seen, target });
-  // a paint mark is what asks for a frame, so the request is paid by the next one and
-  // not by whichever lays out in a minute -- which would scroll back to a focus the
-  // user has long since stopped looking at
-  target.invalidatePaint();
 }
 
 /**

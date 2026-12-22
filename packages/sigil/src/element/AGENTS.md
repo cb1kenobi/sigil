@@ -1027,8 +1027,13 @@ leaves a request on the element's tree, and the frame looks again once it has ar
   guarantee and `focus-ring.ts` is untouched. One request per tree, the latest, in a
   `WeakMap` in `scroll.ts` -- not a sixth set on `Marks`, which is public and read by the
   README, and not a hook on the element, because `onLayout` is a single function that a
-  tooltip already owns. The request asks for a frame with a paint mark, which is what makes
-  it a request for **one** frame.
+  tooltip already owns. It is left **only when the tree holds a change that implies a
+  layout** (a `classes`, `within`, `children`, `layout` or `props` mark), because that change
+  has asked for the frame that will pay it. A first version asked for one with a paint mark of
+  its own, and the debug overlay -- which follows with `scrollIntoView()` from `onFrame()` --
+  drew `f17 # -P` where it had drawn `f15 # --`: two frames and a paint it had not asked for,
+  caught by the website's recorded demo of it. With nothing pending the boxes the call read
+  are current and there is nothing to correct.
 - **The frame takes it with the marks and pays it only if it lays out.** `takeReveal()` is
   next to `drainMarks()` at the top of the frame; after `layoutInto()`, `revealAfterLayout()`
   runs the same walk against the boxes just written, and a scroll it makes goes through the
