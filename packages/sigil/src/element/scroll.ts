@@ -15,7 +15,7 @@
 
 import { clips as clipsContent } from '../layout/flex.js';
 import type { Box } from '../layout/index.js';
-import type { Element } from './index.js';
+import type { Element, Tree } from './index.js';
 
 /**
  * Whether a box clips what its descendants draw, and so may be scrolled.
@@ -139,6 +139,148 @@ function offsetInto(
 }
 
 /**
+ * Scrolls every clipping ancestor until an element is on screen, and asks the next
+ * layout to check it.
+ *
+ * It reads where the element is from **the last arrange**, which is the part that
+ * is not obvious. A handler that changes what a scroll box holds and moves the
+ * focus in the same breath asks about a box the change has not yet moved: the row
+ * is revealed at the position it had, the frame then lays the change out, and the
+ * view is left looking at the wrong part of the list (SIG-1376). Neither
+ * alternative was available -- this module imports nothing that could lay out, and
+ * the frame is the one place that does -- so the call also leaves a request for the
+ * frame to honour once it has arranged; see {@link takeReveal}. That second look
+ * does nothing wherever the first was right, because an element already on screen
+ * asks for no scroll.
+ *
+ * The scroll made here, now, stays: it is what a caller reading the offset straight
+ * after the call sees, and what an `onScroll` handler has always heard in the
+ * middle of a focus move.
+ *
+ * @param target - The element to reveal.
+ * @param opts - How much room to leave around it.
+ * @returns Whether anything scrolled **now**. The look after the next layout is not
+ *   counted, because it has not happened.
+ */
+export function scrollIntoView(target: Element, opts: ScrollIntoViewOptions = {}): boolean {
+  const margin = Math.max(0, Math.trunc(opts.margin ?? 0));
+  const tree = target.tree;
+  const before = tree && owed.get(tree);
+  try {
+    return reveal(target, margin);
+  } finally {
+    // in a `finally` because a handler that threw has still scrolled what it
+    // scrolled, and the layout it was racing is still coming. And only if no call
+    // inside this one left a request first: the scroll above runs `onScroll`, a handler
+    // may move the focus there, and that move is the later one -- recording this one
+    // over it would name an element the focus has already left
+    if (!tree || owed.get(tree) === before) {
+      defer(target, margin);
+    }
+  }
+}
+
+/**
+ * What a call to `scrollIntoView()` owes the layout that follows it.
+ *
+ * The element and the margin, which is all a second look needs, and **what every
+ * clipping ancestor's offset was when the call returned**. That last part is how a
+ * later scroll wins: the request is honoured only if nobody has moved any of those
+ * boxes since, so a wheel notch or a handler's own `scrollTo()` that came after the
+ * focus move is left where it put the view. Browsers give the same answer for a
+ * different reason -- their layout is never stale when `focus()` asks -- and an
+ * explicit scroll after a focus is the author's last word there too.
+ */
+interface Reveal {
+  margin: number;
+  tree: Tree;
+  seen: readonly { at: Element; x: number; y: number }[];
+  target: Element;
+}
+
+/**
+ * One request per tree, the latest, which is the one that names where the focus
+ * is. Keyed by the tree because the frame that honours it is the tree's, and weak
+ * so that a tree nothing lays out again holds nothing.
+ */
+const owed = new WeakMap<Tree, Reveal>();
+
+/**
+ * Records what a `scrollIntoView()` owes the next layout, when there is one coming.
+ *
+ * A layout is coming when the tree holds a change that implies one, and every such change
+ * has already asked for the frame that lays it out -- which is the frame that pays the
+ * request, so asking for a second one here would only add frames. It did: the debug
+ * overlay follows with `scrollIntoView()` and an extra paint per call showed in its own
+ * frame counter. Nothing pending means the boxes the call read are current, and a
+ * request left anyway would be paid by whichever frame happens to lay out next, which
+ * is how a view gets scrolled back to a focus nobody has looked at since. A signal
+ * written and not yet flushed has marked nothing, so it is invisible here: that is the
+ * limit, and the element tree's AGENTS.md records it.
+ */
+function defer(target: Element, margin: number): void {
+  const tree = target.tree;
+  const pending = tree?.marks;
+  if (
+    !tree ||
+    !pending ||
+    (pending.classes.size === 0 &&
+      pending.children.size === 0 &&
+      pending.layout.size === 0 &&
+      pending.props.size === 0 &&
+      pending.within.size === 0)
+  ) {
+    return;
+  }
+  const seen: { at: Element; x: number; y: number }[] = [];
+  for (let at = target.parent; at; at = at.parent) {
+    if (clipsContent(at.style)) {
+      seen.push({ at, x: at.scroll?.x ?? 0, y: at.scroll?.y ?? 0 });
+    }
+  }
+  owed.set(tree, { margin, seen, target, tree });
+}
+
+/**
+ * Takes what `scrollIntoView()` left for this tree's next layout.
+ *
+ * The frame calls it where it drains the tree's marks, and **takes** rather than
+ * peeks: a request is for one frame, and one that was not paid then is dropped,
+ * because a frame that laid nothing out has boxes that were already current when
+ * the call read them.
+ *
+ * @param tree - The tree the frame is about to settle.
+ * @returns The request, to hand to {@link revealAfterLayout} once the layout has run.
+ */
+export function takeReveal(tree: Tree): Reveal | undefined {
+  const request = owed.get(tree);
+  if (request) {
+    owed.delete(tree);
+  }
+  return request;
+}
+
+/**
+ * Brings a request `scrollIntoView()` left on screen, against boxes that are now current.
+ *
+ * Dropped, without a look, when the element has left the tree or any box the first
+ * call scrolled has been scrolled since -- the later write is the one that means it.
+ *
+ * @param request - What {@link takeReveal} returned.
+ * @returns Whether anything scrolled, which is whether the frame has to lay out again.
+ */
+export function revealAfterLayout(request: Reveal): boolean {
+  for (const { at, x, y } of request.seen) {
+    if ((at.scroll?.x ?? 0) !== x || (at.scroll?.y ?? 0) !== y) {
+      return false;
+    }
+  }
+  // the tree it was asked of, and not any: an element moved to another tree since is that
+  // tree's to reveal
+  return request.target.tree === request.tree ? reveal(request.target, request.margin) : false;
+}
+
+/**
  * Scrolls every clipping ancestor until an element is on screen.
  *
  * This is what the focus ring calls, and the reason it has to exist: the ring is
@@ -173,10 +315,10 @@ function offsetInto(
  * merely one more box the target is no longer inside.
  *
  * @param target - The element to reveal.
- * @param opts - How much room to leave around it.
+ * @param margin - Cells to keep visible past it on every side.
  * @returns Whether anything scrolled.
  */
-export function scrollIntoView(target: Element, opts: ScrollIntoViewOptions = {}): boolean {
+function reveal(target: Element, margin: number): boolean {
   const area = target.box;
   if (!area) {
     // nothing has laid this out, so there is no position to reveal
@@ -188,7 +330,6 @@ export function scrollIntoView(target: Element, opts: ScrollIntoViewOptions = {}
     chain.push(at);
   }
 
-  const margin = Math.max(0, Math.trunc(opts.margin ?? 0));
   let shiftX = 0;
   let shiftY = 0;
   let moved = false;
