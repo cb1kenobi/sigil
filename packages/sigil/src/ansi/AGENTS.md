@@ -475,3 +475,103 @@ SIG-1333 entry gave: reading every sequence is the feature, and chalk's reading 
 one process: 0.92 to 1.07 on `style-*` and 0.98 to 1.06 on `strip-*` across the runs,
 which is what a measurement on this machine can tell apart, and why no figure above
 is claimed to a closer resolution.
+
+#### The x64 Linux figures, and the guard that was tried for them and not taken (SIG-1377, SIG-1378)
+
+The two sections above were measured on an arm64 Mac, where a one-character-class
+regex over a paragraph and `indexOf()` cost nearly the same. **On x64 Linux they do
+not**, which is why the gap the tickets named was real there and could not be seen
+here. The primitives suite on the benchmark runner (`benchmarks.yml`, `primitives`
+only), main against this branch with the priming, each against its competitor in the
+same run, nanoseconds per call:
+
+| scenario                | main | primed | competitor        | primed / competitor |
+| ----------------------- | ---- | ------ | ----------------- | ------------------- |
+| `strip-paragraph`       | 37.6 | 38.4   | `strip-ansi` 16.4 | 2.3                 |
+| `style-basic-paragraph` | 47.6 | 48.4   | `chalk` 20.8      | 2.3                 |
+| `style-basic-short`     | 19.9 | 20.0   | `chalk` 14.6      | 1.4                 |
+| `style-nested-short`    | 114  | 117    | `chalk` 60.0      | 1.9                 |
+| `style-basic-nested`    | 313  | 323    | `chalk` 89.8      | 3.6                 |
+| `strip-short`           | 10.0 | 12.0   | `strip-ansi` 11.4 | 1.05                |
+
+The priming does nothing here, as expected: it removes the _first-hit_ penalty, and
+these runs start with a clean first hit on both sides. What is left is the scan.
+`memchr` is what `indexOf()` is on a one-byte string and it is about 8 ns over the
+920-character paragraph on x64 (21 to 23 ns on the Mac), where a character-class regex
+is about 38 to 40 ns on both -- so a guard that is one `indexOf()` per introducer is
+the cheapest form on x64 and no cheaper than a class on arm64.
+
+**Seven guards over the same corpus on x64** (a throwaway adapter per form, 0 or 1,
+no output). The first table is the strip guard, the second the render guard:
+
+| strip guard                                 | short | paragraph | short + U+2500 | paragraph + U+2500 |
+| ------------------------------------------- | ----- | --------- | -------------- | ------------------ |
+| `starters` as it is                         | 11.2  | 40.4      | 27.6           | 212.6              |
+| `ESC` by `indexOf()`, then the class        | 15.3  | 45.6      | 33.8           | 222.0              |
+| seven `indexOf()`, one per introducer       | 35.6  | 52.2      | 48.0           | 77.8               |
+| ASCII test, then `ESC` by `indexOf()`       | 12.1  | 28.2      | 62.6           | 260.2              |
+| `ESC` alone (**not** a guard: it misses C1) | 7.4   | 12.2      | 9.1            | 16.4               |
+
+| render guard                                     | short | paragraph | short + U+2500 | paragraph + U+2500 |
+| ------------------------------------------------ | ----- | --------- | -------------- | ------------------ |
+| `needsWork` as it is                             | 11.4  | 39.2      | 27.6           | 212.4              |
+| three `indexOf()` (`ESC`, U+009B, `\n`)          | 16.6  | 27.0      | 22.2           | 38.4               |
+| `ESC` by `indexOf()`, then the class             | 15.6  | 45.2      | 34.1           | 222.2              |
+| ASCII test, then `ESC` and `\n`                  | 16.5  | 33.6      | 62.0           | 260.4              |
+| chalk's two `indexOf()` (**not** a guard: no C1) | 11.8  | 18.2      | 15.5           | 28.8               |
+
+Nothing that keeps the C1 introducers reaches chalk's or `strip-ansi`'s figure on this
+machine: the row that does is the row that does not look for them. The best that is
+sound is the ASCII test followed by one `indexOf()`, 28.2 against 40.4 for strip (0.70)
+and 33.6 against 39.2 for render (0.86), and it **loses** on two-byte text, 62 against
+28 ns, because the test that tells a one-byte string from a two-byte one costs a pass.
+(Two-byte text is also where the regexes are at their worst: 212 ns for the paragraph,
+5 to 7 times the one-byte figure, and the three `indexOf()` form is 38 to 78.)
+
+**The candidate, and why it is not in the tree.** `render()` and `strip()` asked
+`text.length >= 256` first and used `indexOf()` over the introducers for a long
+string, the class for a short one. On x64 it measured, nanoseconds per call, with the
+competitor from the same run:
+
+| scenario                                                              | main | candidate | candidate / main | candidate / competitor |
+| --------------------------------------------------------------------- | ---- | --------- | ---------------- | ---------------------- |
+| `style-basic-paragraph`                                               | 47.6 | 33.6      | 0.71             | 1.62 `chalk`           |
+| `strip-paragraph`                                                     | 37.6 | 30.4      | 0.81             | 1.88 `strip-ansi`      |
+| `style-basic-short`                                                   | 19.9 | 20.6      | 1.03             | 1.56                   |
+| `strip-short`                                                         | 10.0 | 10.5      | 1.05             | 1.02                   |
+| `style-basic-nested`, `strip-nested`, `strip-hyperlinks`, `strip-log` |      |           | 0.95 to 1.00     |                        |
+
+That is a 19 to 29% gain on the two paragraph rows and still 1.6 and 1.9 times the
+competitor, nowhere near the 1.2 the tickets asked for. Against that, interleaved on
+the arm64 Mac in one process (candidate over the base build):
+
+| text                                         | `red()` | `strip()` |
+| -------------------------------------------- | ------- | --------- |
+| 250 ASCII characters (short path, unchanged) | 0.96    | 1.02      |
+| 300                                          | 1.36    | 1.76      |
+| 500                                          | 1.59    | 1.87      |
+| the 920-character paragraph                  | 1.40    | 1.53      |
+| the paragraph with one U+2500                | 0.41    | 1.18      |
+| the paragraph with one U+00E9                | 1.62    | **5.73**  |
+
+The ASCII test is `Buffer.byteLength(text) === text.length`, which counts UTF-8
+bytes, so one accented letter in a paragraph of English makes the text not ASCII and
+sends all of it down the slow arm: for `strip()` a second `indexOf()` pass over six C1
+openers on top of the first. The one place the dispatch is a clear win on both
+machines is two-byte text, and there three `indexOf()` already won without the length
+test. The latin-1 row was measured on the Mac only.
+
+**So nothing new was taken, and the figure stays as the entries above gave it.** The
+rule for taking it was a gain of over 5% on both paragraph rows on x64 _without a
+regression_, and it regresses the Mac by 40 to 53% on exactly those rows (36 to 87% on
+texts of 300 to 500 characters) and a Latin-1 paragraph's `strip()` by 5.7 times
+there, to move x64 from 2.3 times to 1.6 and 1.9. A guard whose cost depends on whether
+the machine's `memchr` is vector code, on which side of an arbitrary 256 a string
+falls, and on whether one character is above U+007F is three behaviours to explain for
+a gain that does not reach the target; and the target has no form that reaches it
+without dropping the C1 introducers, which `strip()` is for. **What remains of SIG-1377
+and SIG-1378 on x64 is the cost of looking for eight introducers rather than chalk's
+two**: `strip-paragraph` about 2.3 times `strip-ansi` and `style-basic-paragraph`
+about 2.3 times `chalk`, written down as the reason, which is the clause SIG-1377
+carries and SIG-1378 does not. The candidate is not in the tree and no branch is kept:
+the description above is the whole of it.
