@@ -180,6 +180,30 @@ describe('a focus move that crosses content the same handler changed', () => {
     expect(shown(rows[10] as Element, viewport)).toBe(true);
   });
 
+  it('should name the row an onScroll handler moved the focus to, and not the one it left', async () => {
+    const { app, rows, spacer, term, viewport } = await listing();
+    let once = false;
+    viewport.onScroll = () => {
+      if (!once) {
+        once = true;
+        app.input?.focus.focus(rows[2] as Element);
+      }
+    };
+    (rows[0] as Element).onKey = (event) => {
+      if (event.key.name === 'x') {
+        spacer.setProp('height', 10);
+        app.input?.focus.focus(rows[15] as Element);
+      }
+    };
+
+    await term.press('x');
+    await frame(app);
+
+    // the handler's move is the later one: the view follows it and not the move it interrupted
+    expect(app.input?.focus.current.get()).toBe(rows[2]);
+    expect(shown(rows[2] as Element, viewport)).toBe(true);
+  });
+
   it('should leave no request where the layout it read is current, so no frame is asked for', async () => {
     const { rows, spacer } = await listing();
     const tree = (rows[0] as Element).tree;

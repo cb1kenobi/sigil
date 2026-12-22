@@ -164,12 +164,19 @@ function offsetInto(
  */
 export function scrollIntoView(target: Element, opts: ScrollIntoViewOptions = {}): boolean {
   const margin = Math.max(0, Math.trunc(opts.margin ?? 0));
+  const tree = target.tree;
+  const before = tree && owed.get(tree);
   try {
     return reveal(target, margin);
   } finally {
     // in a `finally` because a handler that threw has still scrolled what it
-    // scrolled, and the layout it was racing is still coming
-    defer(target, margin);
+    // scrolled, and the layout it was racing is still coming. And only if no call
+    // inside this one left a request first: the scroll above runs `onScroll`, a handler
+    // may move the focus there, and that move is the later one -- recording this one
+    // over it would name an element the focus has already left
+    if (!tree || owed.get(tree) === before) {
+      defer(target, margin);
+    }
   }
 }
 
@@ -186,6 +193,7 @@ export function scrollIntoView(target: Element, opts: ScrollIntoViewOptions = {}
  */
 interface Reveal {
   margin: number;
+  tree: Tree;
   seen: readonly { at: Element; x: number; y: number }[];
   target: Element;
 }
@@ -228,7 +236,7 @@ function defer(target: Element, margin: number): void {
       seen.push({ at, x: at.scroll?.x ?? 0, y: at.scroll?.y ?? 0 });
     }
   }
-  owed.set(tree, { margin, seen, target });
+  owed.set(tree, { margin, seen, target, tree });
 }
 
 /**
@@ -265,7 +273,9 @@ export function revealAfterLayout(request: Reveal): boolean {
       return false;
     }
   }
-  return request.target.tree ? reveal(request.target, request.margin) : false;
+  // the tree it was asked of, and not any: an element moved to another tree since is that
+  // tree's to reveal
+  return request.target.tree === request.tree ? reveal(request.target, request.margin) : false;
 }
 
 /**

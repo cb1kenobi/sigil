@@ -1061,3 +1061,14 @@ focus, and does not ask. The debug overlay's follow calls `scrollIntoView()` fro
 `onFrame()`, which runs before the frame takes its requests, so what it asks is paid by the
 frame it was made in; it keeps its own wait for a row with a box, which it still needs for a
 pane that was hidden.
+
+**Found by review, and what it left.** A focus move made from `onScroll` -- the case SIG-1371's
+second round saw -- first recorded its request _before_ the outer call's, which then recorded
+over it and named the element the focus had left; the outer call now records only if no call
+inside it did (`should name the row an onScroll handler moved the focus to, and not the one it
+left`). Two limits were left: a target hidden (`display: none`) between the call and the frame
+is revealed from the box it last had, since `reveal()` reads `box` and the layout writes none
+for it -- the immediate scroll has always had the same limit, and the ring already skips what
+a sheet hides; and a request made from inside a frame (an `onScroll` during the reveal, an
+`onMount`) is taken by the **next** frame, which its own marks have already asked for, so it
+is paid there or dropped there like any other.
