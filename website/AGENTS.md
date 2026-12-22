@@ -149,7 +149,10 @@ the second cause. Three things changed in the recorder instead.
   251 ms after it was asked in the failing run and 171 ms in the good one. `should be recorded after it
   has been drawn, and not before` records a fixture that gives up after 100 ms and draws 80 ms after
   an answer; the old answering, made after a quiet of 120, fails it every time, and so does a pump that
-  answers 400 ms late.
+  answers 400 ms late. A failure of the pump is thrown by `settled()` before and after each quiet
+  window, and by `recordSession()` once the run is over, so one in the last window still fails the
+  recording rather than leaving a question unanswered in it; one that comes after the run was stopped
+  is the teardown's and is dropped.
 - **An answer counts as a change in `settled()`**, since `press()` is done when the bytes are on the
   pipe and not when the child has drawn what they let it draw: a window that held an answer is
   followed by another whole one. The windows themselves are left as they were, and that is a decision

@@ -141,7 +141,11 @@ interface Answering {
   answered: number;
   /** Set once the run is over. */
   done: boolean;
-  /** What stopped the answering, which whoever is settling the screen is told, as it was when they answered. */
+  /**
+   * What stopped the answering while the run was still going, which `settled()` throws as soon as it
+   * sees it and `recordSession()` throws once the run is over, so a failure in the last window is not
+   * lost. One that comes after `done` is the teardown's `kill()` cutting off an answer and is not kept.
+   */
   failed?: unknown;
 }
 
@@ -168,7 +172,9 @@ async function answering(run: TerminalRun, state: Answering): Promise<void> {
     try {
       state.answered = await answer(run, state.answered);
     } catch (error) {
-      state.failed = error;
+      if (!state.done) {
+        state.failed = error;
+      }
       return;
     }
     await sleep(ANSWER_MS);
@@ -204,6 +210,10 @@ async function settled(run: TerminalRun, state: Answering, after?: number): Prom
     const seen = run.output.length;
     const told = state.answered;
     await sleep(QUIET_MS);
+    // the pump may have failed during the sleep, and a quiet window would otherwise hide it
+    if (state.failed !== undefined) {
+      throw state.failed;
+    }
     if (run.output.length === seen && state.answered === told) {
       return;
     }
@@ -291,6 +301,10 @@ export async function recordSession(session: Session): Promise<Recorded> {
     run.kill();
     await run.catch(() => undefined);
     await answerer.catch(() => undefined);
+  }
+  // a failure after the last `settled()` has no one else to throw it
+  if (state.failed !== undefined) {
+    throw state.failed;
   }
 
   if (poster === '') {
