@@ -26,7 +26,6 @@
  */
 
 import type { Diagnostic } from './diagnostic.ts';
-import { landsAt } from './discover.ts';
 import { foldDeclarations, DECLARATIONS_RE } from './fold-declarations.ts';
 import { foldReads, READS_RE } from './fold-reads.ts';
 import { MODULE_RE } from './parse-module.ts';
@@ -73,8 +72,6 @@ export function featurePlugins(options: FeaturePluginsOptions): FeaturePlugins {
   const { own, schema, settled } = options;
   const failures: Diagnostic[] = [];
   const removed = new Set<string>();
-  const schemaFile = landsAt(schema);
-  let schemaSeen = false;
 
   const plugins: Plugin[] = [
     {
@@ -100,9 +97,6 @@ export function featurePlugins(options: FeaturePluginsOptions): FeaturePlugins {
             return null;
           }
 
-          if (landsAt(id) === schemaFile) {
-            schemaSeen = true;
-          }
           failures.push(...result.failures);
           for (const name of result.removed) {
             removed.add(name);
@@ -145,10 +139,10 @@ export function featurePlugins(options: FeaturePluginsOptions): FeaturePlugins {
   return {
     finish() {
       const missed = [...settled]
-        .filter(([name, on]) => !on && schemaSeen && !removed.has(name))
+        .filter(([name, on]) => !on && !removed.has(name))
         .map(([name]): Diagnostic => ({
           file: schema,
-          message: `the \`features\` entry of "${escapeControls(name)}", which is settled off, was in no module the build rewrote, so it would be left in the bundle; declare \`features\` as an object literal in the schema`,
+          message: `the \`features\` entry of "${escapeControls(name)}", which is settled off, was in no module the build rewrote, so it would be left in the bundle and the app could switch it on; the schema has to be a module of the app's own that writes \`features\` as an object literal`,
           severity: 'error',
         }));
 

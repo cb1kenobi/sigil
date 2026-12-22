@@ -167,6 +167,10 @@ export function foldReads(
         // an import's own specifiers are not uses
         return false;
 
+      case 'ExportAllDeclaration':
+        reexportAll(node as { exported?: unknown; source?: { value?: string }; start: number });
+        return false;
+
       case 'ExportNamedDeclaration':
         reexport(node);
         // what it declares is asked; its specifiers have been, and a name in one is not a use
@@ -210,7 +214,7 @@ export function foldReads(
       const name = local.name ?? local.value;
       const re =
         from === undefined
-          ? name !== undefined && direct.has(name)
+          ? name !== undefined && (direct.has(name) || namespaces.has(name))
           : (from === RUNTIME_MODULE || from === RENDERER_MODULE) &&
             name !== undefined &&
             (READS as readonly string[]).includes(name);
@@ -221,6 +225,17 @@ export function foldReads(
           `\`${escapeControls(String(name))}\` is re-exported here, so the build cannot see the calls behind the re-export, and a settled-off feature read through it would be left in the bundle; import it where it is called`
         );
       }
+    }
+  }
+
+  /** `export * from '@ttylabs/sigil'` and `export * as sigil from`: every read, passed on unseen. */
+  function reexportAll(node: { source?: { value?: string }; start: number }): void {
+    const from = node.source?.value;
+    if (strict && (from === RUNTIME_MODULE || from === RENDERER_MODULE)) {
+      fail(
+        node.start,
+        `this re-exports everything \`${from}\` has, so the build cannot see the calls made through the re-export, and a settled-off feature read through it would be left in the bundle; import what is called where it is called`
+      );
     }
   }
 

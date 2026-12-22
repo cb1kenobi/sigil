@@ -217,6 +217,34 @@ describe('an option a build closed', () => {
   });
 });
 
+describe('a gate in a built app that names a feature the build settled off', () => {
+  // the build deleted the feature's entry, and a module it did not rewrite still names it (SIG-1368):
+  // a gate that is closed is what the build would have made it, and not a schema that forgot a name
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('should be closed rather than an error, in an app built with something settled', async () => {
+    vi.stubGlobal('__SIGIL_FEATURES__', '{}');
+    const out = await runCommand({
+      argv: ['deploy2'],
+      schema: gated({ features: { other: { default: true } } }),
+    });
+
+    expect(out.err).toContain('Unexpected argument "deploy2"');
+    expect(out.err).not.toContain('SIGIL_FEATURE_UNKNOWN');
+  });
+
+  it('should still be an error in an app that was not built with any', async () => {
+    const out = await runCommand({
+      argv: ['deploy2'],
+      schema: gated({ features: { other: { default: true } } }),
+    });
+
+    expect(out.err).toContain('which the schema does not declare');
+  });
+});
+
 describe('an argument behind a feature', () => {
   it('should be undeclared while the feature is off', async () => {
     const off = await ran(['deploy', 'prod']);

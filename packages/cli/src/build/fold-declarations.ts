@@ -43,7 +43,14 @@
 
 import { sealedResolver, soleSchemaWith, spellingIn } from './bindings.ts';
 import type { Diagnostic } from './diagnostic.ts';
-import { lastPlain, literalString, objectLiteral, propertyKey, unwrapShallow } from './literals.ts';
+import {
+  lastPlain,
+  literalString,
+  objectLiteral,
+  propertyKey,
+  unwrapShallow,
+  type Property,
+} from './literals.ts';
 import { locate, parseModule } from './parse-module.ts';
 import { walk } from './walk.ts';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
@@ -69,6 +76,9 @@ const DECLARING: ReadonlySet<string> = new Set([
   'path',
   'run',
 ]);
+
+/** The properties of an option that say how it is spelled, which a closed one keeps. */
+const SPELLING: ReadonlySet<string> = new Set(['alias', 'format', 'name', 'negate']);
 
 /** What rewriting a module's declarations produced. */
 export interface FoldedDeclarations {
@@ -238,6 +248,16 @@ export function foldDeclarations(
       return true;
     }
 
+    // the later one is the one that runs, and a build that took the first would delete or keep the
+    // wrong declaration; TypeScript refuses it and JavaScript does not
+    if (direct.length > 1 && off.size) {
+      fail(
+        direct[1]!.start,
+        '`feature` is written more than once in this declaration, so the build cannot say which one runs; write it once'
+      );
+      return false;
+    }
+
     for (const member of direct) {
       if (member.type === 'SpreadElement') {
         continue;
@@ -292,26 +312,27 @@ export function foldDeclarations(
     let node: Node = object;
     let parent = parents.get(node);
 
-    // an option is kept as a spelling and closed, because deleting it would free the spelling and
-    // an undeclared option is read as a value: `--turbo` would arrive as `turbo: true`, which is
-    // the one way an end user could reach what the feature turned off. It names no feature, and
-    // what it holds is the spelling alone
-    const spelling = optionSpelling(object, parent);
-    if (spelling !== undefined) {
-      overwritten.push({ end: object.end, start: object.start, text: spelling });
+    // an option is kept as the spellings it declares and closed, because deleting it would free
+    // them and an undeclared option is read as a value: `--turbo` would arrive as `turbo: true`,
+    // the one way an end user could reach what the feature turned off. It names no feature
+    const kept = optionSpelling(object);
+    if (kept !== undefined) {
+      overwritten.push({ end: kept.node.end, start: kept.node.start, text: kept.text });
       sites++;
       return;
     }
 
-    // `command({ ... })` is the literal it wraps, whatever the call is named, and so is the type
-    // syntax around it; an `add()` or a `push()` is the registration and is not a wrapper
+    // `command({ ... })` is the literal it wraps, and so is the type syntax around it; an `add()`
+    // or a `push()` is the registration and is not a wrapper, and neither is any other call, which
+    // may do something besides carry the literal and is not the build's to delete
     while (
       parent &&
       (ERASED.has(parent.type) ||
         (parent.type === 'CallExpression' &&
           parent.arguments.length === 1 &&
           parent.arguments[0] === node &&
-          !registers(parent)))
+          !registers(parent) &&
+          calledCommand(parent)))
     ) {
       node = parent;
       parent = parents.get(node);
@@ -333,8 +354,16 @@ export function foldDeclarations(
     }
 
     if (parent?.type === 'CallExpression' && registers(parent)) {
-      overwritten.push({ end: parent.end, start: parent.start, text: 'void 0' });
-      sites++;
+      if (parent.arguments.length === 1) {
+        overwritten.push({ end: parent.end, start: parent.start, text: 'void 0' });
+        sites++;
+        return;
+      }
+
+      fail(
+        object.start,
+        `this declaration names "${shown}", which is settled off, and is one of several arguments to a call that registers it, which the build cannot take it out of; register it with a call of its own`
+      );
       return;
     }
 
@@ -346,17 +375,74 @@ export function foldDeclarations(
     );
   }
 
+  /** Whether a call is `command(...)` or `something.command(...)`: the one wrapper that is the literal. */
+  function calledCommand(call: Node): boolean {
+    if (call.type !== 'CallExpression') {
+      return false;
+    }
+    const callee = unwrapShallow(call.callee as Expression);
+    return (
+      (callee.type === 'Identifier' && callee.name === 'command') ||
+      (callee.type === 'MemberExpression' &&
+        !callee.computed &&
+        callee.property.type === 'Identifier' &&
+        callee.property.name === 'command')
+    );
+  }
+
   /**
-   * What an option settled off is replaced with, or `undefined` where this is not one.
+   * What an option settled off is replaced with, and the node it replaces, or `undefined` where
+   * this is not one.
    *
-   * An option is read by what spells it: a key of an object that starts with a dash, which is how
-   * an options map names one -- a command is keyed by a name, and a name cannot start with one --
-   * and a `format`, which is how `options.add()` is given one. A `format` is copied as the
-   * source wrote it. Closed by `feature: false`, which `gatedOff()` reads as off with nothing to
-   * look up.
+   * An option is what a value in an `options` map is (whatever its key, since a bare word declares
+   * `--word`), what an `options.add()` is given, what a key that starts with a dash holds, and
+   * what spells a `format`. It keeps every property that says how it is spelled -- `format`,
+   * `name`, `alias` and `negate` are what the registry refuses an option's spellings and
+   * destination from, and the map's own key is the rest -- and a spread, which may carry any of
+   * them, copied as the source wrote them. Closed by `feature: false`, which `gatedOff()` reads
+   * as off with nothing to look up.
    */
-  function optionSpelling(object: ObjectExpression, parent: Node | undefined): string | undefined {
-    const format = object.properties.find(
+  function optionSpelling(object: ObjectExpression): { node: Node; text: string } | undefined {
+    // the type syntax around the literal goes with it: an `as const` is not part of a spelling
+    let node: Node = object;
+    let parent = parents.get(node);
+    while (parent && ERASED.has(parent.type)) {
+      node = parent;
+      parent = parents.get(node);
+    }
+
+    const inMap =
+      parent?.type === 'Property' &&
+      parent.value === node &&
+      parents.get(parent)?.type === 'ObjectExpression' &&
+      (() => {
+        const map = parents.get(parent)!;
+        let holder: Node | undefined = parents.get(map);
+        while (holder && ERASED.has(holder.type)) {
+          holder = parents.get(holder);
+        }
+        return (
+          (holder?.type === 'Property' &&
+            !holder.computed &&
+            propertyKey(holder as Property) === 'options') ||
+          (!parent.computed && (propertyKey(parent as Property) ?? '').startsWith('-'))
+        );
+      })();
+
+    const added =
+      parent?.type === 'CallExpression' &&
+      registers(parent) &&
+      parent.arguments.length === 1 &&
+      (() => {
+        const callee = unwrapShallow(parent.callee as Expression);
+        return (
+          callee.type === 'MemberExpression' &&
+          unwrapShallow(callee.object as Expression).type === 'Identifier' &&
+          (unwrapShallow(callee.object as Expression) as { name: string }).name === 'options'
+        );
+      })();
+
+    const spells = object.properties.some(
       (member) =>
         member.type !== 'SpreadElement' &&
         propertyKey(member) === 'format' &&
@@ -364,15 +450,17 @@ export function foldDeclarations(
         !member.method
     );
 
-    if (format && format.type !== 'SpreadElement') {
-      return `{ format: ${source.slice(format.value.start, format.value.end)}, feature: false }`;
+    if (!inMap && !added && !spells) {
+      return undefined;
     }
 
-    if (parent?.type === 'Property' && parent.value === object && !parent.computed) {
-      return (propertyKey(parent) ?? '').startsWith('-') ? '{ feature: false }' : undefined;
-    }
+    const carried = object.properties
+      .filter(
+        (member) => member.type === 'SpreadElement' || SPELLING.has(propertyKey(member) ?? '')
+      )
+      .map((member) => source.slice(member.start, member.end));
 
-    return undefined;
+    return { node, text: `{ ${[...carried, 'feature: false'].join(', ')} }` };
   }
 
   /** Whether a call registers a declaration: `options.add({ ... })`, `args.push({ ... })`. */

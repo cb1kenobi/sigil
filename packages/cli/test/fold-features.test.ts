@@ -155,6 +155,27 @@ describe('foldReads', () => {
         10,
       ],
       [
+        'a re-export of the namespace',
+        `import * as s from '@ttylabs/sigil';\nexport { s };`,
+        '`s` is re-exported here',
+        2,
+        10,
+      ],
+      [
+        'a star re-export of the package',
+        `export * from '@ttylabs/sigil';`,
+        'this re-exports everything',
+        1,
+        1,
+      ],
+      [
+        'a namespace re-export of the renderer',
+        `export * as r from '@ttylabs/sigil/renderer';`,
+        'this re-exports everything',
+        1,
+        1,
+      ],
+      [
         'a re-export of a local binding of it',
         `${sigil}export { setFeature };`,
         '`setFeature` is re-exported here',
@@ -319,6 +340,70 @@ export default {
     expect(code).toContain(`options.add({ format: '--x [v]', feature: false })`);
     expect(code).not.toContain('off');
     expect(code).not.toContain('desc');
+  });
+
+  it('should keep an option whose key is a bare word, which declares the dashed spelling', () => {
+    const { code } = declarations(
+      `export default { options: { turbo: { feature: 'off', desc: 'T' } } };`
+    );
+
+    expect(code).toBe(`export default { options: { turbo: { feature: false } } };`);
+  });
+
+  it('should keep an option written in parentheses or with a type assertion, and drop the wrapper with it', () => {
+    const { code } = declarations(
+      `export default { options: { '--a': ({ feature: 'off' }), '--b': { feature: 'off' } as const } };`
+    );
+
+    expect(code).toBe(
+      `export default { options: { '--a': { feature: false }, '--b': { feature: false } } };`
+    );
+  });
+
+  it('should keep the name, the alias and the negation of an option, which spell it as well', () => {
+    const { code } = declarations(
+      `export default { options: { '-q': { name: 'quick', alias: ['--fast'], negate: true, desc: 'D', feature: 'off' } } };`
+    );
+
+    expect(code).toBe(
+      `export default { options: { '-q': { name: 'quick', alias: ['--fast'], negate: true, feature: false } } };`
+    );
+  });
+
+  it('should keep an option handed to options.add() by its name alone', () => {
+    const { code } = declarations(
+      `export default { async hook({ options }) { await options.add({ name: 'turbo', feature: 'off' }); } };`
+    );
+
+    expect(code).toContain(`options.add({ name: 'turbo', feature: false })`);
+  });
+
+  it('should refuse a declaration it would delete from among several arguments of a call', () => {
+    const { code, failures } = declarations(
+      `export default { hook({ args }) { args.push('[entry]', { name: 'x', feature: 'off' }); } };`
+    );
+
+    expect(failures).toHaveLength(1);
+    expect(failures[0]!.message).toContain('one of several arguments');
+    expect(code).toContain("'[entry]'");
+  });
+
+  it('should not delete a call it does not know is a declaration, whatever its argument says', () => {
+    const { failures } = declarations(
+      `const sent = [track({ feature: 'off' }), 2];\nexport default { commands: {} };`
+    );
+
+    expect(failures).toHaveLength(1);
+    expect(failures[0]).toMatchObject({ line: 1, severity: 'error' });
+  });
+
+  it('should refuse a feature written twice in one declaration', () => {
+    const { failures } = declarations(
+      `export default { commands: { a: { feature: 'off', feature: 'on', run() {} } } };`
+    );
+
+    expect(failures).toHaveLength(1);
+    expect(failures[0]!.message).toContain('written more than once');
   });
 
   it('should delete the entries of the features block that are settled off, and keep the others', () => {
@@ -508,7 +593,11 @@ describe('featurePlugins', () => {
         )
       ).toBeNull();
     }
-    expect(finish()).toEqual([]);
+    // nothing was rewritten, so the entry of what is settled off is still there, and that is the
+    // one thing it says: a schema this build does not own is a name the app could switch on
+    expect(finish().map((one) => one.message)).toEqual([
+      expect.stringContaining('the `features` entry of "off"'),
+    ]);
   });
 
   it('should collect what each plugin refuses, and hand it back once the bundle is made', () => {
@@ -528,6 +617,18 @@ describe('featurePlugins', () => {
     expect(finish().map((one) => one.message)).toEqual([
       expect.stringContaining('the build can delete one only where'),
       expect.stringContaining('is used as a value rather than called'),
+      expect.stringContaining('the `features` entry of "off"'),
+    ]);
+  });
+
+  it('should say so when the schema is never rewritten, because it is not the app’s own', () => {
+    const { finish } = featurePlugins({ own: () => false, schema: FILE, settled: SETTLED });
+
+    expect(finish()).toEqual([
+      expect.objectContaining({
+        file: FILE,
+        message: expect.stringContaining('could switch it on'),
+      }),
     ]);
   });
 
@@ -798,6 +899,64 @@ describe('sigil build, folding settled features out of the code', () => {
 
       expect(process.exitCode, err).toBeFalsy();
       expect(readFileSync(join(dep, 'index.js'), 'utf-8')).toContain(NAME);
+    }, 60_000);
+
+    it('should run an app whose dependency declares an option the settled feature gates, with it closed', async () => {
+      // a module the build does not own keeps the name it is gated by, and the built app does not
+      // declare that feature any more: the gate is closed, and not a crash
+      const dep = join(app, 'node_modules', 'gated-dep');
+      const { mkdirSync } = await import('node:fs');
+
+      mkdirSync(dep, { recursive: true });
+      writeFileSync(
+        join(dep, 'package.json'),
+        '{ "name": "gated-dep", "type": "module", "main": "index.js" }'
+      );
+      writeFileSync(
+        join(dep, 'index.js'),
+        `export const table = { '--deep': { desc: 'deep', feature: '${NAME}' } };\n`
+      );
+      const open = join(app, 'src', 'commands', 'open.js');
+      writeFileSync(
+        open,
+        `import { table } from 'gated-dep';\n${readFileSync(open, 'utf-8').replace(
+          /options: \{ '--tint'[^\n]*\n/,
+          'options: table,\n'
+        )}`
+      );
+
+      const { err } = await build({ [NAME]: false });
+
+      expect(process.exitCode, err).toBeFalsy();
+      const ran = ask(['open'], NAME);
+      expect(ran.status, ran.stderr).toBe(0);
+      expect(ran.stdout).toContain('open ran violet=false');
+      const refused = ask(['open', '--deep'], NAME);
+      expect(refused.status).toBe(2);
+      expect(refused.stderr).toContain('Unknown option "--deep"');
+    }, 60_000);
+
+    it('should fail the build when the schema is not a module of the app, so the name stays declared', async () => {
+      // the schema is re-exported from a directory the app does not own, so nothing is rewritten
+      // there, and a name settled off that stayed declared could be switched on by the person
+      // running the app
+      const outside = tempDir('sigil-fold-schema-');
+      const schema = readFileSync(join(app, 'src', 'index.js'), 'utf-8').replace(
+        /'\.\/commands\/(\w+)\.js'/g,
+        (_all, name: string) => JSON.stringify(join(app, 'src', 'commands', `${name}.js`))
+      );
+
+      writeFileSync(join(outside, 'schema.js'), schema);
+      writeFileSync(
+        join(app, 'src', 'index.js'),
+        `export { default } from ${JSON.stringify(join(outside, 'schema.js'))};\n`
+      );
+
+      const { err } = await build({ [NAME]: false });
+
+      expect(process.exitCode).toBe(1);
+      expect(err).toContain(`the \`features\` entry of "${NAME}", which is settled off`);
+      expect(existsSync(join(out, 'folded-feature.mjs'))).toBe(false);
     }, 60_000);
   });
 });

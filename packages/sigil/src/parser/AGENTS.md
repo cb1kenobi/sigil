@@ -4627,8 +4627,9 @@ every declaration.
     argv, which was checked by building without it. There is no test of that half, because a
     build cannot be asked to skip it; the settle tests pin what the tree loses instead.
   - **The map holds the names settled on and none settled off (SIG-1368).** A name settled off
-    is in no byte of the bundle, and the map is a byte of it, so the define is `{"a":true}` and
-    `{}` when nothing is settled on. The runtime's rule is unchanged and needs nothing for it: a
+    is in no byte of the bundle, and the map is a byte of it, so the define is `{"a":true}`, and
+    `{}` when nothing is settled on -- written anyway, since its presence is how a built app knows it was built with
+    a feature settled (`builtWithSettled()`). The runtime's rule is unchanged and needs nothing for it: a
     name the store does not hold is _undeclared_, which reads `false`, and `setFeature()` of it
     throws `SIGIL_FEATURE_UNKNOWN` -- so a read the build could not fold still answers `false`
     for a name settled off. **The promise is scoped and the docs say what it is.** `sigil build`
@@ -4651,8 +4652,13 @@ every declaration.
     (`fold-declarations.ts`).** Settled on, the `feature` property is removed -- the declaration
     is an ordinary one. Settled off, a command or an argument is deleted whole, an inline `run`
     included, from the array, the object or the `add()`/`push()` call it is an item of (a
-    `command({ ... })` or a TypeScript wrapper is climbed through). **An option is the exception: it
-    is kept as `{ feature: false }`** (with its `format` for an `options.add()`), because deleting it
+    `command({ ... })` or a TypeScript wrapper is climbed through; any other call is not, since it may
+    do something besides carry the literal, and an `add()` or a `push()` given several arguments is
+    refused rather than voided whole). **An option is the exception: it is kept as `{ feature: false }`**
+    beside what spells it -- `format`, `name`, `alias`, `negate` and any spread, copied as written,
+    since the registry refuses an option's spellings and destination from the whole declaration. An
+    option is a value in an `options` map whatever its key (a bare word declares `--word`), what an
+    `options.add()` is given, and what has a `format`. Deleting one
     frees its spelling and an undeclared spelling is read as a value -- `--turbo` would arrive as
     `turbo: true`, the one way an end user could reach what the feature turned off, and the rule
     SIG-1366 wrote ("a disabled option's spelling is refused") would break in a built app. So
@@ -4660,7 +4666,20 @@ every declaration.
     is a build's answer and not a gate, and it names nothing. A settled-on feature's entry in
     `features` is **kept**, because deleting it makes the name undeclared and a read the build could
     not fold would flip to `false`; a settled-off entry is deleted with the schema's other
-    references, and a name settled off whose entry was in no module the build rewrote is a failure.
+    references, and a name settled off whose entry was in no module the build rewrote is a failure, which is also the
+    answer for a schema that is not a module of the app's own (a re-export from outside its root): left
+    declared, the name would be one the person running the app could switch on. A `feature` in any
+    object literal that names a settled feature is read as a declaration, so a record of the app's own
+    that happens to hold one loses it, or fails the build where it is settled off and cannot be
+    deleted; the name is the app's own and is not a collision that has been found.
+  - **A gate that names a feature the build took out is closed at run time, not an error.** A
+    module the build does not rewrite -- a dependency, a shared helper outside the root -- may still
+    declare `feature: 'x'` for a name this build settled off, and the schema no longer declares it:
+    `gatedOff()` answered `SIGIL_FEATURE_UNKNOWN`, which crashed a command that was open. In an
+    app built with anything settled (`builtWithSettled()`: the define is written even as `{}`) an
+    undeclared name in a gate is a gate that is closed, which is what the build would have made it.
+    An unbuilt app keeps the error, and so does a typo in a built one that settled nothing. A
+    hand-written `feature: false` on any declaration reads the same as a build-written one: closed.
   - **A read of a settled feature is a constant (`fold-reads.ts`).** `getFeature('x')` is the
     boolean; `useFeature('x')` is a `new Computed(() => v)`, imported from
     `@ttylabs/sigil/signals` under a prefix `choosePrefix()` chose, the way the template compile
@@ -4682,9 +4701,10 @@ every declaration.
     package in a module that names a read; and a callee the build cannot resolve to the import
     that is given a literal naming a name settled off. The first selector is textual -- a module
     that never contains the word `feature` cannot carry a `feature` in from a spread, which is
-    why the spread check is limited to modules that say it. `export * from '@ttylabs/sigil'` is
-    not an error by itself; it is caught where a call it re-exports is made through a callee the
-    build cannot resolve.
+    why the spread check is limited to modules that say it. `export * from '@ttylabs/sigil'`, `export * as ns
+    from` it and `export { ns }` of a namespace import are errors too: a call made through a
+    re-export is one the build cannot see. A `feature` written twice in one declaration is, because
+    the later one runs and the build must not take the first.
   - **A module's own gate cannot be settled off.** A command module whose `export default`
     carries `feature` is the module the placeholder routes to, and deleting it from inside would
     leave a placeholder that loads nothing. The build fails and says to put the gate on the

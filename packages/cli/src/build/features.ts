@@ -210,12 +210,14 @@ export function settledOut(
  * snippet of source: the value is a JSON string literal holding the JSON.
  *
  * @param settled - Each settled name and whether it is on.
- * @returns The define map, which is empty when nothing is settled on.
+ * @returns The define map, which is empty when nothing is settled at all.
  */
 export function featuresDefine(settled: ReadonlyMap<string, boolean>): Record<string, string> {
   const on = Object.fromEntries([...settled].filter(([, value]) => value));
 
-  return Object.keys(on).length === 0 ? {} : { [FEATURES_DEFINE]: quote(JSON.stringify(on)) };
+  // written even where it is `{}`, because that is how a built app knows it was built with a
+  // feature settled, which is what closes a gate that names one this build took out
+  return settled.size === 0 ? {} : { [FEATURES_DEFINE]: quote(JSON.stringify(on)) };
 }
 
 /**
