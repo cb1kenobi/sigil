@@ -156,6 +156,26 @@ describe('measureSpawn', () => {
     expect(big.rss.median - small.rss.median).toBeGreaterThan(150 * 1024 * 1024);
   });
 
+  it('should not count what the harness held when it spawned the child', async () => {
+    // Linux carries ru_maxrss across exec, so a child read at least the harness's
+    // resident size: every row of a whole run was about 300 MB, `node -e ''` included
+    const held = Buffer.alloc(300 * 1024 * 1024, 1);
+    const harness = process.memoryUsage().rss;
+    expect(harness).toBeGreaterThan(300 * 1024 * 1024);
+    const [small] = await measureSpawn({
+      commands: [{ name: 'small', command: process.execPath, args: ['-e', '0'] }],
+      rounds: 1,
+      runs: 1,
+      warmup: 0,
+      rssRuns: 2,
+    });
+
+    // read after the spawns, so the allocation is still held while they run
+    expect(held.at(-1)).toBe(1);
+    expect(small.rss.median).toBeGreaterThan(10 * 1024 * 1024);
+    expect(small.rss.median).toBeLessThan(harness - 200 * 1024 * 1024);
+  });
+
   it('should not count a process the command started in turn as the command', async () => {
     // the environment is inherited, so a node that a launcher starts would write the
     // memory file too. This child hands a 300 MiB grandchild the file and then takes

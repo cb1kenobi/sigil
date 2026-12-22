@@ -277,6 +277,19 @@ ignored so that no command pays to fill a pipe, and takes memory from separate r
   between two samples. Verified on macOS that the value is in KiB as libuv reports
   it, against `process.memoryUsage().rss` (249.7 MiB against 249.7 MiB after a
   200 MiB allocation).
+- **On Linux it is `VmHWM` from `/proc/self/status`, because `ru_maxrss` there is not
+  the child's (SIG-1351).** The kernel carries it across `exec`, and the address space
+  a child had before `exec` was a copy of the harness's. So the first baseline from
+  the x64 Linux machine had one `rss` per suite, the same for every row and rising
+  from suite to suite -- 300,597,248 bytes for `node -e ''`, every sigil app and
+  oclif alike -- which was the harness's resident size, not any child's. `VmHWM` is the
+  high-water mark of the address space the process has now, which `exec` replaced.
+  Where it cannot be read the preload writes nothing and the result has no `rss`,
+  since no figure is better than the harness's under the child's name. macOS and
+  Windows keep `maxRSS`, which is the child's own there. `should not count what the
+  harness held when it spawned the child` in `lib/spawn.test.mjs` holds 300 MiB in the
+  test process while it measures `node -e 0`, and runs on Linux in CI. The test
+  that was already there could not see it, because a test process is small.
 - **A timed run never has the preload,** which a test pins from inside the child by
   logging `NODE_OPTIONS` and the memory file's variable on every run. What it
   measures is **the peak of that process**: a command that spawns grandchildren does
@@ -1002,8 +1015,9 @@ order a reader meets it.
   sigil's first runs were slower than Ink's slice on this scenario, and so was the
   2026-12-20 baseline: 542 µs a frame against 447 (SIG-1341). SIG-1344 is what moved it --
   a canvas that follows its content is laid out from what the last frame kept, so a
-  one-row scroll no longer places every row of the window again -- and the 2026-12-22
-  baseline, on another machine, has 191 µs against 358. Nothing here was tuned to it.
+  one-row scroll no longer places every row of the window again -- and the baseline
+  recorded after it, on another machine, has sigil ahead of Ink (the README's table
+  says by how much). Nothing here was tuned to it.
 - **`first-frame` runs on a pty, through `@ttylabs/pty`, with the environment pinned** (`link:../packages/pty`),
   because `runApp()` refuses a pipe and Ink's alternate screen wants a terminal, and
   Bun's `terminal` is not available under node. The clock starts before `spawn()` and
