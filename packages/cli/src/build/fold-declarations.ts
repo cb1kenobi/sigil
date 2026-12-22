@@ -354,9 +354,17 @@ export function foldDeclarations(
     }
 
     if (parent?.type === 'CallExpression' && registers(parent)) {
-      if (parent.arguments.length === 1) {
-        overwritten.push({ end: parent.end, start: parent.start, text: emptied(parent) });
+      if (parent.arguments.length === 1 && unread(parent)) {
+        overwritten.push({ end: parent.end, start: parent.start, text: 'void 0' });
         sites++;
+        return;
+      }
+
+      if (parent.arguments.length === 1) {
+        fail(
+          object.start,
+          `this declaration names "${shown}", which is settled off, and what the call that registers it returns is used here, which the build would have nothing to give; register it in a statement of its own, awaited or not`
+        );
         return;
       }
 
@@ -376,33 +384,37 @@ export function foldDeclarations(
   }
 
   /**
-   * What stands in for a registering call the build took out, so that it parses and joins
-   * onto nothing in an app written without semicolons.
+   * Whether nothing reads what a registering call returns, so that the build can take the call
+   * out by writing `void 0` in its place: the call is a statement of its own, the operand of an
+   * `await` that is one, or the body of an arrow function.
    *
-   * - The whole of a statement is `void 0`. A `(` there would continue a previous line that has
-   *   no semicolon, so `finish()` then `(void 0)` would call what `finish()` returned.
-   * - Where the call is read from, it is `(void 0)`, since `void 0.then(done)` and
-   *   `2 ** void 0` do not parse.
-   * - Where it is read from and also starts a statement, as in `commands.add(...).then(done)`,
-   *   it is `undefined`, which neither of those rules can refuse.
+   * Anywhere else the app uses the result -- `.then(done)`, a `const`, a length -- and `void 0`
+   * there would build and then throw, or quietly be `undefined`, when the app runs. A `void 0`
+   * opens no statement with `(`, so it joins onto nothing in an app written without semicolons.
    *
    * @param call - The `add()` or `push()` call.
-   * @returns The text to write in its place.
+   * @returns Whether its result goes unread.
    */
-  function emptied(call: Node): string {
+  function unread(call: Node): boolean {
     let node = call;
     let holder = parents.get(node);
-    if (holder?.type === 'ExpressionStatement') {
-      return 'void 0';
-    }
-    // climb while the call is the leftmost part of what holds it
-    while (holder && holder.start === node.start && holder.type !== 'ExpressionStatement') {
+    const climb = (): void => {
+      while (holder?.type === 'ParenthesizedExpression') {
+        node = holder;
+        holder = parents.get(node);
+      }
+    };
+    climb();
+    if (holder?.type === 'AwaitExpression') {
       node = holder;
       holder = parents.get(node);
+      climb();
+      return holder?.type === 'ExpressionStatement';
     }
-    return holder?.type === 'ExpressionStatement' && holder.start === node.start
-      ? 'undefined'
-      : '(void 0)';
+    return (
+      holder?.type === 'ExpressionStatement' ||
+      (holder?.type === 'ArrowFunctionExpression' && (holder as { body: Node }).body === node)
+    );
   }
 
   /** Whether a call is `command(...)` or `something.command(...)`: the one wrapper that is the literal. */

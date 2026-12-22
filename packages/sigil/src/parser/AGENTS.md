@@ -4658,7 +4658,11 @@ every declaration.
     included, from the array, the object or the `add()`/`push()` call it is an item of (a
     `command({ ... })` or a TypeScript wrapper is climbed through; any other call is not, since it may
     do something besides carry the literal, and an `add()` or a `push()` given several arguments is
-    refused rather than voided whole). **An option is the exception: it is kept as `{ feature: false }`**
+    refused rather than voided whole). A call taken out is written as `void 0`, so only where nothing
+    reads what it returns -- a statement of its own, the operand of an `await` that is one, or an
+    arrow function's body. Anywhere else (`.then(done)`, a `const`, a length) the build fails naming
+    the place, since a stand-in would build and then throw or be `undefined` when the hook runs, and
+    `(void 0)` opening a statement would continue a line with no semicolon. **An option is the exception: it is kept as `{ feature: false }`**
     beside what spells it -- `format`, `name`, `alias`, `negate` and any spread, copied as written,
     since the registry refuses an option's spellings and destination from the whole declaration. An
     option is a value in an `options` map whatever its key (a bare word declares `--word`), what an

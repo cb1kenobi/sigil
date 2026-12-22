@@ -107,7 +107,7 @@ A feature the environment can turn on is a runtime feature. `sigil build` and `s
 
 - A settled name is not asked of the environment, the config or `decideFeatures`.
 - **Settled on:** a read of it is the constant `true`, its gates are dropped so what they gated is ordinary, and `setFeature()` refuses the name with [`SIGIL_FEATURE_SETTLED`](errors.md#sigil_feature_settled).
-- **Settled off:** a command or an argument it gates is deleted, inline `run` included, and a routed command it gates is left out with its subcommands, so its module is not in the bundle. An option it gates is kept only as a spelling that is refused. A read of it is the constant `false`, and the name is not in the built app at all, so `setFeature()` of it fails with `SIGIL_FEATURE_UNKNOWN`.
+- **Settled off:** a command or an argument it gates is deleted, inline `run` included, and a routed command it gates is left out with its subcommands, so its module is not in the bundle. An option it gates is kept only as a spelling that is refused, so the spelling itself ships. A read of it is the constant `false`, and the name is not in the built app at all, so `setFeature()` of it fails with `SIGIL_FEATURE_UNKNOWN`.
 - A name the schema does not declare fails the build, and `sigil check` reports it.
 
 A feature settled off leaves no recognisable reference to itself in what the build writes, for the modules of your own app. Where the build cannot read what such a feature touches, it fails and names the file and the place, rather than leaving the name behind. Import what a feature gates **inside** the branch that reads it, so a settled-off branch takes the module with it:

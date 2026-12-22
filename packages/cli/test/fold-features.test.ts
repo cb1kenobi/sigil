@@ -309,20 +309,36 @@ export default {
     expect(code).not.toContain('off');
     expect(code).toContain(`keep: { desc: 'k' }`);
     expect(code).toContain(`list: [{ name: 'a' }, { name: 'd' }]`);
-    expect(code).toContain(`await (void 0);`);
+    expect(code).toContain(`await void 0;`);
     // the one settled on is an ordinary declaration
     expect(code).toContain(`commands.add({ name: 'y', run() {} })`);
   });
 
-  it('should leave a registering call it took out parseable where something reads its result', () => {
-    // `void 0.then(done)` is a SyntaxError, since an identifier cannot follow a numeric literal
-    const { code } = declarations(
-      `export default { async hook({ commands }) { commands.add({ name: 'x', feature: 'off', run() {} }).then(done); return 2 ** commands.add({ feature: 'off' }); } };`
+  it('should refuse to take out a registering call whose result the app uses', () => {
+    // `void 0` there would build, and then throw or be `undefined` when the hook runs
+    for (const used of [
+      `commands.add({ name: 'x', feature: 'off' }).then(done);`,
+      `const cmd = await commands.add({ name: 'x', feature: 'off' });`,
+      `return 2 ** args.push({ name: '[x]', feature: 'off' });`,
+      `const p = commands.add({ name: 'x', feature: 'off' });`,
+    ]) {
+      const source = `export default { async hook({ args, commands }) { ${used} } };`;
+      const { code, failures } = declarations(source);
+
+      expect(failures, used).toHaveLength(1);
+      expect(failures[0]!.message).toContain('register it in a statement of its own');
+      expect(code, used).toBe(source);
+    }
+  });
+
+  it('should take out a registering call nothing reads, as a statement, awaited or an arrow body', () => {
+    const { code, failures } = declarations(
+      `export default { async hook({ commands }) { commands.add({ name: 'a', feature: 'off' }); await (commands.add({ name: 'b', feature: 'off' })); list.forEach((d) => commands.add({ ...d, feature: 'off' })); } };`
     );
 
-    // a statement does not open with `(`, which would continue a line with no semicolon
+    expect(failures).toEqual([]);
     expect(code).toBe(
-      `export default { async hook({ commands }) { undefined.then(done); return 2 ** (void 0); } };`
+      `export default { async hook({ commands }) { void 0; await (void 0); list.forEach((d) => void 0); } };`
     );
   });
 
@@ -333,9 +349,7 @@ export default {
         `  async hook({ commands }) {`,
         `    const done = finish()`,
         `    commands.add({ name: 'x', feature: 'off', run() {} })`,
-        `    const next = finish()`,
-        `    commands.add({ name: 'y', feature: 'off' }).then(done)`,
-        `    return next`,
+        `    return done`,
         `  },`,
         `}`,
       ].join('\n')
@@ -343,7 +357,6 @@ export default {
 
     // `finish()` then `(void 0)` on the next line would be `finish()(void 0)`: a call of its result
     expect(code).toContain(`const done = finish()\n    void 0\n`);
-    expect(code).toContain(`const next = finish()\n    undefined.then(done)\n`);
   });
 
   it('should delete an argument settled off from an array and leave the others where they were', () => {
