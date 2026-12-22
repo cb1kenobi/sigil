@@ -1572,10 +1572,10 @@ it.
   router is `undefined` for one reason only: an app that refused to start, with no
   terminal on both ends. That app never calls its component, so a body -- which is the
   only place `useApp()` can be called -- always has one. `useApp()` therefore returns
-  `App & { readonly input: InputRouter }`, a type-only narrowing with one cast behind
+  `App & { readonly input: InputRouter }`, a narrowing with one cast behind
   it, where the one provider of `AppContext` in the repository is the line in `runApp()` that
   comes after the refusal has returned (`AppContext` is public, and an embedder that provides
-  it with an `App` of its own has made its own promise about `input`). What `runApp()` returns keeps `InputRouter | undefined`,
+  it with an `App` of its own may leave `input` out, which is what the check below is for). What `runApp()` returns keeps `InputRouter | undefined`,
   because that is where a refusal shows, and `AppContext` itself stays `App | undefined`
   for the component that works with or without an app. **`useApp()` checks what the cast
   promises (SIG-1385):** an `app.input` of `undefined` throws `SIGIL_APP_WITHOUT_INPUT`, after
