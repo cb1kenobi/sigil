@@ -1,4 +1,4 @@
-import { recordSession, said } from '../scripts/lib/demo-session.ts';
+import { recordSession, said, type Session } from '../scripts/lib/demo-session.ts';
 import { SESSIONS } from '../scripts/lib/demo-sessions.ts';
 import {
   demoCapture,
@@ -8,6 +8,7 @@ import {
   isInteractive,
 } from '../src/lib/demo-data.ts';
 import { readRecording } from '../src/lib/gallery-data.ts';
+import { strip } from '@ttylabs/sigil/ansi';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -102,5 +103,47 @@ describe('the demo recordings', () => {
 
     assert.notEqual(slower, cast, 'the recording shows no frame time to measure');
     assert.equal(said(slower, session), said(cast, session));
+  });
+});
+
+/**
+ * A canvas asks the terminal where the cursor is and gives up on the answer after 250 ms, and the
+ * recorder used to answer when the screen was next settled -- so on a busy machine the answer was
+ * late, the first wheel notch of `08-scroll.js` was spent asking again, and the film of it was
+ * different (SIG-1373). The fixture gives up after 100 ms, which the old answer, made after a quiet
+ * of 120, always missed. A screen is also only quiet a whole `QUIET_MS` after an answer, since the
+ * child reacts to it and `press()` is done when the bytes are on the pipe.
+ */
+describe('a screen that waits on an answer', () => {
+  const session: Session = {
+    demo: 'website/test/fixtures/asks-then-draws.mjs',
+    rows: 6,
+    starts: 'first screen',
+    steps: [{ keys: [], poster: true }],
+  };
+
+  it('should be recorded after it has been drawn, and not before', async () => {
+    const { cast } = await recordSession(session);
+    // the first line is the header, the second hides the cursor, and the third is the first screen
+    const opening = JSON.parse(cast.split('\n')[2]!) as [number, string, string];
+
+    assert.match(strip(opening[2]), /first screen\s+located/u);
+    assert.doesNotMatch(strip(opening[2]), /timed out/u);
+  });
+});
+
+describe('the recordings of a list whose focus readout is drawn a frame late', () => {
+  it('should wait for the readout, which is on the screen they open with', () => {
+    for (const demo of ['demos/element/08-scroll.js', 'demos/element/09-virtual.js']) {
+      const session = SESSIONS.find((it) => it.demo === demo)!;
+      const [, , opening] = JSON.parse(readFileSync(castOf(demo), 'utf-8').split('\n')[2]!) as [
+        number,
+        string,
+        string,
+      ];
+
+      assert.match(strip(opening), /focus: the scroll box itself/u, demo);
+      assert.equal(session.starts, 'focus: the scroll box itself', demo);
+    }
   });
 });
