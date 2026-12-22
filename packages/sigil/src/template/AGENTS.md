@@ -688,7 +688,8 @@ grep for `new Error`.
   a control character). Elements: `SIGIL_NO_CHILDREN` (an element inside `<text>`,
   children on a `<raw>`, `insertBefore()` on anything but a box),
   `SIGIL_ELEMENT_TREE` (an element inside itself, a root moved, a `before` that is
-  not a child), `SIGIL_SET_STATE_FOCUS` and `SIGIL_FOCUS_UNSETTLED`.
+  not a child), `SIGIL_SET_STATE_FOCUS` and `SIGIL_FOCUS_UNSETTLED`. (`SIGIL_FOCUS_MOVES_UNSETTLED`, which
+  shares the group in the table, is the input stack's: see `src/input/AGENTS.md`.)
   Components: `SIGIL_OWNED_HOOK`. Styles: `SIGIL_STYLESHEET_SYNTAX` (structure,
   at-rules, keyframes, layers and media queries), `SIGIL_SELECTOR_SYNTAX`,
   `SIGIL_STYLE_VALUE` (every value parser, the shorthands and the easings -- about

@@ -544,19 +544,6 @@ parent.insertBefore(parent, undefined); // refused: an element cannot contain it
 parent.insertBefore(child, stranger); // refused: `stranger` is not a child of `parent`
 ```
 
-## SIGIL_FOCUS_UNSETTLED
-
-Focus kept moving and did not settle.
-
-Each `onFocusChange` handler is told when its element gains or loses the focus. A handler that moves the focus elsewhere causes another announcement, and when two handlers hand it to each other that goes on for ever. sigil gives up when one element has been told a hundred times in one move, forgets what each element was last told, and raises this error.
-
-**Fix.** Make the handlers agree. A handler that moves the focus should do it for one reason and then stop, usually by checking where the focus already is. The usual cycle is two elements that each send the focus to the other.
-
-```js
-first.onFocusChange = (_, focused) => focused && input.focus.focus(second);
-second.onFocusChange = (_, focused) => focused && input.focus.focus(first); // a cycle
-```
-
 ## SIGIL_FOCUS_MOVES_UNSETTLED
 
 onMove listeners kept moving the focus and did not settle.
@@ -568,6 +555,19 @@ onMove listeners kept moving the focus and did not settle.
 ```js
 input.focus.current.onMove((_, next) => next === first && input.focus.focus(second));
 input.focus.current.onMove((_, next) => next === second && input.focus.focus(first)); // a cycle
+```
+
+## SIGIL_FOCUS_UNSETTLED
+
+Focus kept moving and did not settle.
+
+Each `onFocusChange` handler is told when its element gains or loses the focus. A handler that moves the focus elsewhere causes another announcement, and when two handlers hand it to each other that goes on for ever. sigil gives up when one element has been told a hundred times in one move, forgets what each element was last told, and raises this error.
+
+**Fix.** Make the handlers agree. A handler that moves the focus should do it for one reason and then stop, usually by checking where the focus already is. The usual cycle is two elements that each send the focus to the other.
+
+```js
+first.onFocusChange = (_, focused) => focused && input.focus.focus(second);
+second.onFocusChange = (_, focused) => focused && input.focus.focus(first); // a cycle
 ```
 
 ## SIGIL_NO_CHILDREN
