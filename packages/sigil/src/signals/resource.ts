@@ -19,7 +19,7 @@
  * ```
  */
 
-import { effect } from './effect.js';
+import { effect, refuseBareInComponent } from './effect.js';
 import { Computed, State, untrack } from './graph.js';
 
 /** Makes the effect a resource runs its loads from. Both `effect()` and the renderer's `createEffect()` fit. */
@@ -104,6 +104,11 @@ export function resource<K, V>(
   load: (key: K, signal: AbortSignal) => V | PromiseLike<V>,
   options: ResourceOptions<K, V> = {}
 ): Resource<V | undefined> {
+  // a resource that brings its own `effect` has said whose it is, which is what
+  // `createResource()` does; the default is the unowned one and is refused in a body
+  if (!options.effect) {
+    refuseBareInComponent('resource');
+  }
   const snap = new State<Snapshot<V>>({
     error: undefined,
     pending: false,

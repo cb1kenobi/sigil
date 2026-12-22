@@ -43,7 +43,7 @@ import { errorHandler as defaultErrorHandler } from '../error-handler.js';
 import type { Capabilities, DetectOptions } from '../input/capabilities.js';
 import type { InputRouter } from '../input/index.js';
 import type { Box } from '../layout/index.js';
-import { captureSlot, handOver } from '../signals/effect.js';
+import { captureSlot, handOver, runAsComponentBody } from '../signals/effect.js';
 import { createEffects, type Effects, untrack } from '../signals/index.js';
 import { type AnimationFrame, Animator } from '../style/animate.js';
 import {
@@ -1407,7 +1407,7 @@ export function render(component: () => Element, opts: RenderOptions = {}): Rend
         // so a timer armed under this renderer finds the terminal's hook without
         // being handed the terminal (SIG-653)
         hearTimersOn(owner, terminal.stdin);
-        return component();
+        return runAsComponentBody(component);
       },
       scope.effect,
       onError

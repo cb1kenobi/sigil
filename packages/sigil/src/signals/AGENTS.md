@@ -1002,9 +1002,47 @@ has no owner: it lives until the disposer it returned (or `resource().dispose()`
 second is on `renderer`, belongs to the current owner and is disposed with the component. The
 names stay, because the signals layer sits below the owner tree and `effect()` is the TC39-shaped
 name; the README's `sigil/signals` section opens with a two-row table, the `sigil/renderer`
-section points back at it, and the skill carries the same table. A coded diagnostic for a bare
-`effect()` in a body, which an earlier version of the ticket proposed, was not part of this
-decision and is not here.
+section points back at it, and the skill carries the same table. The coded diagnostic for a
+bare `effect()` in a body, which the first version of the ticket proposed and the second left
+out, is the entry below (SIG-1382).
+
+**A bare `effect()` or `resource()` called while a component body runs throws
+`SIGIL_BARE_EFFECT_IN_COMPONENT` (SIG-1382), with `unowned()` as the way out.** Decided to
+throw rather than warn: a bare effect made in a body is never ended by the component, so it
+keeps running against a tree that is gone, and a warning is the form that gets ignored until the
+app leaks. Four decisions came with it.
+
+- **How the signals layer knows.** One module-level boolean in `effect.ts`, set by
+  `runAsComponentBody()` and read by `refuseBareInComponent()`. Neither is on the entry
+  (`signals/index.ts`), like `adoptIntoRun()`, so only a module that imports `effect.js` by path
+  can set it, and in practice that is the renderer: `runComponent()` in `renderer/owner.ts`
+  and the root call in `render()`. The layer reads a boolean and imports nothing, which is the
+  direction the dependency runs. It is the same seam `setOwnerPath()` is for the path line.
+- **What "in a body" means: the synchronous call of the component function, under an owner.**
+  Not an effect's body, first run or later: the boolean is cleared for the length of one, so a
+  bare `effect()` there is the effect's child and ends with it, the same on every run (a flag
+  left up for the first run, which is inside the component's call, would throw on the first and
+  not on the second). Not a callback after the body returned, which no boolean is up for:
+  `onMount()`, a key handler, a timer. A component called with no owner, which
+  `runComponent()` simply calls, is not marked either: there is no tree for an effect to
+  outlive, and `createEffect()` there makes an unowned one too.
+- **`unowned()` and `runWithOwner()` both opt out**, because `runWithOwner()` calls `unowned()`:
+  both are the caller saying whose the lifetime is, and one of them hands it to an owner. So does
+  `provideContext()`'s scope, for the same reason, which means a bare `effect()` written directly
+  inside a `provideContext()` or `Show` callback is not caught. The check is a guard for the
+  common mistake and not a proof; a component those scopes call re-marks the boolean.
+- **`resource()` is refused only without an `effect` option.** `createResource()` passes
+  `createEffect` and is the owned form; a resource that names its own effect has said whose it
+  is. The check is at the top of `resource()` so the message names `resource()` and not the
+  `effect()` it would have called.
+- **The renderer's fallback is the unguarded function.** `createEffect()` with no root scope
+  made its effect with the public `effect()`, which is the one thing in `src/` that called a
+  bare `effect()` from a component body, by design. It calls `defaultScopeEffect()` now, the
+  same function without the check. That was the audit's only finding: no other `effect()` or
+  `resource()` call in `packages/*/src`, the registry, the examples, the demos or the website is
+  reachable from a component body (the demos that call one are scripts), so nothing else moved.
+  Cost: one boolean read on a bare `effect()`, and a save, a clear and a restore of it around each
+  effect run.
 
 ### A resource: an async value, built on the graph and not in it
 

@@ -71,6 +71,29 @@ effect(() => {
 });
 ```
 
+## SIGIL_BARE_EFFECT_IN_COMPONENT
+
+A bare effect() or resource() was made in a component body.
+
+`effect()` and `resource()` from `@ttylabs/sigil/signals` have no owner: each lives until the disposer it returned is called. A component's body runs again every time it is built, and nothing ends what it made when it goes, so a bare one made there keeps running against a tree that is no longer on screen. The renderer's `createEffect()` and `createResource()` belong to the component that made them and end with it.
+
+The check is for the call of the component function itself, while it runs. It does not apply to an effect's own body, whether on its first run or a later one, where an effect made is that effect's child and ends with it. Nor does it apply to a callback that runs after the body has returned, such as `onMount()`, a key handler or a timer, which is not in a body.
+
+**Fix.** Use `createEffect()` or `createResource()` from `@ttylabs/sigil/renderer`. Where an effect really should outlive the component, wrap the call in `unowned()` from `@ttylabs/sigil/signals` and keep the disposer: what is made inside it is yours to end. `runWithOwner()` opts out the same way, and hands what it makes to the owner you give it.
+
+```js
+import { createEffect } from '@ttylabs/sigil/renderer';
+import { effect, unowned } from '@ttylabs/sigil/signals';
+
+function Clock() {
+  effect(() => tick()); // refused: nothing would end it
+  createEffect(() => tick()); // fine: ends with Clock
+  const stop = unowned(() => effect(() => tick())); // fine: yours to end
+  onCleanup(stop);
+  return box();
+}
+```
+
 ## SIGIL_COMPUTED_CYCLE
 
 A computed read itself.

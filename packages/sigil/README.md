@@ -11933,9 +11933,11 @@ ones from `sigil/renderer`; outside one, the ones from here.
 | `createEffect()`, `createResource()` | `@ttylabs/sigil/renderer` | Owned by the component that created it, and disposed when that component goes              |
 | `effect()`, `resource()`             | `@ttylabs/sigil/signals`  | No owner: it lives until you call the disposer it returned, or a resource's dispose method |
 
-A bare `effect()` in a component body runs, and is not ended when the component
-goes: keep the disposer it returns and call it from `onCleanup()`, or use
-`createEffect()`, which does that for you.
+A bare `effect()` or `resource()` called while a component body runs throws
+[`SIGIL_BARE_EFFECT_IN_COMPONENT`](docs/errors.md#sigil_bare_effect_in_component),
+because nothing would end it when the component goes: use `createEffect()` or
+`createResource()`, which do that for you. Where one should outlive the component,
+wrap it in `unowned()` and call the disposer it returns from `onCleanup()`.
 
 ```js
 import { Signal, effect } from '@ttylabs/sigil/signals';
