@@ -762,7 +762,7 @@ const UNSAFE_REASON =
 
 /** What is wrong with a name: the sentence that says so, and which rule it was. */
 interface NameProblem {
-  kind: 'alias' | 'argument' | 'empty' | 'hide' | 'separator' | 'slash' | 'unsafe';
+  kind: 'alias' | 'argument' | 'empty' | 'hide' | 'index' | 'separator' | 'slash' | 'unsafe';
   reason: string;
 }
 
@@ -948,11 +948,37 @@ const ALIAS_ADVICE: Record<NameProblem['kind'], string> = {
   argument: 'An alias is a plain name and not an argument, so write it without the brackets.',
   empty: 'An alias is a name typed on the command line, so remove it.',
   hide: 'An alias is a plain name, so write it without the "!" -- to hide the command, set "hidden" to true.',
+  index: `An alias cannot be "${INDEX_NAME}", so use another spelling.`,
   separator:
     'An alias is one name typed on the command line, so write it without whitespace or a ",", and list each spelling as an entry of its own.',
   slash: 'An alias is one name typed on the command line, which has no "/" in it.',
   unsafe: 'An alias is a name typed on the command line, so write it without the character.',
 };
+
+/**
+ * Why an alias may not be `index`, which is the one rule an alias has that a name does not.
+ *
+ * `index` already means a directory's own command, which a directory called it
+ * (SIG-1284) and a package named it (SIG-1350) are refused for, and an alias that
+ * spelled it would be a third way to the same collision: a second thing called
+ * `index` beside the directory's own. It is asked of an alias alone and is not one of
+ * {@link nameProblem}'s rules, because `routeNameProblem()` is also what a declared
+ * command's and an extension's name are held to, and a declared command may be called
+ * `index` -- it is in no routed directory whose own command that would be. Exact, as
+ * the two refusals it joins are: `Index` is a different word to a shell and to the
+ * registry.
+ *
+ * @param alias - The alias.
+ * @returns The problem, or `undefined` when the alias is not `index`.
+ */
+function indexAliasProblem(alias: string): NameProblem | undefined {
+  return alias === INDEX_NAME
+    ? {
+        kind: 'index',
+        reason: `is "${INDEX_NAME}", which is the name of a directory's own command`,
+      }
+    : undefined;
+}
 
 /**
  * The message for an alias that is not one, or `undefined` when it is.
@@ -972,7 +998,7 @@ const ALIAS_ADVICE: Record<NameProblem['kind'], string> = {
  * @returns The message, or `undefined` when the alias is a valid one.
  */
 export function invalidAlias(alias: string, where: string): string | undefined {
-  const problem = nameProblem(alias);
+  const problem = nameProblem(alias) ?? indexAliasProblem(alias);
   if (problem === undefined) {
     return undefined;
   }

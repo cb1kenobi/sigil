@@ -1,6 +1,7 @@
 import { codes, CSI, ESC, sgr, type StyleName } from './codes.js';
 import { type ColorLevel } from './color-support.js';
 import { hexChannels } from './hex.js';
+import { primed } from './prime.js';
 import { nearestPaletteIndex, paletteRgb } from './quantize.js';
 
 /**
@@ -343,7 +344,7 @@ function reopenFor(level: ColorLevel, parts: Part[]): Reopen {
  * `CSI` or a newline. One scan with a character class, where asking for each
  * in turn is three, and the text with none of them is the common one.
  */
-const needsWork = new RegExp(`[${ESC}${CSI}\\n]`);
+const needsWork = /* @__PURE__ */ primed(new RegExp(`[${ESC}${CSI}\\n]`));
 
 /**
  * Wraps text in a chain's sequences.

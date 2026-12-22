@@ -936,6 +936,27 @@ describe('regressions', () => {
       }
     );
 
+    it('should refuse an alias property of index, as a directory or package called it is (SIG-1361)', async () => {
+      for (const declared of ['index', ['ls', 'index']]) {
+        await expect(
+          parse({ argv: [], schema: { commands: { list: { alias: declared } } } })
+        ).rejects.toThrow(
+          'Invalid alias "index" in the "list" command: it is "index", which is the name of a directory\'s own command. An alias cannot be "index", so use another spelling.'
+        );
+      }
+    });
+
+    it('should still let a declared command be called index, which is not an alias of one (SIG-1361)', async () => {
+      // the limit of the refusal above: `routeNameProblem()` is a declared name's rule too,
+      // and a declared command is in no routed directory whose own command `index` would be
+      const result = await parse({
+        argv: ['index'],
+        schema: { commands: { index: { run() {} }, other: { alias: 'Index', run() {} } } },
+      });
+
+      expect(result.cmd?.name).toBe('index');
+    });
+
     it('should refuse a control or format character in an alias property, escaped in the message (SIG-688)', async () => {
       const alias = `a${String.fromCharCode(0x1b)}${String.fromCodePoint(0x202e)}b`;
 

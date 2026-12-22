@@ -1,3 +1,5 @@
+import { primed } from './prime.js';
+
 /**
  * The grammar, written once and read two ways.
  *
@@ -147,14 +149,14 @@ const finder = new RegExp(sequences);
  * substitution, because `no-control-regex` flags a literal, a plain string and a
  * template with none, and cannot evaluate one that has.
  */
-const starters = new RegExp(`[${'\\u001B'}\\u0090-\\u009F]`);
+const starters = /* @__PURE__ */ primed(new RegExp(`[${'\\u001B'}\\u0090-\\u009F]`));
 
 /**
  * The other half of the C1 range, U+0080 to U+008F, which `hasIntroducer()` also
  * answers for and `strip()` does not need: none of it opens a sequence. A second
  * class rather than a wider first, for the reason `starters` gives.
  */
-const lowC1 = new RegExp('[\\u0080-\\u008F]');
+const lowC1 = /* @__PURE__ */ primed(new RegExp('[\\u0080-\\u008F]'));
 
 /**
  * Removes every escape sequence from a string.

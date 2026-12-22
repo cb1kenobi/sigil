@@ -583,6 +583,46 @@ describe('filesystem routing', () => {
         }
       );
 
+      it.each([
+        ['a string', 'index'],
+        ['a list', ['b', 'index']],
+      ])(
+        'should refuse a commands.json alias of index, beside an index module or none, given as %s (SIG-1361)',
+        async (_what, alias) => {
+          // `index` is the directory's own command, so an alias spelled it would be a
+          // second thing called `index` beside it: refused as a directory and a package
+          // called it are (SIG-1284, SIG-1350), by the reader both walks share
+          const withIndex: Record<string, string> = {
+            'index.js': 'export default { run() {} };\n',
+          };
+          for (const files of [withIndex, {}]) {
+            const dir = app({ ...files, 'commands.json': JSON.stringify({ build: { alias } }) });
+            const refused = parse({ argv: [], schema: { commands: dir } });
+
+            await expect(refused).rejects.toThrow(
+              /Invalid alias "index" for "build" in .*commands\.json: it is "index", which is the name of a directory's own command/
+            );
+            await expect(refused).rejects.toThrow(
+              'An alias cannot be "index", so use another spelling.'
+            );
+            await expect(refused).rejects.toThrow(/SIGIL_COMMAND_NAME_INVALID/);
+            expect(() => readRoutes(dir)).toThrow(/Invalid alias "index"/);
+          }
+        }
+      );
+
+      it('should not refuse an alias that only holds or differs in case from index (SIG-1361)', async () => {
+        // exact, as the two refusals it joins are: `Index` and `index2` are other words
+        for (const alias of ['Index', 'INDEX', 'index2', 'my-index']) {
+          const dir = app({
+            'commands.json': JSON.stringify({ build: { alias } }),
+          });
+          const result = await parse({ argv: [alias], schema: { commands: dir } });
+
+          expect(result.cmd?.name, alias).toBe('build');
+        }
+      });
+
       it('should refuse the whole file for one bad alias among good ones (SIG-679)', async () => {
         // not skipped: a skipped alias silently stops routing on the machine the file
         // was dropped onto

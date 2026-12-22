@@ -1349,6 +1349,7 @@ export default {
           'Invalid alias "!ls" in the "hidden" command: it starts with "!", which a command name string reads as hiding the command. An alias is a plain name, so write it without the "!" -- to hide the command, set "hidden" to true.',
           'Invalid alias "a,b" in the "comma" command: it contains a ",", which a command name string reads as a separator between aliases. An alias is one name typed on the command line, so write it without whitespace or a ",", and list each spelling as an entry of its own.',
           'Invalid alias "" in the "empty" command: it is empty. An alias is a name typed on the command line, so remove it.',
+          'Invalid alias "index" in the "indexed" command: it is "index", which is the name of a directory\'s own command. An alias cannot be "index", so use another spelling.',
         ]
       );
       expect(at(list, 'fine').alias).toEqual(['f', 'a!b', 'a@b']);

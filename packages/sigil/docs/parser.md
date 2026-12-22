@@ -98,7 +98,7 @@ const schema = {
 The property takes plain names, not name-string labels, and an alias is held to
 every rule a route's name is: one that is empty, holds whitespace or a `,` or a
 `/`, starts with `<`, `[`, `!` or `@`, or holds a control or format character
-throws while the schema is built, with what to do instead. `@` would say "alias"
+throws while the schema is built, with what to do instead -- and so does an alias spelled `index`, the name of a directory's own command, which is refused as a directory or a package called it is. `@` would say "alias"
 of something that already is one, and `!` hides the whole command in a name
 string, so it is not quietly stripped — hide the command with `hidden: true` or a
 `!` in its name, and list each spelling as an entry of its own rather than
@@ -553,7 +553,8 @@ as the tree goes. An `index` module beside them is that command itself — its
 `desc`, its `options`, its `run` — and is never a command called `index`. A
 directory called `index` is refused, since the name is already taken by the
 directory itself and anything inside it would be unreachable, and so is a
-package whose `package.json` name is `index` or `@scope/index`. A
+package whose `package.json` name is `index` or `@scope/index`, and an
+alias spelled `index`. A
 directory with no `index` is a namespace: it matches, it lists what is under it,
 and it has no `run`. A subdirectory holding a `package.json` is a package: its
 `exports` says which module is the command, its manifest names and describes it,
