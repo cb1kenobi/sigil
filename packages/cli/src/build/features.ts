@@ -10,17 +10,23 @@
  * ## What settling does, and what it deliberately does not
  *
  * - **The built runtime is told, with a `define`** (`featuresDefine()`), which is the source of
- *   truth: a settled name answers its settled value whatever else is asked, and `setFeature()`
- *   refuses it. A read the build does not recognise is therefore never a change in behaviour.
+ *   truth for a name settled **on**: it answers `true` whatever else is asked, and `setFeature()`
+ *   refuses it. A read the build does not recognise is therefore never a change in behaviour. A
+ *   name settled **off** is not in it, because the rewrite below removes the name from the schema
+ *   and an undeclared name reads `false`, consulting neither the environment nor the config
+ *   (SIG-1366) -- which is the same answer, and one that leaves no name for the define to hold.
  * - **The baked tree is settled** (`settleTree()`): a command gated by a feature settled off is
  *   left out with its subtree, so no `load: () => import(...)` is printed for it and a routed
  *   module behind it never reaches the bundler; one gated by a feature settled on has its gate
  *   dropped and is an ordinary command.
- * - **The schema module is not rewritten.** `compose()` spreads it whole, so the `features` block,
- *   every `feature: 'x'` in it, gated root options and inline handlers still ship, and so does a
- *   gated branch inside a shared module. That is the next stage's, and nothing here claims "no
- *   trace" of a settled-off feature. The define is what keeps those correct: an option gated by a
- *   feature settled off is absent at run time because the store says so.
+ * - **The code is settled** (SIG-1368), by two rolldown transforms over every module of the app
+ *   the bundle reaches (`feature-plugins.ts`): `fold-declarations.ts` deletes a declaration
+ *   gated by a feature settled off, with an inline `run` and the entry in the schema's
+ *   `features`, and drops the `feature` of one settled on; `fold-reads.ts` folds a literal
+ *   `getFeature()`, `useFeature()` and `setFeature()` call to a constant. That is what makes the
+ *   promise this makes: **no recognisable reference to a settled-off feature survives the build**,
+ *   and no module behind a settled-off command is in the bundle. What a recognisable reference
+ *   is -- and what the promise does not cover, which the docs say -- is in `sigil-json.md`.
  *
  * ## `sigil build` and `sigil package` settle the same way
  *
@@ -32,7 +38,7 @@
 import { quote } from '../template/emit.ts';
 import type { Diagnostic } from './diagnostic.ts';
 import type { DeclaredFeatures } from './discover.ts';
-import type { ResolvedCommand } from './tree.ts';
+import { walkTree, type ResolvedCommand } from './tree.ts';
 import { CLIError } from '@ttylabs/sigil';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { FEATURE_NAME, FEATURES_DEFINE, parseFeatureList } from '@ttylabs/sigil/internal/toolchain';
@@ -176,18 +182,40 @@ export function settleTree(
 }
 
 /**
+ * How many commands settling leaves out of a tree, which is what a build says it did.
+ *
+ * One definition for the two commands that say it: `sigil build` and `sigil package` both told
+ * the reader the number, and both worked it out from the same two walks.
+ *
+ * @param commands - The tree before it is settled.
+ * @param settled - Each settled name and whether it is on.
+ * @returns How many commands were left out, subtrees counted.
+ */
+export function settledOut(
+  commands: readonly ResolvedCommand[],
+  settled: ReadonlyMap<string, boolean>
+): number {
+  return [...walkTree(commands)].length - [...walkTree(settleTree(commands, settled))].length;
+}
+
+/**
  * The `define` entry the bundler is given for the settled names.
+ *
+ * Only the names settled **on**. A name settled off is removed from the schema by the rewrite
+ * (SIG-1368), so in the built app it is undeclared and reads `false` with no map to ask; keeping it
+ * here would put the name in the bundle that the rewrite exists to take out. SIG-1367 held both,
+ * for the stage where the schema's text still shipped.
  *
  * Stringified twice, as the update check's is, because `define` replaces an identifier with a
  * snippet of source: the value is a JSON string literal holding the JSON.
  *
  * @param settled - Each settled name and whether it is on.
- * @returns The define map, which is empty when nothing is settled.
+ * @returns The define map, which is empty when nothing is settled on.
  */
 export function featuresDefine(settled: ReadonlyMap<string, boolean>): Record<string, string> {
-  return settled.size === 0
-    ? {}
-    : { [FEATURES_DEFINE]: quote(JSON.stringify(Object.fromEntries(settled))) };
+  const on = Object.fromEntries([...settled].filter(([, value]) => value));
+
+  return Object.keys(on).length === 0 ? {} : { [FEATURES_DEFINE]: quote(JSON.stringify(on)) };
 }
 
 /**

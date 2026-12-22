@@ -179,6 +179,44 @@ describe('an option behind a feature', () => {
   });
 });
 
+describe('an option a build closed', () => {
+  // what `sigil build` leaves of an option whose feature it settled off (SIG-1368): the spelling,
+  // closed, with no name to look up
+  const closed = (): Schema =>
+    ({
+      commands: {
+        deploy: {
+          options: { '--dry-run': { feature: false }, '--keep': { desc: 'Keep' } },
+          run: ({ argv }: { argv: Record<string, unknown> }) => ({ ...argv }),
+        },
+      },
+      name: 'demo',
+    }) as unknown as Schema;
+
+  it('should refuse its spelling, whatever the list variable says, and name no feature', async () => {
+    vi.stubEnv('DEMO_FEATURES', 'anything');
+    const out = await runCommand({ argv: ['deploy', '--dry-run'], schema: closed() });
+
+    expect(out.code).toBe(2);
+    expect(out.err).toContain('Unknown option "--dry-run"');
+    expect(out.err).not.toMatch(/feature/iu);
+  });
+
+  it('should leave the options beside it alone', async () => {
+    const out = await runCommand({ argv: ['deploy', '--keep'], schema: closed() });
+
+    expect(out.result).toMatchObject({ ok: true, value: { keep: true } });
+  });
+
+  it('should be refused with a value attached, and left out of help', async () => {
+    const attached = await runCommand({ argv: ['deploy', '--dry-run=yes'], schema: closed() });
+    const help = await runCommand({ argv: ['deploy', '--help'], schema: closed() });
+
+    expect(attached.err).toContain('Unknown option "--dry-run"');
+    expect(help.out).not.toContain('--dry-run');
+  });
+});
+
 describe('an argument behind a feature', () => {
   it('should be undeclared while the feature is off', async () => {
     const off = await ran(['deploy', 'prod']);

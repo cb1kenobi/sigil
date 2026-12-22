@@ -404,8 +404,9 @@ that matches what is installed.
   name with the flag winning. A settled name ignores the list variable, the config and
   `decideFeatures`, `setFeature()` refuses it, a command it gates is left out of the built app, and a
   name the schema does not declare is an error from `build`, `package` and `check`. `sigil package` settles
-  the same way, with the same `--features` flag, in every runtime it embeds. The schema module is still bundled whole, so a
-  settled-off feature is not "no trace".
+  the same way, with the same `--features` flag, in every runtime it embeds. A name settled off is folded out of the code (a declaration deleted, a read
+  a constant) and left out of the maps' `sourcesContent`; what the build cannot read it refuses with the file
+  and the place, and `node_modules/@ttylabs/sigil/docs/sigil-json.md` lists what the promise does not cover.
 - `package.runtime` is the one field with no default. `package.out` defaults
   to `release` and does not follow `build.out`.
 - `components` is where `sigil add` writes. `reference.out` and

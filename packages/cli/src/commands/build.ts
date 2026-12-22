@@ -67,8 +67,7 @@ import {
   readSettled,
   schemaModule,
   settledNote,
-  settleTree,
-  walkTree,
+  settledOut,
   type InlinedPackage,
   type ResolvedTree,
   wantsExtension,
@@ -344,10 +343,7 @@ const build: AnyCommand = command({
     // a `--bin` build bakes no tree, so it leaves nothing out whatever it settled
     const settledSaid = settledNote(
       settled,
-      bin === undefined
-        ? [...walkTree(found.commands)].length -
-            [...walkTree(settleTree(found.commands, settled.values))].length
-        : 0
+      bin === undefined ? settledOut(found.commands, settled.values) : 0
     );
     notes.say(
       ...(settledSaid === undefined ? [] : [[settledSaid]]),

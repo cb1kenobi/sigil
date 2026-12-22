@@ -163,6 +163,16 @@ export function gatedOff(feature: unknown, where: () => string): boolean {
     return false;
   }
 
+  // what a build leaves of a declaration it settled off and had to keep (SIG-1368): closed, with no
+  // name to hold. An option is kept this way because deleting it would free its spelling, and a
+  // spelling that nothing declares is read as an undeclared option -- `--turbo` would arrive as
+  // `turbo: true`, which is the one way an end user could reach what the feature turned off. Asked
+  // before the mount check below because it is the answer of a build and not a gate: an extension
+  // that was built with a feature settled off is built without it wherever it is mounted
+  if (feature === false) {
+    return true;
+  }
+
   // asked before the name is checked, so that what an extension wrote is not the host's to
   // refuse in words about a feature. A mounted extension declares features of its own, which the host's schema does not and
   // cannot be made to: its gates are not applied and not refused, since a working app must not
