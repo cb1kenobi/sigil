@@ -13,7 +13,7 @@
  * setter only stores the string. sigil paints from the setter. Both sides then
  * paint a thousand frames, which is the work "a thousand updates" is.
  */
-import { assertColoured, ora } from './competitors.mjs';
+import { assertColoured, hasColour, ora } from './competitors.mjs';
 import { createRig } from './fake-tty.mjs';
 import { replay } from './replay.mjs';
 import { strip } from '@ttylabs/sigil/ansi';
@@ -116,6 +116,13 @@ export function verify(list = contenders, { isTTY = true } = {}) {
       continue;
     }
     assertColoured(contender.name, rig.output.text);
+    // the frame and not only the mark it settles on: ora's mark is coloured by
+    // log-symbols and its frame by chalk, and only the frame came out plain when
+    // another suite had loaded chalk first, so the output as a whole still had colour
+    const first = rig.output.text.slice(0, rig.output.text.indexOf('Step 1'));
+    if (!hasColour(first)) {
+      throw new Error(`${contender.name} drew its first frame with no colour`);
+    }
     const { lines } = replay(rig.output.text);
     const shown = lines.map((line) => strip(line));
     if (shown.length !== 1 || !/^\S ?Done after 1000 steps$/.test(shown[0])) {

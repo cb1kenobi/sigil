@@ -178,9 +178,10 @@ export async function loadedModules(variant, run, scenario) {
 
 /**
  * Runs **every** leaf in every variant once, which is what says all of them have sixty
- * commands. The scenarios use one leaf, so an app that dropped another (a routed sigil
- * tree drops a group called `index`, which is the directory itself) would be timed
- * against competitors doing more work and nothing else would notice.
+ * commands. The scenarios use one leaf, so an app that dropped another would be timed
+ * against competitors doing more work and nothing else would notice. A routed sigil
+ * tree used to drop a group called `index` that way, silently; since SIG-1284 it refuses
+ * one instead, and this is for whatever drops a command next.
  *
  * @param {Run} run
  * @returns {Promise<string[]>} One line per problem; empty when every leaf ran everywhere.

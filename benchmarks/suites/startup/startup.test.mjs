@@ -22,9 +22,10 @@ describe('the command tree', () => {
     expect(new Set(all.map((leaf) => leaf.id)).size).toBe(60);
   });
 
-  it('should name no route `index`, which a routed directory reads as the directory itself', () => {
+  it("should name no route `index`, which is the name of a directory's own command", () => {
     // a group called index was in this tree once and the three sigil apps came out with 57
-    // commands where the others had 60
+    // commands where the others had 60; since SIG-1284 a routed tree refuses one, so the
+    // three would not start at all
     const names = [...groups(tree), ...leaves(tree)].map((node) => node.name);
 
     expect(names.filter((name) => name === 'index')).toStrictEqual([]);

@@ -17,9 +17,25 @@
  * keeps the answer it made then; every check that depends on colour reads the
  * output and fails loudly (`assertColoured()`), so a run that did not get colour
  * is a failure and not a quiet difference.
+ *
+ * chalk is the one where that is not enough, because ora draws its frame with
+ * chalk's default instance and the primitives suite imports chalk too: in a run
+ * of both from a pipe, chalk had already decided on no colour by the time ora was
+ * loaded, so ora drew its spinner plain while sigil drew it cyan. So the level of
+ * the chalk ora resolves is set while colour is held, as `FORCE_COLOR` is.
  */
 
+import { createRequire } from 'node:module';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
 const FORCED = ['FORCE_COLOR', 'NO_COLOR', 'NODE_DISABLE_COLORS', 'TERM'];
+
+/**
+ * The chalk instance ora draws with, once it is loaded.
+ *
+ * @type {{ level: number } | undefined}
+ */
+export let oraChalk;
 
 /**
  * Forces truecolor on for this process.
@@ -36,7 +52,15 @@ export function forceTruecolor() {
   if (process.env.TERM === 'dumb') {
     process.env.TERM = 'xterm-256color';
   }
+  const chalk = oraChalk;
+  const level = chalk?.level;
+  if (chalk !== undefined) {
+    chalk.level = 3;
+  }
   return () => {
+    if (chalk !== undefined && level !== undefined) {
+      chalk.level = level;
+    }
     for (const key of FORCED) {
       if (saved[key] === undefined) {
         delete process.env[key];
@@ -83,6 +107,13 @@ const loaded = await withTruecolor(async () => {
 });
 
 export const { ora, cliProgress, Table, inquirer, clack, Enquirer, prompts } = loaded;
+
+// resolved from ora, so that it is ora's chalk whichever copy that is
+oraChalk = (
+  await import(
+    pathToFileURL(createRequire(fileURLToPath(import.meta.resolve('ora'))).resolve('chalk')).href
+  )
+).default;
 
 /**
  * Whether a string holds a styling (SGR) sequence, `ESC [ ... m`. A cursor
