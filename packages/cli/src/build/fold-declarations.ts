@@ -355,7 +355,8 @@ export function foldDeclarations(
 
     if (parent?.type === 'CallExpression' && registers(parent)) {
       if (parent.arguments.length === 1) {
-        overwritten.push({ end: parent.end, start: parent.start, text: 'void 0' });
+        // parenthesized, since the call may be read from: `void 0.then(done)` does not parse
+        overwritten.push({ end: parent.end, start: parent.start, text: '(void 0)' });
         sites++;
         return;
       }

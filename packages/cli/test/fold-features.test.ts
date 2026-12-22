@@ -309,9 +309,20 @@ export default {
     expect(code).not.toContain('off');
     expect(code).toContain(`keep: { desc: 'k' }`);
     expect(code).toContain(`list: [{ name: 'a' }, { name: 'd' }]`);
-    expect(code).toContain(`await void 0;`);
+    expect(code).toContain(`await (void 0);`);
     // the one settled on is an ordinary declaration
     expect(code).toContain(`commands.add({ name: 'y', run() {} })`);
+  });
+
+  it('should leave a registering call it took out parseable where something reads its result', () => {
+    // `void 0.then(done)` is a SyntaxError, since an identifier cannot follow a numeric literal
+    const { code } = declarations(
+      `export default { async hook({ commands }) { commands.add({ name: 'x', feature: 'off', run() {} }).then(done); return 2 ** commands.add({ feature: 'off' }); } };`
+    );
+
+    expect(code).toBe(
+      `export default { async hook({ commands }) { (void 0).then(done); return 2 ** (void 0); } };`
+    );
   });
 
   it('should delete an argument settled off from an array and leave the others where they were', () => {
