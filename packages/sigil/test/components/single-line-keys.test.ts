@@ -13,7 +13,7 @@ import { describe, expect, it } from 'vitest';
 /**
  * The key table every single-line field shares (SIG-410).
  *
- * It was written out once per field, and the copies drifted: `text()` ignored
+ * It was written out once per field, and the copies drifted: `textPrompt()` ignored
  * Ctrl-W, Ctrl-K, Alt-B, Alt-F and Alt-Backspace while `TextField` took them. The
  * same keys are driven through every field here, over the same value, and each is
  * asked what it holds -- so a field that stops sharing the table, or a new one

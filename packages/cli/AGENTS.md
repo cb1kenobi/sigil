@@ -6634,7 +6634,7 @@ people's software and will move.
   prompt, and suggest nothing.** Enter on an empty project name used to submit,
   fail, and end the run; the TUI command's name was pre-filled with `dashboard`
   as both a default and a placeholder, so Enter made a command nobody chose, as
-  `my-cli` suggested a name nobody had. Both are `text()`'s `validate` now, which
+  `my-cli` suggested a name nobody had. Both are `textPrompt()`'s `validate` now, which
   shows the reason under the field and does not submit, so the answer is typed
   into the same prompt. The text is whatever the same functions the argument goes
   through say -- `nameProblem()` and `commandNameProblem()`, which answer `A name

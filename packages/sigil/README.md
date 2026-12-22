@@ -4396,20 +4396,21 @@ what `terminal.height` answers when there is no terminal to ask.
 Prompts, a spinner, a progress bar, and a table. Plain functions that render
 strings into a live region — no virtual DOM and no reconciler, because the
 render target is text: re-rendering a frame and diffing lines _is_ the diff.
+Most of them also come as elements for a full-screen app, which the next table sorts out.
 
 #### The forms a component comes in
 
 A component can come in up to five forms, and the name says which one you are
 calling. Not every component has every form: a prompt is only the lowercase
-function, and `Badge` is the one with the first three.
+function, and `Badge` is one that has the first three.
 
-| Form                                 | Returns                                          | Use it for                                                                                   |
-| ------------------------------------ | ------------------------------------------------ | -------------------------------------------------------------------------------------------- |
-| `badge()`, `table()`, `select()`     | A string, or what a prompt was answered with     | A plain CLI: it writes a line, or asks and waits                                             |
-| `Badge`, `Button`, `Tabs`            | An `Element`, built from props                   | A full-screen app, in JSX or the `ui` tag: `<Badge label="PASS" />`                          |
-| `badgeView()`, `tableView()`         | An `Element`, built from arguments               | Your own component, or a table cell. On the component's own subpath, not the barrel          |
-| `createSpinner()`, `createLog()`     | A handle you drive: it starts, updates and stops | Work whose state changes over time. The handle draws itself in a live region                 |
-| `describeButton()`, `describeTabs()` | A function that takes the descriptions back off  | Telling a router what a control's keys do, for a key-help footer. On the component's subpath |
+| Form                                  | Returns                                                                               | Use it for                                                                                   |
+| ------------------------------------- | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `badge()`, `table()`, `select()`      | A string, or what a prompt was answered with                                          | A plain CLI: you print the string, or the prompt asks and waits                              |
+| `Badge`, `Button`, `Tabs`             | An `Element`, built from props                                                        | A full-screen app, in JSX or the `ui` tag: `<Badge label="PASS" />`                          |
+| `badgeView()`, `tableView()`          | The built tree: an `Element`, or an `{ element, width }` pair where the width matters | Your own component, or a table cell. On the component's own subpath, not the barrel          |
+| `createSpinner()`, `createProgress()` | A handle you drive: it starts, updates and stops                                      | Work whose state changes over time. The handle draws itself in a live region                 |
+| `describeButton()`, `describeTabs()`  | A function that takes the descriptions back off                                       | Telling a router what a control's keys do, for a key-help footer. On the component's subpath |
 
 The lowercase and `*View()` forms need no running app, so a test can call them
 directly. The PascalCase form is the one a tree mounts.
@@ -11415,7 +11416,7 @@ resolveOutput({ live: process.stdout.isTTY === true }); // 'quiet'
 ```
 
 A component that is the answer rather than the progress says so where it mounts,
-with `quiet: false` on its `MountOptions` — which is what `text()` and the other
+with `quiet: false` on its `MountOptions` — which is what `textPrompt()` and the other
 prompts do.
 
 It is `mountLive()`'s rule and never `render()`'s, which is the line on the

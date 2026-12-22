@@ -663,7 +663,7 @@ it fits there whole, and on a line of its own under the question when it does no
 indented to where the question starts -- rather than squeezed into whatever room the
 question left, which for a question as wide as the line was one column, so a list
 prompt drew `Show the diff` a letter per row down the right-hand edge and a text
-field was cut to its first letter. Piped, `select()`, `sort()` and `text()` are each
+field was cut to its first letter. Piped, `select()`, `sort()` and `textPrompt()` are each
 asked one question at 60 columns, where the answer fits beside it, and at 40, where
 it moves under. `toggle()` is the contrast: it reserves room for its longer state
 while it is being asked, so the question wraps instead and the answer stays beside

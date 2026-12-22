@@ -49,7 +49,7 @@ async function rejection(promise: Promise<unknown>): Promise<unknown> {
 }
 
 describe('a prompt answered by an option', () => {
-  describe('text()', () => {
+  describe('textPrompt()', () => {
     it('should take the value given in argv and ask nobody', async () => {
       const ui = piped();
       const state = await stateOf(['--name', 'ada'], { '--name [name]': {} });

@@ -107,13 +107,13 @@ barrel, which loads every component.
 A component comes in up to five forms, and the name says which. Not every component has
 every one: a prompt is only the lowercase function.
 
-| Form                                 | Returns                                          | Use it for                                                                          |
-| ------------------------------------ | ------------------------------------------------ | ----------------------------------------------------------------------------------- |
-| `badge()`, `table()`, `select()`     | A string, or what a prompt was answered with     | A plain CLI: it writes a line, or asks and waits                                    |
-| `Badge`, `Button`, `Tabs`            | An `Element`, built from props                   | A full-screen app, in JSX or the `ui` tag                                           |
-| `badgeView()`, `tableView()`         | An `Element`, built from arguments               | Your own component, or a table cell. On the component's own subpath, not the barrel |
-| `createSpinner()`, `createLog()`     | A handle you drive: it starts, updates and stops | Work whose state changes over time                                                  |
-| `describeButton()`, `describeTabs()` | A function that takes the descriptions back off  | Telling a router what a control's keys do, for a key-help footer                    |
+| Form                                  | Returns                                                                               | Use it for                                                                          |
+| ------------------------------------- | ------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `badge()`, `table()`, `select()`      | A string, or what a prompt was answered with                                          | A plain CLI: you print the string, or the prompt asks and waits                     |
+| `Badge`, `Button`, `Tabs`             | An `Element`, built from props                                                        | A full-screen app, in JSX or the `ui` tag                                           |
+| `badgeView()`, `tableView()`          | The built tree: an `Element`, or an `{ element, width }` pair where the width matters | Your own component, or a table cell. On the component's own subpath, not the barrel |
+| `createSpinner()`, `createProgress()` | A handle you drive: it starts, updates and stops                                      | Work whose state changes over time                                                  |
+| `describeButton()`, `describeTabs()`  | A function that takes the descriptions back off                                       | Telling a router what a control's keys do, for a key-help footer                    |
 
 The `*View()` and `describe*()` forms are on the component's own subpath and not on the barrel, for
 example `@ttylabs/sigil/components/badge`, `@ttylabs/sigil/components/spinner`,

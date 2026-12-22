@@ -91,7 +91,7 @@ describe('the prompt plumbing a second component borrows', () => {
   });
 });
 
-describe('text()', () => {
+describe('textPrompt()', () => {
   it('should return what was typed', async () => {
     const ui = screenSetup();
     const answer = textPrompt({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal });
