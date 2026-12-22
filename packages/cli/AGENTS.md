@@ -12579,7 +12579,14 @@ passed by `sigil build` only, and acted on by `bundleOnce()`.
 - **`sigil package` ignores it.** A binary has its own runtime and a Node single
   executable embeds one script and cannot `import()` a second, so the packaged bundle is
   built as it always was. It is not an error to have it set in a package's `sigil.json`,
-  because the file is one for both commands.
+  because the file is one for both commands -- but it is a **warning** (SIG-1354), one, naming the
+  key and the reason, written and counted with the rest and carried in `--json`'s `diagnostics`.
+  `compileCacheIgnored()` in `launcher.ts` is the one sentence both commands print. A refusal was
+  the alternative and is the wrong shape for a shared file: it would make `sigil package` fail
+  for an app whose `sigil build` is the thing that wants the key. Only `--runtime node` is
+  tested for real (`package-command.test.ts`): the output holds the binary and nothing else, the
+  binary runs, and no `<name>.app.mjs` is in it. `bundleApp()` gets `form: 'cjs'` from
+  `package` and never `compileCache`, so `launched` is false by two routes.
 - **It pays, and the launcher does not eat it.** Measured on the startup suite's built
   sigil app, warm cache, interleaved, 200 rounds each, load 2 on 18 cores: `--version`
   30.57 ms off, 29.50 ms with the launcher (0.965), 29.24 ms with the same app and
@@ -12594,12 +12601,31 @@ passed by `sigil build` only, and acted on by `bundleOnce()`.
 - **An executable of the app's own (`--bin`) is never a launcher.** Its entry would be imported
   by another module, so `import.meta.main` is false and `import.meta.url` is not
   `process.argv[1]`: an entry that guards on either runs nothing and exits 0. The setting is
-  ignored for it, silently, like it is for `sigil package`. The executable is in the build's
+  ignored for it, with the same warning as `sigil package`'s (SIG-1354). The executable is in the build's
   file list (`BundleResult.chunks`, `--json` `files`) as the launcher, beside the bundle.
 - **`--no-clean` leaves what an earlier build wrote.** Turning the setting off over an earlier
-  launched build leaves `<name>.app.mjs` behind, harmless; a refused `--no-clean` build over a
-  launched one unwinds the bundle and leaves the old launcher pointing at it. With cleaning on,
-  the default, neither arises. Not worked around.
+  launched build leaves `<name>.app.mjs` behind, harmless. A refused `--no-clean` build over a
+  launched one used to unwind the bundle it had just written and leave the **old launcher**
+  importing a file that was gone (`ERR_MODULE_NOT_FOUND` on the first run; reproduced with an
+  unresolved import, SIG-1354). The launcher is written after every gate, so no gate could remove
+  it. `bundleOnce()` now removes the executable's path just before it writes a launched build,
+  so a build that does not finish leaves no executable at all -- which is what a refusal already
+  left when the executable was the bundle itself and the write overwrote it. (A symlink at the
+  executable's path is replaced by the launcher, where an unlaunched build writes through it; the
+  removal is of the link, and nothing it pointed at is touched.) One `rmSync()`
+  covers every later refusal and a write that fails partway, where adding the launcher to each
+  `undo()` would not cover the second. `compile-cache-launcher.test.ts` is the regression.
+- **What the app's own code sees with the launcher on is documented and not handled.** Measured
+  on Node 26.15.1: code the bundle puts in its entry module sees `import.meta.main` `false` and
+  `import.meta.filename`/`url` of `<name>.app.mjs`, where it saw `true` and `<name>.mjs`;
+  `process.argv[1]` is the file that was run either way, through a symlink too; a lazily loaded
+  command module sees `false` and its chunk with the launcher on or off. Handling it would mean
+  the launcher faking the entry (`process.argv[1]` is already right, and `import.meta.main` is not
+  something a module can be told), which is a worse promise than a sentence on the page. The
+  generated entry and `main()` read neither, so a sigil app is unaffected; the table is in
+  `sigil-json.md`'s `compileCache` section.
+- **Cache growth is as recorded above.** Node never prunes its cache and nothing here does; the
+  ticket that asked to revisit it (SIG-1354) was told to leave it.
 
 ### The task guides are demos, and a guide quotes them (SIG-1273)
 

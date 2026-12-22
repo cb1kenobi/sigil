@@ -20,9 +20,34 @@
  * as it did before, and the optional call is for a Node that has none.
  */
 
+import type { Diagnostic } from './diagnostic.ts';
+
 /** What the bundle is written as when a launcher is the executable, beside it. */
 export function appFile(binName: string): string {
   return `${binName}.app.mjs`;
+}
+
+/**
+ * The warning for a build that has `"compileCache"` on and does not write a launcher (SIG-1354).
+ *
+ * `sigil.json` is one file for `sigil build` and `sigil package`, so a key one of them cannot
+ * honor is a warning and never a refusal: the same file has to keep working for both. One
+ * sentence, naming the key and why, and the same diagnostic whichever command asks, so the two
+ * reports read alike.
+ *
+ * @param file - The `sigil.json` that said so, which is where the key is.
+ * @param why - `'bin'` for a build with an executable of the app's own, `'package'` for a binary.
+ * @returns A warning located at the file.
+ */
+export function compileCacheIgnored(file: string, why: 'bin' | 'package'): Diagnostic {
+  return {
+    file,
+    message:
+      why === 'bin'
+        ? '"compileCache" is ignored for a build with --bin: the executable is your own entry, and a launcher would import it, so import.meta.main would be false in it and a guard on it would run nothing'
+        : '"compileCache" is ignored by sigil package: a binary carries its own runtime and a Node single executable embeds one script and cannot import a second, so there is no launcher to turn the cache on. Only sigil build reads it',
+    severity: 'warning',
+  };
 }
 
 /**
