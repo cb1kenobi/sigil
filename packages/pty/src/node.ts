@@ -213,7 +213,7 @@ function drainMaster(child: NodePtyChild): Uint8Array[] {
  * @returns A function that is true once the exit has been reported with the terminal
  * never having ended by itself, and false when it did or when that cannot be told.
  */
-function watchHangup(child: NodePtyChild): () => boolean {
+export function watchHangup(child: NodePtyChild): () => boolean {
   const socket = (child as { _socket?: Hangup })._socket;
   if (typeof socket?.on !== 'function') {
     return () => false;
