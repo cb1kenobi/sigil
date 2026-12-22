@@ -20,7 +20,7 @@ import { constants } from 'node:os';
  * @returns The text.
  */
 export function instructions(limits: Limits): string {
-  return `Drives a full-screen terminal program the way a person at a keyboard would. app_start runs a program under a pseudo-terminal and returns a session id. app_wait returns its screen as text once it has drawn. app_keys presses keys (down enter ctrl+c) and app_type types text; both return the screen when the output has gone quiet. app_screen reads the screen again, and with format "png" returns a picture of it; app_resize changes its size, and app_stop ends the program and returns how it ended. app_list lists the sessions, running and ended, for when a session id is lost. A program runs until it is stopped or this server exits, and then it is killed. ${describeLimits(limits)}`;
+  return `Drives a full-screen terminal program the way a person at a keyboard would. app_start runs a program under a pseudo-terminal and returns a session id. app_wait returns its screen as text once it has drawn. app_keys presses keys (down enter ctrl+c) and app_type types text; both return the screen when the output has gone quiet. app_screen reads the screen again, and with format "png" returns a picture of it; app_resize changes its size, and app_stop ends the program and returns how it ended. app_list lists the sessions, running and ended, for when a session id is lost. api_lookup is separate from all of those: it looks an export of the installed @ttylabs/sigil up, or lists a subpath's exports, and starts nothing. A program runs until it is stopped or this server exits, and then it is killed. ${describeLimits(limits)}`;
 }
 
 /**

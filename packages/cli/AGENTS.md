@@ -12488,10 +12488,53 @@ entry's `.d.mts`, its JSDoc, and the sections of the README and `docs/` that sho
   every public export, so a transposition or a case slip is named, and a name with nothing near
   gets none rather than a wrong one. The name is echoed through `escapeControls()` because it is argv and a stderr is a terminal.
 - **`--dir` is a request for that directory, and the working directory is not.** From the working directory a miss falls back to the toolchain's copy and the answer says so; a `--dir` that resolves nothing is an error, since it reads as a typo and the fallback would answer for a package nobody named. A package installed without its README or `docs/` answers from its declarations with no sections. A declaration file that cannot be read is a crash and not a `CLIError`: it is the package or the reader that is wrong, and that is what a crash is for.
-- **It is a command first, and one implementation will serve a tool.** `lookup()` takes a
-  directory and a name and returns data, so an `api_lookup` tool in `sigil mcp` is a schema around
-  it. Not built here; the ticket's own order was the command first, and a tool the agent already
-  has a shell for is the cheaper half to wait on.
+- **One function answers, and the command and the tool are two doors onto it (SIG-1353).**
+  `src/api/answer.ts` takes a question (a name or a subpath, where to resolve from, whether to keep
+  member comments) and returns data -- `{ ok, name, package, declarations }`, `{ ok, subpath, import,
+  exports, package }` or a miss `{ ok: false, error, suggestion }` -- and renders the text form. `sigil
+  api` presents it in a format; the `api_lookup` tool of `sigil mcp` returns the text and the same
+  document as `structuredContent`, and a miss as an `isError` result. The tool has `name` and
+  `comments` and no `dir`: it resolves from the server's `--cwd` or the directory it started in, and
+  from the toolchain's copy where there is none, so a tool a client may call with any string cannot be
+  pointed at an arbitrary directory. It imports `answer.ts` when first called, because that pulls in
+  `oxc-parser`, a native binary a server that only drives programs has no reason to load.
+  `should answer for the copy the server was started in, as the command does` in `api-tool.test.ts`
+  holds the two to one answer.
+- **An argument that is `.`, starts with `./`, or is `@ttylabs/sigil[/…]` is a subpath, and an export name never is one.** `sigil api
+  ./components`, `@ttylabs/sigil/components`, `.` and `@ttylabs/sigil` list what that entry exports:
+  each name, whether it is a `value` or a `type`, and the first sentence of its JSDoc, sorted by name.
+  The listing is built from the same `declaredExports()`, `declaredOrigins()` and `written()` the name
+  lookup uses, so a listing and a lookup cannot disagree about what a name is. A bare `components` is
+  not a subpath, since it is a legal export name and answering it as one would make `sigil api State`
+  depend on whether a subpath of that spelling exists; `./internal/*` answers nothing, for the reason a
+  name there does not. A subpath that is not one exits 1 with the nearest, as a name does. `--comments`
+  does nothing to a listing.
+- **A signature drops the bundler's suffix where that cannot make two types read as one.** The
+  `Element$1` in a signature is the declaration bundler's: the runtime chunk imports `Element` from
+  the element chunk as `Element$1` because the chunk's own `namespace JSX` declares an `Element`, and
+  `HostProps$1` is a second type the bundler kept apart from `HostProps`. `withoutBundlerSuffixes()`
+  in `lookup.ts` drops a suffix only for a name the chunk itself declares or imports (so the
+  `"US$5"` of a literal type is left alone), and only where the bare name is not also declared or
+  imported at the top level of that chunk, is not written in the signature itself, and the signature
+  the chunk holds one suffix of it (not only this signature: `Foo$1` and `Foo$2` in two signatures are
+  still two types), and never the name the signature is the declaration of, so it agrees with
+  `declaredAs`. A stripped name is read as what the source called it, which is a global if the source
+  spelled a global (`Element`); that is the limit of the rule and not checked. Of the seven signatures the ticket named, `jsx`, `Children`, `JsxFactory` and
+  `RefProps` read `Element` now; `HostProps`, `cellStyle` (`Style$1`) and `JSX` (`type Element =
+  Element$1`, which would read as an alias of itself) keep theirs, and that is the rule working and not
+  a gap. Display only: the declaration file is not rewritten, `declaredAs` is untouched, and the
+  decision is read from the text without comments so `--comments` does not change what is dropped.
+- **`documentedSections()` is read once per process, per package directory and version.** About 65 ms,
+  and `sigil mcp` answers every `api_lookup` from one process. The cache is in `lookup.ts` and not in
+  `surface.ts`, whose reader stays pure for the test that holds the runtime to it; the key is the
+  directory and the manifest's `version`. A package edited in place is read as it was when the process
+  first asked, which is the staleness a long-lived server accepts; a restart rereads it. A package
+  replaced in place at a new `version` is the one case that is not accepted: `freshen()` drops the
+  parsed declarations along with the documentation, since the declaration files change in the same
+  upgrade and an answer that named the new version over the old signature is the failure this reader
+  exists not to show. The fence item
+  of SIG-1353 (`~~~` and four-backtick fences) was already done on `main` by #1313:
+  `Block` carries `char` and `length` and `sectionText()` writes them back.
 - **What it costs.** About 0.37 s on a warm cache for one name: every entry's declarations are
   read to say who exports it, and the documentation is read to say where it is shown. `oxc-parser`
   is a native binary, so the command is a placeholder with a `desc` and a `load`, as `check` is,
@@ -12536,7 +12579,14 @@ passed by `sigil build` only, and acted on by `bundleOnce()`.
 - **`sigil package` ignores it.** A binary has its own runtime and a Node single
   executable embeds one script and cannot `import()` a second, so the packaged bundle is
   built as it always was. It is not an error to have it set in a package's `sigil.json`,
-  because the file is one for both commands.
+  because the file is one for both commands -- but it is a **warning** (SIG-1354), one, naming the
+  key and the reason, written and counted with the rest and carried in `--json`'s `diagnostics`.
+  `compileCacheIgnored()` in `launcher.ts` is the one sentence both commands print. A refusal was
+  the alternative and is the wrong shape for a shared file: it would make `sigil package` fail
+  for an app whose `sigil build` is the thing that wants the key. Only `--runtime node` is
+  tested for real (`package-command.test.ts`): the output holds the binary and nothing else, the
+  binary runs, and no `<name>.app.mjs` is in it. `bundleApp()` gets `form: 'cjs'` from
+  `package` and never `compileCache`, so `launched` is false by two routes.
 - **It pays, and the launcher does not eat it.** Measured on the startup suite's built
   sigil app, warm cache, interleaved, 200 rounds each, load 2 on 18 cores: `--version`
   30.57 ms off, 29.50 ms with the launcher (0.965), 29.24 ms with the same app and
@@ -12551,12 +12601,31 @@ passed by `sigil build` only, and acted on by `bundleOnce()`.
 - **An executable of the app's own (`--bin`) is never a launcher.** Its entry would be imported
   by another module, so `import.meta.main` is false and `import.meta.url` is not
   `process.argv[1]`: an entry that guards on either runs nothing and exits 0. The setting is
-  ignored for it, silently, like it is for `sigil package`. The executable is in the build's
+  ignored for it, with the same warning as `sigil package`'s (SIG-1354). The executable is in the build's
   file list (`BundleResult.chunks`, `--json` `files`) as the launcher, beside the bundle.
 - **`--no-clean` leaves what an earlier build wrote.** Turning the setting off over an earlier
-  launched build leaves `<name>.app.mjs` behind, harmless; a refused `--no-clean` build over a
-  launched one unwinds the bundle and leaves the old launcher pointing at it. With cleaning on,
-  the default, neither arises. Not worked around.
+  launched build leaves `<name>.app.mjs` behind, harmless. A refused `--no-clean` build over a
+  launched one used to unwind the bundle it had just written and leave the **old launcher**
+  importing a file that was gone (`ERR_MODULE_NOT_FOUND` on the first run; reproduced with an
+  unresolved import, SIG-1354). The launcher is written after every gate, so no gate could remove
+  it. `bundleOnce()` now removes the executable's path just before it writes a launched build,
+  so a build that does not finish leaves no executable at all -- which is what a refusal already
+  left when the executable was the bundle itself and the write overwrote it. (A symlink at the
+  executable's path is replaced by the launcher, where an unlaunched build writes through it; the
+  removal is of the link, and nothing it pointed at is touched.) One `rmSync()`
+  covers every later refusal and a write that fails partway, where adding the launcher to each
+  `undo()` would not cover the second. `compile-cache-launcher.test.ts` is the regression.
+- **What the app's own code sees with the launcher on is documented and not handled.** Measured
+  on Node 26.15.1: code the bundle puts in its entry module sees `import.meta.main` `false` and
+  `import.meta.filename`/`url` of `<name>.app.mjs`, where it saw `true` and `<name>.mjs`;
+  `process.argv[1]` is the file that was run either way, through a symlink too; a lazily loaded
+  command module sees `false` and its chunk with the launcher on or off. Handling it would mean
+  the launcher faking the entry (`process.argv[1]` is already right, and `import.meta.main` is not
+  something a module can be told), which is a worse promise than a sentence on the page. The
+  generated entry and `main()` read neither, so a sigil app is unaffected; the table is in
+  `sigil-json.md`'s `compileCache` section.
+- **Cache growth is as recorded above.** Node never prunes its cache and nothing here does; the
+  ticket that asked to revisit it (SIG-1354) was told to leave it.
 
 ### The task guides are demos, and a guide quotes them (SIG-1273)
 

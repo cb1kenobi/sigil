@@ -1062,7 +1062,12 @@ async function bundleOnce(options: BundleOptions): Promise<BundleResult> {
           // Node's error that reaches `escaped()` and not rolldown's rewrite of
           // one (SIG-559). `refusedWith` is what carries it out of the hook
           try {
-            prepareOutput(dir, Object.keys(outputBundle));
+            // the launcher is written after the bundle and is not in it, so it is asked about
+            // here too: a directory at its path is the same sentence as at any other file's
+            prepareOutput(
+              dir,
+              launched ? [...Object.keys(outputBundle), entryFile] : Object.keys(outputBundle)
+            );
           } catch (e: unknown) {
             refused = e instanceof Error ? e.message : String(e);
             refusedWith = e instanceof Error ? e : undefined;
@@ -1206,6 +1211,15 @@ async function bundleOnce(options: BundleOptions): Promise<BundleResult> {
         // way a template that cannot be compiled is: see `bundleError()`
         throw refused === undefined ? bundleError(e) : (refusedWith ?? new CLIError(refused));
       });
+    // the launcher is written last, after every gate below, so one a **refused** build left was
+    // an earlier build's (`--no-clean`) -- and the refusal removes the bundle this build wrote
+    // beside it, which leaves that launcher importing a file that is gone. So it goes first: a
+    // build that does not finish leaves no executable at all, which is what a refusal already
+    // meant when the executable was the bundle and the write overwrote it (SIG-1354)
+    if (launched) {
+      rmSync(join(out, entryFile), { force: true });
+    }
+
     writeOutput(out, written.output);
 
     // a template that could not be compiled, asked first because it is about

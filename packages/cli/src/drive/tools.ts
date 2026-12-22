@@ -700,5 +700,71 @@ export function driveTools(sessions: Sessions): ProtocolTool[] {
       },
       title: 'List the sessions',
     }),
+
+    tool({
+      annotations: {
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+        readOnlyHint: true,
+      },
+      description:
+        "Look an export of the installed @ttylabs/sigil up before importing it, which is how to find the right subpath without guessing. `name` is an export (createResource): it answers which subpath exports it, its signature, its JSDoc and the part of the documentation that shows it. Where `name` is a subpath (./components, @ttylabs/sigil/signals), it lists what that subpath exports. This is `sigil api`, and it reads the package the server was started in, or the toolchain's own copy where there is none; it runs no program and starts no session.",
+      inputSchema: {
+        additionalProperties: false,
+        properties: {
+          comments: {
+            description:
+              'Keep the JSDoc of the members inside the signature, where it describes them. Default false.',
+            type: 'boolean',
+          },
+          name: {
+            description:
+              'An export, such as createResource or ResourceOptions, or a subpath, such as ./components.',
+            minLength: 1,
+            type: 'string',
+          },
+        },
+        required: ['name'],
+        type: 'object',
+      },
+      name: 'api_lookup',
+      run: async (args) => {
+        const query = text(args, 'name');
+        if (query === '') {
+          throw new TypeError('Expected name to be an export or a subpath, and it is empty');
+        }
+        const comments = flag(args, 'comments');
+        // loaded here and not above: it reads declarations with a native parser, which a
+        // server that is only ever asked to drive a program has no reason to start
+        const { answer, NoSigilError, renderAnswer } = await import('../api/answer.ts');
+        let answered;
+        try {
+          answered = answer({
+            comments,
+            fallback: true,
+            from: sessions.limits.cwd ?? process.cwd(),
+            query,
+          });
+        } catch (err) {
+          if (err instanceof NoSigilError) {
+            return failed(err);
+          }
+          throw err;
+        }
+        if (!answered.ok) {
+          return {
+            content: [{ text: answered.error, type: 'text' }],
+            isError: true,
+            structuredContent: { ...answered },
+          };
+        }
+        return {
+          content: [{ text: renderAnswer(answered), type: 'text' }],
+          structuredContent: { ...answered },
+        };
+      },
+      title: 'Look an export of @ttylabs/sigil up',
+    }),
   ];
 }
