@@ -1,4 +1,4 @@
-import { displayPath, type Diagnostic } from '../src/build/index.ts';
+import { compileCacheIgnored, displayPath, type Diagnostic } from '../src/build/index.ts';
 import { checkReport, type Inspection } from '../src/commands/_inspect.ts';
 import { run, schema } from '../src/index.js';
 import { linkedFixture } from './copy-fixture.ts';
@@ -352,6 +352,87 @@ describe('sigil check', () => {
 
       expect(err).toContain(message);
       expect(process.exitCode).toBe(1);
+    });
+
+    describe('"compileCache" beside a package section (SIG-1364)', () => {
+      /** The sentence `sigil package` prints, asked of the one definition both read. */
+      const sentence = compileCacheIgnored('sigil.json', 'package').message;
+
+      it.each([
+        ['a runtime', { runtime: 'node' }],
+        ['a target', { target: ['linux-x64'] }],
+        ['an output directory', { out: 'release' }],
+      ])('should warn when the file packages the app, with %s', async (_name, packaging) => {
+        const dir = app();
+        writeFileSync(
+          join(dir, 'sigil.json'),
+          JSON.stringify({ compileCache: true, package: packaging })
+        );
+
+        const { err } = await sigil('check', dir);
+
+        expect(err).toContain(`sigil.json: warning: ${sentence}`);
+        expect(err.match(/"compileCache" is ignored/g)).toHaveLength(1);
+        expect(err).toContain('1 warning');
+        // a warning, which is the lowest severity a report has, and not a failure
+        expect(process.exitCode).not.toBe(1);
+      });
+
+      it('should carry it in --json as a warning at the file', async () => {
+        const dir = app();
+        writeFileSync(
+          join(dir, 'sigil.json'),
+          JSON.stringify({ compileCache: true, package: { runtime: 'node' } })
+        );
+
+        const { out } = await sigil('check', dir, '--json');
+        const { diagnostics } = JSON.parse(out) as { diagnostics: Diagnostic[] };
+
+        expect(diagnostics).toContainEqual(
+          expect.objectContaining({ file: 'sigil.json', message: sentence, severity: 'warning' })
+        );
+      });
+
+      it('should say it beside the error for an output directory build would refuse to clean', async () => {
+        // the file was read and shows the app is packaged, so the error does not take the warning with it
+        const dir = app();
+        writeFileSync(
+          join(dir, 'sigil.json'),
+          JSON.stringify({
+            build: { out: 'src' },
+            compileCache: true,
+            package: { runtime: 'node' },
+          })
+        );
+
+        const { err } = await sigil('check', dir);
+
+        expect(err).toContain('sigil.json: error:');
+        expect(err).toContain(`sigil.json: warning: ${sentence}`);
+        expect(process.exitCode).toBe(1);
+      });
+
+      it.each([
+        ['no package section', { compileCache: true }],
+        ['an empty package section', { compileCache: true, package: {} }],
+        [
+          'a package section with an empty target list',
+          {
+            compileCache: true,
+            package: { target: [] },
+          },
+        ],
+        ['the cache off', { compileCache: false, package: { runtime: 'node' } }],
+        ['a package section and no cache setting', { package: { runtime: 'node' } }],
+      ])('should say nothing with %s', async (_name, config) => {
+        const dir = app();
+        writeFileSync(join(dir, 'sigil.json'), JSON.stringify(config));
+
+        const { err } = await sigil('check', dir);
+
+        expect(err).not.toContain('compileCache');
+        expect(err).toContain('no problems found');
+      });
     });
 
     it('should fail on an update check build would refuse to bake', async () => {

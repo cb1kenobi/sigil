@@ -12589,6 +12589,28 @@ passed by `sigil build` only, and acted on by `bundleOnce()`.
   tested for real (`package-command.test.ts`): the output holds the binary and nothing else, the
   binary runs, and no `<name>.app.mjs` is in it. `bundleApp()` gets `form: 'cjs'` from
   `package` and never `compileCache`, so `launched` is false by two routes.
+- **`sigil check` says it only where the file shows the app is packaged (SIG-1364).** `check`
+  cannot know which command comes next, so a warning on every `"compileCache": true` would be
+  wrong for the app whose `sigil build` is the thing that wants the key. What the file can
+  show is a `package` section naming a `runtime`, a `target` or an `out`, which only `sigil
+  package` reads, and `unusedCompileCache()` in `_inspect.ts` says the `package` sentence for
+  that and nothing else. The `--bin` sentence is never said by `check`: `--bin` is a flag and
+  is in no file. (`check --bin` does name it, and is not asked: the contract is "the file shows
+  it", which is one rule; the flag is a follow-up if it is wanted.) It is a **warning**, because
+  a report has two severities and a warning is the lower, and a note would be a third. It is
+  called from `checkConfig()`, so it is part of what `check` reports and counts in the summary
+  and in `--json`'s `diagnostics`, and it is `compileCacheIgnored()`'s own diagnostic rather
+  than a second spelling. An app that builds with the launcher and also packages gets the warning
+  on every `check`, as it does on every `sigil package`; that is the cost of saying it where
+  the evidence is. An empty `package` section, or a list-less `target`, is not evidence.
+  It is said beside the output-directory error, which is raised after the file was read, and not
+  beside a refusal of the file itself (an unreadable file, a runtime or target that is not one, an
+  update check that cannot be baked, a feature the schema does not declare): those leave the
+  `catch` with that one error, and the warning is back once it is fixed. Reading `package.out`
+  and `compileCache` as evidence does not make `check` a reader of them in `sigil-json.md`'s
+  "Read by" lines, as `sigil package` reading `compileCache` only to warn does not.
+  `check.test.ts` asserts it is said for each of the three keys and not for no section, an empty
+  section, an empty target list, the cache off, or no cache setting.
 - **It pays, and the launcher does not eat it.** Measured on the startup suite's built
   sigil app, warm cache, interleaved, 200 rounds each, load 2 on 18 cores: `--version`
   30.57 ms off, 29.50 ms with the launcher (0.965), 29.24 ms with the same app and

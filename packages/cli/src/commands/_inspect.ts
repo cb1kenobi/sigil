@@ -31,6 +31,7 @@ import {
   checkRelativeExtensions,
   checkRuntime,
   checkSettled,
+  compileCacheIgnored,
   planExtensions,
   checkSchemaUpdateCheck,
   compileTemplates,
@@ -66,7 +67,7 @@ import {
   type ShakenStyles,
   type TypeCheckResult,
 } from '../build/index.ts';
-import { CONFIG_FILES, readSigilConfig, type SigilConfig } from '../config.ts';
+import { CONFIG_FILES, readSigilConfig, type PackageConfig, type SigilConfig } from '../config.ts';
 import { plainText, reportLevel, writeDiagnostics, writeNote, writeSummary } from '../report.ts';
 import { SITE_URL } from '../scaffold/agents.ts';
 import { word } from '../shell.ts';
@@ -386,8 +387,11 @@ export function assertBuildable(found: Inspection, bin: string | undefined): voi
  * never read, which `clean()` refuses later. `package`'s refusal of
  * `build.external` and its own `package.out` stay with `package`.
  *
+ * And one warning that is the file's own to give: `"compileCache"` beside a `package` section,
+ * which `sigil package` would ignore it for (SIG-1364). See `unusedCompileCache()`.
+ *
  * @param found - What reading the app turned up.
- * @returns One error diagnostic, or none.
+ * @returns Diagnostics for the file, or none.
  */
 export function checkConfig(found: Inspection): Diagnostic[] {
   const { root } = found.app;
@@ -443,13 +447,49 @@ export function checkConfig(found: Inspection): Diagnostic[] {
           message: (e as Error).message,
           severity: 'error',
         },
+        ...unusedCompileCache(root, config),
       ];
     }
 
-    return unsettled;
+    return [...unsettled, ...unusedCompileCache(root, config)];
   } catch (e: unknown) {
     return [{ file: configFile(root), message: (e as Error).message, severity: 'error' }];
   }
+}
+
+/**
+ * Whether the file commits the app to `sigil package` (SIG-1364).
+ *
+ * The `package` section is read by that command and no other, so a runtime, a target or an
+ * output directory in it is the app saying it is packaged. An empty section, or one whose
+ * keys are all empty, says nothing: a falsy runtime is the one `package` itself asks about
+ * rather than parses.
+ *
+ * @param packaging - The file's `package` section.
+ * @returns `true` when it names a runtime, a target or an output directory.
+ */
+function packagedByFile(packaging: PackageConfig | undefined): boolean {
+  return Boolean(packaging?.runtime || packaging?.target?.length || packaging?.out);
+}
+
+/**
+ * The warning `sigil package` would print for `"compileCache"`, said by `check` when the file
+ * is what shows the app is packaged (SIG-1364).
+ *
+ * `check` cannot know which command comes next, so it says this only where the evidence is in
+ * the file: `"compileCache": true` beside a `package` section that names a runtime, a target
+ * or an output directory. `--bin` is a flag and never in the file, so nothing here can say the
+ * `'bin'` sentence. It is a warning, the lowest severity a report has, and the sentence is
+ * `compileCacheIgnored()`'s -- the same diagnostic `package` raises, not a copy of it.
+ *
+ * @param root - The app's root.
+ * @param config - What `readSigilConfig()` made of the file.
+ * @returns One warning, or none.
+ */
+function unusedCompileCache(root: string, config: SigilConfig): Diagnostic[] {
+  return config.compileCache && packagedByFile(config.package)
+    ? [compileCacheIgnored(configFile(root), 'package')]
+    : [];
 }
 
 /**
