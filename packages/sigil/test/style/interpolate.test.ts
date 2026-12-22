@@ -1,18 +1,14 @@
 import { DEFAULT_COLOR, palette, rgb } from '../../src/canvas/style.js';
 import { oklab, rgbFromOklab } from '../../src/style/degrade.js';
+import { degradeColor, mixColors } from '../../src/style/degrade.js';
+import { interpolate } from '../../src/style/interpolate.js';
 import {
-  AUTO,
-  cells,
   COLOR_PROPERTIES,
-  degradeColor,
-  interpolate,
   INTERPOLATION,
-  mixColors,
-  NONE,
-  percent,
   PROPERTIES,
   PROPERTY_NAMES,
-} from '../../src/style/index.js';
+} from '../../src/style/properties.js';
+import { AUTO, cells, NONE, percent } from '../../src/style/value.js';
 import { describe, expect, it } from 'vitest';
 
 /**

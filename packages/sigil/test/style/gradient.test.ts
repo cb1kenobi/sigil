@@ -1,13 +1,8 @@
 import { ansi } from '../../src/ansi/index.js';
 import { palette, rgb } from '../../src/canvas/style.js';
 import { box, renderToString, text } from '../../src/element/index.js';
-import {
-  degradeColor,
-  gradient,
-  gradientBox,
-  gradientColors,
-  mixColors,
-} from '../../src/style/index.js';
+import { degradeColor, mixColors } from '../../src/style/degrade.js';
+import { gradient, gradientBox, gradientColors } from '../../src/style/index.js';
 import { stringWidth } from '../../src/width/index.js';
 import { stripVTControlCharacters } from 'node:util';
 import { describe, expect, it } from 'vitest';

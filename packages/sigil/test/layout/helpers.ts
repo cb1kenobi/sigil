@@ -6,7 +6,8 @@ import {
   layoutTree,
   resolveLength,
 } from '../../src/layout/index.js';
-import { declare, type Style } from '../../src/style/index.js';
+import { declare } from '../../src/style/declare.js';
+import { type Style } from '../../src/style/index.js';
 import { stringWidth } from '../../src/width/index.js';
 import { wrap } from '../../src/wrap/index.js';
 import type { Engine } from './measure.js';

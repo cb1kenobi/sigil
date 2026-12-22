@@ -75,13 +75,13 @@ const App = () => {
   // scrolled out of its pane, which is the clip doing its job
   const app = useApp();
   const { input } = app;
-  input?.bind((event) => {
+  input.bind((event) => {
     if (event.key.name === 'q') {
       event.stop();
       app.exit();
     }
   });
-  input?.onMouse(() => {
+  input.onMouse(() => {
     const it = input.hovered;
     under.set(it ? (it.id ?? `a ${it.type} inside ${it.parent?.id ?? 'the tree'}`) : 'nothing');
   });

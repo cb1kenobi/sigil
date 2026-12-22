@@ -757,7 +757,7 @@ describe('LineChart, with a crosshair (SIG-464)', () => {
     const term = createTestTerminal({ colorLevel: 0, columns: 40, rows: 8 });
     const app = runApp(
       () => {
-        const input = useApp().input as InputRouter;
+        const input = useApp().input;
         return row(
           LineChart({
             ascii: false,
@@ -969,7 +969,7 @@ describe('LineChart, with a crosshair (SIG-464)', () => {
     const term = createTestTerminal({ colorLevel: 0, columns: 40, rows: 8 });
     const app = runApp(
       () => {
-        const input = useApp().input as InputRouter;
+        const input = useApp().input;
         // the router, with its mouse subscriptions counted
         const counted = new Proxy(input, {
           get(target, key) {
@@ -1041,7 +1041,7 @@ describe('LineChart, with a crosshair from the keyboard (SIG-516)', () => {
     let host: Element | undefined;
     const app = runApp(
       () => {
-        const input = useApp().input as InputRouter;
+        const input = useApp().input;
         return row(
           (host = LineChart({
             ascii: false,
@@ -1130,7 +1130,7 @@ describe('LineChart, with a crosshair from the keyboard (SIG-516)', () => {
     const term = createTestTerminal({ colorLevel: 0, columns: 40, rows: 8 });
     const app = runApp(
       () => {
-        const input = useApp().input as InputRouter;
+        const input = useApp().input;
         return box(
           { onKey: (event) => void seen.push(event.key.name) },
           LineChart({
@@ -2032,7 +2032,7 @@ describe('LineChart, with a crosshair from the keyboard (SIG-516)', () => {
       const term = createTestTerminal({ colorLevel: 0, columns: 40, rows: 8 });
       const app = runApp(
         () => {
-          const input = useApp().input as InputRouter;
+          const input = useApp().input;
           return box(
             { onKey: (event) => void seen.push(event.key.name) },
             LineChart({

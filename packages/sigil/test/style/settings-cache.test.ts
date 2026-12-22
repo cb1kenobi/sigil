@@ -6,7 +6,8 @@ import {
   settingsCacheSize,
   settingsFor,
 } from '../../src/style/declaration.js';
-import { applyProps, Cascade, cells, parseStylesheet, StyleError } from '../../src/style/index.js';
+import { applyProps, Cascade, parseStylesheet, StyleError } from '../../src/style/index.js';
+import { cells } from '../../src/style/value.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 /** One element's resolved sheet-only style, for `applyProps()` to put props over. */

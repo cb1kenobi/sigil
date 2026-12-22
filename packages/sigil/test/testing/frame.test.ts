@@ -62,7 +62,7 @@ describe('frame()', () => {
   it('should show what a key did, where the clock would have made it wait a frame', async () => {
     const pressed = new State(0);
     const { app, term } = start(() => {
-      useApp().input?.bind('x', () => pressed.set(pressed.get() + 1));
+      useApp().input.bind('x', () => pressed.set(pressed.get() + 1));
       return ui`<text>${() => `${pressed.get()} presses`}</text>`;
     });
     await frame(app);

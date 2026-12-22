@@ -61,7 +61,7 @@
  */
 
 import { textValue } from '@ttylabs/sigil/internal/toolchain';
-import type { IRElement, IRNode } from '@ttylabs/sigil/template';
+import type { IRElement, IRNode } from '@ttylabs/sigil/internal/toolchain';
 
 /**
  * Folds the constants out of a template.

@@ -63,7 +63,7 @@ function App() {
   // the app is the context the body runs under, so the keys are bound here, where
   // the state they change already is, rather than on a router built afterwards
   const app = useApp();
-  app.input?.bind((event) => {
+  app.input.bind((event) => {
     const { key } = event;
     if (key.name === 'q') {
       // the app choosing to go, which is a clean exit -- Ctrl-C is runApp()'s

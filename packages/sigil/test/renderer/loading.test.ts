@@ -7,7 +7,8 @@ import {
   onCleanup,
 } from '../../src/renderer/index.js';
 import { flush, State } from '../../src/signals/index.js';
-import { type ComponentRef, ui } from '../../src/template/index.js';
+import { ui } from '../../src/template/index.js';
+import { type ComponentRef } from '../../src/template/ir.js';
 import { jsx } from '../../src/template/runtime.js';
 import { describe, expect, it } from 'vitest';
 

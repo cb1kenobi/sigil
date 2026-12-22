@@ -40,9 +40,9 @@ import {
   type ColorScheme,
   forcedScheme,
   type ReducedMotion,
-  resolveMotion,
   schemeFromTerminalEnv,
 } from '../style/index.js';
+import { resolveMotion } from '../style/motion.js';
 import type { Terminal } from '../terminal/index.js';
 
 /** What the app named, which is the part of `RenderOptions` the media context reads. */

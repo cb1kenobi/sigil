@@ -324,8 +324,28 @@ not "fix" them. The full list is
 
 ## Full-screen apps
 
-Read [docs/full-screen-apps.md](../../docs/full-screen-apps.md) first. The
-habits that break here come from React and Ink:
+Read [docs/full-screen-apps.md](../../docs/full-screen-apps.md) first. A full-screen
+app starts from one block of imports, four subpaths with no barrel over them, and
+keeps the names it uses (the guide has it too, under
+[The imports](../../docs/full-screen-apps.md#the-imports)):
+
+```ts
+// the import block
+import { runApp, useApp } from '@ttylabs/sigil/app';
+import { box, type Element, text } from '@ttylabs/sigil/element';
+import {
+  createEffect,
+  createResource,
+  For,
+  Loading,
+  onCleanup,
+  onMount,
+  Show,
+} from '@ttylabs/sigil/renderer';
+import { Computed, State } from '@ttylabs/sigil/signals';
+```
+
+The habits that break here come from React and Ink:
 
 - **A component runs once.** There is no re-render, no virtual DOM and no
   `useState`. State lives in a `State` from `@ttylabs/sigil/signals`, and the

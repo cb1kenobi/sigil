@@ -1,9 +1,9 @@
 import { endClients, McpClient } from './drive-client.ts';
 import { installSigil } from './installed-sigil.ts';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { tempDir } from './temp.ts';
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 /**
  * The `api_lookup` tool of `sigil mcp` (SIG-1353): `sigil api` as a tool, over the one
@@ -14,15 +14,12 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 /** A server that starts node and reads a package is slow on a loaded machine. */
 const SLOW = 60_000;
 
-const temps: string[] = [];
-
 /** An app with its own copy of the runtime, and a directory with none. */
 let app: string;
 let bare: string;
 
 beforeAll(() => {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'sigil-api-tool-')));
-  temps.push(dir);
+  const dir = realpathSync(tempDir('sigil-api-tool-'));
   app = join(dir, 'app');
   bare = join(dir, 'bare');
   mkdirSync(bare, { recursive: true });
@@ -32,12 +29,6 @@ beforeAll(() => {
   const manifest = join(installed, 'package.json');
   const parsed = JSON.parse(readFileSync(manifest, 'utf-8')) as Record<string, unknown>;
   writeFileSync(manifest, JSON.stringify({ ...parsed, version: '9.9.9' }), 'utf-8');
-});
-
-afterAll(() => {
-  for (const dir of temps) {
-    rmSync(dir, { force: true, recursive: true });
-  }
 });
 
 afterEach(endClients);

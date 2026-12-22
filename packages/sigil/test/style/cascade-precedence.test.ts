@@ -2,14 +2,7 @@ import { palette } from '../../src/canvas/index.js';
 import { resolveKeyword } from '../../src/style/declaration.js';
 import {
   Cascade,
-  compareSpecificity,
-  inheritFrom,
-  initialStyle,
-  LAYERS,
   type Matched,
-  matches,
-  matchesMedia,
-  ORIGINS,
   type Origin,
   parseStylesheet,
   type PropertyName,
@@ -18,7 +11,10 @@ import {
   type StyleNode,
   type Stylesheet,
 } from '../../src/style/index.js';
+import { inheritFrom, initialStyle } from '../../src/style/properties.js';
+import { compareSpecificity, matches } from '../../src/style/selector.js';
 import { keysFor } from '../../src/style/selector.js';
+import { LAYERS, matchesMedia, ORIGINS } from '../../src/style/stylesheet.js';
 import { describe, expect, it } from 'vitest';
 
 /**

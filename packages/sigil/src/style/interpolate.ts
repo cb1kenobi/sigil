@@ -6,7 +6,7 @@
  * this answers only what the value is.
  *
  * ```js
- * import { interpolate } from '@ttylabs/sigil/style';
+ * import { interpolate } from './interpolate.js';
  *
  * interpolate('width', cells(10), cells(20), 0.5, 3);  // cells(15)
  * interpolate('bold', false, true, 0.4, 3);            // false -- discrete

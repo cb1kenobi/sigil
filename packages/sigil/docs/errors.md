@@ -597,8 +597,8 @@ A selector is a comma-separated list of compounds (`box.card > text:first-child`
 **Fix.** Read the message for the character it stopped at. The usual causes are a dangling `.` or `#`, an unclosed `:not(...)`, a combinator with nothing after it, and a pseudo-class with the wrong argument.
 
 ```js
-parseSelector('.card >'); // refused: expected an element type, a class, an id, or *
-parseSelector('.card > text'); // fine
+parseStylesheet('.card > { color: red }'); // refused: expected an element type, a class, an id, or *
+parseStylesheet('.card > text { color: red }'); // fine
 ```
 
 ## SIGIL_SET_STATE_FOCUS
