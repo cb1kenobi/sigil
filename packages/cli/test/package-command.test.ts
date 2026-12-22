@@ -28,6 +28,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -1175,6 +1176,151 @@ describe('sigil package', () => {
   });
 
   describe('the binary', () => {
+    // SIG-1367. `sigil package` bundles the app itself, so it settles a feature exactly as `sigil
+    // build` does -- the file, the flag over it name by name, and the same checks -- and the binary
+    // does not carry a command a feature settled off gates. The fixture has `secret`, a routed
+    // command behind `zqBeta`, and a marker in its module that only that module prints
+    describe('features the package settles', () => {
+      const MARKER = 'SETTLED_OFF_MODULE_MARKER';
+      const settleFixture = join(fixtures, 'discover', 'settled-feature');
+      const NAME = binaryName('settled-feature', hostTarget());
+
+      /**
+       * What a packaged binary says when asked, with the list variable the schema's name makes.
+       * Each package goes to a directory of its own, which this never removes: a directory holding
+       * an executable a test ran is not one `rmSync()` can count on on Windows (SIG-1086).
+       */
+      const ask = (dir: string, argv: string[], features = '') =>
+        spawnSync(join(dir, NAME), argv, {
+          cwd: tempDir('sigil-pkg-settled-cwd-'),
+          encoding: 'utf-8',
+          env: { ...process.env, SETTLEAPP_FEATURES: features },
+        });
+
+      /** Packages the fixture with `sigil.json` holding `features` and the rest of argv after it. */
+      async function settle(
+        runtime: string[],
+        features: Record<string, boolean> | undefined,
+        ...rest: string[]
+      ) {
+        // the first line of every test here that compiles: nothing below may reach a real cache
+        vi.stubEnv('XDG_CACHE_HOME', tempDir('sigil-pkg-settled-xdg-'));
+        vi.stubEnv('BUN_INSTALL_CACHE_DIR', tempDir('sigil-pkg-settled-bun-'));
+        expect(process.env.XDG_CACHE_HOME?.startsWith(tmpdir())).toBe(true);
+        expect(process.env.BUN_INSTALL_CACHE_DIR?.startsWith(tmpdir())).toBe(true);
+
+        const app = linkedFixture(settleFixture, 'sigil-pkg-settled-');
+        if (features) {
+          writeFileSync(join(app, CONFIG_FILE), JSON.stringify({ features }));
+        }
+
+        const dir = tempDir('sigil-pkg-settled-out-');
+        const said = await sigil('package', app, '--out', dir, ...runtime, ...rest);
+
+        expect(process.exitCode, said.err).toBeFalsy();
+
+        return { ...said, dir, binary: readFileSync(join(dir, NAME), 'latin1') };
+      }
+
+      const node = ['--runtime', 'node', '--target', label(hostTarget())];
+
+      afterEach(() => {
+        vi.unstubAllEnvs();
+      });
+
+      it.skipIf(!hasBuildSea)(
+        'should leave a settled-off routed module out of a CommonJS binary, which a plain package keeps',
+        async () => {
+          const kept = await settle(node, undefined);
+
+          expect(kept.binary.includes(MARKER)).toBe(true);
+          expect(ask(kept.dir, ['secret'], 'zqBeta').stdout).toContain('secret ran');
+
+          const left = await settle(node, { zqBeta: false });
+
+          expect(left.err).toContain('Settled zqBeta off, leaving out 1 command.');
+          expect(left.binary.includes(MARKER)).toBe(false);
+          // the environment cannot turn it back on, and the command is not there to be named
+          const ran = ask(left.dir, ['secret'], 'zqBeta');
+
+          expect(ran.stderr).toContain('Unexpected argument "secret"');
+          expect(ran.stdout).toBe('');
+          // and what is left still runs
+          expect(ask(left.dir, ['open']).stdout).toContain('open ran');
+        },
+        240_000
+      );
+
+      it.skipIf(!hasBun)(
+        'should leave a settled-off routed module out of an ESM binary, which a plain package keeps',
+        async () => {
+          const bun = ['--runtime', 'bun'];
+          const kept = await settle(bun, undefined);
+
+          expect(kept.binary.includes(MARKER)).toBe(true);
+
+          const left = await settle(bun, { zqBeta: false });
+
+          expect(left.binary.includes(MARKER)).toBe(false);
+          expect(ask(left.dir, ['secret'], 'zqBeta').stderr).toContain(
+            'Unexpected argument "secret"'
+          );
+          // the define reaches this path too: a module reads the settled answer, not the variable's
+          expect(ask(left.dir, ['open'], 'zqBeta').stdout).toContain('beta=false');
+        },
+        240_000
+      );
+
+      it.skipIf(!hasBuildSea)(
+        'should let --features beat the file, name by name, and the environment lose to both',
+        async () => {
+          // the file keeps `secret`; the flag takes it out and puts the option's feature on
+          const { binary, dir } = await settle(
+            node,
+            { zqBeta: true, zqTurbo: false },
+            '--features',
+            '-zqBeta,zqTurbo'
+          );
+
+          expect(binary.includes(MARKER)).toBe(false);
+          expect(ask(dir, ['secret'], 'zqBeta').stderr).toContain('Unexpected argument "secret"');
+          // settled on by the flag over a file that said off: the module reads its own answer
+          expect(ask(dir, ['open'], '-zqTurbo').stdout).toContain('turboFeature=true');
+        },
+        240_000
+      );
+
+      it.skipIf(!hasBuildSea)(
+        'should answer a feature settled on though the environment says off',
+        async () => {
+          const { dir } = await settle(node, { zqBeta: true, zqTurbo: true });
+
+          expect(ask(dir, ['secret'], '-zqBeta').stdout).toContain('secret ran');
+          // and what a module reads back is the define's answer, which the environment cannot move
+          expect(ask(dir, ['open'], '-zqTurbo').stdout).toContain('turboFeature=true');
+        },
+        240_000
+      );
+
+      it('should refuse a settled name the schema does not declare, and package nothing', async () => {
+        const app = linkedFixture(settleFixture, 'sigil-pkg-settled-bad-');
+
+        const { err } = await sigil(
+          'package',
+          app,
+          '--out',
+          out,
+          ...node,
+          '--features',
+          'zqMissing'
+        );
+
+        expect(process.exitCode).toBe(1);
+        expect(err).toContain('--features settles "zqMissing"');
+        expect(existsSync(out) ? readdirSync(out) : []).toStrictEqual([]);
+      });
+    });
+
     // SIG-1354. `"compileCache"` is the build's launcher, and a Node single executable embeds one
     // script and cannot import a second -- so `package` writes none, and says it ignored the key
     it.skipIf(!hasBuildSea)(

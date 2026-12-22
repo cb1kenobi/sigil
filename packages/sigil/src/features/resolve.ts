@@ -2,13 +2,8 @@ import type { FeatureConfig, FeatureDecider, Schema, Settings } from '../types.j
 import { diagnostic } from '../util/diagnostic.js';
 import { envValue } from '../util/env-value.js';
 import { escapeControls } from '../util/escape-controls.js';
-import {
-  type DeclaredFeature,
-  FEATURE_NAME,
-  type FeatureReader,
-  installFeatures,
-  NO_FEATURES,
-} from './slot.js';
+import { FEATURE_NAME, parseFeatureList } from './list.js';
+import { type DeclaredFeature, type FeatureReader, installFeatures, NO_FEATURES } from './slot.js';
 import { FeatureStore } from './store.js';
 
 /**
@@ -120,29 +115,6 @@ export function declaredFeatures(schema: Schema): Map<string, DeclaredFeature> {
   }
 
   return declared;
-}
-
-/**
- * Reads a list variable: names separated by commas, where `-name` is off.
- *
- * Whitespace around an entry is dropped and an empty entry is nothing. The last mention of a
- * name wins. A name the schema does not declare is ignored by the caller, because the variable
- * sits in shell profiles and outlives the version that declared the feature.
- *
- * @param list - What the variable held.
- * @returns Each name and whether it is on.
- */
-export function parseFeatureList(list: string): Map<string, boolean> {
-  const out = new Map<string, boolean>();
-  for (const raw of list.split(',')) {
-    const entry = raw.trim();
-    if (!entry) {
-      continue;
-    }
-    const off = entry.startsWith('-');
-    out.set(off ? entry.slice(1).trim() : entry, !off);
-  }
-  return out;
 }
 
 /**

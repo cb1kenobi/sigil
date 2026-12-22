@@ -57,6 +57,7 @@ import {
 import { landsAt, RUNTIME, type DiscoveredApp } from './discover.ts';
 import { escapeChunks } from './escape-chunks.ts';
 import { EXTENSION_FILE, SHARED_EXTENSION_FILE } from './extension.ts';
+import { featuresDefine, settleTree } from './features.ts';
 import { generateBin, generateExtension, specifier, type GenerateBinOptions } from './generate.ts';
 import { nameRestorer } from './keep-names.ts';
 import { appFile, generateLauncher } from './launcher.ts';
@@ -327,6 +328,15 @@ export interface BundleOptions {
    * seen the graph, so a caller leaves it out. Ignored with `addons`, whose binary has its own hook.
    */
   readonly hook?: BuiltHookPlan;
+  /**
+   * The features this build settles (SIG-1367), by name: `true` is on, `false` is off.
+   *
+   * A settled-off command is left out of the tree that is baked, with its subtree, so its routed
+   * module is never reached; a settled-on one loses its gate. The names reach the built runtime
+   * as a `define`, which is what makes them fixed there. Only `sigil build` passes any: see
+   * `features.ts`.
+   */
+  readonly features?: ReadonlyMap<string, boolean>;
   /** The tree to bake into the generated entry. */
   readonly tree: ResolvedTree;
   /**
@@ -601,6 +611,7 @@ async function bundleOnce(options: BundleOptions): Promise<BundleResult> {
     extension = false,
     external = [],
     form = 'esm',
+    features,
     hook: settled,
     out,
     outputs = [],
@@ -608,9 +619,15 @@ async function bundleOnce(options: BundleOptions): Promise<BundleResult> {
     shake = true,
     shared = false,
     sourcemap = true,
-    tree,
     updateCheck,
   } = options;
+
+  // what is left once the settled features are applied: every reader of the tree below, the
+  // extension plan and the generated entry included, sees one tree, so a module behind a command
+  // settled off is in none of them
+  const tree: ResolvedTree = features
+    ? { ...options.tree, commands: settleTree(options.tree.commands, features) }
+    : options.tree;
 
   // CommonJS is one file by construction rather than by preference: a Node
   // single executable embeds one script and cannot `import()` at all -- every
@@ -1131,7 +1148,16 @@ async function bundleOnce(options: BundleOptions): Promise<BundleResult> {
       // the one value the runtime cannot read for itself and the schema has
       // nowhere to carry; absent, `check()` finds a free identifier and
       // behaves exactly as it does unbuilt
-      ...(updateCheck && { define: updateCheckDefine(updateCheck) }),
+      // and the settled features, for the same reason: the runtime reads them where the app's
+      // schema is not in its hand
+      ...(updateCheck || features?.size
+        ? {
+            define: {
+              ...(updateCheck && updateCheckDefine(updateCheck)),
+              ...(features && featuresDefine(features)),
+            },
+          }
+        : {}),
       jsx: { importSource: RUNTIME },
     },
   });

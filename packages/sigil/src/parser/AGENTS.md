@@ -4600,14 +4600,76 @@ every declaration.
   `commandSurface()` catch it and skip the command -- but it is listed until then, and
   `sigil check` and `sigil build` say so. A gated parent gates its subtree; a gated
   `default` command is not dispatched and the root's `run` or help answers.
-- **`sigil build` keeps gated declarations and records their gates, and settles nothing.**
-  The tree it bakes carries `feature` for a placeholder or an entry (the ninth key of
-  `PLACEHOLDER_KEYS`); the app decides at run time which are on. Removing a gated
-  declaration from the bundle when a build says a feature is off is SIG-1368's, on this
-  contract, and a build-time value is SIG-1367's. `sigil check` also warns about a schema
-  that declares `features` with no `name` and no `settings.featuresEnv` (the variable would
-  be `SIGIL_FEATURES`, which every app reads), and about a `feature` it cannot read as a
-  string literal.
+- **`sigil build` keeps gated declarations and records their gates, unless it was told to
+  settle one.** The tree it bakes carries `feature` for a placeholder or an entry (the ninth
+  key of `PLACEHOLDER_KEYS`); the app decides at run time which are on. `sigil check` also
+  warns about a schema that declares `features` with no `name` and no `settings.featuresEnv`
+  (the variable would be `SIGIL_FEATURES`, which every app reads), and about a `feature` it
+  cannot read as a string literal.
+- **A build settles a feature, and a settled one is fixed for the life of that build
+  (SIG-1367).** `"features": { "newDeploy": false }` in `sigil.json` and `sigil build
+  --features newDeploy,-legacyAuth` over it, name by name, the flag winning. It is a
+  different promise from a runtime gate and not a faster version of one: a runtime-off
+  feature can be switched on by the person running the app, and this cannot. The decisions,
+  because each looks like something to "fix":
+  - **The frozen map is the source of truth, and it is a `define`.** `__SIGIL_FEATURES__`
+    (`FEATURES_DEFINE`, `features/settled.ts`) holds the settled names as JSON, written by
+    `featuresDefine()` in the toolchain the way `__SIGIL_UPDATE_CHECK__` reaches `check()`: it
+    is the one thing that reaches a module the bundle inlined. `FeatureStore` reads it when it
+    is built, so `defaultFeatures()` and `environmentFeatures()` are settled too, and a
+    settled name answers its value with source `'settled'` over the list variable, the config
+    (not even read, so a config value that is not a boolean is no error for it), the app's
+    function (not asked) and `setFeature()`, which throws `SIGIL_FEATURE_SETTLED`. A name the
+    build did not settle keeps SIG-1366's rules, and an unbuilt app, where nothing replaces the
+    identifier and `typeof` is the one operator legal on it, is never settled. Removing the
+    tree's gate is an optimisation over this and never the thing that is correct: the build
+    that left `settleTree()` out still answered every read and hid the command from help and
+    argv, which was checked by building without it. There is no test of that half, because a
+    build cannot be asked to skip it; the settle tests pin what the tree loses instead.
+  - **The map holds settled-off names in this stage**, because the schema module's text still
+    carries them: `compose()` spreads it whole, so the `features` block, every `feature: 'x'`
+    in a module, a gated option's declaration and an inline handler ship. A gated option or
+    argument is absent in the built app because the store says so. **Nothing in the docs or a
+    message may say "no trace"**; SIG-1368 removes both the reads and the names, and removes
+    the names from this map with them.
+  - **`settleTree()` settles the baked tree and nothing deeper.** A command gated by a feature
+    settled off is deleted with its subtree, so no `load: () => import(...)` is printed and
+    its module is not in the graph; one settled on loses its `feature`. The gate is the one
+    on a placeholder or in a `commands.json` entry, which is the only one a built tree has.
+    `bundleOnce()` applies it to the tree it is given, so the extension plan, the generated
+    entry and the shared form of an extension all see the one tree.
+  - **The setting is an object of booleans, read strictly** (`readFeatures()` in `config.ts`):
+    a string is refused where every other key coerces one, because it is the one setting a
+    build cannot take back, and a name is held to `FEATURE_NAME`. It is not in `CONFIG_SCHEMA`,
+    whose vocabulary cannot type a map with names of its own, and a `type: 'json'` entry would
+    have parsed a string into one; `FREEFORM` lists it for the guide's test. `FEATURE_NAME`,
+    `parseFeatureList()` and the define's name are `internal/toolchain` exports, so the flag is
+    read by the list variable's own parser and there is one definition of each.
+  - **A settled name the schema does not declare fails the build, and `sigil check` reports
+    it** (`checkSettled()`), as does a `features` block the build cannot read as an object
+    literal while there is a name to check against it (`readDeclaredFeatures()`): the answer
+    that lets a typo through is the one this exists to refuse. The schema is read only when
+    something is settled. A flag's name that is not an identifier is refused by the flag.
+  - **`sigil package` settles exactly as `sigil build` does.** It bundles the app itself with its
+    own `bundleApp()` call, which is where the define and `settleTree()` run, so it reads the file
+    and the `--features` flag through the same `readSettled()`, checks them with the same
+    `checkSettled()` (an undeclared name fails the package before anything is bundled or a runtime
+    fetched), passes `settled.values` as `features` and says the same note -- one definition, not a
+    copy. It is the ESM path and the CommonJS single-file one alike, because both are one
+    `bundleOnce()`. The first version of this ticket settled in `sigil build` alone and warned from
+    `package` (`featuresIgnored()`, gone), on the reading that `package` consumes the build's output;
+    it does not, and an author who settled `legacyAuth` off to be certain of it would have shipped it
+    in the binary. `should leave a settled-off routed module out of a CommonJS binary` and its ESM twin
+    in `package-command.test.ts` are the guard, each against a control package that keeps the marker.
+  - **An extension is not settled, and says nothing.** A host applies no gate inside a mounted
+    extension (SIG-1366) and the shared form leaves the runtime external, so the define replaces
+    nothing there; settling still edits the tree it bakes, and that is all it does. Documented
+    in `sigil-json.md` and not warned about, because a warning would be one more thing
+    SIG-1368 rewrites; it is a follow-up, with `sigil reference`, which documents the
+    declared defaults and so lists a command this build left out.
+  - **`--features` is in the command line, so it reaches turbo's hash with it, and
+    `sigil.json` and `sigil.jsonc` were already `inputs` of every task that builds**
+    (`should hash every file a build command reads` in `packages/cli/test/cli.test.ts`).
 - **A refused option is refused by its destination too.** `--dryRun` and `--dry_run` write the
   destination `--dry-run` did, so the registry keeps `camelCase(name)` of each option it
   declined beside the spellings, and `isDisabledSpelling()` refuses either -- unless an

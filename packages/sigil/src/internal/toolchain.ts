@@ -29,6 +29,10 @@
  */
 
 export { inEnglish } from '../i18n/engine.js';
+// what a build reads and writes about a settled feature (SIG-1367): the one definition of a name, of the
+// list `--features` is written in, and of the identifier the settled values reach the runtime through
+export { FEATURE_NAME, parseFeatureList } from '../features/list.js';
+export { FEATURES_DEFINE } from '../features/settled.js';
 // what the utility generator and the report read of the style layer, and nothing an app does
 // (SIG-1272): the property table, and the quiet switch's getter
 export { isProperty, kebab, PROPERTIES, PROPERTY_NAMES } from '../style/properties.js';

@@ -1,6 +1,7 @@
 import type { Schema } from '../types.js';
 import { envValue } from '../util/env-value.js';
-import { declaredFeatures, featuresVariable, parseFeatureList } from './resolve.js';
+import { parseFeatureList } from './list.js';
+import { declaredFeatures, featuresVariable } from './resolve.js';
 import { type FeatureReader, NO_FEATURES } from './slot.js';
 import { FeatureStore } from './store.js';
 

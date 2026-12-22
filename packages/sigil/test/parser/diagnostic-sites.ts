@@ -1,3 +1,4 @@
+import { FeatureStore } from '../../src/features/store.js';
 import { resolveHelp } from '../../src/help/index.js';
 import { main } from '../../src/index.js';
 import { CommandRegistry } from '../../src/parser/command/command-registry.js';
@@ -122,6 +123,15 @@ export async function parserSites(): Promise<Record<string, { code?: string; err
   raised.SIGIL_FEATURE_INVALID = await thrown(
     built({ commands: { go: { feature: 'no spaces' as never, run() {} } }, features: { beta: {} } })
   );
+  // the identifier `sigil build` defines, which a test puts where the built runtime finds it
+  (globalThis as { __SIGIL_FEATURES__?: string }).__SIGIL_FEATURES__ = '{"beta":false}';
+  try {
+    raised.SIGIL_FEATURE_SETTLED = await thrown(() =>
+      new FeatureStore(new Map([['beta', { default: true }]])).override('beta', true)
+    );
+  } finally {
+    delete (globalThis as { __SIGIL_FEATURES__?: string }).__SIGIL_FEATURES__;
+  }
   raised.SIGIL_FEATURE_UNKNOWN = await thrown(
     built({ commands: { go: { feature: 'gamma', run() {} } }, features: { beta: {} } })
   );

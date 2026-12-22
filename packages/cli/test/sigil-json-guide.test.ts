@@ -7,7 +7,7 @@ import add from '../src/commands/add.ts';
 import build from '../src/commands/build.ts';
 import pkg from '../src/commands/package.ts';
 import reference from '../src/commands/reference.ts';
-import { CONFIG_SCHEMA, FIELDS, readSigilConfig } from '../src/config.ts';
+import { CONFIG_SCHEMA, FIELDS, FREEFORM, readSigilConfig } from '../src/config.ts';
 import { SITE_URL } from '../src/scaffold/agents.ts';
 import { blocks } from './guides.ts';
 import { tempDir } from './temp.ts';
@@ -70,6 +70,7 @@ const READERS: Readonly<Record<string, readonly string[]>> = {
   compileCache: ['sigil build'],
   components: ['sigil add'],
   crashes: ['sigil build', 'sigil package'],
+  features: ['sigil build', 'sigil package', 'sigil check'],
   locale: ['sigil build', 'sigil package'],
   'package.out': ['sigil package'],
   'package.runtime': ['sigil package', 'sigil check'],
@@ -134,6 +135,11 @@ function sections(markdown: string): Section[] {
  * @returns The code spans of the type sentence, in order.
  */
 function typeOf(key: string): string[] {
+  // a map with names of its own, which no schema entry types: an object of booleans
+  if (FREEFORM.includes(key)) {
+    return ['object'];
+  }
+
   const spec = CONFIG_SCHEMA[key]!;
 
   if (spec.choices) {
@@ -183,8 +189,8 @@ const FLAGS: ReadonlySet<string> = new Set(
   ])
 );
 
-/** The keys the reader accepts: the schema's, and a section's from `FIELDS`. */
-const KEYS: readonly string[] = Object.keys(CONFIG_SCHEMA).toSorted();
+/** The keys the reader accepts: the schema's, a section's from `FIELDS`, and the free-form maps. */
+const KEYS: readonly string[] = [...Object.keys(CONFIG_SCHEMA), ...FREEFORM].toSorted();
 
 describe('the sigil.json guide', () => {
   it('should be held to the reader through both of its lists, which agree', () => {
@@ -245,7 +251,10 @@ describe('the sigil.json guide', () => {
       // every leaf of the example has to be one it knows
       const written = json(file).readSync().value as Record<string, unknown>;
       const leaves = Object.entries(written).flatMap(([key, value]) =>
-        value !== null && typeof value === 'object' && !Array.isArray(value)
+        value !== null &&
+        typeof value === 'object' &&
+        !Array.isArray(value) &&
+        !FREEFORM.includes(key)
           ? Object.keys(value).map((field) => `${key}.${field}`)
           : [key]
       );

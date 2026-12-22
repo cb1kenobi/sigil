@@ -53,6 +53,7 @@
 import {
   bakedUpdateCheck,
   bundleApp,
+  checkSettled,
   type BundleOptions,
   type BundleResult,
   checkExtension,
@@ -62,6 +63,12 @@ import {
   type Diagnostic,
   DiagnosticError,
   displayPath,
+  readDeclaredFeatures,
+  readSettled,
+  schemaModule,
+  settledNote,
+  settleTree,
+  walkTree,
   type InlinedPackage,
   type ResolvedTree,
   wantsExtension,
@@ -138,6 +145,10 @@ const build: AnyCommand = command({
     },
     '--external [pkg]': {
       desc: 'A package to import rather than inline, for one carrying a native binding',
+      multiple: true,
+    },
+    '--features [list]': {
+      desc: 'Settle features for this build, as in newDeploy,-legacyAuth; over sigil.json, name by name',
       multiple: true,
     },
     '--name [name]': {
@@ -222,6 +233,23 @@ const build: AnyCommand = command({
       learn([compileCacheIgnored(configFile(found.app.root), 'bin')]);
     }
 
+    // what this build settles (SIG-1367): the file, with the flag over it name by name. A name the
+    // schema does not declare is an error, and so is a schema whose `features` cannot be read while
+    // there is a name to check against them
+    const settled = readSettled(sigilConfig.features, argv.features as string[] | undefined);
+    learn(
+      checkSettled(settled, () => readDeclaredFeatures(found.app), {
+        config: configFile(found.app.root),
+        schema: schemaModule(found.app.entry),
+      })
+    );
+    if (counts.fatal) {
+      if (data) {
+        return buildReport(found, later, notes.said);
+      }
+      throw failure(found, counts);
+    }
+
     const name = binName(found, (argv.name as string | undefined) ?? config.name);
 
     const guard = {
@@ -250,6 +278,7 @@ const build: AnyCommand = command({
       defaultLocale: sigilConfig.locale,
       extension: wantsExtension(found.app),
       external: (argv.external as string[] | undefined) ?? config.external ?? [],
+      features: settled.values,
       out,
       // what `sigil.json` says this app builds into, which the style shake
       // must not read as source whatever `--out` is this time
@@ -312,7 +341,16 @@ const build: AnyCommand = command({
       printSizes(shared ? mergeChunks(result.chunks, shared.chunks) : result.chunks);
       printInlined(result.inlined);
     }
+    // a `--bin` build bakes no tree, so it leaves nothing out whatever it settled
+    const settledSaid = settledNote(
+      settled,
+      bin === undefined
+        ? [...walkTree(found.commands)].length -
+            [...walkTree(settleTree(found.commands, settled.values))].length
+        : 0
+    );
     notes.say(
+      ...(settledSaid === undefined ? [] : [[settledSaid]]),
       ...emptyShakeNotes(result.styles),
       ...unparsedNotes(result.styles, found.app.root),
       ...inlinedExternalNotes(result.inlined),

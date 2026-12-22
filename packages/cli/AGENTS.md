@@ -12703,7 +12703,8 @@ reference lists flags only -- so a setting that is not a flag was on no page of 
   its own, and the places that pointed at the README for it (`config.ts`, `shake.ts`, the shake entry
   of this file) point at the page.
 - **A key added later is kept from being missed by `test/sigil-json-guide.test.ts`.** The reader's
-  keys are `CONFIG_SCHEMA`'s, which it validates against, and `FIELDS`', which picks a section's keys
+  keys are `CONFIG_SCHEMA`'s, which it validates against, `FREEFORM` (the one key whose value is a
+  free-form object, `features`, SIG-1367), and `FIELDS`', which picks a section's keys
   out of the file; `FIELDS` is exported for the test and typed explicitly (isolated declarations
   refuse an inferred export), and the test holds the two to each other first, because a key in one
   and not the other is accepted by half of the reader. Then the page has to have one `###` section

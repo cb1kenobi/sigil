@@ -99,8 +99,9 @@ export interface ResolvedCommand {
    * The feature that gates it, as its placeholder or its `commands.json` entry
    * declared, and never its module's: the runtime reads a gate where the command
    * is registered, before anything is loaded, so a built app's tree has to carry
-   * it for a gated command to be absent from help until then. Recorded and not
-   * settled -- which features are on is for the app that runs.
+   * it for a gated command to be absent from help until then. Recorded, and settled
+   * only when `sigil build` was told to (SIG-1367): which features are on is otherwise for the
+   * app that runs.
    */
   readonly feature?: string;
   /**
