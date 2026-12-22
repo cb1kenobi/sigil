@@ -37,7 +37,8 @@ vi.mock('@ttylabs/sigil/paths', async (importOriginal) => ({
   cache: (...paths: string[]) => join(box, 'cache', ...paths),
 }));
 
-const { bunTargetRuntime, bunVersion, fetchNote, local } = await import('../src/build/runtimes.ts');
+const { bunTargetRuntime, bunVersion, canBytecode, fetchNote, local } =
+  await import('../src/build/runtimes.ts');
 
 const POSIX = process.platform !== 'win32';
 
@@ -266,6 +267,27 @@ describe('what a bundler reports', () => {
 
   it.skipIf(!POSIX)('should refuse what is not a version at all', () => {
     expect(() => bunVersion(stub('../../x', '../../x'))).toThrow(/release version/);
+  });
+
+  describe('as bytecode is asked of it (SIG-1388)', () => {
+    it.each([
+      ['1.4.1', true],
+      ['1.4.4', true],
+      ['1.5.0', true],
+      ['1.10.0', true],
+      ['2.0.0', true],
+      // an ES module takes bytecode from 1.3.9, and 1.4.1 is where a build for another platform does
+      ['1.4.0', false],
+      ['1.3.14', false],
+      ['1.3.9', false],
+      ['1.2.23', false],
+      [undefined, false],
+      // a prerelease is older than the release it is named for
+      ['1.4.1-canary.1', false],
+      ['1.4.2-canary.1', true],
+    ])('should say %s is %s', (version, can) => {
+      expect(canBytecode(version)).toBe(can);
+    });
   });
 
   it('should say which platform a fetch is for', () => {

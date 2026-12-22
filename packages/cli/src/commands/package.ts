@@ -36,9 +36,11 @@ import {
   assertToolchain,
   assertUpdateCheckDeclared,
   bakedUpdateCheck,
+  BUN_BYTECODE_FROM,
   bundleApp,
   bunTargetRuntime,
   bunVersion,
+  canBytecode,
   holding,
   readSchemaUpdateCheck,
   updateCheckVerdict,
@@ -347,9 +349,22 @@ const pkg: AnyCommand = command({
     // fetched and checked here for the reason `exec` is: after the pre-flight
     // and before `clean()`. Bun would otherwise download it itself while
     // compiling and embed whatever it got -- see `bunTargetRuntime()`
-    const embeds = await resolveEmbeds(runtime, exec, targets, notes).catch((error: unknown) => {
+    //
+    // The bundler's version is read here too, once for the run and before either use of it:
+    // it is what the runtime for another platform is fetched at, and what says whether bytecode
+    // can be asked for (SIG-1388)
+    const bundler = await bundlerVersion(runtime, exec, targets).catch((error: unknown) => {
       throw quoting(error);
     });
+    const embeds = await resolveEmbeds(runtime, exec, targets, bundler, notes).catch(
+      (error: unknown) => {
+        throw quoting(error);
+      }
+    );
+
+    if (runtime === 'bun' && !canBytecode(bundler)) {
+      notes.say(bytecodeNote(bundler));
+    }
 
     // the bundle is an intermediate, so it does not land beside the binaries.
     // Under `node_modules/.sigil/`, which is where `writeEntry()` already puts
@@ -535,6 +550,7 @@ const pkg: AnyCommand = command({
 
       const compiled = await compileAll(runtime, {
         // what each binary carries, written where the compiler reads it from
+        bundler,
         carry: carrying(runtime, staging, result.bin, carried),
         embeds,
         entry: result.bin,
@@ -1233,6 +1249,7 @@ function assertSignable(identity: string | undefined, targets: readonly Target[]
  * @param runtime - Which runtime is being embedded.
  * @param exec - The `bun` that does the bundling.
  * @param targets - What is being built.
+ * @param version - The bundler's, which is the version of every runtime fetched.
  * @param notes - Where to say that a runtime is being fetched.
  * @returns The runtime to embed, by target label, each with what resolves it again (SIG-1156).
  * @throws If one could not be fetched or did not match what npm publishes.
@@ -1241,6 +1258,7 @@ async function resolveEmbeds(
   runtime: Runtime,
   exec: Lease,
   targets: readonly Target[],
+  version: string | undefined,
   notes: Notes
 ): Promise<Map<string, Lease>> {
   const embeds = new Map<string, Lease>();
@@ -1249,17 +1267,13 @@ async function resolveEmbeds(
     return embeds;
   }
 
-  const cross = targets.filter((target) => !isHostTarget(target));
+  // read once for the run by the caller, which asks it of every Bun run and refuses one that
+  // cannot be trusted, so there is always a version here
+  if (version === undefined) {
+    throw new CLIError(`Could not read the version of ${escapeControls(exec.path)}.`);
+  }
 
-  // once for the run: it is the bundler's, and it is the same for every target. Asked even
-  // when there is nothing to fetch, because a Bun below the floor writes a binary that reads
-  // `.env` and runs `bunfig.toml`'s `preload` from wherever it is run, and takes the flags
-  // that were meant to stop that without complaint (SIG-1387). A prerelease is only refused
-  // where a digest is needed, which is a cross target.
-  // read through `holding()`: it runs the executable, and another build may have removed it
-  const version = await holding([exec], () =>
-    bunVersion(exec.path, { canary: cross.length === 0 })
-  );
+  const cross = targets.filter((target) => !isHostTarget(target));
 
   for (const target of cross) {
     const again = (): Promise<string> =>
@@ -1275,6 +1289,50 @@ async function resolveEmbeds(
   }
 
   return embeds;
+}
+
+/**
+ * The version of the `bun` that does the bundling, read once for the run.
+ *
+ * Two things want it: the runtime fetched for a target that is not this machine's is **at this
+ * version**, and whether bytecode can be asked for depends on it (SIG-1388). It is read for
+ * every Bun run, with nothing to fetch, because a Bun below the floor writes a binary that reads
+ * `.env` and runs `bunfig.toml`'s `preload` from wherever it is run, and takes the flags that
+ * were meant to stop that without complaint (SIG-1387). A prerelease is only refused where a
+ * digest is needed, which is a cross target.
+ *
+ * @param runtime - Which runtime is being embedded.
+ * @param exec - The `bun` that does the bundling.
+ * @param targets - What is being built.
+ * @returns Its version, or undefined for Node.
+ * @throws If it cannot be run, or is too old, or is a prerelease and a target needs a digest.
+ */
+async function bundlerVersion(
+  runtime: Runtime,
+  exec: Lease,
+  targets: readonly Target[]
+): Promise<string | undefined> {
+  if (runtime !== 'bun') {
+    return undefined;
+  }
+
+  const cross = targets.some((target) => !isHostTarget(target));
+
+  // read through `holding()`: it runs the executable, and another build may have removed it
+  return holding([exec], () => bunVersion(exec.path, { canary: !cross }));
+}
+
+/**
+ * Says why a Bun binary is compiled without bytecode.
+ *
+ * @param version - The bundler's version.
+ * @returns The note's lines.
+ */
+function bytecodeNote(version: string | undefined): string[] {
+  return [
+    `Compiling without bytecode: it needs Bun ${BUN_BYTECODE_FROM} or newer, and the bun that bundles is ${version}.`,
+    'A binary without it starts about twice as slowly. Use a newer Bun with --runtime bun@<version>.',
+  ];
 }
 
 /**
@@ -1303,6 +1361,7 @@ async function compileAll(
       string,
       { readonly assets: Readonly<Record<string, string>>; readonly entry: string }
     >;
+    readonly bundler: string | undefined;
     readonly embeds: ReadonlyMap<string, Lease>;
     readonly entry: string;
     readonly exec: Lease;
@@ -1312,7 +1371,7 @@ async function compileAll(
     readonly targets: readonly Target[];
   }
 ): Promise<Built[]> {
-  const { carry, embeds, entry, exec, identity, name, out, targets } = options;
+  const { bundler, carry, embeds, entry, exec, identity, name, out, targets } = options;
   const compiled: Built[] = [];
 
   for (const target of targets) {
@@ -1328,6 +1387,7 @@ async function compileAll(
       const result = await holding(embed ? [exec, embed] : [exec], () =>
         one({
           assets: carry.get(label(target))?.assets ?? {},
+          bytecode: canBytecode(bundler),
           embed: embed?.path,
           entry: carry.get(label(target))?.entry ?? entry,
           exec: exec.path,

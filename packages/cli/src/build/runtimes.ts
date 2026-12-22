@@ -53,6 +53,7 @@
 import { windowsWord, word } from '../shell.ts';
 import {
   BUN_AUTOLOAD_OFF_FROM,
+  BUN_BYTECODE_FROM,
   canBuildSea,
   NODE_BUILD_SEA,
   RUNTIMES,
@@ -793,6 +794,27 @@ export function bunVersion(exec: string, options: { readonly canary?: boolean } 
   }
 
   return version;
+}
+
+/**
+ * Whether a Bun release can compile a bundle to bytecode, which `sigil package` asks of
+ * every Bun binary it writes (SIG-1388).
+ *
+ * A prerelease is held to a version past the floor rather than to it, as `bunVersion()` holds
+ * one to its own: a canary of 1.4.1 is older than the release.
+ *
+ * @param version - The bundler's release, which a canary spells with a suffix.
+ * @returns Whether it is `BUN_BYTECODE_FROM` or newer.
+ */
+export function canBytecode(version: string | undefined): boolean {
+  if (version === undefined) {
+    return false;
+  }
+
+  const core = version.replace(/-.*$/, '');
+  const diff = compare(core, BUN_BYTECODE_FROM);
+
+  return diff > 0 || (diff === 0 && core === version);
 }
 
 /**

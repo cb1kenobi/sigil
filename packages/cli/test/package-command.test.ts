@@ -13,7 +13,14 @@ import { appFile, bunTriple, displayPath } from '../src/build/index.ts';
 import { parseSpec } from '../src/build/runtimes.ts';
 import { CONFIG_FILE } from '../src/config.ts';
 import { run } from '../src/index.js';
-import { REVISIONS, runtimeFor, serveRuntimes, stubBun } from './bun-cross.ts';
+import {
+  COMPILES,
+  recordingBun,
+  REVISIONS,
+  runtimeFor,
+  serveRuntimes,
+  stubBun,
+} from './bun-cross.ts';
 import { copyFixture, linkedFixture } from './copy-fixture.ts';
 import { REMOVAL_TIMEOUT, removeTempDir, tempDir } from './temp.ts';
 import { candidates, whichSync } from '@ttylabs/sigil/which';
@@ -1787,6 +1794,143 @@ describe('sigil package', () => {
         expect(existsSync(join(out, BINARY))).toBe(false);
       },
       60_000
+    );
+
+    describe.skipIf(process.platform === 'win32')(
+      'bytecode, which is asked of every Bun binary',
+      () => {
+        // the stand-in cannot sign what it writes on macOS, so a host-target run may fail late;
+        // what is read is the compile it was asked for, and the notes said before it
+        const compiles = (bun: string): string[] =>
+          existsSync(join(bun, COMPILES))
+            ? readFileSync(join(bun, COMPILES), 'utf-8').trim().split('\n')
+            : [];
+
+        it('should compile a host target to bytecode, as an ES module', async () => {
+          const bun = recordingBun('9.9.9');
+
+          const { err } = await withBun(bun, () =>
+            sigil(
+              'package',
+              join(fixtures, 'buildable'),
+              '--out',
+              out,
+              '--runtime',
+              'bun',
+              '--target',
+              label(hostTarget())
+            )
+          );
+
+          // both flags: the entry has a top-level await, which the default format refuses with it
+          expect(compiles(bun)).toHaveLength(1);
+          expect(compiles(bun)[0]).toMatch(/^build --compile .* --bytecode --format=esm /);
+          expect(err).not.toContain('without bytecode');
+        }, 60_000);
+
+        it('should compile without it, and say so, when the bundler is older than 1.4.1', async () => {
+          const bun = recordingBun('1.3.14');
+
+          const { err } = await withBun(bun, () =>
+            sigil(
+              'package',
+              join(fixtures, 'buildable'),
+              '--out',
+              out,
+              '--runtime',
+              'bun',
+              '--target',
+              label(hostTarget())
+            )
+          );
+
+          expect(compiles(bun)).toHaveLength(1);
+          expect(compiles(bun)[0]).not.toContain('bytecode');
+          // not refused: a Bun this old compiled a host target before, and still does
+          expect(err).toContain('Compiling without bytecode');
+          expect(err).toContain('needs Bun 1.4.1 or newer');
+          expect(err).toContain('is 1.3.14');
+        }, 60_000);
+
+        it('should hand the script that embeds a runtime the same answer, for every target', async () => {
+          serveRuntimes();
+
+          const [one, two] = CROSS as [Target, Target];
+          const bun = recordingBun('9.9.9');
+
+          await withBun(bun, () =>
+            sigil(
+              'package',
+              join(fixtures, 'buildable'),
+              '--out',
+              out,
+              '--runtime',
+              'bun',
+              '--target',
+              label(one),
+              '--target',
+              label(two)
+            )
+          );
+
+          expect(compiles(bun)).toHaveLength(2);
+
+          for (const line of compiles(bun)) {
+            // the script is given the choice as its last argument, and builds the option from it
+            expect(line).toMatch(/^--no-install -e /);
+            expect(line).toMatch(/ bytecode\s*$/);
+            expect(line).toMatch(/bytecode === 'bytecode'/);
+          }
+        }, 60_000);
+
+        it('should compile a target of another platform to bytecode, for a bundler that has it', async () => {
+          serveRuntimes();
+
+          const [one] = CROSS as [Target];
+          const bun = recordingBun('1.4.4');
+
+          const { err } = await withBun(bun, () =>
+            sigil(
+              'package',
+              join(fixtures, 'buildable'),
+              '--out',
+              out,
+              '--runtime',
+              'bun',
+              '--target',
+              label(one)
+            )
+          );
+
+          expect(compiles(bun)).toHaveLength(1);
+          expect(compiles(bun)[0]).toMatch(/ bytecode$/);
+          expect(err).not.toContain('without bytecode');
+        }, 60_000);
+
+        it('should leave bytecode out of an embedding compile for a bundler older than 1.4.1', async () => {
+          serveRuntimes();
+
+          const [one] = CROSS as [Target];
+          const bun = recordingBun('1.3.14');
+
+          const { err } = await withBun(bun, () =>
+            sigil(
+              'package',
+              join(fixtures, 'buildable'),
+              '--out',
+              out,
+              '--runtime',
+              'bun',
+              '--target',
+              label(one)
+            )
+          );
+
+          expect(compiles(bun)).toHaveLength(1);
+          expect(compiles(bun)[0]).toMatch(/ no-bytecode$/);
+          expect(err).toContain('Compiling without bytecode');
+        }, 60_000);
+      }
     );
 
     it.skipIf(process.platform === 'win32')(

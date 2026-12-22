@@ -8967,6 +8967,66 @@ about what a valid app is would be the worse half of the feature.
   every bundle-shape decision in this file put together, and it is the real
   argument for Bun -- not the cross-compilation, which is merely convenient.
 
+- **A Bun binary is compiled to bytecode, from Bun 1.4.1, and a Bun before it compiles without and
+  says so (SIG-1388).** `--bytecode` stores what JavaScriptCore would otherwise parse at every
+  start, and it is the one startup lever that works with the JIT runtime on every target, cross
+  targets included. Measured on darwin-arm64 with Bun 1.5.0, a four-command app from `sigil new
+  --layout multi` built by `sigil build`, 40 runs per variant interleaved, medians, load average
+  1.1 before and after:
+
+  |                           | size     | `hello` | `--help` |
+  | ------------------------- | -------- | ------- | -------- |
+  | without bytecode          | 139.3 MB | 20.0 ms | 27.7 ms  |
+  | `--bytecode --format=esm` | 143.0 MB | 10.1 ms | 15.2 ms  |
+
+  Both paths pass it: the CLI form (`--bytecode --format=esm`) for a host target, and
+  `COMPILE_WITH`'s `Bun.build()` (`bytecode: true, format: 'esm'`) for a target that embeds a
+  verified runtime. **`--format=esm` is not optional with it**: the entry `sigil build` writes has a
+  top-level `await`, and the default format answers `Top-level await is currently not supported
+  with the "cjs" output format`. The script is told which by a last positional argument,
+  `bytecode` or `no-bytecode`, so that every position before it is where it was; building the
+  script's text instead would have meant a template where there is a constant.
+
+  **The floor is 1.4.1, and it is higher than the first Bun that takes the flag.** `--bytecode`
+  with `--format=esm` is Bun 1.3.9's (its release notes: "now supported"), and 1.2.23 refuses it
+  with `format must be 'cjs' when bytecode is true` while 1.3.14, 1.4.4, 1.4.5 and 1.5.0 write the
+  binary and run it -- all five measured. Bun 1.4.1's notes are what set the floor: "cross-compilation
+  with `--bytecode` is now supported", it did not work when building to or from Windows x64 on
+  macOS or Linux before it, and the cache format became the same on every platform. `sigil package`
+  builds for other platforms from one machine, so asking for a thing that fails for some of them
+  is not on offer at a version where it does. Releases 1.3.9 to 1.4.0 were read from those notes
+  and not run. A bundler under the floor -- SIG-1387 refuses anything under 1.3.4, so what is
+  left is 1.3.4 to 1.4.0 -- compiles without it and says so in a note
+  (`Compiling without bytecode: ...`), which `--json` carries like every note. It is **not
+  refused**: bytecode is a speed-up, and the refusal below 1.3.4 is SIG-1387's, for a reason that
+  is about what a binary reads. A canary is held to a version past the floor, the way
+  `bunVersion()` holds one to its own.
+
+  **The compile functions do not decide.** `CompileOptions.bytecode` is off when unset, because
+  `compileWithBun()` does not know which Bun it was handed and an older one refuses the flag
+  outright; `sigil package` reads the bundler's version once for the run -- it already did, since
+  SIG-1387 needs it for every Bun run, host targets included -- and passes `true` from
+  `BUN_BYTECODE_FROM`.
+
+  **Behaviour a bytecode binary does not change**, probed against the same entry compiled both
+  ways: `fn.toString()` is the transpiled source in both, a stack's `line:column` is identical,
+  `class` and function names are, a dynamic `import()` of a chunk and `import.meta` are, and an
+  uncaught error from a timer prints the same frame. The native addon hook runs under it --
+  `package-addon.test.ts` and `native-packages.test.ts` pass against a 1.5.0 bundler, and
+  `examples/xxhash` packaged and hashed a file -- and so does the extension loader
+  (`extension-bundled.test.ts`). So there is **no `package.bytecode` setting**: the ticket's
+  condition for one was a difference an app could meet, and none was found. A future one is a
+  `"bytecode": false` under `package` and an entry here saying what differed.
+
+  The bytecode is JavaScriptCore's and is not stable across Bun versions, which is a fact about
+  the runtime this already guarantees: the bundler and the runtime inside a binary are always the
+  same release ("Bun: the compiler and the runtime must be the same version" in `runtimes.ts`).
+  A binary for another platform was built here for linux-x64 and windows-x64 with a real 1.5.0
+  and embeds the verified runtime; it cannot be run on this machine, so a cross build is pinned by
+  its arguments (`package-command.test.ts`, `compile-embed.test.ts`) and not by a run. A host
+  build with a real Bun does run on every CI operating system, at the 1.4.4 the workflows install,
+  which is over the floor.
+
 - **All three forms render byte-identical output, which is the correctness claim
   the rest rests on.** The `styled` fixture draws a panel with utility classes,
   so its output exercises the template compile, the stylesheet shake, the

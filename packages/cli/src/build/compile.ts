@@ -463,6 +463,21 @@ export const BUN_NO_AUTOLOAD_FLAGS: readonly string[] = [
   '--no-compile-autoload-package-json',
 ];
 
+/**
+ * The first Bun whose bytecode sigil asks for: 1.4.1.
+ *
+ * `--bytecode` takes an ES module from 1.3.9, which is the floor a Bun alone
+ * could use it from (1.2.23 refuses it, `format must be 'cjs' when bytecode is true`, and 1.3.14
+ * and later write the binary). It is 1.4.1 here because that is the release whose notes say
+ * "cross-compilation with `--bytecode` is now supported" -- before it, a build for Windows x64
+ * from macOS or Linux, or for anything from Windows x64, did not work, and the cache format
+ * became the same on every platform. `sigil package` builds for other platforms, so a floor
+ * under which some of them fail is not one to ask for. A bundler under it -- 1.3.4 is the oldest
+ * `sigil package` uses at all (`BUN_AUTOLOAD_OFF_FROM`) -- compiles without bytecode and says
+ * so (SIG-1388).
+ */
+export const BUN_BYTECODE_FROM = '1.4.1';
+
 /** What `compile()` was asked to do. */
 export interface CompileOptions {
   /**
@@ -473,6 +488,16 @@ export interface CompileOptions {
    * the entry module imports -- and ignores it.
    */
   readonly assets?: Readonly<Record<string, string>>;
+  /**
+   * Whether to compile the bundle to bytecode, which a Bun binary reads instead of parsing the
+   * source: it halves the start of one (SIG-1388). Bun only, and ignored by Node.
+   *
+   * Off when unset, because it needs a bundler that takes an ES module with it, and **this
+   * function does not know which Bun it was handed**: `sigil package` reads the bundler's
+   * version once for the run and passes `true` from `BUN_BYTECODE_FROM`. A caller that sets it
+   * is responsible for the same, since an older Bun refuses the flag outright.
+   */
+  readonly bytecode?: boolean;
   /** The bundle to embed -- ESM for Bun, the flat `.cjs` for Node. */
   readonly entry: string;
   /** Where the binary goes, including any `.exe`. */
@@ -618,7 +643,7 @@ export function compileWithBun(options: CompileOptions): CompileResult {
  * @returns What was produced.
  */
 function compileBun(bun: string, options: CompileOptions): CompileResult {
-  const { embed, entry, out, sign: identity, target } = options;
+  const { bytecode, embed, entry, out, sign: identity, target } = options;
   const run =
     embed === undefined
       ? scratch((here) =>
@@ -628,6 +653,10 @@ function compileBun(bun: string, options: CompileOptions): CompileResult {
               'build',
               '--compile',
               `--target=bun-${label(target)}`,
+              // `--format=esm` is not optional with it: the entry `sigil build` writes has a
+              // top-level `await`, and the default format answers `Top-level await is currently
+              // not supported with the "cjs" output format`
+              ...(bytecode ? ['--bytecode', '--format=esm'] : []),
               // absolute, because it no longer runs where the caller did
               resolve(entry),
               '--outfile',
@@ -770,7 +799,7 @@ const DEAD_PROXY = 'http://127.0.0.1:0';
  * of its own (see `compileEmbedding()`).
  */
 const COMPILE_WITH = `
-const [entry, outfile, target, executablePath] = process.argv.slice(1);
+const [entry, outfile, target, executablePath, bytecode] = process.argv.slice(1);
 try {
   const result = await Bun.build({
     entrypoints: [entry],
@@ -785,6 +814,7 @@ try {
       target,
     },
     sourcemap: 'none',
+    ...(bytecode === 'bytecode' && { bytecode: true, format: 'esm' }),
   });
   if (!result.success) {
     throw new AggregateError(result.logs, 'the build failed');
@@ -828,6 +858,8 @@ function compileEmbedding(bun: string, options: CompileOptions, embed: string) {
         resolve(options.out),
         `bun-${label(options.target)}`,
         resolve(embed),
+        // last, so that every position above it is where it always was
+        options.bytecode ? 'bytecode' : 'no-bytecode',
       ],
       { cwd: here, encoding: 'utf-8', env: offline(here) }
     );
