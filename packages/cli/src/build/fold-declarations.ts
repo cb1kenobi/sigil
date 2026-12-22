@@ -386,7 +386,9 @@ export function foldDeclarations(
   /**
    * Whether nothing reads what a registering call returns, so that the build can take the call
    * out by writing `void 0` in its place: the call is a statement of its own, the operand of an
-   * `await` that is one, or the body of an arrow function.
+   * `await` that is one, or the body of an arrow function that is a `.forEach()` callback, whose
+   * return value nothing reads. Any other arrow may be a `.map()` or a `.then()` step whose result
+   * the app goes on to use.
    *
    * Anywhere else the app uses the result -- `.then(done)`, a `const`, a length -- and `void 0`
    * there would build and then throw, or quietly be `undefined`, when the app runs. A `void 0`
@@ -413,7 +415,29 @@ export function foldDeclarations(
     }
     return (
       holder?.type === 'ExpressionStatement' ||
-      (holder?.type === 'ArrowFunctionExpression' && (holder as { body: Node }).body === node)
+      (holder?.type === 'ArrowFunctionExpression' &&
+        (holder as { body: Node }).body === node &&
+        forEachCallback(holder))
+    );
+  }
+
+  /**
+   * Whether a function is the callback of a `.forEach()` call, which discards what it returns.
+   *
+   * @param fn - The arrow function.
+   * @returns Whether it is an argument of `something.forEach(...)`.
+   */
+  function forEachCallback(fn: Node): boolean {
+    const call = parents.get(fn) as { arguments?: Node[]; callee?: Node; type: string } | undefined;
+    if (call?.type !== 'CallExpression' || !call.arguments?.includes(fn)) {
+      return false;
+    }
+    const callee = call.callee as { computed?: boolean; property?: Node; type: string };
+    return (
+      callee.type === 'MemberExpression' &&
+      !callee.computed &&
+      callee.property?.type === 'Identifier' &&
+      (callee.property as { name?: string }).name === 'forEach'
     );
   }
 

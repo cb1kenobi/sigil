@@ -321,6 +321,9 @@ export default {
       `const cmd = await commands.add({ name: 'x', feature: 'off' });`,
       `return 2 ** args.push({ name: '[x]', feature: 'off' });`,
       `const p = commands.add({ name: 'x', feature: 'off' });`,
+      `const cmds = await Promise.all(list.map((d) => commands.add({ ...d, feature: 'off' })));`,
+      `await ready.then(() => commands.add({ name: 'x', feature: 'off' })).then(use);`,
+      `list.forEach(function (d) { return run((e) => commands.add({ ...e, feature: 'off' })); });`,
     ]) {
       const source = `export default { async hook({ args, commands }) { ${used} } };`;
       const { code, failures } = declarations(source);
@@ -331,7 +334,7 @@ export default {
     }
   });
 
-  it('should take out a registering call nothing reads, as a statement, awaited or an arrow body', () => {
+  it('should take out a registering call nothing reads, as a statement, awaited or a forEach callback', () => {
     const { code, failures } = declarations(
       `export default { async hook({ commands }) { commands.add({ name: 'a', feature: 'off' }); await (commands.add({ name: 'b', feature: 'off' })); list.forEach((d) => commands.add({ ...d, feature: 'off' })); } };`
     );

@@ -4660,7 +4660,8 @@ every declaration.
     do something besides carry the literal, and an `add()` or a `push()` given several arguments is
     refused rather than voided whole). A call taken out is written as `void 0`, so only where nothing
     reads what it returns -- a statement of its own, the operand of an `await` that is one, or an
-    arrow function's body. Anywhere else (`.then(done)`, a `const`, a length) the build fails naming
+    arrow function's body that is a `.forEach()` callback. Anywhere else (`.then(done)`, a `const`, a
+    length, a `.map()` callback) the build fails naming
     the place, since a stand-in would build and then throw or be `undefined` when the hook runs, and
     `(void 0)` opening a statement would continue a line with no semicolon. **An option is the exception: it is kept as `{ feature: false }`**
     beside what spells it -- `format`, `name`, `alias`, `negate` and any spread, copied as written,
