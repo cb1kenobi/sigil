@@ -135,9 +135,45 @@ describe('replacing a capture directory', () => {
     assert.deepEqual(readdirSync(root).toSorted(), ['components', 'sessions']);
   });
 
+  it('should put back every target already swapped when a later rename fails', async () => {
+    const other = join(root, 'sessions');
+    mkdirSync(other);
+    writeFileSync(join(other, 'a.cast'), 'cast\n');
+    const before = [snapshot(target), snapshot(other)];
+
+    await assert.rejects(
+      // the second staging directory is gone by the time it is renamed, which fails after the
+      // first target has been swapped and the second moved aside
+      replacing([target, other], ([first, second]) => {
+        writeFileSync(join(first, 'kept.json'), 'rewritten\n');
+        rmSync(second, { recursive: true });
+      }),
+      { code: 'ENOENT' }
+    );
+
+    assert.deepEqual([snapshot(target), snapshot(other)], before);
+    assert.deepEqual(readdirSync(root).toSorted(), ['components', 'sessions']);
+  });
+
+  it('should leave two swapped targets with no staging or old directory beside them', async () => {
+    const other = join(root, 'sessions');
+    mkdirSync(other);
+    writeFileSync(join(other, 'a.cast'), 'cast\n');
+
+    await replacing([target, other], ([first, second]) => {
+      writeFileSync(join(first, 'kept.json'), 'rewritten\n');
+      writeFileSync(join(second, 'b.cast'), 'rewritten\n');
+    });
+
+    assert.deepEqual(snapshot(target), { 'kept.json': 'rewritten\n' });
+    assert.deepEqual(snapshot(other), { 'b.cast': 'rewritten\n' });
+    assert.deepEqual(readdirSync(root).toSorted(), ['components', 'sessions']);
+  });
+
   it('should discard what a killed run left in the staging directory', async () => {
     const stale = stagingOf(target);
     mkdirSync(stale);
+    mkdirSync(`${stale}.old`);
     writeFileSync(join(stale, 'stale.json'), 'from a run that was killed\n');
 
     await replacing([target], ([staged]) => {
@@ -147,6 +183,7 @@ describe('replacing a capture directory', () => {
 
     assert.deepEqual(snapshot(target), { 'kept.json': 'rewritten\n' });
     assert.equal(existsSync(stale), false);
+    assert.deepEqual(readdirSync(root), ['components'], 'and its .old twin');
   });
 });
 

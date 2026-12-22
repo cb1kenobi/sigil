@@ -23,8 +23,9 @@ export function stagingOf(target: string): string {
  *
  * The swap itself is a rename of the target aside, a rename of the staging directory into its
  * place and a removal of what was moved aside -- two renames per target, with nothing
- * written between them. A kill inside that window leaves a target missing but its replacement
- * complete beside it, and the next run starts from either.
+ * written between them. A rename that throws puts back every target already moved. A kill inside
+ * that window leaves a target missing but its replacement complete beside it, and the next run
+ * writes both again.
  */
 export async function replacing<T>(
   targets: readonly string[],
@@ -47,18 +48,37 @@ export async function replacing<T>(
     throw error;
   }
 
-  const aside: string[] = [];
-  for (const [i, target] of targets.entries()) {
-    if (existsSync(target)) {
+  const done: { target: string; old: string | undefined }[] = [];
+  try {
+    for (const [i, target] of targets.entries()) {
       const old = `${staged[i]}.old`;
+      // left by a swap that was killed, and in the way of the rename below
       rmSync(old, { force: true, recursive: true });
-      renameSync(target, old);
-      aside.push(old);
+      const moved = existsSync(target);
+      if (moved) {
+        renameSync(target, old);
+      }
+      done.push({ target, old: moved ? old : undefined });
+      renameSync(staged[i], target);
     }
-    renameSync(staged[i], target);
+  } catch (error) {
+    // a rename that fails (Windows refuses one while something holds a file open under the
+    // directory) puts back every target already moved, so that the failure is not a deletion
+    for (const { target, old } of done.toReversed()) {
+      rmSync(target, { force: true, recursive: true });
+      if (old) {
+        renameSync(old, target);
+      }
+    }
+    for (const dir of staged) {
+      rmSync(dir, { force: true, recursive: true });
+    }
+    throw error;
   }
-  for (const old of aside) {
-    rmSync(old, { force: true, recursive: true });
+  for (const { old } of done) {
+    if (old) {
+      rmSync(old, { force: true, recursive: true });
+    }
   }
   return result;
 }

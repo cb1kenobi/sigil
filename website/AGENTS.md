@@ -89,10 +89,16 @@ returns does it rename each target aside, rename its staging directory into plac
 moved aside. A throw, or a rejection, removes the staging directories and leaves every target exactly
 as it was, **both** of two targets when the second is the one that failed -- `demos/` and
 `public/demo-sessions/` are swapped together, since one without the other is a page with a capture and
-no recording. A process killed inside the callback leaves the targets untouched and a staging
-directory, which the next run removes before it starts; a kill inside the swap itself, which is two
-renames per target and no writes, can leave a target missing beside its complete replacement, and
-the next run recovers by writing both again. The staging directory is a sibling rather than a
+no recording. A rename that throws -- Windows refuses one while something holds a file open under the directory --
+puts back every target already moved, so a failed swap is not a deletion either. A process killed
+inside the callback leaves the targets untouched and a staging directory, which `replacing()` removes
+when it is called, along with a `.old` twin a killed swap left. A kill inside the swap itself, which is
+two renames per target and no writes, can leave a target missing beside its complete replacement
+and the committed files under `.old`: milliseconds, after minutes of capture, and the committed
+files are still there to restore from by hand. The next run writes the target again, and **does
+not** read the committed recordings for SIG-1358's comparison, since they are not in place, so a
+volatile recording is rewritten with new bytes. The three staging names are in `website/.gitignore`.
+The staging directory is a sibling rather than a
 directory under `os.tmpdir()` so that the swap is a `rename` and never a copy across devices.
 
 SIG-1358's rule is untouched, and needed nothing: the script reads the committed cast and poster
@@ -106,7 +112,7 @@ every demo: a callback that throws, and one that rejects after an `await`, leave
 byte-identical with no staging directory beside it; both targets survive when the second fails; a
 stale staging directory is discarded. A last test reads the script and fails when it calls `rmSync`
 on anything but the guide's scratch app, because the defect was one line and a helper that nothing
-uses protects nothing. Sabotaged both ways: emptying the targets before `fill` runs fails four of the
+uses protects nothing. A rename that fails mid-swap is tested by removing the second staging directory inside the callback. Sabotaged both ways: emptying the targets before `fill` runs fails four of the
 eight, and putting `rmSync(componentsDir, ...)` back in the script fails the source check.
 
 Measured: a full run over the committed tree wrote all 84 components, 132 demos and 16 recordings,

@@ -17,6 +17,10 @@
 /.next/
 /out/
 
+# a capture run's staging directories, which `scripts/lib/swap.ts` removes
+.*.staging
+.*.staging.old
+
 # production
 /build
 
