@@ -255,7 +255,8 @@ binary does too: Bun's own default is to load a `.env` and a `bunfig.toml` -- wh
 off, along with reading a `tsconfig.json` or a `package.json` there. An option's `env:` is
 read from the environment the binary was started in, and from no file it was not pointed at.
 That needs Bun 1.3.4 or newer, since an older one takes the flags and ignores them, and
-`sigil package` refuses to use one.
+`sigil package` refuses to use one. A Bun binary is also compiled to bytecode, which halves its
+start; that needs Bun 1.4.1 or newer, and a Bun between the two compiles without it and says so.
 
 Top-level `await` anywhere in your own modules rules out `--runtime node`: a
 Node binary embeds one CommonJS script, and CommonJS cannot express a top-level
