@@ -1911,7 +1911,7 @@ that this section says it is**: SIG-1266 made it a list of what an app calls, un
   The ticket named it as the third seam and it is the largest block of `prompt.ts`
   -- about a thousand lines from `forcedAccessible()` to `lineMultiselect()` -- but
   what a split is for here is a subpath that stops loading the stack, and none is
-  freed by it. `text()`, `confirm()`, `select()` and `multiselect()` call `lineText()`,
+  freed by it. `textPrompt()`, `confirm()`, `select()` and `multiselect()` call `lineText()`,
   `lineConfirm()` and the rest, so `prompt.mjs` imports the line engine whether it is
   a module of its own or not, and every component that imports `runPrompt()` imports
   `prompt.mjs`. The one component outside the prompts that reads it is `repl.ts`,
@@ -2216,10 +2216,11 @@ the subpath that owns it. This is the direction SIG-1226 took for the eight them
   `badge()` returns a string, `badgeView()` an element, `Badge` is the JSX component, `create*()`
   returns a handle to drive, and `describe*()` hands a router the descriptions of a control's
   keys. The pattern was consistent and nothing said so, so the README's `sigil/components`
-  section opens with the table and the skill carries it. Nothing was renamed or removed, and
-  the ticket's note that `*View()` "stays in the barrel" is not what is true after SIG-1266: a
-  `*View()` builder, like `describe*()`, is on the component's own subpath and not on the
-  barrel, which the table says. The one rename that came with it is `text()` the prompt to
+  section opens with the table and the skill carries it. Nothing was removed.
+  **The `*View()` builders and `describe*()` stay off the barrel (Chris, 2026-12-22).** They are
+  on each component's own subpath only, which is SIG-1266's rule (see "What it does not" below),
+  and the table says so; the ticket's 2026-12-21 note that `*View()` "stays in the barrel" is
+  superseded. The one rename that came with it is `text()` the prompt to
   `textPrompt()` (below), because two `text()`s in one vocabulary were the only collision.
 
 - **What the barrel keeps.** Each component's element (`TextField`, `Badge`), the function
@@ -2511,7 +2512,7 @@ the subpath that owns it. This is the direction SIG-1226 took for the eight them
   85 from other work, medians of five keys after a paste, both builds run back
   to back: `promptWindow()` at the end of 1,000 / 2,000 / 4,000 CJK characters
   in 40 columns went from **244 / 447 / 1,582ms to 0.11 / 0.16 / 0.24ms**, and of
-  16,000 ASCII from 144ms to 0.04ms. One typed key into `text()` after a CJK paste
+  16,000 ASCII from 144ms to 0.04ms. One typed key into `textPrompt()` after a CJK paste
   of the same three sizes went from **93 / 370 / 1,452ms to 0.73 / 0.90 /
   1.24ms**; a key and a frame of a `TextField` from **189 / 723 / 2,775ms to 1.39
   / 2.12 / 3.55ms**, and at 16,000 ASCII from 286ms to 0.98ms. Read the before
@@ -2669,7 +2670,7 @@ the subpath that owns it. This is the direction SIG-1226 took for the eight them
   row, at six terminal sizes from 10x5 to 120x40, colour levels 0 and 3, with and
   without `loop`, `initial`, `min` and `max`, over eight key scripts (Down past the
   window, the far end, Home and End, ticks with `a` and `i`, an answer, an Escape and a
-  Ctrl-C), plus `text()` and `confirm()`: 1,560 runs, no difference. It lives in the
+  Ctrl-C), plus `textPrompt()` and `confirm()`: 1,560 runs, no difference. It lives in the
   PR that made it and not in the tree, since the base build it needs is not.
 
   Measured as of that change, interleaved in one process against the base build, the
@@ -4232,7 +4233,7 @@ genuinely new thing is a `raw`-backed field with a goal column over it.
   in; a cell grid has not. Ctrl-Home and Ctrl-End are the whole value, which is
   the one place a modifier means something here.
 - **A pasted block keeps its line breaks, which is the deliberate inverse of
-  what `text()` does with one.** The single-line field flattens every run of
+  what `textPrompt()` does with one.** The single-line field flattens every run of
   whitespace to one space, on the recorded ground that obeying a break there is
   what makes a paste submit half an address. Here the opposite is true, because
   keeping the breaks is the entire point of having more than one line.
@@ -4368,7 +4369,7 @@ genuinely new thing is a `raw`-backed field with a goal column over it.
   `^\s+$` is the fix and it has a test of its own, because the field normalizes
   its own line endings -- so that pair reaches the rule only from a value a
   caller handed in, which is exactly the input a guard like this is for.
-- **There is no `default`, and that is not an omission.** `text()` has one
+- **There is no `default`, and that is not an omission.** `textPrompt()` has one
   because Enter alone is the common gesture there; here Enter is a newline, so a
   field meant to come up with something in it comes up with it **visible and
   editable**, which is `initial` and is the better answer anyway.
@@ -4388,7 +4389,7 @@ constraint is worth recording because it shaped every edit.
 
 - **The rules are shared; the single-line field's structure is not touched.**
   `boundary()`, `snap()`, the insertion rule and the two delete rules moved into
-  `editing.ts` verbatim and `text()` calls them; everything else about `text()`
+  `editing.ts` verbatim and `textPrompt()` calls them; everything else about `textPrompt()`
   is where it was. Reimplementing it on this field is the cleaner end state and
   it risks regressing a component with a great deal of hard-won behaviour in it,
   which is not a trade worth taking inside a ticket about a second field.
@@ -4480,7 +4481,7 @@ constraint is worth recording because it shaped every edit.
 - **A hard-wrap mode**, with its reason above: it changes what the value is, and
   it can be added later without changing the meaning of a value anybody already
   depends on.
-- **Reimplementing `text()` on this field**, with its reason above.
+- **Reimplementing `textPrompt()` on this field**, with its reason above.
 - **A visual Home and End**, with its reason above -- the wart a cell grid cannot
   avoid.
 - **A Tab that inserts one**, for the reason the tab entry gives.
@@ -5488,7 +5489,7 @@ the half a list and a highlight need.
   in it; a line each can. What this cannot express is a value containing a
   newline, which is the smaller loss.
 
-  It is asked again until every line is one the parser takes, which is `text()`'s
+  It is asked again until every line is one the parser takes, which is `textPrompt()`'s
   own validate loop one level up -- and that is two halves the first version had
   neither of. A multiline field has no `validate`, so the complaint goes in the
   **message** and what was typed comes back as the **`initial` value** to be
@@ -5812,8 +5813,6 @@ how the two come to disagree." It is decided, and the answer is no.
   The other prompts keep their bare names (`password()`, `multiline()`, `confirm()`,
   `select()`, `multiselect()`), so `textPrompt` is the one prompt with a suffix, which is the
   cost of the name being taken. There is no alias of the old name, since sigil is before 1.0.
-  Entries in this file that say `text()` for the prompt were written before the rename and mean
-  `textPrompt()`.
 
 ### Prompts and keys
 
@@ -5962,7 +5961,7 @@ everything in it is a decision about what it does _not_ own.
   a `3` wrote `3-5`, which Enter refused and the arrows could not step. Offset 0 of
   a field that starts with `-` is the one slot ahead of the minus, so **nothing**
   is taken there, whatever it is. A paste is flattened through `pastedLine()`
-  first, like `text()`'s.
+  first, like `textPrompt()`'s.
 - **Enter outside `[min, max]` is an error line naming the bound, never a clamp.**
   The arrows clamp because they produce a value; Enter judges one somebody typed,
   and handing back a different number from the one on screen is the silent change
@@ -5970,7 +5969,7 @@ everything in it is a decision about what it does _not_ own.
   which therefore only ever sees an in-range number. A `default` outside the range
   is held to it as well: an empty answer is an answer.
 - **An empty answer is `default`, or `Enter a number` and the prompt asks again.**
-  Not a throw, for `text()`'s reason: the person is there.
+  Not a throw, for `textPrompt()`'s reason: the person is there.
 - **Stepping lands before it steps.** From an empty field (or a lone `-`) the first
   Up or Down puts `default`, else `min`, else `0` in the field, clamped, and the
   presses after it add `step`. Stepping _from_ that base instead turns an empty
@@ -5998,7 +5997,7 @@ everything in it is a decision about what it does _not_ own.
 - **The field is `multiline()`'s, not a second one.** `layoutField()` and
   `fieldLayers()` draw it, so the caret, grapheme handling and cursor keys are the
   shared ones; the only editing logic here is which characters may be typed. It
-  sits on the question's line like `text()`'s, in a `position: relative` box that
+  sits on the question's line like `textPrompt()`'s, in a `position: relative` box that
   the caret layer resolves against, with the window kept on the caret's row for an
   answer wider than the room. The caret is drawn at colour level 1 and above, as
   everywhere.
@@ -6011,7 +6010,7 @@ everything in it is a decision about what it does _not_ own.
   `FieldFrame`, `FieldRow`, `FieldCell` -- which is a **public contract taken
   deliberately and narrowly**, because an ejected `number.ts` draws its field with
   exactly those two and importing a name the package does not export fails in the
-  app at the import. `multiline()`, `text()` and the rest keep their field
+  app at the import. `multiline()`, `textPrompt()` and the rest keep their field
   internals private; only the two functions an ejected copy calls, and the types
   in their signatures, moved. `test/registry.test.ts` asks the built bundle for
   every value name an entry imports, so the next component that reaches for an
@@ -6029,7 +6028,7 @@ everything in it is a decision about what it does _not_ own.
 SIG-172. `src/components/list.ts` is `list(opts): Promise<string[]>`, and the
 ticket's three questions are answered here.
 
-- **The field is `text()`'s line, as typed -- not chips.** Chips would need the
+- **The field is `textPrompt()`'s line, as typed -- not chips.** Chips would need the
   line to be a list of widgets with a current one, and every editing key would mean
   two things (move within an entry, move between entries). The line is what a
   person types and fixes with the keys they already know, and the settled answer
@@ -6126,7 +6125,7 @@ and `applyMask()`, and the ticket's three questions are answered here.
   that guessed would be one nobody could predict. What fits nowhere is **dropped**,
   not refused, because `555.123.4567` is an answer a person can use; `applyMask()`
   reports how many in `dropped`. A paste starts at the caret and overwrites from
-  there, and a block's line breaks are flattened first, as `text()`'s are.
+  there, and a block's line breaks are flattened first, as `textPrompt()`'s are.
 - **Enter answers when every slot is full, and says so when not.** There is no
   optional slot -- Textual's lowercase spelling -- because an answer that may be
   short is a string that is not the template's shape, and `validate` is where a
@@ -6138,14 +6137,14 @@ and `applyMask()`, and the ticket's three questions are answered here.
   empty but may not drop a character, because the field would show something other
   than what was given. Both reject the prompt with a `PromptError` naming the
   option, as `list()` does for `initial`.
-- **`placeholder` is `text()`'s: dimmed text in an empty field, in place of the blank
+- **`placeholder` is `textPrompt()`'s: dimmed text in an empty field, in place of the blank
   template.** The empty slots are drawn as `_`, dimmed until something is typed; the
   option is for a hint such as `your number`. While a placeholder (or the default)
   stands in for the field the caret is drawn on its first character, so the caret
   and Delete and typing are all held at slot `0` -- a Right that moved a caret nobody
   could see would put the next digit somewhere unexpected. There is no option for the
   blank character. It is a one-line addition when a caller needs `·`.
-- **The field is `text()`'s line, windowed with `promptWindow()`, and the entry is
+- **The field is `textPrompt()`'s line, windowed with `promptWindow()`, and the entry is
   registry-capable.** Everything it imports is on a published subpath, so
   `sigil add masked-text` ejects it. `Fill in every blank` is the one new message and
   goes through `__`, so it is in `SIGIL_KEYS`.
@@ -6161,7 +6160,7 @@ SIG-160. `src/components/group.ts` is the whole of it: `group()`, `isCancel()`,
 
 - **Cancel stays a throw, and `isCancel()` is a question about what was caught.**
   The ticket asked for a thrown `PromptError`, a returned sentinel, or both. A
-  sentinel changes the return type of every prompt -- `text()` would resolve with
+  sentinel changes the return type of every prompt -- `textPrompt()` would resolve with
   `string | symbol`, and every existing caller would need a narrowing it did not
   have -- to buy a `group()` that can return partial results, which `onCancel`
   already hands over. So every prompt still rejects, `PromptError.aborted` still
@@ -7129,7 +7128,7 @@ keys left the catalog.
   description. `sort()` lists `↑/↓ move` **while a row is carried**, because that is
   when an arrow does something an arrow does not usually do; help may be a
   function for that, read again on `refresh()`, which `draw()` calls.
-- **`text()`, `password()`, `select()` and `confirm()` draw no footer.** The first
+- **`textPrompt()`, `password()`, `select()` and `confirm()` draw no footer.** The first
   three never had a hint, and growing one would be a row nobody asked for under
   every one of them. `confirm()` keeps `(Y/n)`: it is one catalog entry deciding
   both what is drawn and what is accepted (`confirmKeys()`), it is where the
@@ -7280,7 +7279,7 @@ What is deliberately not done:
 - **The multi-select variant** is below, and is `autocompleteMultiselect()`.
 - **Highlighting source results.** A source's match is its own, and marking the
   term inside a label it did not match on would be marking nothing.
-- **Escape.** It does nothing, as in `text()` and `select()`; a prompt that
+- **Escape.** It does nothing, as in `textPrompt()` and `select()`; a prompt that
   answers `undefined` is the palette's, which is not asked for a value.
 
 ### A searchable multiselect: ticks that outlive the filter
@@ -9711,10 +9710,10 @@ is to keep in step with the first.
   the marker is measured after the collapse. `tree()` and `selectTree()` take the same
   `enumerator` through `outlineMarkers()`, so they refuse the same way.
 - **A mask is a glyph too, and was found in review rather than in the ticket's list.**
-  `TextField`'s `mask` and the `text()` prompt's are drawn once per column of the
+  `TextField`'s `mask` and the `textPrompt()` prompt's are drawn once per column of the
   answer, so a tab in one made the answer invisible rather than masked; both refuse it
   where they are configured (a `TypeError` and a `PromptError`). `password()` is
-  `text({ mask: '\u2022' })` and takes it from there. A dot that is never drawn is
+  `textPrompt({ mask: '\u2022' })` and takes it from there. A dot that is never drawn is
   refused all the same -- `style: 'numeric'` with a tab `active` throws -- because
   the rule is about what was configured and not about what this call happened to
   draw.
@@ -11248,12 +11247,12 @@ takes a `value` now, `run()` reads a `back` option, and a step is handed both.
 
 - **One option on every prompt, named `value`, typed as the prompt's answer.** The
   alternative was each prompt's own existing option, with `group()` knowing the
-  mapping -- `default` for `text()`, an index `initial` for `select()`, `selected`
+  mapping -- `default` for `textPrompt()`, an index `initial` for `select()`, `selected`
   per choice for `multiselect()`. Refused because `group()` never sees the prompt:
   a step is an arbitrary function, so the only thing a group can hand it is
   something the step passes on, and that only works if one spelling means the
   same thing to whichever prompt the step asks. An app that runs its own loop
-  needs the same thing. `value` is it: `text({ ...step })` and
+  needs the same thing. `value` is it: `textPrompt({ ...step })` and
   `select({ ...step })` read it the same way.
 - **Not `initial`, because `initial` already means two things.** It is an index on
   `select()`, `multiselect()`, `sort()` and `selectRow()`, and the starting text or
@@ -11288,7 +11287,7 @@ takes a `value` now, `run()` reads a `back` option, and a step is handed both.
   `initial` that is itself wrong (`selectKey()`'s `initial` naming no key), even
   beside a `value` that is fine.
 - **What each prompt does with it.** Fields open holding it with the caret at the
-  end (`text()` flattens a line break the way a paste is flattened). `confirm()`
+  end (`textPrompt()` flattens a line break the way a paste is flattened). `confirm()`
   reads it as what Enter alone means, so on that prompt it is `default` under a
   second name. On the multiselects it replaces every `selected`, and `[]` means
   nothing is ticked. `sort()` puts the rows it names first, in its order, and the
@@ -11342,7 +11341,7 @@ takes a `value` now, `run()` reads a `back` option, and a step is handed both.
   `promptFooter(keys, columns, back)` appends `esc back` at priority 1, so it is
   dropped before Space and Enter. It is added to what the footer reads rather than
   registered in the key table, because a table entry would be a handler that can
-  never run, since `run()` takes Escape first. `text()`, `select()` and
+  never run, since `run()` takes Escape first. `textPrompt()`, `select()` and
   `confirm()` draw no footer, so nothing there names the key. The README says to
   mention it, and growing a footer under every question was SIG-205's call and is
   not reopened here.
@@ -11394,7 +11393,7 @@ takes a `value` now, `run()` reads a `back` option, and a step is handed both.
   ignores Escape without it. Further cases cover the drop rule per prompt, the
   footer listing, Alt-x and Shift-Tab not being Escape, and the types.
   `test/components/group.test.ts` has the back step, the dependent-answer rule
-  with a scripted step, a real `text`/`select`/`confirm` flow driven with Escape,
+  with a scripted step, a real `textPrompt`/`select`/`confirm` flow driven with Escape,
   and the type of `step`. `demos/components/42-group-back.js` changes the first
   answer, so the second list drops an old answer it no longer offers.
 
@@ -11648,7 +11647,7 @@ nothing already written is moved, erased or coloured.
   every byte; each of its five fails without the fix.
 - **What each prompt is as a line.** The six that existed when the ticket was
   written, and the six `prompt.ts` holds.
-  - `text()`: the question, `(default: x)` when there is one -- the key `--help`
+  - `textPrompt()`: the question, `(default: x)` when there is one -- the key `--help`
     already uses -- and the reply. A refusal writes `validate`'s message on the next
     line and asks again **holding the refused reply**, as the drawn field keeps its
     value, so a typo is a Backspace rather than a retype.
@@ -11678,7 +11677,7 @@ nothing already written is moved, erased or coloured.
     ticked, `none` -- the word the drawn prompt already settles on for an empty
     answer -- answers nothing, and `min`, `max` and `required` refuse with the drawn
     prompt's own messages.
-  - `number()` (SIG-227): `text()`'s line, `(default: x)` and all, read on Enter
+  - `number()` (SIG-227): `textPrompt()`'s line, `(default: x)` and all, read on Enter
     by the parser (`transformValue()` as `int` or `number`) and then held to `min`,
     `max` and `validate`, in that order and with the drawn prompt's messages. What
     the drawn field refuses **as it is typed** is refused here **when Enter is
@@ -11690,11 +11689,11 @@ nothing already written is moved, erased or coloured.
     words are the parser's, the grammar is the field's. A `-` is let through whatever `min` says, so it is the range that
     refuses `-5` and says which bound. Up and Down do not step, for the arrows'
     reason: stepping rewrites the reply where nothing can show it.
-  - `list()` (SIG-227): `text()`'s line, read with `splitList()`, so a reply reads
+  - `list()` (SIG-227): `textPrompt()`'s line, read with `splitList()`, so a reply reads
     exactly as the drawn field's line does, and a reply with no entries in it
     answers `default`, which the question says joined. Nothing is said after the
     reply, since `api, web` already says what was answered.
-  - `path()` (SIG-227): `text()`'s line, answered through `answerOf()` -- `~`
+  - `path()` (SIG-227): `textPrompt()`'s line, answered through `answerOf()` -- `~`
     expanded, `root` applied -- with `validate` handed that form, so the two forms
     of one question cannot answer it differently. The drawn list changes under
     the field with every keystroke, which is the redraw this form has none of, so
@@ -11818,7 +11817,7 @@ nothing already written is moved, erased or coloured.
     the drawn prompt opens on.
 - **Two are drawn whatever the mode, and each has a reason rather than a gap.**
   `commandPalette()`'s list of commands is a `runPrompt()` of its own, and the
-  questions it asks after a pick are `text()`, `select()` and `multiline()`, which
+  questions it asks after a pick are `textPrompt()`, `select()` and `multiline()`, which
   are lines; `editor()` exists to hand the terminal to another program, which no
   line form can stand in for. The option is on `AccessibleOptions`, which only the
   options interfaces of a prompt with a line form extend, so the types do not offer
@@ -11836,7 +11835,7 @@ nothing already written is moved, erased or coloured.
   fail. The line-form tests stub it themselves.
 - **Not done.** A line form for the rest; saying the keys a line form
   takes beyond what answering needs (`esc` to go back is not announced, as
-  `text()` draws no footer for it either); a spinner or a bar that is running while
+  `textPrompt()` draws no footer for it either); a spinner or a bar that is running while
   a line prompt asks is not evicted, since a line prompt claims no live region; the
   progress components' own accessible form, which is the quiet axis's question.
 
@@ -13016,7 +13015,7 @@ from it. They all honoured the signal, because they all go through
   deleted.
 - **Not done:** accessible mode. It is a second path, `runLine()`, with its own
   abort handling, and `prompt-accessible.test.ts` checks one mid-prompt abort on
-  `text()`. Running the table a second time with `accessible: true` would cover
+  `textPrompt()`. Running the table a second time with `accessible: true` would cover
   the six prompts that have a line form. That is a separate change. It was
   SIG-223, below.
 
@@ -13120,31 +13119,31 @@ fixed itself. SIG-210 asked which other prompts had the same defect.
 tree can hold -- the first caller is `openModal()`'s `body`, whose focus trap a
 field joins like anything else focusable.
 
-- **The element first, and the `text()` prompt is not moved onto it here.** It is
+- **The element first, and the `textPrompt()` prompt is not moved onto it here.** It is
   built from what the prompt is built from rather than beside it: `editing.ts` for
   every edit, and `promptWindow()` -- the prompt's own sideways window -- for what
   is on screen. The key table is shared since SIG-410 -- the entry below -- while
   the drawing is not, which the prompt keeps inline; mounting the prompt over the
   element is a follow-up, because a second set of answers about the prompt's
-  settle and its placeholder is a change to every `text()` and `password()` and
+  settle and its placeholder is a change to every `textPrompt()` and `password()` and
   belongs in a ticket of its own.
 - **One key table for every single-line field, and `password()` is the exception
   (SIG-410).** `editLine(key, { cursor, value }, options)` in `editing.ts` is
   `TextField`'s table -- Backspace, Delete, Left and Right by a character and with
   Ctrl or Alt by a word, Ctrl-W, Alt-D, Alt-B, Alt-F, Home, End, Ctrl-A, Ctrl-E,
   Ctrl-U and Ctrl-K -- and answers the edit, or `undefined` for a key that is not
-  an editing key. `TextField`, `text()`, `number()`, `path()`, the palette,
+  an editing key. `TextField`, `textPrompt()`, `number()`, `path()`, the palette,
   `autocomplete()` and `list()` call it, and each keeps only the keys that are its
   own: Enter, Tab, the arrows a list answers to, and what a printable key does,
   which stays the caller's because `number()` filters what it accepts and the
   palette, `path()` and `autocomplete()` start a new query when it changes. It was
-  written out seven times and the copies had drifted: `text()` ignored Ctrl-W,
+  written out seven times and the copies had drifted: `textPrompt()` ignored Ctrl-W,
   Ctrl-K, Alt-B, Alt-F and Alt-Backspace, and Alt-B then `x` typed at the end in
   one field and before the last word in another. Chris decided the table is
   shared by all of them (2026-11-24), so those five keys are new to six fields.
 
   **A masked field keeps character-only editing, and still claims the word keys**
-  (Chris, 2026-11-24). `password()` (that is `text()` with a `mask`) and a
+  (Chris, 2026-11-24). `password()` (that is `textPrompt()` with a `mask`) and a
   `TextField` with a `mask` pass `{ words: false }`. Jumping or deleting by word on
   a masked value reveals where its spaces are, which is the one thing a mask is
   for hiding -- so Ctrl-W, Ctrl-K, Alt-B, Alt-F, Alt-D and Alt-Backspace, and the
@@ -13942,7 +13941,7 @@ slot.
   summaries. `sort()` drew its whole order that way, five rows for
   `Show the diff, Apply, Skip`, and `commandPalette()`'s `build` was `b`. Every
   field prompt cut the answer to its first character, because its answer was
-  written into the `nowrap` field: `text()`, `password()`, `list()`,
+  written into the `nowrap` field: `textPrompt()`, `password()`, `list()`,
   `maskedText()`, `path()`, and `filePicker()`, whose answer went into the
   directory line. `number()`'s answer was a node of its own and one word, so it
   was `1`. A question that left some room had the milder
@@ -13971,7 +13970,7 @@ slot.
   actually drawn reserved nothing and left one column. So the slot takes `rest`
   from the `headWidths()` call the prompt drew its head with.
 - **The field prompts move rather than truncate.** An ellipsis loses the answer,
-  which is the one thing the settled line is for. So `text()`, `list()`,
+  which is the one thing the settled line is for. So `textPrompt()`, `list()`,
   `maskedText()` and `path()` hide the field when they settle and show the answer
   in the slot, which wraps where a field does not. `number()` already settled into
   a node of its own and only changed which node. `filePicker()` hides its
@@ -14000,7 +13999,7 @@ slot.
 - **Sabotage: sixteen of sixteen caught, each still type-checking.** The breaks were: the predicate
   forced either way, made off by one, and made blind to the answer's width; the
   row unindented; `select()`, `sort()`, `selectKey()`, `editor()`, `filePicker()`,
-  `selectTree()`, `toggle()` and `confirm()` each never moving; `text()` settling
+  `selectTree()`, `toggle()` and `confirm()` each never moving; `textPrompt()` settling
   into its field again; `list()`'s row left out of the view; and `selectKey()`
   settling under whenever the expand line had moved, as SIG-210 had it. The
   off-by-one is caught only by the exact-width case and the predicate's own test.
@@ -17870,7 +17869,7 @@ calls too.
 
 `src/components/text-area.ts`. `TextArea()` is several editable lines that a tree
 can hold -- a commit message box, a notes pane, the editor a full-screen app is
-built around -- and is to `multiline()` what `TextField()` is to `text()`. How it
+built around -- and is to `multiline()` what `TextField()` is to `textPrompt()`. How it
 was reached, the measurements and the sabotage pass are in
 [docs/history/a-text-area-the-multiline-prompts-editor-in-a-tree.md](../../../../docs/history/a-text-area-the-multiline-prompts-editor-in-a-tree.md).
 
@@ -19917,7 +19916,7 @@ the tooltip's rule, read through the one `unicodeSupported()` in `note.ts`.
 
 ### A prompt answered by an option (SIG-719)
 
-`text()`, `password()`, `confirm()`, `select()` and `multiselect()` take `option`
+`textPrompt()`, `password()`, `confirm()`, `select()` and `multiselect()` take `option`
 and `state`, and `answerOr()` in `prompt.ts` is the whole of it.
 
 - **The option is named by its spelling and looked up the way argv reaches it.**
@@ -19961,7 +19960,7 @@ and `state`, and `answerOr()` in `prompt.ts` is the whole of it.
   that names no option, which is every prompt written before this.
 - **A given value is held to what a person could have given.** `select()` and
   `multiselect()` compare it, `Object.is`, against the values on offer, disabled
-  ones excluded, and `text()` runs its `validate`; each refusal is
+  ones excluded, and `textPrompt()` runs its `validate`; each refusal is
   `invalid-value`, the first in the parser's own sentence. `min` and `max` are
   not applied: they bound how many a person ticks, and argv is bounded by the
   option's declaration.
@@ -20011,7 +20010,7 @@ is where a schema meets it.
   timer while the line is up, where erasing the line is the right answer. A region
   kept for the whole session would have had to be suspended and put back by every
   command, which is a second protocol. Measured against the prompt test, which asks
-  `text()` from `onSubmit` and gets the REPL back after it.
+  `textPrompt()` from `onSubmit` and gets the REPL back after it.
 - **The console is captured while the line is up, and only then.** `captureConsole()`
   into a ring whose `onPush` writes each line above the region through the backend
   -- `warn` and `error` to stderr -- and it is put back **before** `onSubmit`, so a
