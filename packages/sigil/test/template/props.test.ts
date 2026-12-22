@@ -1,5 +1,5 @@
 import { box, HANDLER_PROPS } from '../../src/element/index.js';
-import { COLOR_PROPERTIES, isProperty, PROPERTY_NAMES } from '../../src/style/index.js';
+import { COLOR_PROPERTIES, isProperty, PROPERTY_NAMES } from '../../src/style/properties.js';
 import { COLOR_PROP_NAMES } from '../../src/template/props.js';
 import { describe, expect, it } from 'vitest';
 

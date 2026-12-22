@@ -1,8 +1,7 @@
 import { findTemplates } from '../../src/build/templates.js';
 import { compile } from '../../src/template/index.js';
 import { analyze } from '../../src/template/index.js';
-import { Expr } from '@ttylabs/sigil/internal/toolchain';
-import { parse } from '@ttylabs/sigil/template';
+import { Expr, parse } from '@ttylabs/sigil/internal/toolchain';
 import { describe, it, expect } from 'vitest';
 
 /**

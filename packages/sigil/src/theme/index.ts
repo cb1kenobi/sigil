@@ -28,12 +28,12 @@ import {
   Cascade,
   type ColorScheme,
   DEFAULT_MEDIA,
-  forcedMotion,
   parseStylesheet,
   type ReducedMotion,
   schemeFromEnv,
   type Stylesheet,
 } from '../style/index.js';
+import { forcedMotion } from '../style/motion.js';
 
 /**
  * The classes every built-in is drawn with, and nothing else.

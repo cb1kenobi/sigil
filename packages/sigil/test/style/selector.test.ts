@@ -1,12 +1,11 @@
+import { type StyleNode, StyleError } from '../../src/style/index.js';
 import {
   compareSpecificity,
   matches,
   parseSelector,
   parseSelectorList,
   STATES,
-  type StyleNode,
-  StyleError,
-} from '../../src/style/index.js';
+} from '../../src/style/selector.js';
 import { keysFor, UNIVERSAL_KEY } from '../../src/style/selector.js';
 import { statesBeyondSubject } from '../../src/style/selector.js';
 import { describe, expect, it } from 'vitest';

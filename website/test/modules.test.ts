@@ -160,6 +160,41 @@ describe('a module page', () => {
     }
   });
 
+  it('should list what compiled output calls under its own heading after the exports, and not in the table (SIG-1272)', () => {
+    const entry = MODULES.find((it) => it.slug === 'template');
+    const page = modulePage('template')!;
+    const compiled = entry?.compiled ?? [];
+    const [beforeExports, afterExports] = page.source.split('\n## Exports\n') as [string, string];
+    const [table, closing] = afterExports.split('\n## Used by compiled output\n') as [
+      string,
+      string,
+    ];
+
+    assert.equal(compiled.length, 7);
+    for (const name of compiled) {
+      // an app author reads the API first: the seven are in neither the prose nor the table
+      assert.ok(!table.includes(`| \`${name}\` |`), `${name} is in the exports table`);
+      assert.ok(
+        !beforeExports.includes('Used by compiled output\n'),
+        'the heading is not before the exports'
+      );
+      assert.ok(closing.includes(`| \`${name}(`), `${name} is not under the heading`);
+    }
+    assert.ok(table.includes('| `ui` |'));
+    assert.ok(closing.includes('an app never calls one'));
+    assert.ok(closing.includes('(#what-semver-covers)'));
+    // it is the last heading of the page
+    assert.equal(
+      page.source
+        .split('\n')
+        .filter((line) => /^#{2,6} /u.test(line))
+        .at(-1),
+      '## Used by compiled output'
+    );
+    // the other module pages keep their exports as the end of the page
+    assert.ok(!modulePage('style')!.source.includes('Used by compiled output'));
+  });
+
   it('should say more than its sentence and its exports', () => {
     for (const page of pages) {
       const body = page.source.slice(

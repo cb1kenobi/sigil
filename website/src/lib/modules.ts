@@ -104,6 +104,13 @@ export interface ModuleEntry {
    * own; any other is a section of its own in the page.
    */
   readonly readme: readonly string[];
+  /**
+   * Names the page lists apart from its other exports, under a closing section that is the
+   * README's own heading "Used by compiled output" (SIG-1272): what `sigil build` writes into an
+   * app and an app never calls. The exports table leaves them out and says where they are, and
+   * the README's last subsection of that name moves to the end of the page, after the table.
+   */
+  readonly compiled?: readonly string[];
 }
 
 /** Every module page, by group, in the order each group lists them. */
@@ -155,6 +162,15 @@ export const MODULES: readonly ModuleEntry[] = [
     description:
       'The ui tag, and the JSX runtimes: two syntaxes for one template, with no build step needed.',
     readme: ['`sigil/template`', '`sigil/jsx-runtime` and `sigil/jsx-dev-runtime`'],
+    compiled: [
+      'appendValue',
+      'applyProp',
+      'applyRef',
+      'applyText',
+      'rawElement',
+      'rootElement',
+      'runComponent',
+    ],
   },
   {
     slug: 'style',
@@ -413,7 +429,7 @@ export const NOT_MODULES: Readonly<Record<string, string>> = {
   'internal/routes':
     "the route rules `sigil build` shares with the runtime, published so the toolchain can import them: not an app's API",
   'internal/toolchain':
-    "the few rules the runtime and `@ttylabs/cli` state once, and the runtime template emitter and `Expr`, published so the toolchain can import them: not an app's API",
+    "the few rules the runtime and `@ttylabs/cli` state once, the runtime template emitter, `Expr` and `parse()`, the property table the utility generator reads, and the rules the two template emitters share, published so the toolchain can import them: not an app's API",
   'package.json': 'the manifest, exported so that tools can read the version',
 };
 

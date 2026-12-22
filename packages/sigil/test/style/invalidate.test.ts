@@ -1,14 +1,9 @@
 import { box, createTree, text } from '../../src/element/index.js';
-import {
-  Cascade,
-  declare,
-  difference,
-  LAYOUT_PROPERTIES,
-  parseStylesheet,
-  Restyler,
-  type StyleTarget,
-} from '../../src/style/index.js';
+import { declare } from '../../src/style/declare.js';
+import { Cascade, parseStylesheet, Restyler, type StyleTarget } from '../../src/style/index.js';
+import { difference } from '../../src/style/invalidate.js';
 import { DIRTY_ORDER } from '../../src/style/invalidate.js';
+import { LAYOUT_PROPERTIES } from '../../src/style/properties.js';
 import { growthOf } from '../growth.js';
 import { describe, expect, it } from 'vitest';
 

@@ -1,4 +1,5 @@
-import { ease, type Easing, LINEAR, parseEasing, StyleError } from '../../src/style/index.js';
+import { ease, LINEAR, parseEasing } from '../../src/style/easing.js';
+import { type Easing, StyleError } from '../../src/style/index.js';
 import { describe, expect, it } from 'vitest';
 
 /**

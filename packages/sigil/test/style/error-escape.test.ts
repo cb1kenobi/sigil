@@ -1,23 +1,19 @@
 import { longhandsFor } from '../../src/style/declaration.js';
+import { declare } from '../../src/style/declare.js';
+import { parseEasing } from '../../src/style/easing.js';
+import { gradientBox, gradientColors, parseStylesheet, StyleError } from '../../src/style/index.js';
+import { parseDeclaration } from '../../src/style/properties.js';
+import { parseSelector, parseSelectorList } from '../../src/style/selector.js';
+import { expandShorthand } from '../../src/style/shorthand.js';
+import { parseMediaQueryList } from '../../src/style/stylesheet.js';
 import {
-  declare,
-  expandShorthand,
-  gradientBox,
-  gradientColors,
   parseBoolean,
   parseColor,
-  parseDeclaration,
-  parseEasing,
   parseInteger,
   parseIterations,
   parseLength,
-  parseMediaQueryList,
-  parseSelector,
-  parseSelectorList,
-  parseStylesheet,
   parseTime,
-  StyleError,
-} from '../../src/style/index.js';
+} from '../../src/style/value.js';
 import { parseCount, parseFactor, parseKeyword } from '../../src/style/value.js';
 import { sentence } from '../sentence.js';
 import { describe, expect, it } from 'vitest';
