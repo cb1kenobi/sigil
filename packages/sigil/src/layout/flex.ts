@@ -414,7 +414,7 @@ export interface MeasureCache {
  */
 export interface Reuse {
   dirty: ReadonlySet<LayoutNode>;
-  /** The results handed back as they were, which stand at the place they stood at. */
+  /** The results handed back, as they were or moved by the scrolls above them (SIG-1352). */
   reused: WeakSet<LayoutResult>;
   /** The results something moved after they were placed, a scroll above them among it. */
   moved: WeakSet<LayoutResult>;
@@ -424,8 +424,8 @@ export interface Reuse {
    * How far the scrolls above the node being placed will move it once its parent has finished,
    * which is where a result that was handed back stands (SIG-1253). A result is placed at the
    * position it was **asked** for and is moved by every scroll above it afterwards, so one that
-   * has been moved sits at its asked position plus this, and a result is the one to hand back
-   * only if it does. `0` where nothing above scrolls, which is where it was always compared.
+   * has been moved sits at its asked position plus this, and a result that sits anywhere else
+   * is moved by the difference when it is handed back (SIG-1352). `0` where nothing above scrolls.
    */
   dx: number;
   dy: number;

@@ -147,10 +147,10 @@ describe('a scroll offset that changed', () => {
     expect(differ(relaid?.result as never, layoutTree(root, SIZE))).toBeUndefined();
   });
 
-  it('should still lay out a row an edit reached, and hand back its neighbours moved', () => {
+  it('should hand back the neighbours of an edited row moved, and agree with a layout from nothing', () => {
     const { root, scroller, state } = scrolling(rng(4), 60);
     scroller.scroll = { x: 0, y: 9 };
-    const row = (scroller.children as Editable[])[10] as Editable;
+    const row = (scroller.children as Editable[])[11] as Editable;
     const leaf = (row.children as Editable[])[0] as Editable;
     leaf.declarations = { ...leaf.declarations, width: '7' };
     leaf.style = editable({ children: [], declarations: leaf.declarations, text: 'x' }).style;
@@ -166,6 +166,13 @@ describe('a scroll offset that changed', () => {
     );
     expect(relaid).toBeDefined();
     expect(differ(relaid?.result as never, layoutTree(root, SIZE))).toBeUndefined();
+    // the rows above the edited one were handed back moved (the ones below it stand where its new
+    // height puts them, which is a different question to ask them)
+    for (const [index, child] of (scroller.children as Editable[]).entries().take(11)) {
+      const result = state.resultOf(child) as never;
+      expect(state.reuse?.reused.has(result), `row ${index}`).toBe(true);
+      expect(state.reuse?.moved.has(result), `row ${index}`).toBe(true);
+    }
   });
 });
 

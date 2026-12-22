@@ -3518,9 +3518,10 @@ the entry it belongs to.
   that is asked for at the same width, height, origin, limit and containing blocks
   -- compared by value -- is the object it was, and a walk that writes a layout back
   onto elements skips it when its elements already hold that box, content and
-  clip. A node is never handed back that is a change, an ancestor of one, one that
-  stands anywhere but where the scrolls above it put what it is asked for (SIG-1253, below),
-  or one that was out of the tree or somewhere else in it when it last was placed:
+  clip. A node is never handed back that is a change, an ancestor of one, or one that was out of
+  the tree or somewhere else in it when it last was placed (one that stands anywhere but where
+  the scrolls above it put what it is asked for was laid out again until SIG-1352, below, which
+  hands it back moved):
   an element edited while detached records no mark, so what was measured of it
   cannot be believed. Where it was is not enough to tell: an element taken out, edited and put back
   at the same index before the next frame finds its parent's last result still holding it
