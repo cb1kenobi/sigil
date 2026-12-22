@@ -2220,7 +2220,7 @@ export function parseSpec(text: string): Spec {
     const [major, minor] = NODE_BUILD_SEA;
 
     throw new CLIError(
-      `Node ${version} cannot package itself: a single executable is built by injecting a blob into a node binary, and Node only gained the ability to do that for itself in ${major}.${minor}. Below that it can write the blob and nothing can inject it.\n  Use node@${major}.${minor}.0 or newer. If you want Node ${version.split('.')[0]}'s behaviour, bun@1.3.4 or newer is node-compat 24, measured -- and needs no injection.`
+      `Node ${version} cannot package itself: a single executable is built by injecting a blob into a node binary, and Node only gained the ability to do that for itself in ${major}.${minor}. Below that it can write the blob and nothing can inject it.\n  Use node@${major}.${minor}.0 or newer. If you want Node 24's behaviour, bun@1.3 (1.3.4 or newer) is node-compat 24, measured -- and needs no injection.`
     );
   }
 
