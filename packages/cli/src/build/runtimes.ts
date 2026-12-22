@@ -52,6 +52,7 @@
 
 import { windowsWord, word } from '../shell.ts';
 import {
+  BUN_AOT_FROM,
   BUN_COMPILES_FROM,
   canBuildSea,
   NODE_BUILD_SEA,
@@ -780,6 +781,27 @@ export function bunVersion(exec: string): string {
   }
 
   return version;
+}
+
+/**
+ * Refuses a Bun that cannot compile ahead of time (SIG-1389).
+ *
+ * Asked of a version rather than of a `bun`, so that it can be asked twice: of a **pinned** version
+ * before anything is downloaded -- `--runtime bun@1.4.4 --aot` should not fetch 90 MB to say no --
+ * and of the executable that was resolved, whose version is the only thing that says what an unpinned
+ * `bun` on `PATH` is. A Bun below `BUN_AOT_FROM` is refused and not left to fail, because it does
+ * not: 1.4.5 accepts `--aot`, ignores it, and writes a JIT binary with exit 0.
+ *
+ * @param version - A Bun release.
+ * @param what - What is being refused, for the message: the executable, or the pinned version.
+ * @throws If `version` predates AOT.
+ */
+export function assertAotVersion(version: string, what = `Bun ${version}`): void {
+  if (compare(version, BUN_AOT_FROM) < 0) {
+    throw new CLIError(
+      `"aot" needs Bun ${BUN_AOT_FROM} or newer, and ${escapeControls(what)} is older: an older Bun accepts --aot, ignores it and writes an ordinary binary that runs on the JIT, with nothing said.\n  Use --runtime bun@${BUN_AOT_FROM} or newer, or drop "aot".`
+    );
+  }
 }
 
 /**

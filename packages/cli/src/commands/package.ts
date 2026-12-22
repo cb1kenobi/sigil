@@ -32,6 +32,8 @@
 
 import { targetLibc } from '../build/addons.ts';
 import {
+  assertAot,
+  assertAotVersion,
   assertCompilable,
   assertToolchain,
   assertUpdateCheckDeclared,
@@ -180,6 +182,9 @@ const pkg: AnyCommand = command({
   // `--json` and `--format`, over what `run()` returns (SIG-1286)
   format: true,
   options: {
+    '--aot': {
+      desc: "(Experimental) Compile ahead of time with Bun's `bun compile`: host platform only, Bun 1.5.0 or newer",
+    },
     '--commands [dir]': {
       desc: "The app's command directory, when its entry does not say",
     },
@@ -282,6 +287,21 @@ const pkg: AnyCommand = command({
     );
     const runtime = spec.runtime;
 
+    // a flag turns it on and the file does too, and only the file can say it is off: a flag that is
+    // declared always has a value, so `--aot` absent cannot beat `"aot": true` (see `--no-shake`)
+    const aot = argv.aot === true || config.aot === true;
+
+    // before anything is fetched, for `assertCompilable()`'s reason: a runtime, a target set or a
+    // pinned Bun that rules AOT out is known from what was typed, and the whole set is refused here and
+    // not target by target after the host's binary was built
+    if (aot) {
+      assertAot(runtime, targets);
+
+      if (spec.version !== undefined) {
+        assertAotVersion(spec.version);
+      }
+    }
+
     // said when the answer came from the **file**, and only then. A flag is the
     // caller's own immediate act and needs no echo; an answered prompt is on
     // screen already. What was invisible is a `sigil.json` deciding this
@@ -342,6 +362,17 @@ const pkg: AnyCommand = command({
     const exec = await resolveExec(spec, targets[0] as Target, notes).catch((error: unknown) => {
       throw quoting(error);
     });
+
+    // what `bun` is, which only an unpinned one leaves open: the pinned version was asked above, and a
+    // `bun` on PATH is whatever it is. Before the bundle, which takes seconds, and before the output
+    // is emptied, so a refusal leaves the previous release as it was
+    if (aot) {
+      const version = await holding([exec], () => bunVersion(exec.path)).catch((error: unknown) => {
+        throw quoting(error);
+      });
+
+      assertAotVersion(version, `${exec.path} (Bun ${version})`);
+    }
 
     // the runtime inside each Bun binary for a platform other than this one,
     // fetched and checked here for the reason `exec` is: after the pre-flight
@@ -534,6 +565,7 @@ const pkg: AnyCommand = command({
       }
 
       const compiled = await compileAll(runtime, {
+        aot,
         // what each binary carries, written where the compiler reads it from
         carry: carrying(runtime, staging, result.bin, carried),
         embeds,
@@ -1289,6 +1321,7 @@ async function resolveEmbeds(
 async function compileAll(
   runtime: Runtime,
   options: {
+    readonly aot: boolean;
     readonly carry: ReadonlyMap<
       string,
       { readonly assets: Readonly<Record<string, string>>; readonly entry: string }
@@ -1302,7 +1335,7 @@ async function compileAll(
     readonly targets: readonly Target[];
   }
 ): Promise<Built[]> {
-  const { carry, embeds, entry, exec, identity, name, out, targets } = options;
+  const { aot, carry, embeds, entry, exec, identity, name, out, targets } = options;
   const compiled: Built[] = [];
 
   for (const target of targets) {
@@ -1317,6 +1350,7 @@ async function compileAll(
       // cache entry another build removed in between is fetched again, once (SIG-1156)
       const result = await holding(embed ? [exec, embed] : [exec], () =>
         one({
+          aot,
           assets: carry.get(label(target))?.assets ?? {},
           embed: embed?.path,
           entry: carry.get(label(target))?.entry ?? entry,

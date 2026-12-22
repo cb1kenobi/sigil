@@ -122,6 +122,15 @@ export interface BuildConfig {
 /** What `sigil package` reads from the config. */
 export interface PackageConfig {
   /**
+   * Compile the app ahead of time, with Bun's experimental `bun compile` (SIG-1389).
+   *
+   * Off by default. It writes machine code in place of a bundle the JIT runs, which was measured at
+   * about half the size and half the startup of the same app on the JIT, and it is **refused**
+   * with `--runtime node`, with a Bun older than 1.5.0, and for any target that is not the machine
+   * doing the build. `--aot` turns it on for one run.
+   */
+  readonly aot?: boolean;
+  /**
    * Where the binaries go, relative to the app.
    *
    * Defaults to `release`, and deliberately does **not** fall back to
@@ -317,7 +326,7 @@ export const FIELDS: Readonly<
   Record<'build' | 'package' | 'reference' | 'updateCheck', readonly string[]>
 > = {
   build: ['addons', 'external', 'name', 'out', 'safelist', 'shake', 'sourcemap'],
-  package: ['out', 'runtime', 'target'],
+  package: ['aot', 'out', 'runtime', 'target'],
   reference: ['out', 'snapshot'],
   updateCheck: ['distTag', 'package', 'path', 'prefix', 'registry', 'repo', 'type', 'url'],
 };
@@ -363,6 +372,7 @@ export const CONFIG_SCHEMA: ConfigSchema = {
   components: { type: 'string' },
   crashes: { choices: ['message', 'stack'], type: 'string' },
   locale: { type: 'string' },
+  'package.aot': { type: 'bool' },
   'package.out': { type: 'string' },
   // a free string rather than `choices`, because the value is a *spec* --
   // `bun`, `node`, or either with an `@version` -- and a choice list cannot
