@@ -37,7 +37,7 @@ vi.mock('@ttylabs/sigil/paths', async (importOriginal) => ({
   cache: (...paths: string[]) => join(box, 'cache', ...paths),
 }));
 
-const { bunRelease, bunTargetRuntime, bunVersion, canBytecode, fetchNote, local } =
+const { bunTargetRuntime, bunVersion, canBytecode, fetchNote, local } =
   await import('../src/build/runtimes.ts');
 
 const POSIX = process.platform !== 'win32';
@@ -233,36 +233,40 @@ describe('what a bundler reports', () => {
     );
   });
 
-  it.skipIf(!POSIX)('should refuse a Bun that ignores compile, before anything is fetched', () => {
-    // 1.2.20 takes `compile` in Bun.build(), writes nothing and says success
-    expect(() => bunVersion(stub('1.2.20', '1.2.20+abcdef123'))).toThrow(/use 1\.2\.21 or newer/);
-    expect(bunVersion(stub('1.2.21', '1.2.21+abcdef123'))).toBe('1.2.21');
-  });
+  it.skipIf(!POSIX)(
+    'should refuse a Bun that ignores the flags that keep a binary out of its working directory',
+    () => {
+      // 1.3.3 honours the .env and bunfig.toml ones and has no tsconfig.json or package.json
+      // one, and reads both of those files; 1.2.23 takes every flag and ignores it (SIG-1387).
+      // 1.2.20 also takes `compile` in Bun.build(), writes nothing and says success
+      for (const old of ['1.2.20', '1.2.23', '1.3.0', '1.3.3']) {
+        expect(() => bunVersion(stub(old, `${old}+abcdef123`))).toThrow(/use 1\.3\.4 or newer/i);
+      }
+
+      expect(bunVersion(stub('1.3.4', '1.3.4+abcdef123'))).toBe('1.3.4');
+      expect(bunVersion(stub('1.5.0', '1.5.0+abcdef123'))).toBe('1.5.0');
+    }
+  );
+
+  it.skipIf(!POSIX)(
+    'should accept a canary where there is no digest to check, past the floor',
+    () => {
+      const canary = (version: string) =>
+        stub(version.split('-')[0] as string, `${version}+237bba51e`);
+
+      expect(bunVersion(canary('1.5.1-canary.1'), { canary: true })).toBe('1.5.1-canary.1');
+      // a canary of the floor itself is older than the release that has the flags
+      expect(() => bunVersion(canary('1.3.4-canary.9'), { canary: true })).toThrow(
+        /use 1\.3\.4 or newer/i
+      );
+      expect(() => bunVersion(canary('1.2.0-canary.9'), { canary: true })).toThrow(
+        /use 1\.3\.4 or newer/i
+      );
+    }
+  );
 
   it.skipIf(!POSIX)('should refuse what is not a version at all', () => {
     expect(() => bunVersion(stub('../../x', '../../x'))).toThrow(/release version/);
-  });
-
-  describe('as bunRelease() reads it, which refuses nothing (SIG-1388)', () => {
-    it.skipIf(!POSIX)('should be the release, as bunVersion() says it', () => {
-      expect(bunRelease(stub('1.4.4', '1.4.4+38afee6c8'))).toBe('1.4.4');
-    });
-
-    it.skipIf(!POSIX)(
-      'should answer a Bun that is too old for a runtime, which a host build takes',
-      () => {
-        expect(bunRelease(stub('1.2.20', '1.2.20+abcdef123'))).toBe('1.2.20');
-      }
-    );
-
-    it.skipIf(!POSIX)('should answer nothing for a canary or for what is not a version', () => {
-      expect(bunRelease(stub('1.4.5', '1.4.5-canary.1+237bba51e'))).toBeUndefined();
-      expect(bunRelease(stub('../../x', '../../x'))).toBeUndefined();
-    });
-
-    it('should answer nothing for a bun that cannot be run', () => {
-      expect(bunRelease(join(box, 'no-such-bun'))).toBeUndefined();
-    });
   });
 
   describe('as bytecode is asked of it (SIG-1388)', () => {
@@ -278,6 +282,9 @@ describe('what a bundler reports', () => {
       ['1.3.9', false],
       ['1.2.23', false],
       [undefined, false],
+      // a prerelease is older than the release it is named for
+      ['1.4.1-canary.1', false],
+      ['1.4.2-canary.1', true],
     ])('should say %s is %s', (version, can) => {
       expect(canBytecode(version)).toBe(can);
     });

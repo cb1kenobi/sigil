@@ -245,7 +245,6 @@ export {
 } from './update-check.ts';
 export {
   bunTargetRuntime,
-  bunRelease,
   bunTriple,
   bunVersion,
   canBytecode,

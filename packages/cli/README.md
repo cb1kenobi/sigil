@@ -249,6 +249,14 @@ takes ~19ms to start before your code runs and Bun takes ~4ms. Packaging never
 costs startup either way — both binaries answer slightly faster than the
 unpackaged app, because there are no module files to find.
 
+A Bun binary reads **nothing** from the directory it is run in, which is what a Node
+binary does too: Bun's own default is to load a `.env` and a `bunfig.toml` -- whose
+`preload` runs code -- from wherever the binary is started, and `sigil package` turns that
+off, along with reading a `tsconfig.json` or a `package.json` there. An option's `env:` is
+read from the environment the binary was started in, and from no file it was not pointed at.
+That needs Bun 1.3.4 or newer, since an older one takes the flags and ignores them, and
+`sigil package` refuses to use one.
+
 Top-level `await` anywhere in your own modules rules out `--runtime node`: a
 Node binary embeds one CommonJS script, and CommonJS cannot express a top-level
 `await`. The build says so rather than producing something broken. Bun is

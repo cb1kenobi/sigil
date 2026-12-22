@@ -38,7 +38,6 @@ import {
   bakedUpdateCheck,
   BUN_BYTECODE_FROM,
   bundleApp,
-  bunRelease,
   bunTargetRuntime,
   bunVersion,
   canBytecode,
@@ -1244,6 +1243,9 @@ function assertSignable(identity: string | undefined, targets: readonly Target[]
  * embedded from `exec` itself, which is what the SIG-411 checks already cover.
  * Node never has one, because its `--build-sea` embeds the node that ran it.
  *
+ * Also where a Bun bundler too old to keep a binary out of its working directory is
+ * refused, for every Bun run and not only those with a cross target (SIG-1387).
+ *
  * @param runtime - Which runtime is being embedded.
  * @param exec - The `bun` that does the bundling.
  * @param targets - What is being built.
@@ -1260,17 +1262,18 @@ async function resolveEmbeds(
   notes: Notes
 ): Promise<Map<string, Lease>> {
   const embeds = new Map<string, Lease>();
-  const cross = runtime === 'bun' ? targets.filter((target) => !isHostTarget(target)) : [];
 
-  if (cross.length === 0) {
+  if (runtime !== 'bun') {
     return embeds;
   }
 
-  // read by `bundlerVersion()`, which refuses a Bun that cannot embed one whenever a target
-  // needs it, so there is always a version here
+  // read once for the run by the caller, which asks it of every Bun run and refuses one that
+  // cannot be trusted, so there is always a version here
   if (version === undefined) {
     throw new CLIError(`Could not read the version of ${escapeControls(exec.path)}.`);
   }
+
+  const cross = targets.filter((target) => !isHostTarget(target));
 
   for (const target of cross) {
     const again = (): Promise<string> =>
@@ -1291,20 +1294,18 @@ async function resolveEmbeds(
 /**
  * The version of the `bun` that does the bundling, read once for the run.
  *
- * Two readers need it, and they want different things of a Bun they cannot trust. A target that is
- * not this machine's is fetched a runtime **at this version**, so it is the strict read: a canary
- * or a Bun older than the one that can embed a runtime is refused with the reason, before anything
- * is fetched (`bunVersion()`). Bytecode is asked of every Bun binary, a host target's included,
- * and a host-target compile has always worked with any Bun -- so a run with no other platform in
- * it reads leniently, and a Bun that will not say is simply one bytecode is not asked of
- * (`bunRelease()`). That is a change to when the bundler is asked: a run whose every target is
- * the host's used not to ask at all.
+ * Two things want it: the runtime fetched for a target that is not this machine's is **at this
+ * version**, and whether bytecode can be asked for depends on it (SIG-1388). It is read for
+ * every Bun run, with nothing to fetch, because a Bun below the floor writes a binary that reads
+ * `.env` and runs `bunfig.toml`'s `preload` from wherever it is run, and takes the flags that
+ * were meant to stop that without complaint (SIG-1387). A prerelease is only refused where a
+ * digest is needed, which is a cross target.
  *
  * @param runtime - Which runtime is being embedded.
  * @param exec - The `bun` that does the bundling.
  * @param targets - What is being built.
- * @returns Its version, or undefined for Node and for a host-only run it will not tell.
- * @throws If a target is another platform's and the version is not one that can embed for it.
+ * @returns Its version, or undefined for Node.
+ * @throws If it cannot be run, or is too old, or is a prerelease and a target needs a digest.
  */
 async function bundlerVersion(
   runtime: Runtime,
@@ -1318,20 +1319,19 @@ async function bundlerVersion(
   const cross = targets.some((target) => !isHostTarget(target));
 
   // read through `holding()`: it runs the executable, and another build may have removed it
-  return holding([exec], () => (cross ? bunVersion(exec.path) : bunRelease(exec.path)));
+  return holding([exec], () => bunVersion(exec.path, { canary: !cross }));
 }
 
 /**
+ * Says why a Bun binary is compiled without bytecode./**
  * Says why a Bun binary is compiled without bytecode.
  *
- * @param version - The bundler's version, or undefined when it would not say.
+ * @param version - The bundler's version.
  * @returns The note's lines.
  */
 function bytecodeNote(version: string | undefined): string[] {
   return [
-    version === undefined
-      ? 'Compiling without bytecode: the bun that bundles did not report a release version.'
-      : `Compiling without bytecode: it needs Bun ${BUN_BYTECODE_FROM} or newer, and the bun that bundles is ${version}.`,
+    `Compiling without bytecode: it needs Bun ${BUN_BYTECODE_FROM} or newer, and the bun that bundles is ${version}.`,
     'A binary without it starts about twice as slowly. Use a newer Bun with --runtime bun@<version>.',
   ];
 }

@@ -433,11 +433,35 @@ function signsOn(target: Target, runtime: Runtime, identity: string | undefined)
 }
 
 /**
- * The first Bun whose `Bun.build()` honours `compile`: 1.2.20 takes the option,
- * ignores it, writes nothing and answers `success: true`, and 1.2.21 writes the
- * binary (both measured).
+ * The first Bun that can be told not to read the directory it is run in (SIG-1387), and so the
+ * oldest bundler `sigil package` uses.
+ *
+ * A compiled binary reads a `.env` and a `bunfig.toml` -- `preload` included, which runs
+ * code -- from its working directory. 1.3.3 is the first release that honours
+ * `--no-compile-autoload-dotenv` and `--no-compile-autoload-bunfig`, and 1.3.4 the first
+ * that has the two for `tsconfig.json` and `package.json`, which 1.3.3 and every release
+ * before it read with no way to refuse. An older Bun **accepts every one of the flags and
+ * ignores it**, so the floor is the only thing that makes them mean anything: a bundler
+ * below it is refused rather than used. Measured on darwin-arm64, one release at a time
+ * from 1.3.0 to 1.3.6, with each as both bundler and runtime and through both forms; 1.2.23
+ * ignores them too. It is also above the first Bun whose `Bun.build()` honours `compile`
+ * (1.2.21; 1.2.20 takes the option, writes nothing and answers `success: true`), so
+ * `assertEmbedded()` is a backstop for a bundler that lied about its version.
  */
-export const BUN_COMPILES_FROM = '1.2.21';
+export const BUN_AUTOLOAD_OFF_FROM = '1.3.4';
+
+/**
+ * The flags that stop a compiled binary reading its working directory, for `bun build`.
+ *
+ * All four, though two are off by default from 1.3.4: a default is a thing a later
+ * release can flip, and what is promised about a packaged binary should not rest on one.
+ */
+export const BUN_NO_AUTOLOAD_FLAGS: readonly string[] = [
+  '--no-compile-autoload-dotenv',
+  '--no-compile-autoload-bunfig',
+  '--no-compile-autoload-tsconfig',
+  '--no-compile-autoload-package-json',
+];
 
 /**
  * The first Bun whose bytecode sigil asks for: 1.4.1.
@@ -448,8 +472,9 @@ export const BUN_COMPILES_FROM = '1.2.21';
  * "cross-compilation with `--bytecode` is now supported" -- before it, a build for Windows x64
  * from macOS or Linux, or for anything from Windows x64, did not work, and the cache format
  * became the same on every platform. `sigil package` builds for other platforms, so a floor
- * under which some of them fail is not one to ask for. A Bun between the two compiles without
- * bytecode and says so (SIG-1388).
+ * under which some of them fail is not one to ask for. A bundler under it -- 1.3.4 is the oldest
+ * `sigil package` uses at all (`BUN_AUTOLOAD_OFF_FROM`) -- compiles without bytecode and says
+ * so (SIG-1388).
  */
 export const BUN_BYTECODE_FROM = '1.4.1';
 
@@ -640,6 +665,9 @@ function compileBun(bun: string, options: CompileOptions): CompileResult {
               // it again buys nothing measurable while making a stack trace from the
               // packaged binary harder to read than one from the unpackaged app
               '--sourcemap=none',
+              // the binary runs wherever the user is, so what is there is not the app's
+              // to read (SIG-1387)
+              ...BUN_NO_AUTOLOAD_FLAGS,
             ],
             { cwd: here, encoding: 'utf-8', env: offline(here) }
           )
@@ -775,7 +803,16 @@ const [entry, outfile, target, executablePath, bytecode] = process.argv.slice(1)
 try {
   const result = await Bun.build({
     entrypoints: [entry],
-    compile: { executablePath, outfile, target },
+    // what is in the working directory is not the app's to read (SIG-1387)
+    compile: {
+      autoloadBunfig: false,
+      autoloadDotenv: false,
+      autoloadPackageJson: false,
+      autoloadTsconfig: false,
+      executablePath,
+      outfile,
+      target,
+    },
     sourcemap: 'none',
     ...(bytecode === 'bytecode' && { bytecode: true, format: 'esm' }),
   });
@@ -857,7 +894,7 @@ function assertEmbedded(out: string, embed: string, bun: string, target: Target)
   // the binary can come out a few hundred kilobytes under the file it embeds
   if (wrote < statSync(embed).size / 2) {
     throw new CLIError(
-      `${escapeControls(bun)} exited cleanly and did not write a binary for ${label(target)} at ${escapeControls(out)}.\n  A Bun that old accepts "compile" in Bun.build() and ignores it; use ${BUN_COMPILES_FROM} or newer.`
+      `${escapeControls(bun)} exited cleanly and did not write a binary for ${label(target)} at ${escapeControls(out)}.\n  A Bun that old accepts "compile" in Bun.build() and ignores it; use ${BUN_AUTOLOAD_OFF_FROM} or newer.`
     );
   }
 }

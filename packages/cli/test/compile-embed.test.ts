@@ -7,7 +7,7 @@ import {
   parseTarget,
   type Target,
 } from '../src/build/compile.ts';
-import { bunRelease, canBytecode } from '../src/build/runtimes.ts';
+import { canBytecode } from '../src/build/runtimes.ts';
 import { tempDir } from './temp.ts';
 import { whichSync } from '@ttylabs/sigil/which';
 import { spawnSync } from 'node:child_process';
@@ -34,6 +34,13 @@ import { afterEach, describe, expect, it } from 'vitest';
 const box = tempDir('sigil-embed-');
 const POSIX = process.platform !== 'win32';
 const hasBun = Boolean(whichSync('bun'));
+
+/** The release the `bun` on PATH says it is, as `sigil package` reads it; undefined if it is none. */
+function releaseOf(bun: string | null | undefined): string | undefined {
+  return bun
+    ? spawnSync(bun, ['--revision'], { encoding: 'utf-8' }).stdout.split('+')[0]?.trim()
+    : undefined;
+}
 
 /**
  * A target that is not this machine's, that Bun can build, and that needs no
@@ -405,7 +412,7 @@ describe('compiling for a platform that is not this one', () => {
     120_000
   );
 
-  describe.skipIf(!hasBun || !canBytecode(bunRelease(whichSync('bun') as string)))(
+  describe.skipIf(!hasBun || !canBytecode(releaseOf(whichSync('bun'))))(
     'bytecode, with the real bun (SIG-1388)',
     () => {
       // an entry with a top-level `await`, as the one `sigil build` writes has, and enough
