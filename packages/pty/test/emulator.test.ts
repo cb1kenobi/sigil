@@ -1,6 +1,6 @@
 import { spawnInEmulator } from '../src/index.js';
 import type { PtyOptions, SpawnInEmulatorOptions } from '../src/index.js';
-import { fixture } from './helpers.js';
+import { fixture, settled } from './helpers.js';
 import { strip } from '@ttylabs/sigil/ansi';
 import { createEmulator } from '@ttylabs/sigil/vt';
 import { describe, expect, expectTypeOf, it } from 'vitest';
@@ -78,7 +78,7 @@ describe('spawnInEmulator()', () => {
     // redrawn in place, so only what was drawn last is there
     expect(lines[2]).toBe('progress 100%');
     child.write('x');
-    expect(await child.exited).toStrictEqual({ code: 0, signal: null });
+    expect(settled(await child.exited)).toStrictEqual({ code: 0, signal: null });
   });
 
   it('should start the terminal at the emulator size, and resize it', async () => {
@@ -94,7 +94,7 @@ describe('spawnInEmulator()', () => {
     child.resize(70, 12);
     await until(screen, '"resized":[70,12]');
     child.write('q');
-    expect(await child.exited).toStrictEqual({ code: 7, signal: null });
+    expect(settled(await child.exited)).toStrictEqual({ code: 7, signal: null });
   });
 
   it('should let the caller override the environment it adds', async () => {

@@ -1,0 +1,145 @@
+name: Benchmarks
+
+# Every suite under `benchmarks/`, run on the self-hosted x64 Linux machine, by hand
+# (SIG-1351). It records numbers and gates nothing: the run file and its report are
+# uploaded as an artifact and shown in the job summary, and nothing is committed.
+# Recording a baseline from it is three steps on a checkout: put the run file in
+# `benchmarks/baseline/` in place of the old one, `pnpm bench:summary` there, and
+# commit both. See "A benchmark run is started by hand, on a machine that is only
+# running it" in `benchmarks/AGENTS.md` for why it is shaped this way.
+#
+# `workflow_dispatch` only: no push, no pull request and no schedule. A number is
+# worth quoting only from a run somebody chose to make on a quiet machine, and a
+# pull request from a fork must never reach a self-hosted machine. GitHub offers
+# the button only for a workflow on the default branch, so a change to this file is
+# tried after it merges.
+on:
+  workflow_dispatch:
+    inputs:
+      suites:
+        description: Suites to run, separated by spaces. Empty runs every suite.
+        required: false
+        default: ''
+        type: string
+      quick:
+        description: A short run, to see that the suites work. Not one to quote.
+        required: false
+        default: false
+        type: boolean
+
+# One run at a time: two at once on one machine time each other.
+concurrency:
+  cancel-in-progress: false
+  group: benchmarks
+
+# It reads the repository and uploads an artifact, which needs no write scope.
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    name: Benchmarks on x64 Linux
+    # The `X64` label is what keeps it on the x64 Linux machine. The machine has
+    # three runners registered, and the step below refuses to start while another
+    # of them has a job.
+    runs-on: [self-hosted, Linux, X64, bench]
+    # The 2026-12-20 baseline took 15 minutes on an 18-core laptop, and the TUI
+    # suite is most of it. 120 is room for a slower machine, and a hang still frees
+    # the runner in two hours rather than GitHub's six (SIG-1254).
+    timeout-minutes: 120
+
+    steps:
+      # A benchmark is only worth what the machine was doing besides it. Each job
+      # runs in a `Runner.Worker` process of its own, so more than one on this
+      # machine means another job is running beside this one, and the run is
+      # refused rather than recorded. The load average is printed for the same
+      # reason, and the run file records it before and after each suite.
+      - name: Check that nothing else is running
+        run: |
+          uptime
+          workers=$(pgrep -c -x Runner.Worker || true)
+          echo "Runner.Worker processes: $workers"
+          if [ "$workers" -gt 1 ]; then
+            echo "::error::Another job is running on this machine, so its numbers would be time shared with it. Run this again once it has finished."
+            exit 1
+          fi
+
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The node the 2026-12-20 baseline was recorded on, so a new baseline differs
+      # from it by the machine and the code and not by the runtime as well.
+      - name: Use Node.js 26
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+
+      # Into `runner.temp` rather than `~/setup-pnpm`, which the machine's three
+      # runners share (SIG-1139).
+      - name: Install pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          dest: ${{ runner.temp }}/setup-pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # The five packages the suites read, as in the `benchmarks` job in `test.yml`,
+      # which says why the list is spelled out.
+      - name: Build what the benchmarks read
+        run: >-
+          pnpm exec turbo run build
+          --filter=@ttylabs/cli
+          --filter=@ttylabs/mcp
+          --filter=@ttylabs/pty
+          --filter=@ttylabs/screenshot
+          --filter=@ttylabs/sigil
+
+      - name: Install the benchmarks
+        working-directory: benchmarks
+        run: pnpm install --frozen-lockfile
+
+      # Written to a directory of the job's own rather than to `baseline/` or
+      # `results/`, so the run file is the only file there and the upload is exactly it.
+      # The inputs reach the script through `env`, never as `${{ }}` inside it.
+      - name: Run the benchmarks
+        working-directory: benchmarks
+        env:
+          QUICK: ${{ inputs.quick }}
+          SUITES: ${{ inputs.suites }}
+        run: |
+          args=(--out "$RUNNER_TEMP/bench")
+          if [ "$QUICK" = 'true' ]; then
+            args+=(--quick)
+          fi
+          read -ra suites <<< "$SUITES"
+          node scripts/run.mjs "${args[@]}" "${suites[@]}"
+
+      - name: Write the report
+        working-directory: benchmarks
+        run: |
+          shopt -s nullglob
+          runs=("$RUNNER_TEMP"/bench/*.json)
+          if [ "${#runs[@]}" -ne 1 ]; then
+            echo "::error::Expected one run file in $RUNNER_TEMP/bench, found ${#runs[@]}."
+            exit 1
+          fi
+          node scripts/report.mjs --out "$RUNNER_TEMP/bench/report.md" "${runs[0]}"
+          cat "$RUNNER_TEMP/bench/report.md" >> "$GITHUB_STEP_SUMMARY"
+
+      # `if: always()`, so a run that failed in its last suite still hands over the
+      # `.partial.json` of the suites that finished.
+      - name: Upload the run
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: benchmarks
+          path: ${{ runner.temp }}/bench/
+          if-no-files-found: warn
+
+      - name: Report free disk space
+        if: always()
+        continue-on-error: true
+        run: node scripts/runner-disk.mjs "$GITHUB_WORKSPACE" "$RUNNER_TEMP"

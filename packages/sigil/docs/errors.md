@@ -352,7 +352,7 @@ A `default` is the app's own, so a mistake in it is a mistake in the schema and 
 
 A feature was declared, named or answered with something that is not one.
 
-A feature is a boolean the schema declares in `features`, with a name that is an identifier (a letter, `_` or `$`, then those and digits) and an object holding an optional `desc` string and an optional `default` that is `true` or `false`. This is raised when `features` is not an object of those, when a declaration's `feature` is not the name of one, when `decideFeatures` answers something that is not an object of booleans, and when `setFeature()` is given anything but `true` or `false`. A feature has two states, because a value with more is ordinary config.
+A feature is a boolean the schema declares in `features`, with a name that is an identifier (a letter, `_` or `$`, then those and digits) and an object holding an optional `desc` string and an optional `default` that is `true` or `false`. This is raised when `features` is not an object of those, when a declaration's `feature` is not the name of one, when `decideFeatures` answers something that is not an object of booleans, and when `setFeature()` is given anything but `true` or `false`. A feature has two states, because a value with more is ordinary config. [Features](features.md#declare-a-feature-and-gate-by-it) shows a declaration.
 
 **Fix.** Declare each feature as `{ desc, default }`, write `feature: 'name'` with the name as a string, and answer `true` or `false`.
 
@@ -364,7 +364,7 @@ features: { newDeploy: { desc: 'The v2 pipeline', default: 'no' } } // refused: 
 
 A feature this build settled was set at run time.
 
-`sigil build` and `sigil package` can settle a feature, with `"features": { "newDeploy": false }` in `sigil.json` or `--features newDeploy,-legacyAuth`. A settled feature is fixed for the life of that build, so what the list variable, the config and `decideFeatures` say about it is not asked, and `setFeature()` refuses it with this error. A feature nobody settled is still a runtime one.
+`sigil build` and `sigil package` can settle a feature, with `"features": { "newDeploy": false }` in `sigil.json` or `--features newDeploy,-legacyAuth`. A settled feature is fixed for the life of that build, so what the list variable, the config and `decideFeatures` say about it is not asked, and `setFeature()` refuses it with this error. A feature nobody settled is still a runtime one; see [Settle one at build time](features.md#settle-one-at-build-time).
 
 **Fix.** Do not call `setFeature()` for a settled name, or leave the name out of `sigil.json` and `--features` so the build does not settle it. `getFeature()` answers the settled value.
 
@@ -376,7 +376,7 @@ setFeature('newDeploy', true); // refused in a build that settled newDeploy
 
 A declaration or a call named a feature the schema does not declare.
 
-A command, an option or an argument is gated by `feature: 'name'`, and `setFeature('name', value)` writes one, and each has to name a feature in the schema's `features`. Reading one is more forgiving: `getFeature('name')` answers `false` for a name nothing declares, because a built app may have removed the feature.
+A command, an option or an argument is gated by `feature: 'name'`, and `setFeature('name', value)` writes one, and each has to name a feature in the schema's `features`. Reading one is more forgiving: `getFeature('name')` answers `false` for a name nothing declares, because a built app may have removed the feature. [Features](features.md#read-one-in-code) has the calls.
 
 **Fix.** Declare the feature, or correct the name -- the message quotes it and says what carried it.
 
