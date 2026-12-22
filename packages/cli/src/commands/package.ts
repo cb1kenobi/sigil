@@ -33,6 +33,7 @@
 import { targetLibc } from '../build/addons.ts';
 import {
   assertAot,
+  assertAotTargets,
   assertAotVersion,
   assertCompilable,
   assertToolchain,
@@ -281,6 +282,18 @@ const pkg: AnyCommand = command({
     }
 
     const targets = chooseTargets(argv.target as string[] | undefined, config.target);
+
+    // a flag turns it on and so does the file, and nothing on the command line turns off
+    // `"aot": true`: a flag that is declared always has a value, so its absence cannot be told from
+    // `--aot=false` (see `--no-shake`)
+    const aot = argv.aot === true || config.aot === true;
+
+    // before the runtime is asked for, for `readSettled()`'s reason: a set that cannot be built is
+    // refused before a picker is drawn or a listing fetched. It needs no runtime to know
+    if (aot) {
+      assertAotTargets(targets);
+    }
+
     const spec = await chooseRuntime(
       argv.runtime as string | undefined,
       config.runtime,
@@ -289,13 +302,9 @@ const pkg: AnyCommand = command({
     );
     const runtime = spec.runtime;
 
-    // a flag turns it on and the file does too, and only the file can say it is off: a flag that is
-    // declared always has a value, so `--aot` absent cannot beat `"aot": true` (see `--no-shake`)
-    const aot = argv.aot === true || config.aot === true;
-
-    // before anything is fetched, for `assertCompilable()`'s reason: a runtime, a target set or a
-    // pinned Bun that rules AOT out is known from what was typed, and the whole set is refused here and
-    // not target by target after the host's binary was built
+    // before anything is fetched, for `assertCompilable()`'s reason: a runtime or a pinned Bun that
+    // rules AOT out is known from what was typed. The targets were asked above, and are asked again
+    // here because the runtime half is the one that can only be asked now
     if (aot) {
       assertAot(runtime, targets);
 

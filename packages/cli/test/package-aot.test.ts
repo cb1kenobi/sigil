@@ -5,6 +5,7 @@ import {
   BUN_AOT_FROM,
   BUN_NO_AUTOLOAD_FLAGS,
   compileWithBun,
+  compileWithNode,
   hostTarget,
   isHostTarget,
   label,
@@ -442,6 +443,58 @@ describe('sigil package --aot', () => {
     expect(checked.err + checked.out).toContain(`needs Bun ${BUN_AOT_FROM}`);
     expect(process.exitCode).toBe(1);
   }, 60_000);
+
+  it('should not have check refuse a target that is not the host, which only package knows', async () => {
+    // the answer would otherwise depend on which machine ran `check`: a file written on one platform
+    // for another would be clean there and refused on CI
+    writeFileSync(
+      join(app, CONFIG_FILE),
+      JSON.stringify({ package: { aot: true, runtime: 'bun', target: [label(other)] } })
+    );
+
+    const checked = await sigil('check', app);
+
+    expect(checked.err + checked.out).not.toContain('cannot cross-compile');
+    expect(process.exitCode ?? 0).toBe(0);
+  }, 60_000);
+
+  it('should refuse a target that is not the host before it asks which runtime', async () => {
+    // no --runtime and nobody to ask: the runtime refusal would have come first
+    const fetch = noFetch();
+    const { err } = await sigil('package', app, '--out', out, '--aot', '--target', label(other));
+
+    expect(err).toContain(`cannot build ${label(other)}`);
+    expect(err).not.toContain('--runtime is required');
+    expect(fetch).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  }, 60_000);
+
+  it.skipIf(!POSIX)(
+    'should let --aot beat "aot": false in the file',
+    async () => {
+      const stub = recordingBun(out, BUN_AOT_FROM);
+
+      writeFileSync(
+        join(app, CONFIG_FILE),
+        JSON.stringify({ package: { aot: false, runtime: 'bun' } })
+      );
+      await withBun(stub.dir, () => sigil('package', app, '--out', join(out, 'bins'), '--aot'));
+
+      expect(readFileSync(stub.ran, 'utf-8')).toContain('--aot\n');
+    },
+    60_000
+  );
+
+  it('should refuse aot from a direct caller of compileWithNode, not write the JIT binary', () => {
+    expect(() =>
+      compileWithNode({
+        aot: true,
+        entry: 'unused',
+        out: join(tempDir('sigil-aot-node-'), 'binary'),
+        target: hostTarget(),
+      })
+    ).toThrow(/applies only to --runtime bun, not node/);
+  });
 });
 
 /**

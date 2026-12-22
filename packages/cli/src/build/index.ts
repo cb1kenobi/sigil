@@ -78,6 +78,7 @@ export { bindingName, importBindings, reachable, unwrap, type ImportBindings } f
 export {
   ARCHES,
   assertAot,
+  assertAotTargets,
   BUN_BYTECODE_FROM,
   assertCompilable,
   assertToolchain,

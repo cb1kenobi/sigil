@@ -18,7 +18,8 @@ export const aotBun: string | undefined = ((): string | undefined => {
     return undefined;
   }
 
-  const version = spawnSync(bun, ['--revision'], { encoding: 'utf-8' }).stdout.split('+')[0] ?? '';
+  // `stdout` is null when the spawn failed, which a `bun.cmd` shim does on Windows without a shell
+  const version = spawnSync(bun, ['--revision'], { encoding: 'utf-8' }).stdout?.split('+')[0] ?? '';
 
   return isVersion(version) && compare(version, BUN_AOT_FROM) >= 0 ? bun : undefined;
 })();

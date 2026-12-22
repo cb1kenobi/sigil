@@ -418,11 +418,14 @@ export function checkConfig(found: Inspection): Diagnostic[] {
 
     // what `package` refuses about "aot" from the file alone, by the same functions (SIG-1389). A file
     // that names no runtime is one `package` will ask about, and AOT is Bun's, so it is read as Bun:
-    // what it cannot know is the version of a `bun` on PATH, which only a run that fetches can
+    // what it cannot know is the version of a `bun` on PATH, which only a run that fetches can.
+    // And not the targets, which are refused against the machine that runs this: a file that says
+    // `"aot": true` beside `darwin-arm64` is a good file, and `check` would call it clean on a Mac
+    // and refuse it on a Linux CI job. `package` is where a target is held to its host
     if (packaging?.aot) {
       const spec = packaging.runtime ? parseSpec(packaging.runtime) : undefined;
 
-      assertAot(spec?.runtime ?? 'bun', targets);
+      assertAot(spec?.runtime ?? 'bun', []);
 
       if (spec?.version !== undefined) {
         assertAotVersion(spec.version);

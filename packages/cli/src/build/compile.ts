@@ -514,6 +514,20 @@ export function assertAot(runtime: Runtime, targets: readonly Target[]): void {
     );
   }
 
+  assertAotTargets(targets);
+}
+
+/**
+ * The half of `assertAot()` that needs no runtime: every target is the host's.
+ *
+ * Its own function because `sigil package` asks it before it asks which runtime, so that a set
+ * that cannot be built is refused before a picker is drawn or a listing fetched. Not asked by
+ * `sigil check`, whose answer would then depend on which machine ran it.
+ *
+ * @param targets - Everything that would be built.
+ * @throws If a target is not the host.
+ */
+export function assertAotTargets(targets: readonly Target[]): void {
   const elsewhere = targets.filter((target) => !isHostTarget(target));
 
   if (elsewhere.length) {
@@ -1002,6 +1016,12 @@ export function compileWithNode(options: CompileOptions): CompileResult {
 
   assertCompilable('node', target);
   assertSignUsable(identity);
+
+  // refused where it is asked for rather than ignored: `CompileOptions.aot` is Bun's, and a
+  // single executable written with exit 0 would be the JIT's under another name
+  if (options.aot) {
+    assertAot('node', [target]);
+  }
 
   // the **target's** own `--build-sea`, not the host's. Producer and consumer
   // are then the same binary, so there is no cross-version blob format to get

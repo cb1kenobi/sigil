@@ -10416,8 +10416,8 @@ addons was needed**.
   `resolveExec()` downloads it, and of the bundler's version once `bundlerVersion()` has read it
   (the one read SIG-1388 made for the run, so a `bun` on `PATH` is judged by what it is). A
   prerelease is held to a version past the floor, as `canBytecode()` holds one. `sigil check`
-  asks the same two functions of the file (`checkConfig()`), reading a file with no runtime as
-  Bun's, so a `sigil.json` that `package` would refuse is one `check` refuses.
+  asks `assertAot()` and `assertAotVersion()` of the file (`checkConfig()`), reading a file with
+  no runtime as Bun's, without the targets (see below).
 - **The version is the only guard against an old Bun, because an old Bun does not refuse.**
   Measured: 1.4.5 accepts `--aot`, ignores it and writes an ordinary 89 MB JIT binary, exit 0 --
   the same shape as `--compile-executable-path` on 1.3.0 and the reason `BUN_AUTOLOAD_OFF_FROM`
@@ -10443,8 +10443,21 @@ addons was needed**.
 - **Signing is unchanged.** The output is ad-hoc signed (`adhoc`, verified with `codesign
   --verify`), `signsOn()` re-signs every darwin binary as before, and `--sign` applies.
 - **`--aot` turns it on and only the file turns it off**, as `--no-shake` does in the other
-  direction: a declared flag always has a value, so the flag cannot beat `"aot": false` or
-  `"aot": true`. It is in the guide's table of flags that beat a key.
+  direction: `--aot` beats `"aot": false`, and nothing on the command line beats `"aot": true`.
+  `--no-aot` is an unknown option, and `--aot=false` is read as the flag being absent, silently,
+  because a declared flag always has a value and its absence cannot be told from that. It is in the
+  guide's table of flags that beat a key.
+- **`sigil check` asks the half of the refusals that does not depend on the machine.** The file
+  with `"aot": true` beside `--runtime node`, or a pinned Bun under 1.5.0, is refused by `check`
+  with the sentence `package` uses. Its targets are **not** asked: they are held to the host, so
+  `check` would pass `"target": ["darwin-arm64"]` on a Mac and refuse it on a Linux CI job, and
+  no other diagnostic `check` gives depends on where it ran. `package` asks them
+  (`assertAotTargets()`) before it asks which runtime, so a set that cannot be built is refused
+  before a picker or a listing.
+- **A canary is held to a version past the floor, not refused.** An AOT build is host-only, and
+  `bundlerVersion()` accepts a prerelease for a host-only run, so `1.5.1-canary.1` is let
+  through and `1.5.0-canary.1` (older than the release) is not. `compileWithNode()` refuses
+  `aot` too, rather than writing the JIT's binary under exit 0 for a direct caller.
 - **CI runs it.** `bun-version` in `test.yml` (both places) and `publish.yml` is 1.5.0, from
   1.4.4, so the AOT tests run there; `package-aot.test.ts` fails on CI rather than skipping when
   there is no Bun of 1.5.0 or newer (`aot-bun.ts`), the rule `bunPty()` follows.
