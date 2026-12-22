@@ -1271,6 +1271,10 @@ function answerFits(rest: number, answer: string): boolean {
  * not. Every prompt that settles to an answer line settles through one of these,
  * so where an answer goes is one rule rather than one per prompt.
  *
+ * This one is the public one, `promptAnswerSlot()`, and builds both places up
+ * front: its caller puts them in a tree it builds itself. `answerOnDemand()` is
+ * what the built-in prompts here use.
+ *
  * @param rest - What the head left after the message, from `headWidths()`.
  * @returns The two places, and what settles the answer in one of them.
  */
@@ -1288,6 +1292,42 @@ function answerSlot(rest: number): AnswerSlot {
   };
 }
 
+/**
+ * `answerSlot()`'s two places, neither of them built until there is an answer
+ * (SIG-1381).
+ *
+ * Both were built with the question, `display: none` and empty, and a prompt that is
+ * answered settles into one of them -- so every prompt resolved, restyled and measured
+ * an element and a box around the other that drew nothing, in the frame the question
+ * was waited for by, which is about a fifth of a text prompt's. The one that is wanted
+ * is built at the settle and put where the hidden one stood: last in the head's line, or
+ * straight after it in the view. The rule that picks between them is `answerFits()`'s,
+ * and the shape of the answer is the same elements with the same classes, so what is
+ * drawn is what `answerSlot()` draws.
+ *
+ * @param rest - What the head left after the message, from `headWidths()`.
+ * @param line - The head's line, which a short answer goes on the end of.
+ * @param view - The prompt's column, which the line is a child of and a longer answer
+ *   is put after.
+ * @returns What settles the answer into one of the two places.
+ */
+function answerOnDemand(rest: number, line: Element, view: Element): Pick<AnswerSlot, 'show'> {
+  let shown: Element | undefined;
+  return {
+    show(answer: string): void {
+      shown?.remove();
+      const node = textNode(answer, { class: 'sigil-prompt-answer sigil-muted', display: 'flex' });
+      if (answerFits(rest, answer)) {
+        shown = node;
+        line.append(node);
+      } else {
+        shown = underHead(node);
+        view.insertBefore(shown, view.children[view.children.indexOf(line) + 1]);
+      }
+    },
+  };
+}
+
 /** Marks the head as answered, which is the only thing every prompt settles. */
 function answered(mark: Element): void {
   mark.setProps({ class: 'sigil-symbol is-success sigil-success' });
@@ -1296,6 +1336,31 @@ function answered(mark: Element): void {
 /** A line that is shown only when it has something to say. */
 function note(classes: string): Element {
   return textNode('', { class: classes, display: 'none' });
+}
+
+/**
+ * The line a prompt complains on, built when there is a complaint and not before.
+ *
+ * It was a box and a hidden line in every prompt that could complain, and most
+ * never do (SIG-1381). Indented under the question the way the footer is, in a
+ * box of its own so that the indent is not the line's.
+ *
+ * @param view - The prompt's column.
+ * @param before - The child the line goes in front of, or none to go last.
+ * @returns What sets the complaint, which is `undefined` to clear it.
+ */
+function complaintLine(view: Element, before?: Element): (text: string | undefined) => void {
+  let line: Element | undefined;
+  return (text) => {
+    if (line === undefined) {
+      if (!text) {
+        return;
+      }
+      line = note('sigil-prompt-error sigil-error');
+      view.insertBefore(box({ 'padding-left': 2 }, line), before);
+    }
+    setNote(line, text);
+  };
 }
 
 /**
@@ -1444,15 +1509,10 @@ export function textPrompt(opts: TextOptions): Promise<string> {
     const after = textNode('', { 'white-space': 'nowrap' });
     const field = box({ class: 'sigil-prompt-field' }, before, caret, after);
     const head = headWidths(opts.message, Math.max(1, terminal.width));
-    const settled = answerSlot(head.rest);
-    const { line, mark } = promptHead(opts.message, head.message, field, settled.beside);
-    const complaint = note('sigil-prompt-error sigil-error');
-    const view = box(
-      { class: 'sigil-prompt', 'flex-direction': 'column' },
-      line,
-      settled.under,
-      box({ 'padding-left': 2 }, complaint)
-    );
+    const { line, mark } = promptHead(opts.message, head.message, field);
+    const view = box({ class: 'sigil-prompt', 'flex-direction': 'column' }, line);
+    const settled = answerOnDemand(head.rest, line, view);
+    const complain = complaintLine(view);
 
     /**
      * What is drawn in place of a piece of the value.
@@ -1476,7 +1536,7 @@ export function textPrompt(opts: TextOptions): Promise<string> {
     }
 
     function draw(): void {
-      setNote(complaint, error);
+      complain(error);
 
       if (value === '') {
         // the caret is on screen from the first frame rather than from the
@@ -1560,7 +1620,7 @@ export function textPrompt(opts: TextOptions): Promise<string> {
         // answer settles in a slot of its own rather than in the field
         field.setProps({ display: 'none' });
         settled.show(opts.mask === undefined ? answer : opts.mask.repeat(stringWidth(answer)));
-        setNote(complaint, undefined);
+        complain(undefined);
       },
 
       view,
@@ -2284,9 +2344,7 @@ export function multiline(opts: MultilineOptions): Promise<string> {
 
   return run<string>(opts, () => {
     const head = headWidths(opts.message, Math.max(1, terminal.width));
-    const answer = answerSlot(head.rest);
-    const { line, mark: headMark } = promptHead(opts.message, head.message, answer.beside);
-    const complaint = note('sigil-prompt-error sigil-error');
+    const { line, mark: headMark } = promptHead(opts.message, head.message);
 
     // the one key this field has that nobody would guess, and the only one it
     // lists: everything else is the editing a text field always has, and stays
@@ -2379,15 +2437,15 @@ export function multiline(opts: MultilineOptions): Promise<string> {
     const view = box(
       { class: 'sigil-prompt', 'flex-direction': 'column' },
       line,
-      answer.under,
       area,
       box({ 'padding-left': 2 }, count),
-      box({ 'padding-left': 2 }, complaint),
       footer
     );
+    const answer = answerOnDemand(head.rest, line, view);
+    const complain = complaintLine(view, footer);
 
     function draw(): void {
-      setNote(complaint, error);
+      complain(error);
 
       // the placeholder is drawn by the field with its class switched rather than
       // by a layer of its own: one element cannot resolve two styles, and there
@@ -2609,7 +2667,7 @@ export function multiline(opts: MultilineOptions): Promise<string> {
         ]) {
           layer.setProps({ display: 'none' });
         }
-        setNote(complaint, undefined);
+        complain(undefined);
       },
 
       view,
@@ -2673,8 +2731,9 @@ export function confirm(opts: ConfirmOptions): Promise<boolean> {
     // width the head is drawn at -- through the slot all the same, so that a
     // translation wider than its own hint goes under the question rather than
     // being cut
-    const answer = answerSlot(head.rest);
-    const { line, mark } = promptHead(opts.message, head.message, tail, answer.beside);
+    const { line, mark } = promptHead(opts.message, head.message, tail);
+    const view = box({ class: 'sigil-prompt', 'flex-direction': 'column' }, line);
+    const answer = answerOnDemand(head.rest, line, view);
 
     return {
       key(k) {
@@ -2704,7 +2763,7 @@ export function confirm(opts: ConfirmOptions): Promise<boolean> {
         answer.show(yes ? __`yes` : __`no`);
       },
 
-      view: box({ class: 'sigil-prompt', 'flex-direction': 'column' }, line, answer.under),
+      view,
     };
   });
 }
@@ -2902,27 +2961,41 @@ function choiceRow<T>(item: Item<T>, boxes: boolean): ChoiceRow {
  *   a choice. Nothing is kept back when no choice has a description.
  */
 function describing<T>(items: readonly Item<T>[]): {
-  line: Element;
+  lines: Element[];
   reserved: number;
   show(active: number): void;
 } {
-  const line = textNode('', {
-    class: 'sigil-choice-description sigil-muted',
-    display: 'none',
-    'margin-left': 2,
-  });
   const any = items.some((item) => item.kind === 'choice' && item.choice.description);
+  // no line at all where no choice has a description: it would be hidden for the
+  // life of the prompt, and was built, restyled and left out of the layout anyway (SIG-1381)
+  const line = any
+    ? textNode('', {
+        class: 'sigil-choice-description sigil-muted',
+        display: 'none',
+        'margin-left': 2,
+      })
+    : undefined;
 
   return {
-    line,
+    lines: line ? [line] : [],
     reserved: any ? 1 : 0,
     show(active: number): void {
+      if (line === undefined) {
+        return;
+      }
       const item = items[active];
       const text = item?.kind === 'choice' ? item.choice.description : undefined;
       line.setText(text ?? '');
       line.setProps({ display: text ? 'flex' : 'none' });
     },
   };
+}
+
+/** Takes a prompt's lines out of the frame, for when it is answered and leaves the question. */
+function hide(lines: readonly Element[]): void {
+  for (const line of lines) {
+    line.setProps({ display: 'none' });
+  }
 }
 
 /**
@@ -3060,18 +3133,17 @@ export function select<T = string>(opts: SelectOptions<T>): Promise<T> {
 
   return run<T>(opts, () => {
     const head = headWidths(opts.message, Math.max(1, terminal.width));
-    const answer = answerSlot(head.rest);
-    const { line, mark } = promptHead(opts.message, head.message, answer.beside);
+    const { line, mark } = promptHead(opts.message, head.message);
     const choices = choiceRows(items, false);
     const { list } = choices;
     const described = describing(items);
     const view = box(
       { class: 'sigil-prompt', 'flex-direction': 'column' },
       line,
-      answer.under,
       list,
-      described.line
+      ...described.lines
     );
+    const answer = answerOnDemand(head.rest, line, view);
 
     /** The rows the list has, once the question and a description have taken theirs. */
     const room = (): number =>
@@ -3110,7 +3182,7 @@ export function select<T = string>(opts: SelectOptions<T>): Promise<T> {
         // the list goes: what is left is the question and its answer, which is
         // the one line worth keeping in a log
         list.setProps({ display: 'none' });
-        described.line.setProps({ display: 'none' });
+        hide(described.lines);
       },
 
       view,
@@ -3245,12 +3317,10 @@ export function multiselect<T = string>(opts: MultiselectOptions<T>): Promise<T[
 
   return run<T[]>(opts, () => {
     const head = headWidths(opts.message, Math.max(1, terminal.width));
-    const answer = answerSlot(head.rest);
-    const { line, mark } = promptHead(opts.message, head.message, answer.beside);
+    const { line, mark } = promptHead(opts.message, head.message);
     const choices = choiceRows(items, true);
     const { list } = choices;
     const described = describing(items);
-    const problem = note('sigil-prompt-error sigil-error');
 
     // the keys, each with the line the footer lists it as. The arrows are not
     // listed, for the reason `select()` has no footer at all: they are the keys
@@ -3286,12 +3356,12 @@ export function multiselect<T = string>(opts: MultiselectOptions<T>): Promise<T[
     const view = box(
       { class: 'sigil-prompt', 'flex-direction': 'column' },
       line,
-      answer.under,
       list,
-      described.line,
-      box({ 'padding-left': 2 }, problem),
+      ...described.lines,
       footer
     );
+    const answer = answerOnDemand(head.rest, line, view);
+    const complain = complaintLine(view, footer);
 
     // the question's rows, the description's, the line an error would take and
     // the footer's: reserved either way, so that showing one does not push the
@@ -3301,7 +3371,7 @@ export function multiselect<T = string>(opts: MultiselectOptions<T>): Promise<T[
 
     function draw(): void {
       start = windowStart(items.length, active, room(), start);
-      setNote(problem, error);
+      complain(error);
       paintChoices(choices, active, start, room(), ticked);
       described.show(active);
     }
@@ -3329,9 +3399,9 @@ export function multiselect<T = string>(opts: MultiselectOptions<T>): Promise<T[
             : __`none`
         );
         list.setProps({ display: 'none' });
-        described.line.setProps({ display: 'none' });
+        hide(described.lines);
         footer.setProps({ display: 'none' });
-        setNote(problem, undefined);
+        complain(undefined);
       },
 
       view,

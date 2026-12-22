@@ -299,6 +299,81 @@ function collectFrom(
 }
 
 /**
+ * What is read off an ordered list of sheets and off nothing else: the bucket
+ * index and the four questions a restyler asks of every rule (SIG-1381).
+ *
+ * Each is a pass over every rule, built on the first ask, and a cascade is made
+ * per mount -- so a prompt, a spinner and a bar each paid for the framework
+ * sheet's index again, about a tenth of a text prompt's first frame. They are a
+ * function of the sheets' rules and of their order, which are frozen once
+ * parsed, so every cascade over the same sheets in the same order shares one.
+ * `#keyframes` is not here: it is built from a `Map` a hand-built sheet can still
+ * write to, and nothing in a first frame asks for it.
+ */
+interface SheetFacts {
+  buckets: Index | undefined;
+  importants: Set<PropertyName> | undefined;
+  positional: boolean | undefined;
+  reaching: Set<StyleState> | undefined;
+  sibling: boolean | undefined;
+}
+
+/** One step down the sheets a cascade holds, and the facts about the list that ends here. */
+interface FactsNode {
+  facts: SheetFacts | undefined;
+  readonly next: WeakMap<Stylesheet, FactsNode>;
+}
+
+/**
+ * The root of the lists that have been asked about. Keyed by sheet identity down each
+ * list, weakly, so a theme nobody holds takes its facts with it.
+ */
+const factsRoot: FactsNode = { facts: undefined, next: new WeakMap() };
+
+/**
+ * The facts about a list of sheets, shared with every other cascade over the same list.
+ *
+ * Only a list of **frozen** sheets is shared. `parseStylesheet()` freezes the sheet
+ * and its rules, so what it returns cannot change under a cache; a `Stylesheet` is
+ * also a plain object an app can build by hand, whose `rules` it may go on writing
+ * to, and a cascade over one keeps the index it built before the write, as it
+ * always has -- which a shared one would hand to every other cascade that held the
+ * same object. So that list gets facts of its own.
+ *
+ * What invalidates one is a different list: `add()`, `remove()` and `replace()` make
+ * the cascade ask again, and a list that differs by one sheet, or by order, is a
+ * different node.
+ *
+ * @param sheets - The cascade's sheets, in order.
+ * @returns The facts, empty when nothing has asked them yet.
+ */
+function factsOf(sheets: readonly Stylesheet[]): SheetFacts {
+  let node = factsRoot;
+  for (const sheet of sheets) {
+    if (!Object.isFrozen(sheet) || !Object.isFrozen(sheet.rules)) {
+      return emptyFacts();
+    }
+    let next = node.next.get(sheet);
+    if (next === undefined) {
+      next = { facts: undefined, next: new WeakMap() };
+      node.next.set(sheet, next);
+    }
+    node = next;
+  }
+  return (node.facts ??= emptyFacts());
+}
+
+function emptyFacts(): SheetFacts {
+  return {
+    buckets: undefined,
+    importants: undefined,
+    positional: undefined,
+    reaching: undefined,
+    sibling: undefined,
+  };
+}
+
+/**
  * The cascade: a set of stylesheets, and the answer for any one element.
  *
  * Matching is right-to-left and rules are bucketed by their rightmost simple
@@ -311,12 +386,9 @@ export class Cascade {
   /** What the media queries are asked about. A renderer sets it on resize. */
   media: MediaContext;
 
-  #buckets: Index | undefined;
   #keyframes: Map<string, Keyframes> | undefined;
-  #reaching: Set<StyleState> | undefined;
-  #sibling: boolean | undefined;
-  #positional: boolean | undefined;
-  #importants: Set<PropertyName> | undefined;
+  /** What is read off this cascade's sheets, shared with every cascade over the same ones. */
+  #facts: SheetFacts | undefined;
   readonly #listeners = new Set<() => void>();
   readonly #sheets: Stylesheet[] = [];
 
@@ -435,12 +507,8 @@ export class Cascade {
 
   /** The sheet set moved: drop what was built from it, then say so. */
   #changed(): void {
-    this.#buckets = undefined;
+    this.#facts = undefined;
     this.#keyframes = undefined;
-    this.#reaching = undefined;
-    this.#sibling = undefined;
-    this.#positional = undefined;
-    this.#importants = undefined;
     // a copy, so that one subscribing or leaving mid-dispatch cannot change who is called
     const listeners = [...this.#listeners];
     for (const listener of listeners) {
@@ -504,7 +572,8 @@ export class Cascade {
    * @returns Whether a combinator can carry a change to it to another element.
    */
   reaches(state: StyleState): boolean {
-    if (!this.#reaching) {
+    const facts = this.#readFacts();
+    if (!facts.reaching) {
       const found = new Set<StyleState>();
       for (const sheet of this.#sheets) {
         for (const rule of sheet.rules) {
@@ -515,9 +584,9 @@ export class Cascade {
           }
         }
       }
-      this.#reaching = found;
+      facts.reaching = found;
     }
-    return this.#reaching.has(state);
+    return facts.reaching.has(state);
   }
 
   /**
@@ -537,7 +606,8 @@ export class Cascade {
    * @returns Whether a sibling combinator is in any sheet.
    */
   readsSiblings(): boolean {
-    if (this.#sibling === undefined) {
+    const facts = this.#readFacts();
+    if (facts.sibling === undefined) {
       let found = false;
       search: for (const sheet of this.#sheets) {
         for (const rule of sheet.rules) {
@@ -551,9 +621,9 @@ export class Cascade {
           }
         }
       }
-      this.#sibling = found;
+      facts.sibling = found;
     }
-    return this.#sibling;
+    return facts.sibling;
   }
 
   /**
@@ -571,14 +641,15 @@ export class Cascade {
    * @returns Whether a rule is positional or relates siblings.
    */
   readsPosition(): boolean {
-    if (this.#positional === undefined) {
-      this.#positional =
+    const facts = this.#readFacts();
+    if (facts.positional === undefined) {
+      facts.positional =
         this.readsSiblings() ||
         this.#sheets.some((sheet) =>
           sheet.rules.some((rule) => rule.selectors.some((selector) => readsPosition(selector)))
         );
     }
-    return this.#positional;
+    return facts.positional;
   }
 
   /**
@@ -603,7 +674,8 @@ export class Cascade {
    * @returns The value, or `undefined` where nothing important declares it.
    */
   important(node: StyleNode, property: PropertyName, parent?: Style): unknown {
-    if (!this.#importants) {
+    const facts = this.#readFacts();
+    if (!facts.importants) {
       const found = new Set<PropertyName>();
       for (const sheet of this.#sheets) {
         for (const rule of sheet.rules) {
@@ -614,9 +686,9 @@ export class Cascade {
           }
         }
       }
-      this.#importants = found;
+      facts.importants = found;
     }
-    if (!this.#importants.has(property)) {
+    if (!facts.importants.has(property)) {
       return undefined;
     }
 
@@ -810,10 +882,16 @@ export class Cascade {
       : result.style;
   }
 
-  /** Builds the bucket index, once per change to the sheet set. */
+  /** The facts about this cascade's sheets, which are the same object for the same sheets. */
+  #readFacts(): SheetFacts {
+    return (this.#facts ??= factsOf(this.#sheets));
+  }
+
+  /** Builds the bucket index, once for a set of sheets rather than once per cascade. */
   #index(): Index {
-    if (this.#buckets) {
-      return this.#buckets;
+    const facts = this.#readFacts();
+    if (facts.buckets) {
+      return facts.buckets;
     }
 
     const classes = new Map<string, Candidate[]>();
@@ -857,8 +935,8 @@ export class Cascade {
       }
     }
 
-    this.#buckets = { classes, ids, rules: order, spare: undefined, types, universal };
-    return this.#buckets;
+    facts.buckets = { classes, ids, rules: order, spare: undefined, types, universal };
+    return facts.buckets;
   }
 }
 

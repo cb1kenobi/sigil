@@ -2702,6 +2702,110 @@ the subpath that owns it. This is the direction SIG-1226 took for the eight them
   an unchanged row again on every key, and in sharing a `Style` between elements that
   resolve alike; both are SIG-392's and SIG-1338's ground and not a prompt's.
 
+- **A text prompt's first frame is mostly its elements, and what was not is two cuts
+  (SIG-1381).** SIG-1339 stopped at "what remains is the render path's own", and the ticket
+  for this one asked what a first frame costs _before_ any element is drawn -- building the
+  live region, asking the terminal, the theme's sheet, the restyler's first pass. Profiled
+  before anything was changed, on an unminified build (`tsdown` with `minify: false`, one
+  prompt per iteration and aborted rather than answered, so the second frame is not in the
+  profile), 8,000 iterations of `textPrompt()` from the call to the first write holding the
+  question, as `benchmarks/suites/components/prompts.mjs` measures it. Shares of
+  `textPrompt()`, which took 58 to 73 us under the load of the day:
+
+  | what the call spends it on                                                                       | share |
+  | ------------------------------------------------------------------------------------------------ | ----- |
+  | the frame: layout (a measure at the screen's width and again at the content's, then a placement) | 35%   |
+  | the frame: style resolution, `#resolve()`, of which matching rules is most                       | 29%   |
+  | the frame: painting and the diff, and writing it                                                 | 6%    |
+  | building the tree, `createHeldRoot()`                                                            | 13%   |
+  | the canvas: two buffers, the claim on the live region                                            | 3%    |
+  | the theme's cascade, the media context, `createInput()`                                          | 5%    |
+
+  The rest is the owner tree and the effects, each under two percent.
+
+  So the answer to the ticket's question is that **a frame costs what its elements cost
+  and the fixed part is small**: a mount of one empty box is about 14 us of the 55 (the
+  fake terminal included), and
+  the parts of it that are not the first frame are each a few percent. It was measured
+  that way rather than inferred -- one element, three, and a tree shaped like the text
+  prompt's (13 elements) through `mountLive()`, median of 4,000: about 3 us for each element
+  past the first. And two things in the 55 were not an element's cost, which were the two
+  cuts:
+
+  - **The cascade's facts about a list of sheets are shared by every cascade over that
+    list**, in `src/style/AGENTS.md`. A prompt, a spinner and a bar each build a cascade,
+    and each rebuilt the bucket index of the framework sheet -- one `Object.freeze`d
+    candidate per selector and two typed arrays sized by the rule count -- on its first
+    resolve, and the restyler's four questions (`reaches()`, `readsSiblings()`,
+    `readsPosition()`, `important()`) each read every rule again.
+  - **A prompt builds the places it will draw into when it draws into them.** The answer
+    went into a line at the end of the question or, where it did not fit there, into a box
+    under it, and both were built with the question, empty and `display: none`; a text
+    prompt's complaint was a box and a hidden line the same way, and a list's description a
+    third. Five of the text prompt's thirteen elements drew nothing in the frame the
+    question was waited for by -- and removed from a tree of that shape, the mount went
+    from 55.2 to 43.8 us (an unminified build, after the first cut). `answerOnDemand()` builds the answer at the settle, where
+    `answerFits()` says it goes, `complaintLine()` builds the line at the first complaint, and
+    `describing()` builds a description's line only for a list in which a choice has one.
+    **This is the same rule as SIG-1339's row, one level up, and not "draw later"**: none of
+    the five is part of the frame the question is in, and what the settled and the
+    complaining frames draw is unchanged.
+
+  `answerSlot()`, which builds both places up front, is **kept as it was**: it is
+  `promptAnswerSlot()`, public, and every ejectable component builds its own tree around its
+  two elements. `answerOnDemand()` is for the prompts in this file, and the two share
+  `answerFits()`, `underHead()` and the answer's classes, so where an answer goes is still
+  one rule. Moving the other fifteen onto it is a change to what each of them builds and
+  is not done here; `complaintLine()` is likewise this file's and `promptNote()` stays.
+
+  **What was held fixed is every byte.** Every chunk each of `textPrompt()`, `password()`,
+  `confirm()`, `select()`, `multiselect()` and `multiline()` wrote, with what it resolved to,
+  from the base build and from this one: three message lengths (one long enough to wrap
+  and one with wide and accented characters in it), five terminal sizes from
+  12x5 to 120x40 -- narrow enough that the answer goes under the question -- colour levels 0
+  and 3, over key scripts that answer, cancel, fail a `validate`, fall short of a `min`,
+  go to either end of sixty choices, tick, invert, and leave `select()` with a heading, a
+  hint, a description and a disabled choice: 812 runs, byte for byte, plus the non-TTY
+  refusal, which is a rejection before anything is mounted. It is in the PR that made it
+  and not in the tree, since the base build it needs is not. `prompt-lazy.test.ts` pins
+  the other half: how many texts opening each prompt builds, so a hidden line put back
+  fails it, and that the answer and the complaint are still drawn where they were.
+
+  Measured as of that change, interleaved in one process against the base build, the
+  same prompts as the benchmark's `components` scenarios (200 choices), median of 1,200
+  blocks of three calls, each build's order rotated, machine load about 10 on 18 cores.
+  An A/A/A run of the same shape put every ratio between 0.999 and 1.004, and the
+  inter-quartile range of a ratio is the noise to read the rest against. The ratio is
+  after over before, and absolute figures move with the load and the ratio does not:
+
+  | scenario                 | before  | cascade only | and the prompt | ratio |
+  | ------------------------ | ------- | ------------ | -------------- | ----- |
+  | text, first frame        | 69.9 us | 62.8 us      | 54.2 us        | 0.78  |
+  | confirm, first frame     | 53.8 us | 47.4 us      | 42.1 us        | 0.78  |
+  | select, first frame      | 241 us  | 233 us       | 226 us         | 0.94  |
+  | multiselect, first frame | 368 us  | 359 us       | 349 us         | 0.95  |
+
+  An answer was measured the same way with the keys of the `answer` scenarios and none got
+  slower (text 0.92, confirm 0.93, select 0.97, multiselect 0.95): the settle builds one
+  element where it used to show one, and the saving at the first frame was not given back.
+  A process that asks **one** question, which is what most commands do, gained nothing:
+  a cold first prompt is about 10 ms and the same to within the noise (10.8 against
+  10.3 ms, median of forty fresh processes each), because that call is the first parse of
+  the framework sheet and the first run of every function in it, a hundred times the warm
+  call. That is the part a cache across prompts cannot reach, and a pre-parsed framework
+  sheet is the only piece of it that is a change to make rather than a JIT to wait for.
+
+  **What is left, named.** A select is eighty elements and the cuts are about two of them.
+  The layout of the first frame measures the tree twice -- at the screen's width, then at
+  the width the content came out as -- and places it once, about three `measureUncached()`
+  calls to an element, and a text prompt's layout is the largest share of the table above;
+  skipping the second measure is sound only where nothing was wrapped or stretched by the
+  first, which is the layout engine's to say and not a prompt's. `before` and `after` of a
+  text field are empty texts on an empty field, and the environment is read twice for the
+  colour scheme in a mount (`themedCascade()` and `readMedia()`, about 1.5 us each, and
+  `process.env` cannot be observed, so a cache of it would be wrong). Each is under the
+  size this ticket cuts to, or is somebody else's ground, and none was taken.
+
 - **A choice list reserves the cursor's column on every row, and a blank cannot
   do it.** The inactive rows drew a `' '` where the active one drew `❯`, which
   looks like the same one column and is not: `white-space: normal` collapses a run

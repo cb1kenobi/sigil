@@ -1360,6 +1360,41 @@ toolchain's one reader.
   keeping in proportion: browsers optimize this hard because they have ten
   thousand elements and ten thousand rules, and a terminal UI has a couple of
   hundred of each. Naive may simply be the permanent answer; see SIG-65.
+- **Every cascade over the same sheets shares what is read off them (SIG-1381).** The bucket
+  index and the answers to `reaches()`, `readsSiblings()`, `readsPosition()` and
+  `important()` were built on a cascade's first ask and thrown away with it, and a mount
+  makes a cascade -- so a prompt, a spinner and a bar each read the framework sheet's rules
+  again, about 3.4 us of a text prompt's 52 and 3.9 of a confirm's 40, which is 7% and 10%
+  (median of 1,500 blocks interleaved against `main`, where an A/A of the same shape read
+  0.99 and 0.98). They are a function of the sheets' rules and of the **order** the sheets
+  are in, and nothing else -- not the media context, which `#collect()` reads per match.
+
+  - **Keyed by the list.** A trie of `WeakMap`s down the sheets' identities, so the same
+    sheets in another order are another node, a list and its prefix are two, and a theme
+    nobody holds takes its facts with it. A cascade keeps the facts it last asked for and
+    drops them in `#changed()`, so `add()`, `remove()` and `replace()` send it to the node
+    for the new list and leave every other cascade where it was. The hot path is one field
+    read.
+  - **Only frozen sheets are shared.** `parseStylesheet()` freezes the sheet, its rules and
+    their selectors and declarations, so what it returns cannot change under a cache. A
+    `Stylesheet` is also a plain object an app can build by hand and go on writing to --
+    the scratch-table entry above names that as a way into a resolve -- and a cascade over
+    one keeps the index it built before a write, as it always has, which a shared one
+    would hand to every other cascade holding the object. That list gets facts of its own.
+  - **`keyframes()` is not shared.** It is built from a `Map`, which freezing a sheet does
+    not freeze, and nothing asks for it in a first frame.
+  - **The borrowed tables are shared with it.** `index.spare` is taken and put back by each
+    call, so two cascades matching at once -- a `StyleNode` getter that starts another match
+    -- get a table each, which is the rule the entry on matching already recorded.
+
+  `cascade-shared.test.ts` pins it from both sides: two cascades over one list answer with
+  the same frozen rule objects, and an `add()`, a `remove()`, a `replace()`, another order,
+  a prefix, a hand-built sheet and a sheet with an `!important` or a sibling combinator each
+  leave the other cascade, and the answer to the four questions, as they were. Sabotaged four
+  ways: the frozen check removed (the hand-built sheet fails), the key cut to the first sheet
+  (four fail), never sharing (two fail), and `#changed()` not dropping the facts (the `add()`
+  test fails).
+
 - **`~` finds an element's place once and walks the list from there (SIG-360).**
   It used to step back through `previousSibling()`, which is an `indexOf()` per
   step, so one element cost O(n^2) and a list of n siblings O(n^3) whenever the
