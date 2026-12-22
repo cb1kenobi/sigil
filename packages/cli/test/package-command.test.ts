@@ -529,7 +529,7 @@ describe('sigil package', () => {
 
       writeExecutable(
         join(dir, 'bun'),
-        `#!/bin/sh\n[ "$1" = "--version" ] && { echo '1.3.0-canary.5+abc'; exit 0; }\nif [ "$1" = "build" ]; then\n  echo ran > '${ran}'\n  for a in "$@"; do [ "$prev" = "--outfile" ] && out="$a"; prev="$a"; done\n  echo PLACEHOLDER > "$out"; exit 0\nfi\nexit 1\n`
+        `#!/bin/sh\n[ "$1" = "--version" ] && { echo '1.5.1-canary.5+abc'; exit 0; }\n[ "$1" = "--revision" ] && { echo '1.5.1-canary.5+abc'; exit 0; }\nif [ "$1" = "build" ]; then\n  echo ran > '${ran}'\n  for a in "$@"; do [ "$prev" = "--outfile" ] && out="$a"; prev="$a"; done\n  echo PLACEHOLDER > "$out"; exit 0\nfi\nexit 1\n`
       );
       vi.stubGlobal('fetch', (url: string) => {
         downloads.push(String(url));
@@ -537,7 +537,7 @@ describe('sigil package', () => {
       });
 
       expect(parseSpec('bun')).toEqual({ runtime: 'bun' });
-      expect(() => parseSpec('bun@1.3.0-canary.5+abc')).toThrow(/is not a version/);
+      expect(() => parseSpec('bun@1.5.1-canary.5+abc')).toThrow(/is not a version/);
 
       await withBun(dir, () =>
         sigil(
@@ -1724,10 +1724,11 @@ describe('sigil package', () => {
     }, 120_000);
 
     it.skipIf(process.platform === 'win32')(
-      'should not ask the bundler for its revision when every target is the host',
+      'should ask the bundler for its revision once even when every target is the host',
       async () => {
-        // the version is only needed to fetch a runtime for another platform,
-        // and a run with none has no use for it
+        // a Bun below the floor writes a binary that reads .env and runs bunfig.toml's preload
+        // from wherever it is run, and takes the flags meant to stop that without complaint
+        // (SIG-1387), so the version is needed with nothing to fetch
         serveRuntimes();
 
         const bun = stubBun();
@@ -1748,7 +1749,42 @@ describe('sigil package', () => {
 
         // the stand-in cannot sign what it writes on macOS, so the run may
         // fail late; what is asked is whether it asked
-        expect(existsSync(join(bun, REVISIONS))).toBe(false);
+        expect(readFileSync(join(bun, REVISIONS), 'utf-8').trim().split('\n')).toHaveLength(1);
+      },
+      60_000
+    );
+
+    it.skipIf(process.platform === 'win32')(
+      'should refuse a bundler that ignores the opt-outs, before writing anything (SIG-1387)',
+      async () => {
+        const dir = tempDir('sigil-old-bun-');
+        const ran = join(dir, 'ran');
+
+        // 1.3.3 takes --no-compile-autoload-dotenv and honours it, and has no way to refuse a
+        // tsconfig.json or a package.json; 1.2.23 takes every flag and honours none
+        writeExecutable(
+          join(dir, 'bun'),
+          `#!/bin/sh\n[ "$1" = "--version" ] && { echo 1.3.3; exit 0; }\n[ "$1" = "--revision" ] && { echo '1.3.3+abc'; exit 0; }\necho ran > '${ran}'\nexit 1\n`
+        );
+
+        const { err } = await withBun(dir, () =>
+          sigil(
+            'package',
+            join(fixtures, 'buildable'),
+            '--out',
+            out,
+            '--runtime',
+            'bun',
+            '--target',
+            label(hostTarget())
+          )
+        );
+
+        expect(err).toContain('is Bun 1.3.3');
+        expect(err).toContain('Use 1.3.4 or newer');
+        // the compile was never run
+        expect(existsSync(ran)).toBe(false);
+        expect(existsSync(join(out, BINARY))).toBe(false);
       },
       60_000
     );

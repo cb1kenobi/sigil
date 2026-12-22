@@ -1227,6 +1227,9 @@ function assertSignable(identity: string | undefined, targets: readonly Target[]
  * embedded from `exec` itself, which is what the SIG-411 checks already cover.
  * Node never has one, because its `--build-sea` embeds the node that ran it.
  *
+ * Also where a Bun bundler too old to keep a binary out of its working directory is
+ * refused, for every Bun run and not only those with a cross target (SIG-1387).
+ *
  * @param runtime - Which runtime is being embedded.
  * @param exec - The `bun` that does the bundling.
  * @param targets - What is being built.
@@ -1241,15 +1244,22 @@ async function resolveEmbeds(
   notes: Notes
 ): Promise<Map<string, Lease>> {
   const embeds = new Map<string, Lease>();
-  const cross = runtime === 'bun' ? targets.filter((target) => !isHostTarget(target)) : [];
 
-  if (cross.length === 0) {
+  if (runtime !== 'bun') {
     return embeds;
   }
 
-  // once for the run: it is the bundler's, and it is the same for every target
+  const cross = targets.filter((target) => !isHostTarget(target));
+
+  // once for the run: it is the bundler's, and it is the same for every target. Asked even
+  // when there is nothing to fetch, because a Bun below the floor writes a binary that reads
+  // `.env` and runs `bunfig.toml`'s `preload` from wherever it is run, and takes the flags
+  // that were meant to stop that without complaint (SIG-1387). A prerelease is only refused
+  // where a digest is needed, which is a cross target.
   // read through `holding()`: it runs the executable, and another build may have removed it
-  const version = await holding([exec], () => bunVersion(exec.path));
+  const version = await holding([exec], () =>
+    bunVersion(exec.path, { canary: cross.length === 0 })
+  );
 
   for (const target of cross) {
     const again = (): Promise<string> =>
