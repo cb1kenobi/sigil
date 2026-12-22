@@ -473,6 +473,126 @@ describe('onMove', () => {
     expect(moves).toStrictEqual(['nothing>one', 'one>two', 'two>three']);
   });
 
+  it('should tell every listener the moves in the order they committed, the move a listener made included', () => {
+    // the first listener moves the focus on from one to two. The second is registered after
+    // it and used to hear one>two before nothing>one, which is the move it was moved out of
+    const { first, root, second } = tree();
+    const { focus } = build(root);
+    focus.current.onMove((_, next) => {
+      if (next === first) {
+        focus.focus(second);
+      }
+    });
+    const moves = record(focus);
+    focus.focus(first);
+    expect(moves).toStrictEqual(['nothing>one', 'one>two']);
+    expect(focus.current.get()).toBe(second);
+  });
+
+  it('should tell every listener each move of a chain in order, the listener that made it first', () => {
+    const { first, root, second, third } = tree();
+    const { focus } = build(root);
+    const heard: string[] = [];
+    const name = (element: Element | undefined): string => element?.children[0]?.text ?? 'nothing';
+    focus.current.onMove((previous, next) => {
+      heard.push(`a ${name(previous)}>${name(next)}`);
+      if (next === first) {
+        focus.focus(second);
+      } else if (next === second) {
+        focus.focus(third);
+      }
+    });
+    focus.current.onMove((previous, next) => {
+      heard.push(`b ${name(previous)}>${name(next)}`);
+    });
+    focus.focus(first);
+    expect(heard).toStrictEqual([
+      'a nothing>one',
+      'b nothing>one',
+      'a one>two',
+      'b one>two',
+      'a two>three',
+      'b two>three',
+    ]);
+  });
+
+  it('should stop listeners that move the focus round a cycle, with a coded error and not a stack overflow', () => {
+    const { first, root, second } = tree();
+    const { focus } = build(root);
+    let calls = 0;
+    focus.current.onMove((_, next) => {
+      calls++;
+      if (next === first) {
+        focus.focus(second);
+      }
+    });
+    focus.current.onMove((_, next) => {
+      calls++;
+      if (next === second) {
+        focus.focus(first);
+      }
+    });
+    let caught: unknown;
+    try {
+      focus.focus(first);
+    } catch (err) {
+      caught = err;
+    }
+    expect((caught as { code?: string }).code).toBe('SIGIL_FOCUS_MOVES_UNSETTLED');
+    // each element is announced a hundred times and no more, to both listeners
+    expect(calls).toBe(400);
+  });
+
+  it('should announce moves again after a cycle was stopped, and drop the ones that were waiting', () => {
+    const { first, root, second, third } = tree();
+    const { focus } = build(root);
+    let cycling = true;
+    let started = false;
+    focus.current.onMove((_, next) => {
+      if (cycling && next === second && !started) {
+        // the first announcement is to `second`, which puts it one ahead of `first` in the
+        // count, so it is the one that reaches the bound and `first` is still waiting behind it
+        started = true;
+        focus.focus(first);
+      } else if (cycling && next === first) {
+        focus.focus(second);
+        focus.focus(first);
+      }
+    });
+    expect(() => focus.focus(second)).toThrow('Focus moves did not settle');
+    cycling = false;
+    const stoppedOn = focus.current.get()?.children[0]?.text;
+    const moves = record(focus);
+    focus.focus(third);
+    expect(moves, 'the queue was left empty and unlatched').toStrictEqual([`${stoppedOn}>three`]);
+  });
+
+  it('should raise what listeners threw in the moves they made, with the move that made them', () => {
+    const { first, root, second } = tree();
+    const { focus } = build(root);
+    focus.current.onMove((_, next) => {
+      if (next === first) {
+        focus.focus(second);
+        throw new Error('outer');
+      }
+      if (next === second) {
+        throw new Error('nested');
+      }
+    });
+    let caught: unknown;
+    try {
+      focus.focus(first);
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(AggregateError);
+    expect((caught as AggregateError).errors.map((err: Error) => err.message)).toStrictEqual([
+      'outer',
+      'nested',
+    ]);
+    expect(focus.current.get()).toBe(second);
+  });
+
   it('should stop being called once its unsubscribe has run', () => {
     const { first, root, second } = tree();
     const { focus } = build(root);

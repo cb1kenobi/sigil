@@ -960,12 +960,45 @@ stack stays out of that entry.
   with the call. What a listener threw and what the scroll threw are raised
   together, one bare and more as an `AggregateError`, so neither hides the other. What was thrown is raised the way `moveFocus()` raises everything else, once the
   move is whole.
-- **A listener that moves the focus is a limit, not a feature.** Its move commits and
-  is announced at once, so a listener registered after it hears the nested move before
-  the one it was moved out of, and one that keeps moving the focus round a cycle runs
-  out of stack where `onFocusChange` is bounded by `MAX_TELLS`. A move that has to
-  follow another belongs in an `onFocusChange` handler, which is queued and bounded.
-  `onMove()` is for reading moves, which is all `touchOnLeave()` does with it.
+- **A move a listener makes is queued, and told after the one being told (SIG-1374).**
+  SIG-1371 announced it at once, which was recorded here as a limit: a listener
+  registered after the one that moved the focus heard the nested move before the move
+  it was moved out of, and listeners that kept moving the focus round a cycle ran out of
+  stack, where `onFocusChange` is queued and bounded by `MAX_TELLS`. Both limits are
+  gone, by the same shape `focus.ts` in `src/element` has. `announce()` appends the
+  move to a queue and, if a drain is already running, returns: the drain tells every
+  listener the first move, then the next, so every listener hears the moves in the order
+  they **committed**, the nested move after the whole of the one that made it. What a
+  move is told is fixed at its commit -- the `was` read off `current` before the write
+  -- so a move queued behind others still names the element that really had the focus
+  then, and `current` has by the time it is told moved on, which is the same thing
+  `onFocusChange` says of its own queue. The list of listeners is copied
+  for each move rather than for the drain, so a listener that stops itself or another
+  takes effect from the next queued move on.
+
+  The bound is per element moved to, `MAX_ANNOUNCEMENTS` (100) in one drain, for the
+  reason `MAX_TELLS` is per element: a chain that only moves on announces each element
+  once however long it is, where a cycle announces the same one again and again. Reached,
+  the moves still waiting are **dropped** -- listeners miss them, as an element
+  `onFocusChange` gave up on is forgotten -- and the drain raises `SIGIL_FOCUS_MOVES_UNSETTLED`
+  among what the listeners threw. It is a code of its own and not `SIGIL_FOCUS_UNSETTLED`,
+  whose guide is about `onFocusChange` handlers and whose fix it would misdirect. The
+  drain is released in a `finally`: a latched queue is silent, every later move committing
+  and telling nobody.
+
+  What the queue does not change is the order of the commit itself. A nested move
+  commits inside the listener that made it: `current`, `lastIndex` and its scroll into
+  view all happen then, so the scroll of a nested move runs **before** that move is
+  announced -- the one place SIG-1371's "announce, then scroll" reads the other way round,
+  and only for a move made from a listener, whose caller asked to move there and has no
+  announcement to wait on. The outer move still scrolls after it was announced, and not
+  at all when a nested move superseded it. Errors are raised the way they were: what every
+  listener of every queued move threw, and what the scroll threw, together.
+  `should tell every listener the moves in the order they committed`, `should stop
+  listeners that move the focus round a cycle` and `should announce moves again after a
+  cycle was stopped` hold it, sabotaged by letting a nested `announce()` drain at once, by
+  raising the bound, by keeping the queue and by never releasing the latch.
+
 - **Disposal is the subscriber's.** There is no owner in the input stack to dispose a
   listener, so `onMove()` hands back its unsubscribe, which is what `onCleanup()` is
   given.
