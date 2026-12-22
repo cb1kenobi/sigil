@@ -2704,8 +2704,9 @@ worst the boolean ever did was the hint. Anything else that names no boolean
   the name is what is taken. **The rule is in `invalidAlias()` and not in
   `nameProblem()`**, because `routeNameProblem()` is also what a declared command's
   name and an extension's mount are held to, and a declared command may be called
-  `index` for the reason SIG-1350 gives for a package a declaration points at: it is in
-  no routed directory whose own command that would be. That leaves an asymmetry a
+  `index` for the reason SIG-1350 gives for a package a declaration points at: it is
+  in no directory the walk found (a declared `index` inside an index module's own
+  `commands` is the one case that is not strictly outside one, and is left as it was). That leaves an asymmetry a
   reader will notice and that is deliberate -- `commands: { index: ... }` works and
   `alias: 'index'` does not -- where the alternative, refusing a name, would be a
   breaking change to what a declaration may be called taken inside a ticket about an
