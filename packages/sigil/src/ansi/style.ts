@@ -3,6 +3,7 @@ import { type ColorLevel } from './color-support.js';
 import { hexChannels } from './hex.js';
 import { primed } from './prime.js';
 import { nearestPaletteIndex, paletteRgb } from './quantize.js';
+import { isTwoByte } from './two-byte.js';
 
 /**
  * One style in a chain: the sequence that turns it on, and the SGR parameter
@@ -347,6 +348,18 @@ function reopenFor(level: ColorLevel, parts: Part[]): Reopen {
 const needsWork = /* @__PURE__ */ primed(new RegExp(`[${ESC}${CSI}\\n]`));
 
 /**
+ * `needsWork` for a long string stored two bytes a character, where the class is
+ * scanned a character at a time and each `indexOf()` is not: the same three
+ * characters, asked one at a time.
+ *
+ * @param text - The text.
+ * @returns Whether it holds an `ESC`, a `CSI` or a newline.
+ */
+function holdsWork(text: string): boolean {
+  return text.includes(ESC) || text.includes(CSI) || text.includes('\n');
+}
+
+/**
  * Wraps text in a chain's sequences.
  *
  * Two details beyond the obvious concatenation, both of which only show up in
@@ -372,7 +385,7 @@ const needsWork = /* @__PURE__ */ primed(new RegExp(`[${ESC}${CSI}\\n]`));
  * @returns The styled text.
  */
 function render(plan: Plan, parts: Part[], text: string): string {
-  if (needsWork.test(text)) {
+  if (isTwoByte(text) ? holdsWork(text) : needsWork.test(text)) {
     const esc = text.indexOf(ESC);
     const csi = text.indexOf(CSI);
 
