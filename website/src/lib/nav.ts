@@ -112,17 +112,24 @@ export const GUIDE_SLUGS = [
 ] as const;
 
 /**
+ * A guide's slug. The sidebar's groups are typed with it, so a slug renamed in
+ * `GUIDE_SLUGS` and left behind in a group is a type error rather than a guide
+ * that moves to "Guides" without anything failing.
+ */
+export type GuideSlug = (typeof GUIDE_SLUGS)[number];
+
+/**
  * The guides a newcomer reads first, which is the sidebar's "Start here": the
  * first command-line app and the first full-screen one.
  */
-export const START_SLUGS: readonly string[] = ['getting-started', 'full-screen-apps'];
+export const START_SLUGS: readonly GuideSlug[] = ['getting-started', 'full-screen-apps'];
 
 /**
  * The guides that are looked up rather than read through, which is the
  * sidebar's "Reference" with the pages that follow it: the errors, the
  * `sigil.json` settings and the parser. Every other guide is in "Guides".
  */
-export const REFERENCE_SLUGS: readonly string[] = ['errors', 'sigil-json', 'parser'];
+export const REFERENCE_SLUGS: readonly GuideSlug[] = ['errors', 'sigil-json', 'parser'];
 
 /** The route of a guide, or of About. */
 export function guideHref(slug: string): string {
