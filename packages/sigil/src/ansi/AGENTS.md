@@ -573,3 +573,111 @@ two**: `strip-paragraph` about 2.3 times `strip-ansi` and `style-basic-paragraph
 about 2.3 times `chalk`, written down as the reason, which is the clause SIG-1377
 carries and SIG-1378 does not. The candidate is not in the tree and no branch is kept:
 the description above is the whole of it.
+
+#### A one-byte test exists, it does not buy the C1 check, and what `strip-ansi` does in 16 ns is not the same question (SIG-1378)
+
+SIG-1378 stayed open on one condition: a cheap test, in JavaScript, of whether a string
+holds only one-byte characters. There are two, and neither moves `strip-paragraph`.
+Measured on the benchmark runner (run 51180306657: an Intel Core Ultra 7 270K Plus, node
+26.15.0, load 0.8, the `primitives` suite with throwaway scenarios on a branch that was
+deleted, five rounds of 200 ms, medians) and on an M5 Pro (node 26.15.1, load 1.2 to 1.3,
+interleaved in one process, medians of 21 rounds). The throwaway adapters are not in
+the tree and the figures below are the whole of them.
+
+**What the competitors do in 16 ns.** `strip-ansi` 7.2.0 and `util.stripVTControlCharacters`
+both open with `indexOf(ESC) === -1 && indexOf(U+009B) === -1` and hand the string back:
+two `memchr` calls, and no class at all -- which is not what the ticket supposed ("a
+leading two-member class"). That form is the worst there is: `[ESC U+009B]` as a class was
+171 ns over the paragraph on x64 and 234 on the Mac, 4.3 and 7.7 times what `starters`
+costs, which reads as V8 scanning a class of two members (and of four, measured on the
+Mac) a character at a time and vectorizing only a larger one. And their guard does not ask about U+0090, U+0098,
+U+009D, U+009E or U+009F, which the regular expression behind it lists: a string with a
+C1 OSC, DCS, SOS, PM or APC and no `ESC` and no U+009B is returned **unchanged** by both,
+verified against the installed packages, and `strip()` removes all five. So the 2.3 times is
+not a slower scan of the same question. It is the price of asking for five characters
+more, which is what "keep every C1 introducer" costs, and dropping them is the one way to
+`strip-ansi`'s figure (17.6 ns for those two `indexOf()` calls in this harness, 1.07 of
+its time) -- and only there, since on the Mac the same two calls are 37.1 against 30.3 for
+`starters`. It is a decision about what `strip()` writes, which nothing here makes and the
+previous section already declined, and it is the only thing that reopens the ticket.
+
+**The two one-byte tests.** V8 drops from a regular expression what a one-byte
+subject cannot match, so `[U+0100-U+FFFF]` as a pattern answers a one-byte string without
+reading it: 8.4 ns on 61 characters, 11.4 on 920 and 24.0 on 5,000 on x64. That is the
+call and almost nothing else, and the call is the cost -- it is three quarters of the
+whole `starters` guard on a short string (11.2), and 5 ns over the floor of an empty
+function on the Mac at every length, so it cannot front a guard that has to stay under
+that for short strings. On a two-byte string it is the scan the pattern is, 13 ns with the wide character
+first, 108 in the middle and 191 last on x64: the 452 above, found where it was first
+measured. `v8.isStringOneByteRepresentation()` (Node 22.15, inside `engines`) is a type
+check, 1.0 to 1.2 ns over the floor on the Mac for either kind of string at every length.
+Its price is the import: `node:v8` was 333 us on node 26.15.1 and 809 us on 24.18.0
+(medians of 25 fresh processes), against 55 to 70 for the three primed guards, which
+the primed-guards entry above weighed and kept, and 120 for the two it declined.
+Neither is taken, and the cost of one-byte as a test is the lesser reason.
+
+**One-byte is not the answer to the C1 check, because Latin-1 holds the C1
+introducers.** U+0080 to U+00FF are one byte each, so a one-byte string can hold U+009B
+or any other introducer; what rules them out is that the string is ASCII, and the
+cheapest JavaScript test of that, `Buffer.byteLength(str) === str.length`, is 12 ns of
+work over the paragraph on x64 (20.4 against the 8.4 of a call) and 27 on the Mac (29.5
+against 2.9), where one `indexOf()` is 9 and 20. The sound guard that results is
+`ASCII ? indexOf(ESC) : starters`, and its floor on x64 is 28.2 ns, 1.72 of `strip-ansi`:
+the 1.2 the ticket asked for is 19.7. Nanoseconds
+per call on x64, the same adapters in one run:
+
+| strip guard                                     |   61 |  250 |  920 | 5,000 | Latin-1 61 | Latin-1 920 | U+2500 61 | U+2500 920 first | U+2500 920 last |
+| ----------------------------------------------- | ---: | ---: | ---: | ----: | ---------: | ----------: | --------: | ---------------: | --------------: |
+| `starters` as it is                             | 11.2 | 17.9 | 39.6 |   145 |       12.4 |        40.8 |      27.6 |              212 |             212 |
+| `ESC` and U+009B by `indexOf()`: **drops five** | 11.8 | 13.2 | 17.6 |  61.0 |       11.8 |        18.2 |      15.3 |             29.0 |            29.4 |
+| `[ESC U+009B]` as a class: drops five           | 25.9 | 60.3 |  171 |   941 |       26.1 |         172 |      26.4 |              172 |             172 |
+| seven `indexOf()`                               | 35.5 | 36.4 | 52.2 |   158 |       35.4 |        50.4 |      47.7 |             78.8 |            79.8 |
+| `^[^ESC U+0090-U+009F]*$` as a loop             | 28.4 | 64.7 |  191 |   946 |       29.7 |         192 |      29.3 |              192 |             192 |
+| ASCII, then `ESC` by `indexOf()`, else class    | 12.0 | 22.7 | 28.2 |  74.0 |       23.9 |        53.6 |      62.6 |              260 |             260 |
+| wide pattern, then seven; else the line above   | 16.3 | 27.9 | 32.0 |  79.0 |       30.0 |        60.8 |      75.7 |             85.6 |             262 |
+
+The ASCII guard is 0.71 of `starters` on the paragraph and 0.51 on 5,000 characters, and
+it loses everywhere else: 27% on 250, 93% and 31% on Latin-1, 127% and 23% on two-byte
+text. Putting the wide pattern in front takes the two-byte paragraph with an early wide character
+to 0.40 and the one with a late one to 1.24, and makes the ASCII paragraph 0.81 and
+Latin-1 1.49. On the Mac the ASCII form is 22.9, 35.1 and 47.5 against 16.0, 24.9 and 30.8
+on 61, 250 and 920 characters (1.43, 1.41 and 1.54, and 1.34, 1.36 and 1.30 in a second run), 59.6 against 35.6 on Latin-1 and
+311 against 246 on two-byte, so there is no ASCII-first form that does not regress the
+machine it was not written for. `starters` spelled with the `u` or the `v` flag, or
+widened to `[U+0010-U+001F U+0090-U+009F]`, measured 39.2 to 39.6 on the paragraph on x64,
+the same as the original: the spelling does not matter there either.
+
+**The render guard has the clean form on x64, and is the same disagreement.** `render()`
+asks for three characters, `ESC`, U+009B and `\n`, so three `indexOf()` calls are sound and
+need no ASCII test. With a length gate of 256 -- the candidate of the section above --
+nothing on x64 gets slower and two-byte text gets 5.5 times faster:
+
+| render guard                              |   61 |  250 |  920 | 5,000 | Latin-1 61 | Latin-1 920 | U+2500 61 | U+2500 920 first | U+2500 920 last |
+| ----------------------------------------- | ---: | ---: | ---: | ----: | ---------: | ----------: | --------: | ---------------: | --------------: |
+| `needsWork` as it is                      | 11.4 | 17.4 | 39.6 |   145 |       13.3 |        41.4 |      27.6 |              212 |             212 |
+| three `indexOf()`                         | 16.6 | 17.6 | 27.0 |  80.0 |       16.7 |        26.6 |      21.8 |             38.6 |            38.8 |
+| three `indexOf()` from 256 characters     | 11.6 | 17.4 | 27.0 |  80.0 |       13.0 |        26.4 |      27.6 |             38.6 |            39.2 |
+| chalk's two, `ESC` and `\n`: drops U+009B | 11.8 | 13.2 | 18.2 |  61.0 |       11.8 |        18.2 |      15.3 |             29.0 |            29.4 |
+
+That is 0.68 of the class on the ASCII paragraph and 1.48 of chalk's two, from the
+sound floor of three `memchr` calls. It is also 1.46 and 1.49 times slower than the class on
+the Mac for the same paragraph (53.6 against 36.8 and 51.9 against 34.8), because one `indexOf()` there is 20
+ns and the whole class is 30 to 37: the two machines disagree about which is the cheap
+form, and what decides it reads as the `memchr` of the C library under V8 and not anything
+`process.arch` says, which nothing here measured on a Linux arm64 or an Intel Mac. So a guard
+chosen by architecture is tuned to the two machines in front of it, and was declined for
+that, not for the lines it takes. **Nothing met the bar** (over 5% on x64 without a regression on
+the Mac and with every introducer kept), and no change to `src/` was made.
+
+**The one thing this found is two-byte text, which is not the row the ticket named.**
+A paragraph with a single U+2500 in it costs the class 212 ns on x64 and 246 on the Mac, 7
+times `strip-ansi`'s 29 and 5 to 8 times its own one-byte figure, and three `indexOf()`
+calls take `render()`'s to 38.6 and 95 (5.5 and 2.6 times). Sigil's own output is often
+two-byte. A dispatch on `isStringOneByteRepresentation()` that sent only two-byte text to
+`indexOf()` costs one-byte text 1.0 to 1.2 ns and takes `render()`'s guard over a
+two-byte paragraph from 246 to 95 on the Mac; for `strip()` it takes 246 to 217 on the Mac
+(seven calls cost nearly what the class does there) and 212 to 79 on x64. What stops it is
+the 333 to 809 us import above, which would be paid by every program that imports
+`ansi`; `process.getBuiltinModule('node:v8')` on the first string of 256 characters or
+more would move it to the first long string, and neither has been tried. A ticket for it
+should start there rather than from the ASCII paragraph.
