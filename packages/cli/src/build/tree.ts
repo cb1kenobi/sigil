@@ -318,7 +318,7 @@ function described(
 function walkedBy(route: Route, file: string, index: boolean): RoutedBy {
   return {
     default: route.default === true,
-    gated: route.feature !== undefined,
+    gated: route.feature,
     index,
     manifest: { file, key: route.name },
     name: [route.name, ...(route.alias ?? [])].join(', '),

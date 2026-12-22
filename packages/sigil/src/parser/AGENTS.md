@@ -4583,7 +4583,11 @@ every declaration.
   The command is listed until the module loads, and "Did you mean" and `help <command>` can
   answer differently for it (the module is read to answer). Put the gate on the placeholder or
   in `commands.json` where either matters. The module's gate is checked even when the
-  placeholder names a different feature.
+  placeholder names a different feature, so such a command is listed by the placeholder's
+  feature and refused by the module's -- listed, then `Unexpected argument`. `sigil build`
+  and `sigil check` warn about that: `RoutedBy.gated` carries the name the placeholder or the
+  entry declares, not only whether there is one, and the warning fires when the module's
+  differs or cannot be read. It was a boolean, which any gate on the route silenced.
 - **Not done, and why.** The type of a `feature:` is `FeatureName`, which is `string` until
   an app augments the empty `FeatureNames` interface, so a typo is the runtime's
   `SIGIL_FEATURE_UNKNOWN` and not the compiler's; inferring the names from the sibling

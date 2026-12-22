@@ -1024,12 +1024,12 @@ describe('sigil build', () => {
 
     for (const { argvs, name, variable } of [
       {
-        argvs: [['--help'], ['ship'], ['plain'], ['late']],
+        argvs: [['--help'], ['ship'], ['plain'], ['late'], ['mixed']],
         name: 'placeholder-feature',
         variable: 'FEATAPP_FEATURES',
       },
       {
-        argvs: [['--help'], ['secret'], ['open']],
+        argvs: [['--help'], ['secret'], ['open'], ['mixed']],
         name: 'routes-feature',
         variable: 'FEATROUTES_FEATURES',
       },
@@ -1043,8 +1043,19 @@ describe('sigil build', () => {
       expect(err.includes('"feature" gates this command only once its module is loaded')).toBe(
         name === 'placeholder-feature'
       );
+      // and so does a module naming a different feature from the one its route names,
+      // which help lists by the route's alone: the placeholder's for one fixture, the
+      // commands.json entry's for the other, so both are read for the name and not
+      // only for whether there is one
+      expect(err).toContain(
+        `"feature" "gamma" differs from the "beta" that "mixed" is routed with: help and completion list the command whenever "beta" is on, and once this module loads it is refused unless this one is on too; gate the command by one feature, ${
+          name === 'placeholder-feature'
+            ? 'on the schema key that routes it'
+            : 'in its commands.json entry'
+        }, and drop this one`
+      );
 
-      for (const features of ['', 'beta', '-beta']) {
+      for (const features of ['', 'beta', '-beta', 'beta,gamma']) {
         for (const argv of argvs) {
           expect(
             spawn(join(out, `${name}.mjs`), argv, variable, features),
@@ -1066,6 +1077,10 @@ describe('sigil build', () => {
     expect(placeholder(['late'], 'beta').stdout).toBe('late ran\n');
     expect(placeholder(['--help']).stdout).not.toMatch(/ship|beta/);
     expect(placeholder(['plain']).stdout).toBe('plain ran\n');
+    // listed by the placeholder's feature, refused by the module's
+    expect(placeholder(['--help'], 'beta').stdout).toContain('mixed');
+    expect(placeholder(['mixed'], 'beta').stderr).toContain('Unexpected argument "mixed"');
+    expect(placeholder(['mixed'], 'beta,gamma').stdout).toBe('mixed ran\n');
     const routed = source('routes-feature', 'FEATROUTES_FEATURES');
     expect(routed(['secret']).stderr).toContain('Unexpected argument "secret"');
     expect(routed(['secret'], 'beta').stdout).toBe('secret ran\n');
