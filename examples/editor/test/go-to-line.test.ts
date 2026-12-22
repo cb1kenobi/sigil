@@ -81,12 +81,12 @@ describe('Go to line', () => {
 
   const screen = (): string => term.viewport.join('\n');
 
-  /** Paints frames until the screen shows `what`, or fails saying what it showed. */
-  const until = async (what: string): Promise<void> => {
+  /** Paints frames until `test` holds, or fails saying what `what` was and what the screen showed. */
+  const waitFor = async (test: () => boolean, what: string): Promise<void> => {
     // counted from the start of the test, and inside its 5 s limit, so that a wait that
     // never ends fails with the screen and not as a bare timeout (SIG-1348)
     const deadline = startedAt + 4000;
-    while (!screen().includes(what)) {
+    while (!test()) {
       if (Date.now() > deadline) {
         throw new Error(`The screen never showed ${what} 4000 ms into the test:\n${screen()}`);
       }
@@ -94,6 +94,9 @@ describe('Go to line', () => {
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
   };
+
+  /** Paints frames until the screen shows `what`, or fails saying what it showed. */
+  const until = (what: string): Promise<void> => waitFor(() => screen().includes(what), what);
 
   /** Presses keys, one read each, and paints the frame after the last. */
   const press = async (...keys: string[]): Promise<void> => {
@@ -156,11 +159,7 @@ describe('Go to line', () => {
     // the row says its key, as the palette's rows do
     const row = (): string | undefined =>
       term.viewport.find((line) => line.includes('Go to line') && line.includes('ctrl-g'));
-    for (let i = 0; i < 200 && row() === undefined; i++) {
-      await frame(app as RunningApp);
-      await new Promise((resolve) => setTimeout(resolve, 5));
-    }
-    expect(row()).toBeDefined();
+    await waitFor(() => row() !== undefined, 'the Go to line row with its key');
     await press(KEYS.enter);
     await until('Line 1 to 40');
     await press('1', '2', KEYS.enter);
@@ -190,10 +189,7 @@ describe('Go to line', () => {
     await press(ctrl('g'));
     await until('the caret is on line 3.');
     await press('2', '0', KEYS.escape);
-    for (let i = 0; i < 200 && screen().includes('Go to line'); i++) {
-      await frame(app as RunningApp);
-      await new Promise((resolve) => setTimeout(resolve, 5));
-    }
+    await waitFor(() => !screen().includes('Go to line'), 'the dialog gone');
     expect(screen()).not.toContain('Go to line');
     expect(screen()).toContain('Ln 3, Col 2');
     // and the area still has the focus
