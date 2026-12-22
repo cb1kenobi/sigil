@@ -12,6 +12,7 @@ import { capturedJson, captureDemosAlone, recordSessions } from './lib/demo-capt
 import { said } from './lib/demo-session.ts';
 import { SESSIONS } from './lib/demo-sessions.ts';
 import { captureHome } from './lib/home-capture.ts';
+import { replacing } from './lib/swap.ts';
 import { strip } from '@ttylabs/sigil/ansi';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -124,20 +125,21 @@ console.log(
 );
 
 const componentsDir = join(OUT, 'components');
-// emptied first, so that a component that has gone leaves no capture behind
-rmSync(componentsDir, { force: true, recursive: true });
-mkdirSync(componentsDir, { recursive: true });
 const components = await captureComponents();
-for (const [slug, capture] of Object.entries(components)) {
-  writeFileSync(join(componentsDir, `${slug}.json`), `${JSON.stringify(capture, null, 2)}\n`);
-  // said here as well as kept in the file, for whoever is running this and will not read the diff
-  if (capture.leftUp) {
-    console.warn(
-      `  warning: ${slug}: still running after the probe's Ctrl-C, so its keys were read from a run left up ` +
-        `(${capture.leftUp.join(', ')})`
-    );
+// written beside the directory and swapped in once every one is, so that a component that has gone
+// leaves no capture behind and a run that stops partway leaves what was committed (SIG-1363)
+await replacing([componentsDir], ([staged]) => {
+  for (const [slug, capture] of Object.entries(components)) {
+    writeFileSync(join(staged, `${slug}.json`), `${JSON.stringify(capture, null, 2)}\n`);
+    // said here as well as kept in the file, for whoever is running this and will not read the diff
+    if (capture.leftUp) {
+      console.warn(
+        `  warning: ${slug}: still running after the probe's Ctrl-C, so its keys were read from a run left up ` +
+          `(${capture.leftUp.join(', ')})`
+      );
+    }
   }
-}
+});
 console.log(
   `  wrote ${relative(process.cwd(), componentsDir)}/  ${Object.keys(components).length} components`
 );
@@ -146,7 +148,7 @@ const demosDir = join(OUT, 'demos');
 const sessionsDir = join(import.meta.dirname, '../public/demo-sessions');
 const demos = await captureDemosAlone();
 const sessions = await recordSessions();
-// what is committed, read before it is emptied: a recording of a demo that measures itself is a
+// what is committed, read before it is replaced: a recording of a demo that measures itself is a
 // different file on every run (`03-animation` counts the frames it painted, and says a different
 // number each time), and a run that changed nothing should leave the files as they are. `said()`
 // is the comparison `test/demo-sessions.test.ts` already makes, so "the same" means what the test
@@ -170,24 +172,25 @@ for (const session of SESSIONS) {
     kept.set(session.demo, { cast: was, poster: committed.poster });
   }
 }
-// both emptied, so that a demo that has gone leaves nothing behind -- and only once both captures
-// are made, so that one that throws leaves what was committed rather than no page with a capture
-rmSync(demosDir, { force: true, recursive: true });
-rmSync(sessionsDir, { force: true, recursive: true });
-for (const [name, capture] of Object.entries(demos)) {
-  const path = name.replace(/^demos\//u, '').replace(/\.js$/u, '');
-  const file = join(demosDir, `${path}.json`);
-  mkdirSync(dirname(file), { recursive: true });
-  const session = sessions[name];
-  // the screen its recording is posted on is what its card draws, in place of the line it prints to say it cannot run
-  const same = kept.get(name);
-  const card = session ? { ...capture, poster: same?.poster ?? session.poster } : capture;
-  writeFileSync(file, `${capturedJson(card)}\n`);
-  if (session) {
-    mkdirSync(join(sessionsDir, dirname(path)), { recursive: true });
-    writeFileSync(join(sessionsDir, `${path}.cast`), same?.cast ?? session.cast);
+// both replaced, so that a demo that has gone leaves nothing behind -- written beside each and swapped
+// in only once both are complete, so that a run that throws or is killed partway leaves what was
+// committed rather than no page with a capture (SIG-1363)
+await replacing([demosDir, sessionsDir], ([stagedDemos, stagedSessions]) => {
+  for (const [name, capture] of Object.entries(demos)) {
+    const path = name.replace(/^demos\//u, '').replace(/\.js$/u, '');
+    const file = join(stagedDemos, `${path}.json`);
+    mkdirSync(dirname(file), { recursive: true });
+    const session = sessions[name];
+    // the screen its recording is posted on is what its card draws, in place of the line it prints to say it cannot run
+    const same = kept.get(name);
+    const card = session ? { ...capture, poster: same?.poster ?? session.poster } : capture;
+    writeFileSync(file, `${capturedJson(card)}\n`);
+    if (session) {
+      mkdirSync(join(stagedSessions, dirname(path)), { recursive: true });
+      writeFileSync(join(stagedSessions, `${path}.cast`), same?.cast ?? session.cast);
+    }
   }
-}
+});
 console.log(
   `  wrote ${relative(process.cwd(), demosDir)}/  ${Object.keys(demos).length} demos, ${Object.keys(sessions).length} recordings`
 );
