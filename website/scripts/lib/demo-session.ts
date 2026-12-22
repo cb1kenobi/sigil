@@ -135,15 +135,63 @@ async function answer(run: TerminalRun, answered: number): Promise<number> {
   return asked;
 }
 
+/** What answering the child's questions keeps: how many there have been, and when to stop. */
+interface Answering {
+  /** How many questions have been answered. */
+  answered: number;
+  /** Set once the run is over. */
+  done: boolean;
+  /**
+   * What stopped the answering while the run was still going, which `settled()` throws as soon as it
+   * sees it and `recordSession()` throws once the run is over, so a failure in the last window is not
+   * lost. One that comes after `done` is the teardown's `kill()` cutting off an answer and is not kept.
+   */
+  failed?: unknown;
+}
+
+/** How often the child is looked at for a question. */
+const ANSWER_MS = 10;
+
 /**
- * Waits until the child has written nothing for `QUIET_MS`, answering what it asks, and, when it is
- * given where the output was before a key, until the child has written something since.
+ * Answers the child's questions as they are asked, for as long as the run lasts, and stops at the
+ * first thing that goes wrong, which `settled()` throws.
+ *
+ * A canvas that asks where the cursor is waits `QUERY_TIMEOUT` for the reply, 250 ms, and a mouse
+ * report is translated against what it learned: one that gave up has to ask again at the first
+ * report, and that report is spent on the asking and lost. The reply used to be made when the screen
+ * was next settled, a quiet of 120 ms and then the rest of a busy machine's slowness, so the first
+ * wheel notch of `08-scroll.js` was lost on a run that was late and kept on one that was not
+ * (SIG-1373). It is made here, within one poll of the question, and not by whoever happens
+ * to be waiting.
+ *
+ * @param run - The run.
+ * @param state - What has been answered.
  */
-async function settled(
-  run: TerminalRun,
-  state: { answered: number },
-  after?: number
-): Promise<void> {
+async function answering(run: TerminalRun, state: Answering): Promise<void> {
+  while (!state.done) {
+    try {
+      state.answered = await answer(run, state.answered);
+    } catch (error) {
+      if (!state.done) {
+        state.failed = error;
+      }
+      return;
+    }
+    await sleep(ANSWER_MS);
+  }
+}
+
+/**
+ * Waits until the child has written nothing, and has not been told anything, for a whole `QUIET_MS`,
+ * and, when it is given where the output was before a key, until the child has written something since.
+ *
+ * The window is the one the file has always used, which starts where the last one found a change and
+ * is not measured back from the change itself: a recording waits up to twice `QUIET_MS` for a child
+ * that wrote just after it began to look, and `03-animation`'s first frame, which the committed one
+ * was taken at, is where that lands. An answer counts as a change, since `press()` is done when the
+ * bytes are on the pipe and not when the child has drawn what they let it draw.
+ */
+async function settled(run: TerminalRun, state: Answering, after?: number): Promise<void> {
   const started = Date.now();
   while (
     after !== undefined &&
@@ -155,11 +203,20 @@ async function settled(
   // the settling is timed from here: how long a key took to show anything is the wait above's,
   // and counting it here too would call a screen that settles in time one that never did
   const quietFrom = Date.now();
-  let seen = -1;
-  while (run.output.length !== seen) {
-    seen = run.output.length;
+  for (;;) {
+    if (state.failed !== undefined) {
+      throw state.failed;
+    }
+    const seen = run.output.length;
+    const told = state.answered;
     await sleep(QUIET_MS);
-    state.answered = await answer(run, state.answered);
+    // the pump may have failed during the sleep, and a quiet window would otherwise hide it
+    if (state.failed !== undefined) {
+      throw state.failed;
+    }
+    if (run.output.length === seen && state.answered === told) {
+      return;
+    }
     if (Date.now() - quietFrom > SETTLE_LIMIT_MS) {
       throw new Error('the screen never settled');
     }
@@ -193,7 +250,8 @@ export async function recordSession(session: Session): Promise<Recorded> {
     stdin: true,
     timeout: 60_000,
   });
-  const state = { answered: 0 };
+  const state: Answering = { answered: 0, done: false };
+  const answerer = answering(run, state);
   const events: CastEvent[] = [];
   let at = 0;
   let poster = '';
@@ -239,8 +297,14 @@ export async function recordSession(session: Session): Promise<Recorded> {
       }
     }
   } finally {
+    state.done = true;
     run.kill();
     await run.catch(() => undefined);
+    await answerer.catch(() => undefined);
+  }
+  // a failure after the last `settled()` has no one else to throw it
+  if (state.failed !== undefined) {
+    throw state.failed;
   }
 
   if (poster === '') {

@@ -1,5 +1,6 @@
 import { text } from '../src/element/index.js';
-import { runApp, useApp } from '../src/renderer/app.js';
+import { type App, AppContext, runApp, useApp } from '../src/renderer/app.js';
+import { provideContext } from '../src/renderer/index.js';
 import { Computed, createEffects, State, Watcher } from '../src/signals/index.js';
 import { Cascade, parseStylesheet } from '../src/style/index.js';
 import { createTestTerminal } from '../src/testing/index.js';
@@ -227,6 +228,9 @@ describe('where a code is raised', () => {
     };
 
     raised.SIGIL_USE_APP_OUTSIDE_APP = code(() => useApp());
+    raised.SIGIL_APP_WITHOUT_INPUT = code(() =>
+      provideContext(AppContext, { exit() {} } as unknown as App, () => useApp())
+    );
 
     const term = () => createTestTerminal({ columns: 30, rows: 6 });
     raised.SIGIL_THEME_ORIGIN = code(() =>
