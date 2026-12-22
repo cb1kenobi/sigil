@@ -12603,6 +12603,12 @@ passed by `sigil build` only, and acted on by `bundleOnce()`.
   than a second spelling. An app that builds with the launcher and also packages gets the warning
   on every `check`, as it does on every `sigil package`; that is the cost of saying it where
   the evidence is. An empty `package` section, or a list-less `target`, is not evidence.
+  It is said beside the output-directory error, which is raised after the file was read, and not
+  beside a refusal of the file itself (an unreadable file, a runtime or target that is not one, an
+  update check that cannot be baked, a feature the schema does not declare): those leave the
+  `catch` with that one error, and the warning is back once it is fixed. Reading `package.out`
+  and `compileCache` as evidence does not make `check` a reader of them in `sigil-json.md`'s
+  "Read by" lines, as `sigil package` reading `compileCache` only to warn does not.
   `check.test.ts` asserts it is said for each of the three keys and not for no section, an empty
   section, an empty target list, the cache off, or no cache setting.
 - **It pays, and the launcher does not eat it.** Measured on the startup suite's built

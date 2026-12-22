@@ -389,8 +389,27 @@ describe('sigil check', () => {
         const { diagnostics } = JSON.parse(out) as { diagnostics: Diagnostic[] };
 
         expect(diagnostics).toContainEqual(
-          expect.objectContaining({ message: sentence, severity: 'warning' })
+          expect.objectContaining({ file: 'sigil.json', message: sentence, severity: 'warning' })
         );
+      });
+
+      it('should say it beside the error for an output directory build would refuse to clean', async () => {
+        // the file was read and shows the app is packaged, so the error does not take the warning with it
+        const dir = app();
+        writeFileSync(
+          join(dir, 'sigil.json'),
+          JSON.stringify({
+            build: { out: 'src' },
+            compileCache: true,
+            package: { runtime: 'node' },
+          })
+        );
+
+        const { err } = await sigil('check', dir);
+
+        expect(err).toContain('sigil.json: error:');
+        expect(err).toContain(`sigil.json: warning: ${sentence}`);
+        expect(process.exitCode).toBe(1);
       });
 
       it.each([
