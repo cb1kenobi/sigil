@@ -1047,7 +1047,7 @@ broken in both directions, neither caused by translation.
   was -- and "by construction" is exactly the kind of claim this file records as
   unestablishable by tracing the route you had in mind. So the six prompts were
   rendered at nine widths on `main`'s source and on this one and the frames
-  diffed: **`text`, `password` and `select` are byte-identical at every one of
+  diffed: **`textPrompt`, `password` and `select` are byte-identical at every one of
   the nine**, and nothing at all changes at 60 or 80 columns. What moves is
   `confirm` at 30 and below and `multiline` and `multiselect` at 40 and below,
   which is the defect and nothing else.
