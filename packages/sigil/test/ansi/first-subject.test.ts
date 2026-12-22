@@ -5,15 +5,17 @@ import { pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 /**
- * What V8 compiles a shared pattern for is the first text it is run over, and
- * the choice lasts as long as the process (SIG-1377). A first subject that was a
- * character or two and a hit -- `'\n'` to the styler, `'\u001b['` to the stripper
- * -- left every later guard over a paragraph 6 to 7 times slower, and nothing
- * in the output said so. So this is a test of a process whose first calls are
- * exactly those, read as a ratio to a control pattern of the same source that
- * was run over plain text first, in the one process, interleaved: the defect
- * is a factor of 5 to 8 and the threshold is 3, which is what a ratio can tell
- * apart on a shared machine without a deadline. It spawns `node` over `dist/`
+ * What V8 compiles a shared pattern for is decided by the first text or two it is
+ * run over, and the choice lasts as long as the process (SIG-1377). A subject that
+ * was a character or two and a hit -- `'\n'` to the styler, `'\u001b['` to the
+ * stripper -- left every later guard over a paragraph 4 to 7 times slower, and
+ * nothing in the output said so. So this is a test of a process whose first calls are
+ * exactly those, two of each so that it is the same on a node that decides at the
+ * second execution, read as a ratio to a control pattern of the same set that was
+ * run over plain text first, in the one process, interleaved: the defect is 3.4
+ * to 7 times, a healthy guard 1.0 to 1.9 over 160 runs at load 23 to 42, and the
+ * threshold is 2.5, which is what a ratio can tell apart on a shared machine without
+ * a deadline. It spawns `node` over `dist/`
  * because the state it is about belongs to a process's first call, and a test
  * file's process has had many.
  *
@@ -31,11 +33,15 @@ red('\\r\\n');
 strip('\\u001b');
 strip('\\u001b[');
 hasIntroducer('\\u0085');
+hasIntroducer('\\u0086');
 
 // the same sets with the members in another order, because V8 keeps one compiled body for each
 // source and flags, and a control spelled as the library spells it would be handed whatever the
 // library's was compiled for
-const control = (re) => (re.test('abcdefghijklmnop'), re);
+const control = (re) => {
+  for (let run = 0; run < 3; run++) re.test('abcdefghijklmnop');
+  return re;
+};
 const starters = control(new RegExp('[\\u0090-\\u009f\\u001b]'));
 const needsWork = control(new RegExp('[\\n\\u009b\\u001b]'));
 const lowC1 = control(new RegExp('[\\u0080-\\u0087\\u0088-\\u008f]'));
@@ -86,7 +92,7 @@ describe('a guard whose first text was a hit', () => {
 
     expect(Object.keys(ratios).length).toBe(3);
     const slow = Object.entries(ratios)
-      .filter(([, ratio]) => ratio >= 3)
+      .filter(([, ratio]) => ratio >= 2.5)
       .map(([name, ratio]) => `${name}: ${ratio.toFixed(2)} times its control`);
     expect(slow).toEqual([]);
   }, 60_000);

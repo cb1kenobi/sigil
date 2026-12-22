@@ -113,10 +113,10 @@ the entry it belongs to.
   is two-byte -- box drawing, glyphs, CJK -- so this is the next figure to move.
   Left as it is: the same guard as seven `includes()` calls was 3 times slower on
   the one-byte case, and nothing says which kind a string is before reading it.
-- **`starters` and `lowC1` are run once over plain text when the module loads.** What V8
-  compiles a pattern for is the first text it sees, and a first call of `strip('\u001b[')`
-  left every later guard six times slower; see "What a guard was compiled for was the
-  first text it saw" at the end of this file (SIG-1377).
+- **`starters` and `lowC1` are run three times over plain text when the module loads.** What V8
+  compiles a pattern for is decided by the first text or two it sees, and a first call of `strip('\u001b[')`
+  left every later guard six times slower; see "What a guard was compiled for was
+  decided by the first text or two it saw" at the end of this file (SIG-1377).
 - **A value that is not a string is no longer refused by `strip()`.** The old guard
   called `str.includes()`, so `strip(undefined)` and `strip(123)` threw a
   `TypeError` at the call; `starters.test()` coerces, so they now return the value
@@ -304,7 +304,7 @@ every package), against the baseline's own ratios to chalk: `style-basic-short`
   makes it the slow one, the cost is time and not bytes, and the equivalent
   `indexOf()` calls are in the history of this entry.
 
-#### What a guard was compiled for was the first text it saw, and the three are primed (SIG-1377, SIG-1378)
+#### What a guard was compiled for was decided by the first text or two it saw, and the three are primed (SIG-1377, SIG-1378)
 
 Two tickets asked for the guards to be within about 1.2x of chalk and `strip-ansi`,
 from a baseline recorded on an x64 Linux machine (SIG-1351). **On the machine this
@@ -313,53 +313,68 @@ state that made them six times slower for the life of a process.** It is fixed; 
 rest of the tickets' aims were measured and left alone, below.
 
 **A shared pattern keeps what V8 compiled it for, and that is chosen by the first
-text it is run over.** After `ansi.red('\n')` as the first styled string a program
-wrote, every later `render()` of a 920-character paragraph took 255 ns where it takes 40
--- 6.1 to 6.3 times chalk's -- and after `strip('\u001b[')` or `strip('\u001b')`
-first every `strip()` took 240 where it takes 30 to 37, 6.4 to 6.5 times
-`strip-ansi`'s. On a 60-character line that is 2.3 to 2.5 and 2.0 to 2.2 times,
-against 1.6 to 1.9 and 1.2 to 1.5 with a plain first call (node 26.15.1, arm64, `dist/`
-of `main` against this change, a process each, load 11 to 12). Nothing in the output
-says so, and it is not about how often a hit happens afterwards: 100,000 short hits
-after one plain execution leave it fast, and one short hit before any plain one
-leaves it slow. The triggers found are a first subject of one or two characters that
+text or two it is run over.** After `ansi.red('\n')` as the first styled string a
+program wrote, every later `render()` of a 920-character paragraph took 255 ns where it
+takes 40 -- 6.1 to 6.3 times chalk's -- and after `strip('\u001b[')` or
+`strip('\u001b')` first every `strip()` took 240 where it takes 30 to 37, 6.4 to 6.5
+times `strip-ansi`'s. On a 60-character line that is 2.3 to 2.5 and 2.0 to 2.2
+times, against 1.6 to 1.9 and 1.2 to 1.5 with a plain first call (node 26.15.1,
+arm64, `dist/` of `main` against this change, a process each, load 11 to 12). Nothing
+in the output says so, and it is not about how often a hit happens afterwards: 100,000
+short hits after a plain execution leave it fast, and a short hit before any plain
+one leaves it slow. The triggers found are a subject of one or two characters that
 matches -- `'\n'`, `'\r\n'`, `'a\n'`, `'\u001b'`, `'\u001b['`, `'\u0091'`, `'\u0085'` for
-`lowC1` -- and not `'a'`, `'abcdefg\n'` or a real sequence such as `'\u001b[31mx\u001b[39m'`.
-The mechanism is a reading, not something confirmed: V8 hands the compiler the
-subject it is about to run and it appears to choose how to scan from it, and
-`--no-regexp-tier-up` does not change it. Text that is two bytes a character is
-compiled apart and does not depend on the first subject.
+`lowC1` -- and not `'a'`, `'abcdefg\n'` or a real sequence such as
+`'\u001b[31mx\u001b[39m'`. **Which execution decides is the engine's, and it
+differs between the nodes this runs on.** On 26.15.1 it is the first, and
+`--no-regexp-tier-up` does not change it. On 24.18.0 the first runs in an interpreter
+and the second compiles, so a program's first hit was harmless there (0.9 of chalk's
+time) and its second was not (6.1 to 6.3 times), and priming a pattern once -- the first
+version of this change -- left a user's first call to be the one that decided: it
+failed the test below at 6.6 to 7.0 times under node 24 while passing under 26, and
+was a regression on 24 against `main`. Node 22, which CI runs as well, was not
+available and is covered by the margin below, not by a measurement. The mechanism is
+a reading, not something confirmed: V8 hands the compiler the subject it is about to
+run and it appears to choose how to scan from it. Text that is two bytes a character
+is compiled apart and does not depend on the subject.
 
-**`primed()` in `prime.ts` runs a pattern once over sixteen plain characters, and
-`needsWork`, `starters` and `lowC1` are made with it.** It is marked
+**`primed()` in `prime.ts` runs a pattern three times over sixteen plain characters,
+and `needsWork`, `starters` and `lowC1` are made with it.** Three because one is not
+enough on node 24 and the runs after the compile cost nanoseconds. It is marked
 `/* @__PURE__ */` so that a program that imports the module and calls none of it is
 not made to keep it. Three of the five shared patterns, and not all of them: the two
 that read a whole sequence, `stripper` and `finder`, have the same state -- `strip()`
 of a paragraph with a sequence in it took 270 ns after `strip('\u001b[')` first and 85
-otherwise, and `hasAnsi()` 240 against 40 -- and compiling either at import is
-about 100 us a time, which took the import of `ansi` from 1.16 ms to 1.29. Three
-guards primed cost nothing a median of 25 imports could see (1.13 to 1.16 ms before
-and 1.16 to 1.18 after). Those two stay as they were; they are asked once a string
-is known to hold a sequence, which is the less common and the less sensitive call,
-and a program that wants the other trade can prime them itself. No output byte
-changes. The guard's cost over a plain first call is where it was: 0.95 to 1.05 of the base
-build in an interleaved run of every scenario in the two tickets (load 14).
+otherwise, and `hasAnsi()` 240 against 40 -- and compiling both at import took the
+import of `ansi` from 1.16 ms to 1.29. The three guards cost 55 us on node 26 (1.07 to
+1.12 ms, a median of 25 imports, repeated) and 70 on node 24 (1.03 to 1.10), most of
+which is a compile the first styled string would have paid anyway. Those two stay as
+they were; they are asked once a string is known to hold a sequence, which is the
+less common and the less sensitive call, and a program that wants the other trade can
+prime them itself. No output byte changes. The guard's cost over a plain first call is
+where it was: 0.95 to 1.05 of the base build in an interleaved run of every scenario
+in the two tickets (load 14), and on node 24 a paragraph is 0.95 to 0.98 of chalk's
+and 0.78 to 0.81 of `strip-ansi`'s both before and after.
 
 **`first-subject.test.ts` is the regression test, and it times, with a margin.**
 The suite otherwise times nothing, because a deadline under load is a flaky test;
-this asks for a ratio inside one process and the defect is 5 to 6 times, so the
-threshold is 3. It spawns `node` over `dist/` -- the state belongs to a process's first
-call, and a test file's has had many -- makes the hit-first calls above, and times
-`red()`, `strip()` and `hasIntroducer()` of a paragraph against a control: a pattern of
-the same set that was run over plain text first, interleaved over fifteen rounds with the order
-alternating. The controls spell their classes with the members in another order,
-because V8 keeps one compiled body for each source and flags and a control spelled
-as the library spells it would be handed whatever the library's was compiled for;
-that was found by a version of this test whose controls shared the grammar's source and
-whose sabotage went unseen. Sabotaged by leaving each of the three unprimed in turn:
-`red()` failed at 6.2 times its control, `strip()` at 5.8 and `hasIntroducer()` at 3.8
-(either of the two it asks about, 3.6), each naming only the operation that depends
-on it.
+this asks for a ratio inside one process, and the threshold is 2.5 where the defect is
+3.4 to 7 and a healthy guard was 1.0 to 1.9 over 160 runs in four parallel streams at
+load 23 to 42. It spawns `node` over `dist/` -- the state belongs to a process's first
+calls, and a test file's has had many -- makes two hits of each kind, which is what
+breaks a node that decides at the second execution, and times `red()`, `strip()` and
+`hasIntroducer()` of a paragraph against a control: a pattern of the same set that
+was run over plain text the same three times, interleaved over fifteen rounds with
+the order alternating. The controls spell their classes with the members in another
+order, because V8 keeps one compiled body for each source and flags and a control
+spelled as the library spells it would be handed whatever the library's was compiled
+for; that was found by a version of this test whose controls shared the grammar's
+source and whose sabotage went unseen. Sabotaged with `runs = 1` it fails under node 24
+(6.9, 7.0 and 6.6) and passes under 26; with `runs = 0` it fails under both (5.7, 5.1
+and 5.8 on 26, 6.5, 6.2 and 6.5 on 24); and leaving each of the three unprimed in
+turn on 26 failed `red()` at 6.2 times its control, `strip()` at 5.8 and
+`hasIntroducer()` at 3.8 (either of the two it asks about, 3.6), each naming only the
+operation that depends on it.
 
 #### Measured and left alone, as of SIG-1377 and SIG-1378
 
