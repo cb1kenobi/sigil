@@ -44,6 +44,7 @@
 import { sealedResolver, soleSchemaWith, spellingIn } from './bindings.ts';
 import type { Diagnostic } from './diagnostic.ts';
 import {
+  flatten,
   lastPlain,
   literalString,
   objectLiteral,
@@ -208,6 +209,19 @@ export function foldDeclarations(
       fail(
         found?.start ?? schema.start,
         '`features` is not an object literal written in the schema, so the build cannot delete the entries it settles off; write it as an object literal in the schema'
+      );
+      return undefined;
+    }
+
+    // the last one is what runs, and an earlier one, which the build would leave, still names
+    // what it settles off
+    const written = flatten(schema, sealedResolver(parsed)).filter(
+      (member) => member.type !== 'SpreadElement' && propertyKey(member) === 'features'
+    );
+    if (written.length > 1) {
+      fail(
+        written[0]!.start,
+        '`features` is written more than once in this schema, so the build cannot say which one runs; write it once'
       );
       return undefined;
     }

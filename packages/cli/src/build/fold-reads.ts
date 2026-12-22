@@ -20,7 +20,9 @@
  * which takes `` `x` `` and `'x' as const`.
  *
  * - `getFeature('x')` is `true` or `false` where `x` is settled, and untouched where it is not.
- * - `useFeature('x')` is a **constant read-only cell**, `new Computed(() => false)`, and never a
+ * - `useFeature('x').get()` is the boolean, as `getFeature('x')` is, because a cell is an object
+ *   the bundler cannot evaluate, and a branch guarded by one would keep the `import()` it gates.
+ * - Any other `useFeature('x')` is a **constant read-only cell**, `new Computed(() => false)`, and never a
  *   bare boolean or a writable one, so a call site that `.get()`s it, hands it to control flow or
  *   closes over it keeps working. The import is added the way `shakeStyles()` adds
  *   `parseStylesheet`, behind the prefix `choosePrefix()` found free in the module.
@@ -144,6 +146,8 @@ export function foldReads(
   };
   const edits: { end: number; start: number; text: string | { cell: boolean } }[] = [];
   let cells = 0;
+  // a call that may be `useFeature()`, and the `.get()` made on it
+  const getters = new Map<Node, CallExpression>();
 
   // the call sites this has read, so what is under their callee is not asked a second time
   const callees = new Set<Node>();
@@ -325,7 +329,32 @@ export function foldReads(
   }
 
   /** One call: folded if it is a read of a settled name, refused if it is one the build cannot see. */
+  /**
+   * Notes a `.get()` with no arguments on what may be a `useFeature()` call, so that the call
+   * folds with its `.get()` to the boolean rather than to a cell. Asked of every call on the way
+   * down, which reaches the `.get()` before the call it is made on.
+   */
+  function getter(node: CallExpression): void {
+    if (node.arguments.length) {
+      return;
+    }
+    const callee = unwrapShallow(node.callee as Expression);
+    if (
+      callee.type !== 'MemberExpression' ||
+      callee.computed ||
+      callee.property.type !== 'Identifier' ||
+      callee.property.name !== 'get'
+    ) {
+      return;
+    }
+    const object = unwrapShallow(callee.object as Expression);
+    if (object.type === 'CallExpression') {
+      getters.set(object, node);
+    }
+  }
+
   function call(node: CallExpression): boolean {
+    getter(node);
     const callee = node.callee as Expression;
     const which = found.find((one) => calleeName(callee, one.bindings) !== undefined);
     const [first] = node.arguments;
@@ -380,6 +409,11 @@ export function foldReads(
 
     if (which.name === 'getFeature') {
       edits.push({ end: node.end, start: node.start, text: String(value) });
+    } else if (which.name === 'useFeature' && getters.has(node)) {
+      // `useFeature('x').get()` is the boolean itself, so the branch it guards is dead code the
+      // way a `getFeature('x')` one is; a cell has to be `.get()`ted, which no bundler evaluates
+      const read = getters.get(node)!;
+      edits.push({ end: read.end, start: read.start, text: String(value) });
     } else if (which.name === 'useFeature') {
       edits.push({ end: node.end, start: node.start, text: { cell: value } });
       cells++;

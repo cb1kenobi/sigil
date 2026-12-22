@@ -4699,9 +4699,11 @@ every declaration.
     took none out; a typo in one that did is closed and not reported, which is the price. A
     hand-written `feature: false` on any declaration reads the same as a build-written one: closed.
   - **A read of a settled feature is a constant (`fold-reads.ts`).** `getFeature('x')` is the
-    boolean; `useFeature('x')` is a `new Computed(() => v)`, imported from
+    boolean, and so is `useFeature('x').get()` -- a cell is an object no bundler evaluates, so
+    a branch guarded by `.get()` on one kept its `import()` and shipped the module behind it; any
+    other `useFeature('x')` is a `new Computed(() => v)`, imported from
     `@ttylabs/sigil/signals` under a prefix `choosePrefix()` chose, the way the template compile
-    adds its runtime import; `setFeature('off', v)` keeps its call and loses its name
+    adds its runtime import, which is still a constant but guards nothing the bundler can drop; `setFeature('off', v)` keeps its call and loses its name
     (`setFeature('', v)`), so it still throws, still evaluates `v`, and names nothing. A
     `setFeature` of a name settled **on** is left as written, and the runtime throws
     `SIGIL_FEATURE_SETTLED` for it as it did. A read is recognised through `importBindings()` and
@@ -4712,7 +4714,9 @@ every declaration.
     column: a `feature` that is not a string literal (a variable, a call, an accessor), or one a
     spread or a computed key after it may replace, or a spread that may carry one into an object
     that declares a command, an option or an argument; a `features` block that is not an object
-    literal, has a spread or a computed name, or a second schema that declares one; a declaration
+    literal, has a spread or a computed name, is written more than once in the schema (the last
+    runs, and an earlier one the build left would still name what it settled off), or a second
+    schema that declares one; a declaration
     the build cannot delete (held in a variable, passed to a call, a module's own `export default`);
     `getFeature`, `useFeature` or `setFeature` used as a value, or re-exported; the sigil
     namespace used as a value or read through a computed key; `require()` or `import()` of the

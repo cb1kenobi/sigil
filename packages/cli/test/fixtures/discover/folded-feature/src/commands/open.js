@@ -25,6 +25,12 @@ export default {
       heavy();
     }
 
+    // the same shape through the signal a component reads, which folds with its `.get()`
+    if (useFeature('zqVioletRelic9').get()) {
+      const { glow } = await import('../glow.js');
+      glow();
+    }
+
     process.stdout.write(
       `open ran violet=${violet} named=${named} amber=${amber} cell=${cell} refused=${refused}\n`
     );

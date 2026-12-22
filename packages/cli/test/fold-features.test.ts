@@ -82,7 +82,29 @@ describe('foldReads', () => {
 
     expect(fold?.folded?.sites).toBe(2);
     expect(code).toBe(
-      `import { Computed as $featC } from '@ttylabs/sigil/signals';\nimport { useFeature } from '@ttylabs/sigil/renderer';\nexport const a = new $featC(() => false), b = new $featC(() => true).get();`
+      `import { Computed as $featC } from '@ttylabs/sigil/signals';\nimport { useFeature } from '@ttylabs/sigil/renderer';\nexport const a = new $featC(() => false), b = true;`
+    );
+  });
+
+  it('should fold useFeature().get() to the boolean, so the branch it guards is dead', () => {
+    const { code, fold } = reads(
+      `import { useFeature } from '@ttylabs/sigil/renderer';\nif (useFeature('off').get()) a();\nb(useFeature('on')?.get(), (useFeature('off'))!.get());`
+    );
+
+    expect(fold?.folded?.sites).toBe(3);
+    // no cell is written, so no import is added for one
+    expect(code).toBe(
+      `import { useFeature } from '@ttylabs/sigil/renderer';\nif (false) a();\nb(true, false);`
+    );
+  });
+
+  it('should leave a .get() that is not the signal read as a cell', () => {
+    const { code } = reads(
+      `import { useFeature } from '@ttylabs/sigil/renderer';\nexport const a = useFeature('off').get(1), b = useFeature('off')['get']();`
+    );
+
+    expect(code).toBe(
+      `import { Computed as $featC } from '@ttylabs/sigil/signals';\nimport { useFeature } from '@ttylabs/sigil/renderer';\nexport const a = new $featC(() => false).get(1), b = new $featC(() => false)['get']();`
     );
   });
 
@@ -641,6 +663,20 @@ export default {
         30,
       ],
       [
+        'a schema that writes features twice',
+        `export default { features: { off: { desc: 'o' } }, commands: {}, features: { on: {} } };`,
+        '`features` is written more than once in this schema',
+        1,
+        18,
+      ],
+      [
+        'a schema that writes features twice, once through a spread of a const',
+        `const base = { features: { off: {} } };\nexport default { ...base, features: { on: {} } };`,
+        '`features` is written more than once in this schema',
+        2,
+        18,
+      ],
+      [
         'two schemas that declare features',
         `const a = { features: { x: {} }, commands: {} };\nexport default { features: { y: {} }, commands: { a } };`,
         'found 2 schemas in this module that declare `features`',
@@ -794,7 +830,12 @@ const fixture = resolve(
 
 /** The one name of a feature that occurs nowhere else in the repository, and a marker per place. */
 const NAME = 'zqVioletRelic9';
-const MARKERS = ['VIOLET_INLINE_MARKER', 'VIOLET_MODULE_MARKER', 'VIOLET_HEAVY_MARKER'];
+const MARKERS = [
+  'VIOLET_INLINE_MARKER',
+  'VIOLET_MODULE_MARKER',
+  'VIOLET_HEAVY_MARKER',
+  'VIOLET_GLOW_MARKER',
+];
 
 /** Runs the toolchain with both streams captured, as `settle-features.test.ts` does. */
 async function sigil(...argv: string[]) {
@@ -873,11 +914,11 @@ describe('sigil build, folding settled features out of the code', () => {
 
     expect(process.exitCode).toBeFalsy();
     expect(bytes).toContain(NAME);
-    for (const marker of ['VIOLET_MODULE_MARKER', 'VIOLET_HEAVY_MARKER']) {
+    for (const marker of ['VIOLET_MODULE_MARKER', 'VIOLET_HEAVY_MARKER', 'VIOLET_GLOW_MARKER']) {
       expect(bytes, marker).toContain(marker);
     }
     expect(bytes).toContain('"sourcesContent"');
-    expect(ask(['open'], NAME).stdout).toContain('VIOLET_HEAVY_MARKER');
+    expect(ask(['open'], NAME).stdout).toContain('VIOLET_HEAVY_MARKER\nVIOLET_GLOW_MARKER');
   }, 60_000);
 
   it('should leave no byte of a feature settled off in anything the build wrote', async () => {
@@ -954,7 +995,7 @@ describe('sigil build, folding settled features out of the code', () => {
 
     expect(open.status, open.stderr).toBe(0);
     expect(open.stdout).toBe(
-      'VIOLET_HEAVY_MARKER\nopen ran violet=true named=true amber=true cell=true refused=SIGIL_FEATURE_SETTLED\n'
+      'VIOLET_HEAVY_MARKER\nVIOLET_GLOW_MARKER\nopen ran violet=true named=true amber=true cell=true refused=SIGIL_FEATURE_SETTLED\n'
     );
     expect(ask(['violet'], `-${NAME}`).stdout).toContain('VIOLET_MODULE_MARKER');
     expect(ask(['--violet'], `-${NAME}`).status).toBe(0);
