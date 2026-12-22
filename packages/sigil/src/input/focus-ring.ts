@@ -30,6 +30,61 @@ import type { Element } from '../element/index.js';
 // the barrel would put the layout engine and the cascade behind this module
 import { scrollIntoView } from '../element/scroll.js';
 import { State, untrack } from '../signals/index.js';
+import { raise } from '../signals/raise.js';
+
+/**
+ * What is told of a move of the focus: the element that had it and the one that has it now,
+ * either of which may be nothing.
+ */
+export type FocusMove = (previous: Element | undefined, next: Element | undefined) => void;
+
+/**
+ * The focused element, and a synchronous call for every move that changes it.
+ *
+ * A signal is read at most once per frame by anything that reacts to it, so a Tab pressed
+ * twice before a frame is one change of value to an effect and two moves to the person
+ * pressing it. `onMove()` is the half of the answer an effect cannot give: it is called at
+ * the moment the ring commits a move, once per move, so a thing that has to see `B` --
+ * the field the focus passed through -- sees it. It is the same value an effect reads
+ * (`get()` and `set()` are `State`'s), and only the ring writes it.
+ */
+export class FocusSignal extends State<Element | undefined> {
+  readonly #listeners = new Set<FocusMove>();
+
+  /**
+   * Calls a function at every move of the focus, until the returned function is called.
+   *
+   * Called inside the ring's own write, after `current` names the new element and before
+   * the scroll into view and any `onFocusChange` handler is told -- so what it reads
+   * agrees with the signal, and what it writes is an ordinary write. A move that was
+   * superseded by one begun inside it is not announced: the move that finished the job is,
+   * from the element that really had the focus.
+   *
+   * @param listener - What to call, with the element that had the focus and the one that has it.
+   * @returns What stops it.
+   */
+  onMove(listener: FocusMove): () => void {
+    this.#listeners.add(listener);
+    return () => {
+      this.#listeners.delete(listener);
+    };
+  }
+
+  /** @internal */
+  announce(previous: Element | undefined, next: Element | undefined): void {
+    // a copy, so a listener that stops itself or another does not change who is called now,
+    // and every listener is called whatever an earlier one threw
+    const errors: unknown[] = [];
+    for (const listener of Array.from(this.#listeners)) {
+      try {
+        listener(previous, next);
+      } catch (err) {
+        errors.push(err);
+      }
+    }
+    raise(errors, 'Errors in onMove');
+  }
+}
 
 /** The focus order of a tree: the focused element as a signal, and the ways to move it. */
 export interface FocusRing {
@@ -40,7 +95,7 @@ export interface FocusRing {
    * to: an effect repaints, and the `:focus` state it sets is what makes an
    * input that highlights when focused zero lines of component code.
    */
-  readonly current: State<Element | undefined>;
+  readonly current: FocusSignal;
   /** Focuses an element, or nothing. */
   focus(element: Element | undefined): void;
   /** Moves to the next focusable element, wrapping. */
@@ -261,7 +316,7 @@ export interface FocusState {
  */
 export function createFocusRing(context: FocusContext): FocusState {
   const { root } = context;
-  const current = new State<Element | undefined>(undefined);
+  const current = new FocusSignal(undefined);
   // the move `focus()` is writing the states of, until it sets `current`, and a
   // count that lets a move tell it has been superseded by one started inside it
   let writingTo: { element: Element | undefined } | undefined;
@@ -309,18 +364,42 @@ export function createFocusRing(context: FocusContext): FocusState {
           element,
           () => {
             writingTo = undefined;
+            // what a listener is told is the committed focus going to the new one, and not
+            // `previous`: that is the element a move this one superseded was writing towards,
+            // which never held the focus, where the one that did is the one that was left
+            const was = current.get();
             current.set(element);
             if (element) {
               lastIndex = ringPosition(focusables(root, context.hiddenBySheet), element, root);
-              // and it is brought on screen, unconditionally. The ring already
-              // skips a `display: none` subtree because there is nothing on screen
-              // there to move the focus to; a row below the fold is that case with
-              // the opposite answer -- it is on screen, somewhere the user cannot
-              // see -- so the fix is to scroll rather than to skip. Left out, Tab
-              // into a long list moves a highlight nobody can find, which reads as
-              // an app that stopped responding
-              scrollIntoView(element);
             }
+            const failed: unknown[] = [];
+            try {
+              // a superseded move can end where the focus already was, which is not a move
+              if (was !== element) {
+                current.announce(was, element);
+              }
+            } catch (err) {
+              failed.push(err);
+            }
+            // and it is brought on screen, unconditionally. The ring already
+            // skips a `display: none` subtree because there is nothing on screen
+            // there to move the focus to; a row below the fold is that case with
+            // the opposite answer -- it is on screen, somewhere the user cannot
+            // see -- so the fix is to scroll rather than to skip. Left out, Tab
+            // into a long list moves a highlight nobody can find, which reads as
+            // an app that stopped responding.
+            //
+            // After the announcement and only if no move began inside it: a listener
+            // that moved the focus has scrolled to where it went, and `onScroll` runs in
+            // here, so a move made from it is announced after this one's
+            if (element && moves === move) {
+              try {
+                scrollIntoView(element);
+              } catch (err) {
+                failed.push(err);
+              }
+            }
+            raise(failed, 'Errors in a move of the focus');
           },
           // superseded by a move started inside this one's writes, which finished
           // the job -- and cleared `writingTo` in its own commit

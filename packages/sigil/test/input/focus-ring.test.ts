@@ -1,4 +1,11 @@
-import { box, createTree, type Element, resolveStyles, text } from '../../src/element/index.js';
+import {
+  arrange,
+  box,
+  createTree,
+  type Element,
+  resolveStyles,
+  text,
+} from '../../src/element/index.js';
 import { createFocusRing, type FocusState } from '../../src/input/focus-ring.js';
 import { describe, expect, it } from 'vitest';
 
@@ -388,5 +395,228 @@ describe('a tree deeper than the stack', () => {
     focus.next();
 
     expect(focus.current.get()).toBe(stop);
+  });
+});
+
+describe('onMove', () => {
+  /** Every move a listener was told of, as the elements' text. */
+  function record(focus: FocusState['focus']): string[] {
+    const name = (element: Element | undefined): string =>
+      element === undefined ? 'nothing' : (element.children[0]?.text ?? '?');
+    const moves: string[] = [];
+    focus.current.onMove((previous, next) => {
+      moves.push(`${name(previous)}>${name(next)}`);
+    });
+    return moves;
+  }
+
+  it('should be called once per move, with the element that had the focus and the one that has it', () => {
+    const { first, root, second, third } = tree();
+    const { focus } = build(root);
+    const moves = record(focus);
+    focus.focus(first);
+    focus.focus(second);
+    focus.focus(third);
+    focus.focus(undefined);
+    expect(moves).toStrictEqual(['nothing>one', 'one>two', 'two>three', 'three>nothing']);
+  });
+
+  it('should see every move a Tab makes, with no frame between them', () => {
+    const { root } = tree();
+    const { focus } = build(root);
+    const moves = record(focus);
+    focus.next();
+    focus.next();
+    focus.previous();
+    expect(moves).toStrictEqual(['nothing>one', 'one>two', 'two>one']);
+  });
+
+  it('should say nothing for a focus that did not move', () => {
+    const { first, root } = tree();
+    const { focus } = build(root);
+    const moves = record(focus);
+    focus.focus(first);
+    focus.focus(first);
+    expect(moves).toStrictEqual(['nothing>one']);
+  });
+
+  it('should already read the new focus, and be told before an onFocusChange handler', () => {
+    const { first, root, second } = tree();
+    const { focus } = build(root);
+    const order: string[] = [];
+    focus.current.onMove((_, next) => {
+      order.push(`move ${focus.current.get() === next}`);
+    });
+    second.onFocusChange = (_, focused) => {
+      order.push(`change ${focused}`);
+    };
+    focus.focus(first);
+    focus.focus(second);
+    expect(order).toStrictEqual(['move true', 'move true', 'change true']);
+  });
+
+  it('should be told every move of a handler that moves the focus itself, in order', () => {
+    const { first, root, second, third } = tree();
+    const { focus } = build(root);
+    const moves = record(focus);
+    first.onFocusChange = (_, focused) => {
+      if (focused) {
+        focus.focus(second);
+      }
+    };
+    second.onFocusChange = (_, focused) => {
+      if (focused) {
+        focus.focus(third);
+      }
+    };
+    focus.focus(first);
+    expect(moves).toStrictEqual(['nothing>one', 'one>two', 'two>three']);
+  });
+
+  it('should stop being called once its unsubscribe has run', () => {
+    const { first, root, second } = tree();
+    const { focus } = build(root);
+    const seen: number[] = [];
+    const stop = focus.current.onMove(() => seen.push(1));
+    focus.focus(first);
+    stop();
+    stop();
+    focus.focus(second);
+    expect(seen).toStrictEqual([1]);
+  });
+
+  it('should call every listener though one throws, and raise what it threw after the move', () => {
+    const { first, root } = tree();
+    const { focus } = build(root);
+    const seen: string[] = [];
+    focus.current.onMove(() => {
+      throw new Error('first');
+    });
+    focus.current.onMove(() => seen.push('second'));
+    expect(() => focus.focus(first)).toThrow('first');
+    expect(seen).toStrictEqual(['second']);
+    expect(focus.current.get(), 'the move itself was committed').toBe(first);
+  });
+
+  it('should name the element that really had the focus when a move was superseded', () => {
+    // one -> two is begun, and the mark callback moves the focus to three while it is written:
+    // two never held the focus, so what happened is one -> three
+    const { first, root, second, third } = tree();
+    const { focus } = build(root);
+    let marks = -1;
+    createTree(root, () => {
+      if (marks >= 0 && ++marks === 1) {
+        focus.focus(third);
+      }
+    });
+    focus.focus(first);
+    const moves = record(focus);
+    marks = 0;
+    focus.focus(second);
+    expect(moves).toStrictEqual(['one>three']);
+  });
+
+  it('should say nothing for a superseded move that ends where the focus already was', () => {
+    const { first, root, second } = tree();
+    const { focus } = build(root);
+    let marks = -1;
+    createTree(root, () => {
+      if (marks >= 0 && ++marks === 1) {
+        focus.focus(first);
+      }
+    });
+    focus.focus(first);
+    const moves = record(focus);
+    marks = 0;
+    focus.focus(second);
+    expect(focus.current.get()).toBe(first);
+    expect(moves, 'one never left').toStrictEqual([]);
+  });
+
+  it('should leave the ring on what a listener moved the focus to', () => {
+    const { first, root, second, third } = tree();
+    const { focus, reconcile } = build(root);
+    focus.current.onMove((_, next) => {
+      if (next === first) {
+        focus.focus(third);
+      }
+    });
+    focus.focus(second);
+    focus.focus(first);
+    expect(focus.current.get()).toBe(third);
+    third.remove();
+    expect(reconcile()).toBe(true);
+    // the last place in the ring, clamped, which is where third sat -- and not first's
+    expect(focus.current.get()).toBe(second);
+  });
+
+  it('should announce an onScroll move after the move it was scrolled for, with current agreeing', () => {
+    // the scroll into view runs the app's `onScroll` in the middle of the commit, and
+    // `focus()` is the sanctioned way to move the focus from there
+    const rows = Array.from({ length: 12 }, (_, i) => text(`r${i}`, { focusable: true }));
+    const content = box({ 'flex-direction': 'column', 'flex-shrink': 0 }, ...rows);
+    const view = box(
+      { 'flex-direction': 'column', height: 4, overflow: 'hidden', width: 10 },
+      content
+    );
+    const root = box({}, view);
+    resolveStyles(root);
+    arrange(root, { height: 4, width: 10 });
+    const { focus } = build(root);
+    focus.focus(rows[1]!);
+    const heard: string[] = [];
+    focus.current.onMove((previous, next) => {
+      heard.push(`r${rows.indexOf(previous!)}>r${rows.indexOf(next!)}`);
+    });
+    let once = true;
+    view.onScroll = () => {
+      if (once) {
+        once = false;
+        focus.focus(rows[2]!);
+      }
+    };
+    focus.focus(rows[7]!);
+    expect(heard, 'in the order the moves were made').toStrictEqual(['r1>r7', 'r7>r2']);
+    expect(focus.current.get()).toBe(rows[2]);
+  });
+
+  it('should raise what a listener threw together with what the scroll threw', () => {
+    const rows = Array.from({ length: 12 }, (_, i) => text(`r${i}`, { focusable: true }));
+    const view = box(
+      { 'flex-direction': 'column', height: 4, overflow: 'hidden', width: 10 },
+      box({ 'flex-direction': 'column', 'flex-shrink': 0 }, ...rows)
+    );
+    const root = box({}, view);
+    resolveStyles(root);
+    arrange(root, { height: 4, width: 10 });
+    const { focus } = build(root);
+    view.onScroll = () => {
+      throw new Error('scroll');
+    };
+    focus.current.onMove(() => {
+      throw new Error('listener');
+    });
+    let caught: unknown;
+    try {
+      focus.focus(rows[7]!);
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(AggregateError);
+    expect((caught as AggregateError).errors.map((err: Error) => err.message)).toStrictEqual([
+      'listener',
+      'scroll',
+    ]);
+    expect(focus.current.get(), 'the move itself was committed').toBe(rows[7]);
+  });
+
+  it('should be told of a repair that hands the focus on', () => {
+    const { first, root } = tree();
+    const { focus, reconcile } = build(root);
+    focus.focus(first);
+    const moves = record(focus);
+    first.remove();
+    expect(reconcile()).toBe(true);
+    expect(moves).toStrictEqual(['one>two']);
   });
 });

@@ -12720,7 +12720,7 @@ before the rest of the keys, which fails the old test every time. So the answer 
 a retry and not a longer wait but a `frame()` after every key that moves the focus: Tab out of the
 empty name, Shift-Tab back (which does leave the email, so it says so), then each run of typing. "Typing in a field is not leaving it" is its own test, over a form whose email is still
 untouched, because the flow above cannot keep an untouched email once it has been left.
-`ESCAPE_TIMEOUT` was not touched.
+`ESCAPE_TIMEOUT` was not touched. Since SIG-1371 the effect is gone: `touchOnLeave()` hears every move from `onMove()` on the ring's `current`, so a leave and a return within one frame now touch the field, and a test of that no longer needs a frame between the keys. The frames stay, because they are what the test reads the screen through.
 
 ### The `sigil.json` guide is the one copy of the settings reference, and a test holds it to the reader (SIG-1359)
 
