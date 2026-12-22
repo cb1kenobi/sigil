@@ -4651,7 +4651,10 @@ every declaration.
     `decideFeatures` body, and code in `node_modules` or in a bundled extension, which is not the
     app's own and is neither rewritten nor read. Nothing scans output bytes: a scan finds a name in
     a comment or a string and cannot tell a reference from one, so the one byte scan is the fixture
-    test, whose feature name occurs nowhere else in the repository.
+    test, whose feature name occurs nowhere else in the repository. A fold is handed what the
+    transforms before it wrote -- the template compile, and for the reads fold the declarations
+    fold, which deletes lines -- so a failure's line and column are read back through the map
+    rolldown composes to the file on disk (`source-map.ts`) before they are reported.
   - **A declaration a settled feature gates is rewritten where it is written
     (`fold-declarations.ts`).** Settled on, the `feature` property is removed -- the declaration
     is an ordinary one. Settled off, a command or an argument is deleted whole, an inline `run`

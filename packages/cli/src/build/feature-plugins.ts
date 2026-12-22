@@ -23,12 +23,17 @@
  * folds a throw into an aggregated message with the toolchain's own stack, and one throw stops at
  * the first module where an app with three should hear about all of them. The build raises them
  * after the bundle, which is the one place the transform has run.
+ *
+ * Each failure is located in the file the author wrote and not in the text the fold was handed,
+ * which the template compile and, for the reads fold, the declarations fold have already
+ * rewritten: `traced()` reads it back through the map rolldown composes.
  */
 
 import type { Diagnostic } from './diagnostic.ts';
 import { foldDeclarations, DECLARATIONS_RE } from './fold-declarations.ts';
 import { foldReads, READS_RE } from './fold-reads.ts';
 import { MODULE_RE } from './parse-module.ts';
+import { originalPosition } from './source-map.ts';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
 import type { Plugin } from 'rolldown';
 
@@ -63,6 +68,46 @@ export interface FeaturePlugins {
 }
 
 /**
+ * Puts what a fold found back where the author wrote it.
+ *
+ * A fold is handed what the transforms before it wrote -- the template compile, and for the reads
+ * fold the declarations fold, which deletes a command's lines -- so the line and column it found
+ * are in that text, and the build promises the file's. The map rolldown composes from the
+ * transform's input back to the file is the way back, and it is asked for only when there is
+ * something to put back. A position on a line a transform wrote has no place in the file, so it
+ * is reported by file alone rather than at a line that would be wrong.
+ *
+ * @param context - The transform's plugin context, which a test calling the handler bare lacks.
+ * @param found - What the fold found, located in the text it was handed.
+ * @returns The same, located in the file.
+ */
+function traced(context: unknown, found: readonly Diagnostic[]): Diagnostic[] {
+  if (!found.length) {
+    return [];
+  }
+
+  const combined = (
+    context as { getCombinedSourcemap?: () => { mappings: string } } | undefined
+  )?.getCombinedSourcemap?.();
+  // no map, or an empty one, is a module no transform before this one rewrote
+  if (!combined?.mappings) {
+    return [...found];
+  }
+
+  return found.map((diagnostic) => {
+    if (diagnostic.line === undefined || diagnostic.column === undefined) {
+      return diagnostic;
+    }
+    const at = originalPosition(combined, { column: diagnostic.column, line: diagnostic.line });
+    if (at) {
+      return { ...diagnostic, ...at };
+    }
+    const { column: _column, line: _line, ...rest } = diagnostic;
+    return rest;
+  });
+}
+
+/**
  * Builds the two plugins for a build that settles something.
  *
  * @param options - Which modules, and what is settled.
@@ -87,7 +132,7 @@ export function featurePlugins(options: FeaturePluginsOptions): FeaturePlugins {
        */
       transform: {
         filter: { code: DECLARATIONS_RE, id: MODULE_RE },
-        handler(code: string, id: string) {
+        handler(this: unknown, code: string, id: string) {
           if (!own(id)) {
             return null;
           }
@@ -97,7 +142,7 @@ export function featurePlugins(options: FeaturePluginsOptions): FeaturePlugins {
             return null;
           }
 
-          failures.push(...result.failures);
+          failures.push(...traced(this, result.failures));
           for (const name of result.removed) {
             removed.add(name);
           }
@@ -118,7 +163,7 @@ export function featurePlugins(options: FeaturePluginsOptions): FeaturePlugins {
        */
       transform: {
         filter: { code: READS_RE, id: MODULE_RE },
-        handler(code: string, id: string) {
+        handler(this: unknown, code: string, id: string) {
           if (!own(id)) {
             return null;
           }
@@ -128,7 +173,7 @@ export function featurePlugins(options: FeaturePluginsOptions): FeaturePlugins {
             return null;
           }
 
-          failures.push(...result.failures);
+          failures.push(...traced(this, result.failures));
 
           return result.folded ? { code: result.folded.code, map: result.folded.map } : null;
         },

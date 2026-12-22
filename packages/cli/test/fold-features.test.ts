@@ -1002,6 +1002,29 @@ describe('sigil build, folding settled features out of the code', () => {
       expect(existsSync(join(out, 'folded-feature.mjs'))).toBe(false);
     }, 60_000);
 
+    it('should name the line the author wrote, below a declaration the build deleted', async () => {
+      // the declarations fold deletes the item's five lines before the reads fold parses the
+      // module, so the reads failure is found on line 4 of what it was handed and is on line 9
+      const { err, extra } = await failing(
+        [
+          `import { getFeature } from '@ttylabs/sigil';`,
+          `export const list = [`,
+          `  {`,
+          `    desc: 'x',`,
+          `    feature: '${NAME}',`,
+          `  },`,
+          `  { desc: 'y' },`,
+          `];`,
+          `export const read = getFeature;`,
+          ``,
+        ].join('\n')
+      );
+
+      expect(process.exitCode).toBe(1);
+      expect(err).toContain(`${extra}:9:21`);
+      expect(err).toContain('`getFeature` is used as a value rather than called');
+    }, 60_000);
+
     it('should fail on a declaration it cannot delete', async () => {
       const { err, extra } = await failing(
         `export const gated = { desc: 'x', feature: '${NAME}' };\n`
