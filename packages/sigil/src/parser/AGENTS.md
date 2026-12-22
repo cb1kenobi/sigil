@@ -2681,12 +2681,47 @@ worst the boolean ever did was the hint. Anything else that names no boolean
   directory, which is the next thing to do if one is wanted. Unlike SIG-1284's,
   this is breaking for an app that worked: a package called `index` was a
   reachable command, and it now fails the whole level that holds it, which is
-  what a directory called `index` does. Not closed, and not this entry's: a
-  `commands.json` `alias` of `index` beside an index module is a third way to the
-  same collision. Pinned by
+  what a directory called `index` does. The third way to the same collision,
+  an alias of `index`, is closed by the next entry (SIG-1361). Pinned by
   `should refuse a package whose manifest is called index`, `should not read a
   directory called index.mjs as the index module` and `should say which directory
   a refusal is about, as data` in `routing.test.ts`, and one test each in
+  `build-command.test.ts` and `check.test.ts`.
+- **An alias of `index` is refused, and a declared command called `index` is not
+  (SIG-1361).** The third way a route comes to answer to `index` beside the
+  directory's own command, after a directory (SIG-1284) and a package (SIG-1350):
+  `{ "list": { "alias": "index" } }` in a `commands.json`, or `alias: 'index'` on a
+  declaration. `invalidAlias()` now says so, as a `'index'` kind of `NameProblem`
+  with its advice beside it in `ALIAS_ADVICE`, in the same
+  `SIGIL_COMMAND_NAME_INVALID` and the same words as every other alias refusal --
+  `Invalid alias "index" for "list" in <file>: it is "index", which is the name of a
+  directory's own command. An alias cannot be "index", so use another spelling.` Every
+  reader of an alias already asked that one function, so the runtime's walk, a
+  `commands.json` entry, a declaration's `alias`, the alias a loaded module declares,
+  `sigil build` (a placeholder's literal list and a module's) and `sigil check` all
+  refuse it with nothing else to change. Refused whether or not an `index` module
+  sits beside it, as a directory called `index` is refused whether or not one does:
+  the name is what is taken. **The rule is in `invalidAlias()` and not in
+  `nameProblem()`**, because `routeNameProblem()` is also what a declared command's
+  name and an extension's mount are held to, and a declared command may be called
+  `index` for the reason SIG-1350 gives for a package a declaration points at: it is in
+  no routed directory whose own command that would be. That leaves an asymmetry a
+  reader will notice and that is deliberate -- `commands: { index: ... }` works and
+  `alias: 'index'` does not -- where the alternative, refusing a name, would be a
+  breaking change to what a declaration may be called taken inside a ticket about an
+  alias. An alias written in a name string (`'list, index'`) is a declared name and is
+  not asked, as it is not asked for anything else. **Exact, and case-sensitive:**
+  `Index` and `INDEX` are accepted, because the two refusals it joins compare
+  `=== INDEX_NAME` (a module called `Index.mjs` is a command called `Index`) and a
+  command name is matched as typed -- no new rule about case is invented here. The
+  extension machinery's own alias check (`manifest.ts`) asks `routeNameProblem()`
+  and is untouched. Breaking only for an app that spelled one, which answered to
+  `mycli db index` beside a `db` whose own command that was not. Pinned by `should
+  refuse a commands.json alias of index, beside an index module or none` and
+  `should not refuse an alias that only holds or differs in case from index` in
+  `routing.test.ts`, `should refuse an alias property of index` and `should still let a
+  declared command be called index` in `regressions.test.ts`, the `indexed` entry of
+  the `bad-aliases` fixture in `discover.test.ts`, and one test each in
   `build-command.test.ts` and `check.test.ts`.
 - **A manifest `name` that is not a string is refused, and nothing else is
   rewritten.** `readPackage()` hands over raw JSON, so `{"name": 42}` reached the

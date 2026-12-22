@@ -98,7 +98,7 @@ const schema = {
 The property takes plain names, not name-string labels, and an alias is held to
 every rule a route's name is: one that is empty, holds whitespace or a `,` or a
 `/`, starts with `<`, `[`, `!` or `@`, or holds a control or format character
-throws while the schema is built, with what to do instead. `@` would say "alias"
+throws while the schema is built, with what to do instead -- and so does an alias spelled `index`, the name of a directory's own command, which is refused as a directory or a package called it is. `@` would say "alias"
 of something that already is one, and `!` hides the whole command in a name
 string, so it is not quietly stripped — hide the command with `hidden: true` or a
 `!` in its name, and list each spelling as an entry of its own rather than

@@ -1657,6 +1657,34 @@ describe('sigil build', () => {
     expect(existsSync(join(out, 'bad-aliases.mjs'))).toBe(false);
   }, 60_000);
 
+  it('should refuse a commands.json alias of index, as the app does from source (SIG-1361)', async () => {
+    const app = linkedFixture(
+      join(fixtures, 'discover', 'route-names'),
+      'sigil-build-alias-index-'
+    );
+    writeFileSync(
+      join(app, 'src', 'commands', 'commands.json'),
+      JSON.stringify({ pkg: { alias: 'index' } })
+    );
+
+    const { err } = await sigil('build', app, '--out', out);
+
+    expect(err).toMatch(
+      /\[SIGIL_COMMAND_NAME_INVALID\] Invalid alias "index" for "pkg" in .*commands\.json: it is "index"/
+    );
+    expect(process.exitCode).toBe(1);
+    expect(existsSync(join(out, 'route-names.mjs'))).toBe(false);
+  }, 60_000);
+
+  it('should refuse an alias property of index, as the app does from source (SIG-1361)', async () => {
+    const { err } = await sigil('build', join(fixtures, 'discover', 'bad-aliases'), '--out', out);
+
+    expect(err).toContain(
+      'Invalid alias "index" in the "indexed" command: it is "index", which is the name of a directory\'s own command'
+    );
+    expect(process.exitCode).toBe(1);
+  }, 60_000);
+
   it('should refuse an alias a command module declares that a route name could not be, as the app does from source (SIG-703)', async () => {
     const { err } = await sigil('build', join(fixtures, 'discover', 'module-alias'), '--out', out);
 
