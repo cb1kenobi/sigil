@@ -77,100 +77,100 @@ leaves it, so the file is committed as it was written and `pnpm check` passes wi
 
 <!-- bench:summary:start -->
 
-Recorded 2026-12-20 on Apple M5 Pro, 18 cores, 48 GiB, darwin 27.2.0 arm64, node v26.15.1, at commit e36e4c79a27f. Suites: smoke, primitives, parse, startup, footprint, components, tui.
+Recorded 2026-12-22 on Intel(R) Core(TM) Ultra 7 270K Plus, 24 cores, 30 GiB, linux 7.0.0-48-generic x64, node v26.15.0, at commit 363e5d8fe9ef. Suites: smoke, primitives, parse, startup, footprint, components, tui.
 
-| Scenario                                    | sigil, median                     | Fastest competitor                           | Slowest competitor                                                                        |
-| ------------------------------------------- | --------------------------------- | -------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| smoke / three-flags                         | sigil main() 18.9 µs              | util.parseArgs 667 ns (0.04x)                | util.parseArgs 667 ns (0.04x)                                                             |
-| primitives / style-basic-short              | sigil 58.2 ns                     | colorette 14.6 ns (0.25x)                    | ansis 18.6 ns (0.32x)                                                                     |
-| primitives / style-basic-paragraph          | sigil 100 ns                      | picocolors 33.4 ns (0.33x)                   | ansis 50.0 ns (0.50x)                                                                     |
-| primitives / style-chain-short              | sigil 99.4 ns                     | chalk 17.1 ns (0.17x)                        | kleur 123 ns (1.24x)                                                                      |
-| primitives / style-nested-short             | sigil 421 ns                      | picocolors 44.7 ns (0.11x)                   | ansis 67.8 ns (0.16x)                                                                     |
-| primitives / style-truecolor-short          | sigil 158 ns                      | ansis 82.3 ns (0.52x)                        | chalk 85.8 ns (0.54x)                                                                     |
-| primitives / style-basic-nested             | sigil 2.43 µs                     | picocolors 85.5 ns (0.04x)                   | ansis 110 ns (0.05x)                                                                      |
-| primitives / style-basic-multiline          | sigil 458 ns                      | picocolors 33.4 ns (0.07x)                   | ansis 408 ns (0.89x)                                                                      |
-| primitives / strip-short                    | sigil 51.7 ns                     | strip-ansi 12.0 ns (0.23x)                   | util.stripVTControlCharacters 12.0 ns (0.23x)                                             |
-| primitives / strip-paragraph                | sigil 633 ns                      | strip-ansi 41.6 ns (0.07x)                   | util.stripVTControlCharacters 41.6 ns (0.07x)                                             |
-| primitives / strip-nested                   | sigil 349 ns                      | strip-ansi 208 ns (0.60x)                    | util.stripVTControlCharacters 254 ns (0.73x)                                              |
-| primitives / strip-hyperlinks               | sigil 273 ns                      | util.stripVTControlCharacters 112 ns (0.41x) | strip-ansi 135 ns (0.50x)                                                                 |
-| primitives / strip-log                      | sigil 488 µs                      | util.stripVTControlCharacters 463 µs (0.95x) | strip-ansi 486 µs (1.00x)                                                                 |
-| primitives / width-short                    | sigil 23.1 ns                     | string-width 32.1 ns (1.39x)                 | get-east-asian-width 244 ns (10.56x)                                                      |
-| primitives / width-paragraph                | sigil 233 ns                      | string-width 325 ns (1.39x)                  | get-east-asian-width 3.55 µs (15.21x)                                                     |
-| primitives / width-nested                   | sigil 456 ns                      | string-width 320 ns (0.70x)                  | fast-string-width 686 ns (1.50x)                                                          |
-| primitives / width-hyperlinks               | sigil 367 ns                      | string-width 234 ns (0.64x)                  | fast-string-width 417 ns (1.13x)                                                          |
-| primitives / width-cjk                      | sigil 12.0 µs                     | get-east-asian-width 1.69 µs (0.14x)         | string-width 9.62 µs (0.80x)                                                              |
-| primitives / width-emoji                    | sigil 6.10 µs                     | fast-string-width 861 ns (0.14x)             | string-width 4.81 µs (0.79x)                                                              |
-| primitives / width-log                      | sigil 27.7 ms                     | fast-string-width 2.35 ms (0.08x)            | string-width 3.94 ms (0.14x)                                                              |
-| primitives / wrap-paragraph                 | sigil 32.0 µs                     | wrap-ansi 10.3 µs (0.32x)                    | wrap-ansi 10.3 µs (0.32x)                                                                 |
-| primitives / wrap-nested                    | sigil 8.49 µs                     | wrap-ansi 10.5 µs (1.23x)                    | wrap-ansi 10.5 µs (1.23x)                                                                 |
-| primitives / wrap-hyperlinks                | sigil 7.01 µs                     | wrap-ansi 5.73 µs (0.82x)                    | wrap-ansi 5.73 µs (0.82x)                                                                 |
-| primitives / wrap-cjk                       | sigil 15.7 µs                     | wrap-ansi 44.3 µs (2.82x)                    | wrap-ansi 44.3 µs (2.82x)                                                                 |
-| primitives / wrap-emoji                     | sigil 9.00 µs                     | wrap-ansi 15.6 µs (1.73x)                    | wrap-ansi 15.6 µs (1.73x)                                                                 |
-| primitives / wrap-log                       | sigil 59.1 ms                     | wrap-ansi 33.1 ms (0.56x)                    | wrap-ansi 33.1 ms (0.56x)                                                                 |
-| primitives / truncate-end-short             | sigil 1.58 µs                     | cli-truncate 4.58 µs (2.90x)                 | cli-truncate 4.58 µs (2.90x)                                                              |
-| primitives / truncate-end-paragraph         | sigil 18.7 µs                     | cli-truncate 8.61 µs (0.46x)                 | cli-truncate 8.61 µs (0.46x)                                                              |
-| primitives / truncate-end-nested            | sigil 4.38 µs                     | cli-truncate 9.62 µs (2.20x)                 | cli-truncate 9.62 µs (2.20x)                                                              |
-| primitives / truncate-end-hyperlinks        | sigil 4.31 µs                     | cli-truncate 6.12 µs (1.42x)                 | cli-truncate 6.12 µs (1.42x)                                                              |
-| primitives / truncate-end-cjk               | sigil 25.1 µs                     | cli-truncate 32.3 µs (1.29x)                 | cli-truncate 32.3 µs (1.29x)                                                              |
-| primitives / truncate-end-emoji             | sigil 13.3 µs                     | cli-truncate 15.5 µs (1.16x)                 | cli-truncate 15.5 µs (1.16x)                                                              |
-| primitives / truncate-end-log               | sigil 75.8 ms                     | cli-truncate 139 ms (1.83x)                  | cli-truncate 139 ms (1.83x)                                                               |
-| primitives / truncate-start-paragraph       | sigil 19.0 µs                     | cli-truncate 82.2 µs (4.33x)                 | cli-truncate 82.2 µs (4.33x)                                                              |
-| primitives / truncate-start-nested          | sigil 4.43 µs                     | cli-truncate 23.5 µs (5.32x)                 | cli-truncate 23.5 µs (5.32x)                                                              |
-| primitives / truncate-middle-paragraph      | sigil 19.1 µs                     | cli-truncate 86.1 µs (4.50x)                 | cli-truncate 86.1 µs (4.50x)                                                              |
-| primitives / truncate-middle-nested         | sigil 4.42 µs                     | cli-truncate 29.1 µs (6.59x)                 | cli-truncate 29.1 µs (6.59x)                                                              |
-| primitives / truncate-clip-paragraph        | sigil 18.9 µs                     | slice-ansi 8.27 µs (0.44x)                   | cli-truncate 8.53 µs (0.45x)                                                              |
-| primitives / truncate-clip-nested           | sigil 4.41 µs                     | slice-ansi 8.55 µs (1.94x)                   | cli-truncate 8.98 µs (2.04x)                                                              |
-| parse / flags                               | sigil main() 28.0 µs              | util.parseArgs 1.25 µs (0.04x)               | yargs 228 µs (8.14x)                                                                      |
-| parse / flags-prebuilt                      | -                                 | util.parseArgs 1.25 µs                       | yargs 27.0 µs                                                                             |
-| parse / floor-flags                         | -                                 | mri 334 ns                                   | yargs-parser 10.8 µs                                                                      |
-| parse / typed                               | sigil main() 24.0 µs              | commander 3.00 µs (0.13x)                    | yargs 222 µs (9.26x)                                                                      |
-| parse / typed-prebuilt                      | -                                 | commander 1.33 µs                            | yargs 26.0 µs                                                                             |
-| parse / floor-typed                         | -                                 | mri 333 ns                                   | yargs-parser 9.67 µs                                                                      |
-| parse / subcommands                         | sigil main() 34.7 µs              | commander 3.63 µs (0.10x)                    | yargs 562 µs (16.20x)                                                                     |
-| parse / subcommands-prebuilt                | -                                 | commander 1.63 µs                            | yargs 340 µs                                                                              |
-| parse / inherited                           | sigil main() 36.3 µs              | commander 3.96 µs (0.11x)                    | yargs 602 µs (16.57x)                                                                     |
-| parse / inherited-prebuilt                  | -                                 | commander 1.71 µs                            | yargs 387 µs                                                                              |
-| parse / wide-tree                           | sigil main() 832 µs               | citty 8.46 µs (0.01x)                        | clipanion 1.45 ms (1.74x)                                                                 |
-| parse / wide-tree-prebuilt                  | -                                 | commander 3.00 µs                            | clipanion 1.18 ms                                                                         |
-| parse / variadic                            | sigil main() 29.4 µs              | commander 2.54 µs (0.09x)                    | clipanion 523 µs (17.80x)                                                                 |
-| parse / variadic-prebuilt                   | -                                 | commander 1.83 µs                            | clipanion 514 µs                                                                          |
-| parse / floor-variadic                      | -                                 | mri 375 ns                                   | yargs-parser 47.5 µs                                                                      |
-| parse / errors                              | sigil main() 35.9 µs              | citty 2.42 µs (0.07x)                        | yargs 217 µs (6.03x)                                                                      |
-| parse / errors-prebuilt                     | -                                 | citty 1.92 µs                                | yargs 26.7 µs                                                                             |
-| parse / construction                        | -                                 | citty 2.42 µs                                | yargs 271 µs                                                                              |
-| startup / version                           | sigil (source, routed) 34.0 ms    | node -e '' 21.8 ms (0.64x)                   | oclif (no manifest) 123 ms (3.61x)                                                        |
-| startup / help-root                         | sigil (source, routed) 45.7 ms    | node -e '' 21.3 ms (0.47x)                   | oclif (no manifest) 125 ms (2.72x)                                                        |
-| startup / help-leaf                         | sigil (source, routed) 47.2 ms    | node -e '' 21.4 ms (0.45x)                   | oclif (no manifest) 125 ms (2.65x)                                                        |
-| startup / run-leaf                          | sigil (source, routed) 36.1 ms    | node -e '' 21.3 ms (0.59x)                   | oclif (no manifest) 124 ms (3.42x)                                                        |
-| startup / unknown-command                   | sigil (source, routed) 33.6 ms    | node -e '' 21.2 ms (0.63x)                   | oclif (no manifest) 124 ms (3.68x)                                                        |
-| footprint / parser-only                     | @ttylabs/sigil 26.3 ms            | node -e '' 20.6 ms (0.78x)                   | yargs 42.7 ms (1.62x)                                                                     |
-| footprint / typical-cli                     | @ttylabs/sigil 54.6 ms            | node (no imports) 20.9 ms (0.38x)            | commander + chalk + ora + cli-table3 + @inquirer/prompts + dotenv + debug 52.4 ms (0.96x) |
-| footprint / full-screen                     | @ttylabs/sigil 54.8 ms            | node (no imports) 20.8 ms (0.38x)            | ink + react + ink-text-input + ink-select-input 105 ms (1.91x)                            |
-| footprint / toolchain                       | @ttylabs/cli --version 36.5 ms    | node (no imports) 21.4 ms (0.59x)            | rolldown + oxc-parser + node-pty 35.7 ms (0.98x)                                          |
-| footprint / sigil-subpaths                  | @ttylabs/sigil 26.3 ms            | node (no imports) 20.9 ms (0.79x)            | node -e '' 20.9 ms (0.79x)                                                                |
-| components / table-ascii                    | sigil table() 25.3 ms             | console.table 1.31 ms (0.05x)                | cli-table3 (default borders) 61.7 ms (2.44x)                                              |
-| components / table-cjk                      | sigil table() 50.0 ms             | console.table 1.95 ms (0.04x)                | cli-table3 (default borders) 67.2 ms (1.34x)                                              |
-| components / spinner-tty                    | sigil createSpinner() 8.43 ms     | ora 1.99 ms (0.24x)                          | ora 1.99 ms (0.24x)                                                                       |
-| components / spinner-pipe                   | sigil createSpinner() 6.15 ms     | ora 8.92 µs (0.00x)                          | ora 8.92 µs (0.00x)                                                                       |
-| components / progress-tty                   | sigil createProgress() 6.66 ms    | cli-progress 89.1 µs (0.01x)                 | cli-progress 89.1 µs (0.01x)                                                              |
-| components / progress-pipe                  | sigil createProgress() 959 µs     | cli-progress 1.00 µs (0.00x)                 | cli-progress 1.00 µs (0.00x)                                                              |
-| components / prompt-text-first-frame        | sigil prompts 62.0 µs             | prompts 3.92 µs (0.06x)                      | @inquirer/prompts 45.1 µs (0.73x)                                                         |
-| components / prompt-text-answer             | sigil prompts 306 µs              | prompts 161 µs (0.53x)                       | enquirer 6.70 ms (21.92x)                                                                 |
-| components / prompt-confirm-first-frame     | sigil prompts 52.8 µs             | prompts 3.54 µs (0.07x)                      | @inquirer/prompts 47.5 µs (0.90x)                                                         |
-| components / prompt-confirm-answer          | sigil prompts 83.9 µs             | prompts 52.0 µs (0.62x)                      | @inquirer/prompts 100 µs (1.20x)                                                          |
-| components / prompt-select-first-frame      | sigil prompts 530 µs              | prompts 8.54 µs (0.02x)                      | enquirer 433 µs (0.82x)                                                                   |
-| components / prompt-select-answer           | sigil prompts 4.13 ms             | prompts 842 µs (0.20x)                       | enquirer 33.4 ms (8.09x)                                                                  |
-| components / prompt-multiselect-first-frame | sigil prompts 742 µs              | prompts 14.6 µs (0.02x)                      | enquirer 666 µs (0.90x)                                                                   |
-| components / prompt-multiselect-answer      | sigil prompts 13.7 ms             | prompts 1.22 ms (0.09x)                      | enquirer 47.6 ms (3.48x)                                                                  |
-| components / import-spinner                 | sigil components/spinner 31.9 ms  | node (empty file) 20.8 ms (0.65x)            | ora 41.2 ms (1.29x)                                                                       |
-| components / import-progress                | sigil components/progress 31.3 ms | node (empty file) 20.7 ms (0.66x)            | cli-progress 23.7 ms (0.76x)                                                              |
-| components / import-table                   | sigil components/table 27.6 ms    | node (empty file) 20.8 ms (0.75x)            | cli-table3 22.8 ms (0.83x)                                                                |
-| components / import-prompts                 | sigil components/prompt 33.4 ms   | node (empty file) 21.0 ms (0.63x)            | @inquirer/prompts 38.3 ms (1.15x)                                                         |
-| tui / static-render                         | sigil 245 µs                      | ink 341 µs (1.39x)                           | ink (development) 463 µs (1.89x)                                                          |
-| tui / stress-frame                          | sigil 2.43 ms                     | ink 3.29 ms (1.36x)                          | ink incremental (development) 6.74 ms (2.78x)                                             |
-| tui / incremental-update                    | sigil 190 µs                      | ink incremental 2.75 ms (14.48x)             | ink (development) 3.14 ms (16.57x)                                                        |
-| tui / list-scroll                           | sigil 542 µs                      | ink 447 µs (0.83x)                           | ink incremental (development) 641 µs (1.18x)                                              |
-| tui / first-frame                           | sigil 60.5 ms                     | ink 137 ms (2.27x)                           | ink (development) 139 ms (2.30x)                                                          |
+| Scenario                                    | sigil, median                     | Fastest competitor                            | Slowest competitor                                                                        |
+| ------------------------------------------- | --------------------------------- | --------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| smoke / three-flags                         | sigil main() 18.0 µs              | util.parseArgs 791 ns (0.04x)                 | util.parseArgs 791 ns (0.04x)                                                             |
+| primitives / style-basic-short              | sigil 23.1 ns                     | picocolors 12.1 ns (0.52x)                    | ansis 14.4 ns (0.62x)                                                                     |
+| primitives / style-basic-paragraph          | sigil 48.8 ns                     | picocolors 17.0 ns (0.35x)                    | ansis 24.0 ns (0.49x)                                                                     |
+| primitives / style-chain-short              | sigil 20.6 ns                     | chalk 12.9 ns (0.63x)                         | kleur 252 ns (12.26x)                                                                     |
+| primitives / style-nested-short             | sigil 113 ns                      | picocolors 48.1 ns (0.43x)                    | ansis 64.2 ns (0.57x)                                                                     |
+| primitives / style-truecolor-short          | sigil 113 ns                      | ansis 77.7 ns (0.69x)                         | chalk 79.7 ns (0.71x)                                                                     |
+| primitives / style-basic-nested             | sigil 315 ns                      | picocolors 73.5 ns (0.23x)                    | chalk 89.7 ns (0.29x)                                                                     |
+| primitives / style-basic-multiline          | sigil 188 ns                      | picocolors 16.6 ns (0.09x)                    | ansis 433 ns (2.31x)                                                                      |
+| primitives / strip-short                    | sigil 10.9 ns                     | util.stripVTControlCharacters 10.1 ns (0.93x) | strip-ansi 10.2 ns (0.94x)                                                                |
+| primitives / strip-paragraph                | sigil 37.6 ns                     | util.stripVTControlCharacters 16.8 ns (0.45x) | strip-ansi 17.0 ns (0.45x)                                                                |
+| primitives / strip-nested                   | sigil 190 ns                      | strip-ansi 222 ns (1.17x)                     | util.stripVTControlCharacters 256 ns (1.35x)                                              |
+| primitives / strip-hyperlinks               | sigil 131 ns                      | util.stripVTControlCharacters 96.3 ns (0.74x) | strip-ansi 132 ns (1.01x)                                                                 |
+| primitives / strip-log                      | sigil 484 µs                      | util.stripVTControlCharacters 468 µs (0.97x)  | strip-ansi 527 µs (1.09x)                                                                 |
+| primitives / width-short                    | sigil 24.9 ns                     | string-width 33.5 ns (1.35x)                  | get-east-asian-width 175 ns (7.03x)                                                       |
+| primitives / width-paragraph                | sigil 175 ns                      | string-width 200 ns (1.14x)                   | get-east-asian-width 2.55 µs (14.58x)                                                     |
+| primitives / width-nested                   | sigil 331 ns                      | string-width 301 ns (0.91x)                   | fast-string-width 606 ns (1.83x)                                                          |
+| primitives / width-hyperlinks               | sigil 230 ns                      | string-width 217 ns (0.94x)                   | fast-string-width 374 ns (1.62x)                                                          |
+| primitives / width-cjk                      | sigil 585 ns                      | fast-string-width 1.79 µs (3.07x)             | string-width 10.1 µs (17.34x)                                                             |
+| primitives / width-emoji                    | sigil 679 ns                      | fast-string-width 826 ns (1.22x)              | string-width 5.18 µs (7.63x)                                                              |
+| primitives / width-log                      | sigil 2.51 ms                     | fast-string-width 2.27 ms (0.90x)             | string-width 4.18 ms (1.66x)                                                              |
+| primitives / wrap-paragraph                 | sigil 5.47 µs                     | wrap-ansi 9.93 µs (1.82x)                     | wrap-ansi 9.93 µs (1.82x)                                                                 |
+| primitives / wrap-nested                    | sigil 5.26 µs                     | wrap-ansi 11.5 µs (2.19x)                     | wrap-ansi 11.5 µs (2.19x)                                                                 |
+| primitives / wrap-hyperlinks                | sigil 2.38 µs                     | wrap-ansi 6.40 µs (2.69x)                     | wrap-ansi 6.40 µs (2.69x)                                                                 |
+| primitives / wrap-cjk                       | sigil 4.68 µs                     | wrap-ansi 53.9 µs (11.52x)                    | wrap-ansi 53.9 µs (11.52x)                                                                |
+| primitives / wrap-emoji                     | sigil 3.03 µs                     | wrap-ansi 19.3 µs (6.36x)                     | wrap-ansi 19.3 µs (6.36x)                                                                 |
+| primitives / wrap-log                       | sigil 15.1 ms                     | wrap-ansi 40.6 ms (2.69x)                     | wrap-ansi 40.6 ms (2.69x)                                                                 |
+| primitives / truncate-end-short             | sigil 32.3 ns                     | cli-truncate 4.86 µs (150.30x)                | cli-truncate 4.86 µs (150.30x)                                                            |
+| primitives / truncate-end-paragraph         | sigil 190 ns                      | cli-truncate 8.67 µs (45.65x)                 | cli-truncate 8.67 µs (45.65x)                                                             |
+| primitives / truncate-end-nested            | sigil 1.12 µs                     | cli-truncate 11.2 µs (9.99x)                  | cli-truncate 11.2 µs (9.99x)                                                              |
+| primitives / truncate-end-hyperlinks        | sigil 718 ns                      | cli-truncate 6.73 µs (9.37x)                  | cli-truncate 6.73 µs (9.37x)                                                              |
+| primitives / truncate-end-cjk               | sigil 2.29 µs                     | cli-truncate 36.0 µs (15.73x)                 | cli-truncate 36.0 µs (15.73x)                                                             |
+| primitives / truncate-end-emoji             | sigil 1.85 µs                     | cli-truncate 17.1 µs (9.23x)                  | cli-truncate 17.1 µs (9.23x)                                                              |
+| primitives / truncate-end-log               | sigil 8.30 ms                     | cli-truncate 160 ms (19.25x)                  | cli-truncate 160 ms (19.25x)                                                              |
+| primitives / truncate-start-paragraph       | sigil 183 ns                      | cli-truncate 80.0 µs (436.78x)                | cli-truncate 80.0 µs (436.78x)                                                            |
+| primitives / truncate-start-nested          | sigil 2.65 µs                     | cli-truncate 25.5 µs (9.64x)                  | cli-truncate 25.5 µs (9.64x)                                                              |
+| primitives / truncate-middle-paragraph      | sigil 190 ns                      | cli-truncate 84.6 µs (445.23x)                | cli-truncate 84.6 µs (445.23x)                                                            |
+| primitives / truncate-middle-nested         | sigil 2.63 µs                     | cli-truncate 31.9 µs (12.14x)                 | cli-truncate 31.9 µs (12.14x)                                                             |
+| primitives / truncate-clip-paragraph        | sigil 184 ns                      | slice-ansi 7.91 µs (42.91x)                   | cli-truncate 8.12 µs (44.01x)                                                             |
+| primitives / truncate-clip-nested           | sigil 1.14 µs                     | slice-ansi 10.0 µs (8.77x)                    | cli-truncate 10.5 µs (9.16x)                                                              |
+| parse / flags                               | sigil main() 25.4 µs              | util.parseArgs 1.33 µs (0.05x)                | yargs 172 µs (6.79x)                                                                      |
+| parse / flags-prebuilt                      | -                                 | util.parseArgs 1.32 µs                        | yargs 30.4 µs                                                                             |
+| parse / floor-flags                         | -                                 | mri 316 ns                                    | yargs-parser 13.0 µs                                                                      |
+| parse / typed                               | sigil main() 21.6 µs              | commander 4.01 µs (0.19x)                     | yargs 179 µs (8.30x)                                                                      |
+| parse / typed-prebuilt                      | -                                 | commander 1.59 µs                             | yargs 28.6 µs                                                                             |
+| parse / floor-typed                         | -                                 | mri 336 ns                                    | yargs-parser 11.4 µs                                                                      |
+| parse / subcommands                         | sigil main() 31.3 µs              | commander 5.33 µs (0.17x)                     | yargs 644 µs (20.54x)                                                                     |
+| parse / subcommands-prebuilt                | -                                 | commander 2.10 µs                             | yargs 391 µs                                                                              |
+| parse / inherited                           | sigil main() 33.4 µs              | commander 5.83 µs (0.17x)                     | yargs 646 µs (19.33x)                                                                     |
+| parse / inherited-prebuilt                  | -                                 | commander 2.21 µs                             | yargs 441 µs                                                                              |
+| parse / wide-tree                           | sigil main() 501 µs               | citty 10.5 µs (0.02x)                         | clipanion 2.28 ms (4.54x)                                                                 |
+| parse / wide-tree-prebuilt                  | -                                 | commander 3.37 µs                             | clipanion 1.68 ms                                                                         |
+| parse / variadic                            | sigil main() 28.4 µs              | util.parseArgs 2.64 µs (0.09x)                | clipanion 536 µs (18.87x)                                                                 |
+| parse / variadic-prebuilt                   | -                                 | commander 2.10 µs                             | clipanion 528 µs                                                                          |
+| parse / floor-variadic                      | -                                 | mri 365 ns                                    | yargs-parser 52.9 µs                                                                      |
+| parse / errors                              | sigil main() 34.5 µs              | citty 3.17 µs (0.09x)                         | yargs 163 µs (4.73x)                                                                      |
+| parse / errors-prebuilt                     | -                                 | citty 2.59 µs                                 | yargs 27.7 µs                                                                             |
+| parse / construction                        | -                                 | citty 2.84 µs                                 | clipanion 262 µs                                                                          |
+| startup / version                           | sigil (source, routed) 43.3 ms    | node -e '' 22.9 ms (0.53x)                    | oclif (no manifest) 157 ms (3.62x)                                                        |
+| startup / help-root                         | sigil (source, routed) 60.4 ms    | node -e '' 21.8 ms (0.36x)                    | oclif (no manifest) 159 ms (2.63x)                                                        |
+| startup / help-leaf                         | sigil (source, routed) 64.9 ms    | node -e '' 22.1 ms (0.34x)                    | oclif (no manifest) 160 ms (2.47x)                                                        |
+| startup / run-leaf                          | sigil (source, routed) 47.2 ms    | node -e '' 22.2 ms (0.47x)                    | oclif (no manifest) 157 ms (3.33x)                                                        |
+| startup / unknown-command                   | sigil (source, routed) 43.2 ms    | node -e '' 22.6 ms (0.52x)                    | oclif (no manifest) 157 ms (3.64x)                                                        |
+| footprint / parser-only                     | @ttylabs/sigil 33.4 ms            | node (no imports) 21.5 ms (0.64x)             | @oclif/core 59.4 ms (1.78x)                                                               |
+| footprint / typical-cli                     | @ttylabs/sigil 80.8 ms            | node (no imports) 21.5 ms (0.27x)             | commander + chalk + ora + cli-table3 + @inquirer/prompts + dotenv + debug 74.0 ms (0.92x) |
+| footprint / full-screen                     | @ttylabs/sigil 80.0 ms            | node (no imports) 21.0 ms (0.26x)             | ink + react + ink-text-input + ink-select-input 140 ms (1.75x)                            |
+| footprint / toolchain                       | @ttylabs/cli --version 42.2 ms    | node (no imports) 19.8 ms (0.47x)             | rolldown + oxc-parser + node-pty 42.0 ms (0.99x)                                          |
+| footprint / sigil-subpaths                  | @ttylabs/sigil 30.4 ms            | node (no imports) 19.1 ms (0.63x)             | node -e '' 19.2 ms (0.63x)                                                                |
+| components / table-ascii                    | sigil table() 28.6 ms             | console.table 1.28 ms (0.04x)                 | cli-table3 (default borders) 71.3 ms (2.49x)                                              |
+| components / table-cjk                      | sigil table() 29.6 ms             | console.table 1.98 ms (0.07x)                 | cli-table3 (default borders) 78.0 ms (2.63x)                                              |
+| components / spinner-tty                    | sigil createSpinner() 2.30 ms     | ora 2.74 ms (1.19x)                           | ora 2.74 ms (1.19x)                                                                       |
+| components / spinner-pipe                   | sigil createSpinner() 1.97 ms     | ora 8.95 µs (0.00x)                           | ora 8.95 µs (0.00x)                                                                       |
+| components / progress-tty                   | sigil createProgress() 782 µs     | cli-progress 96.8 µs (0.12x)                  | cli-progress 96.8 µs (0.12x)                                                              |
+| components / progress-pipe                  | sigil createProgress() 148 µs     | cli-progress 554 ns (0.00x)                   | cli-progress 554 ns (0.00x)                                                               |
+| components / prompt-text-first-frame        | sigil prompts 98.4 µs             | prompts 3.72 µs (0.04x)                       | @inquirer/prompts 33.9 µs (0.34x)                                                         |
+| components / prompt-text-answer             | sigil prompts 187 µs              | prompts 16.0 µs (0.09x)                       | enquirer 6.12 ms (32.68x)                                                                 |
+| components / prompt-confirm-first-frame     | sigil prompts 76.9 µs             | prompts 3.37 µs (0.04x)                       | @inquirer/prompts 38.5 µs (0.50x)                                                         |
+| components / prompt-confirm-answer          | sigil prompts 57.6 µs             | prompts 4.90 µs (0.09x)                       | @inquirer/prompts 55.5 µs (0.96x)                                                         |
+| components / prompt-select-first-frame      | sigil prompts 309 µs              | prompts 7.50 µs (0.02x)                       | enquirer 450 µs (1.45x)                                                                   |
+| components / prompt-select-answer           | sigil prompts 1.46 ms             | prompts 197 µs (0.14x)                        | enquirer 32.2 ms (22.09x)                                                                 |
+| components / prompt-multiselect-first-frame | sigil prompts 454 µs              | prompts 14.5 µs (0.03x)                       | enquirer 571 µs (1.26x)                                                                   |
+| components / prompt-multiselect-answer      | sigil prompts 3.07 ms             | prompts 317 µs (0.10x)                        | enquirer 45.1 ms (14.71x)                                                                 |
+| components / import-spinner                 | sigil components/spinner 44.4 ms  | node (empty file) 26.0 ms (0.59x)             | ora 57.8 ms (1.30x)                                                                       |
+| components / import-progress                | sigil components/progress 41.4 ms | node (empty file) 21.6 ms (0.52x)             | cli-progress 27.1 ms (0.65x)                                                              |
+| components / import-table                   | sigil components/table 34.5 ms    | node (empty file) 21.4 ms (0.62x)             | cli-table3 22.4 ms (0.65x)                                                                |
+| components / import-prompts                 | sigil components/prompt 48.7 ms   | node (empty file) 24.8 ms (0.51x)             | @inquirer/prompts 50.4 ms (1.04x)                                                         |
+| tui / static-render                         | sigil 179 µs                      | ink 388 µs (2.16x)                            | ink (development) 566 µs (3.16x)                                                          |
+| tui / stress-frame                          | sigil 1.73 ms                     | ink 3.59 ms (2.07x)                           | ink incremental (development) 8.23 ms (4.75x)                                             |
+| tui / incremental-update                    | sigil 134 µs                      | ink 2.85 ms (21.23x)                          | ink (development) 3.43 ms (25.48x)                                                        |
+| tui / list-scroll                           | sigil 191 µs                      | ink 350 µs (1.83x)                            | ink incremental (development) 547 µs (2.87x)                                              |
+| tui / first-frame                           | sigil 63.0 ms                     | ink 161 ms (2.55x)                            | ink (development) 161 ms (2.56x)                                                          |
 
 Median times, with the ratio to sigil in brackets: above `1.00x` is slower than sigil. `pnpm bench:report` writes every table with the p95 and what each side does that another does not.
 <!-- bench:summary:end -->
@@ -514,14 +514,22 @@ that does not move.
   such row.** Commander parses `flags` against a built program in about 2 microseconds
   and its build + parse is about 4, so most of what it spends in "build + parse" is the
   build; the wide tree shows it most (0.19 ms against 0.004 ms). That is the cost
-  sigil pays on every call and cannot avoid today. **A public parse against a schema
-  built once would complete the comparison**, and is the follow-up.
+  sigil pays on every call and cannot avoid today. A public parse against a schema built
+  once would complete the comparison, and SIG-1345 declined one: it would not move this
+  benchmark, which times build + parse for every framework. What it did instead is lock a
+  declared child only when something asks for it, which is part of the build.
 - **yargs is the slowest framework on every scenario but `wide-tree`**: 30 to 180x
   Commander on build + parse and 6 to 230x on a prebuilt program. Two causes show:
   building a yargs instance is itself expensive (`flags`, which has no commands, is
   131 microseconds to build and parse and 28 prebuilt), and a command's builder runs
   when the command is reached, so a tree declares its options during the parse even
-  when the instance was built once.
+  when the instance was built once. Most of the build is the file system: every
+  `yargs()` guesses the app's version for `--version`, by walking up from the entry
+  script with `readdirSync` until it finds a `package.json` and then reading it, and
+  caches the answer on that instance only. In a CPU profile of a loop of bare `yargs()`
+  calls, `readdir` and `readFileUtf8` are the two largest items by self time (SIG-1351).
+  A CLI builds one instance a process, so that is paid once; the startup suite is where
+  it shows as a cost a user would see.
 - **Clipanion is slowest on the wide tree and on variadic arguments** (1.5 ms and 0.7
   ms), and the prebuilt rows are the same figures as build + parse. That one is
   Clipanion's design: `Cli#process()` compiles every registered command into a state
@@ -569,7 +577,7 @@ yargs and citty written the usual way, and oclif without a manifest) reads all 6
 on every run, including `--version`. The lazy ones read none for `--version`, the
 root `--help` and an unknown command and one for a run; sigil reads the same from
 source and built. What that costs is the gap between an eager row and the floor,
-and the numbers come from SIG-1283 on an idle machine, not from the one that
+and the numbers are the baseline's, in the table above, and not from the machine that
 wrote this paragraph.
 
 ## The footprint suite
@@ -602,8 +610,8 @@ the correctness tests (`pnpm test` here) install the stacks and import every ent
 ### What it found
 
 As of the change that added it, measured on macOS arm64 with node 26.15.1. Bytes and counts
-do not depend on load, so they can be quoted; times are not here, and come from SIG-1283's
-run on an idle machine. The native figure is the platform's.
+do not depend on load, so they can be quoted; times are not here, and are the baseline's,
+in the table above. The native figure is the platform's.
 
 | Install                                                          | Packages | Files |  Packed | Unpacked |             Of which code |
 | ---------------------------------------------------------------- | -------: | ----: | ------: | -------: | ------------------------: |
@@ -675,8 +683,8 @@ show it. The rest is in each result's `notes` and in [`AGENTS.md`](AGENTS.md).
 
 ### What the suite has found so far
 
-Facts that do not depend on how loaded the machine was; the timings wait for the
-baseline run (SIG-1283) and are not quoted here.
+Facts that do not depend on how loaded the machine was; the timings are the baseline's,
+in the table above, and are not repeated here.
 
 - **`table()` has no borders**, and no option for them, so a bordered table is
   not-applicable for sigil. The like-for-like row is cli-table3 with its borders taken
@@ -697,8 +705,9 @@ baseline run (SIG-1283) and are not quoted here.
 - **Enquirer's Ctrl-C throws on node 26** (`ERR_USE_AFTER_CLOSE` from a `pause()` on a
   readline interface it just closed), so no scenario cancels a prompt.
 
-The byte counts are for macOS with a Unicode locale; sigil draws ASCII spinner frames
-where `unicodeSupported()` says no.
+The byte counts are for a Unicode locale, and are the same on macOS and on Linux. Where
+Unicode is not supported (`TERM=linux`) both draw an ASCII spinner frame, two bytes fewer
+a frame: 43,987 bytes for ora and 6,239 for sigil.
 
 ## The tui suite
 

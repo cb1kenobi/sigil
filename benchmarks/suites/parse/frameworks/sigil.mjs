@@ -12,7 +12,11 @@ import { tree, typed, wideBooleans, wideNames, wideValued } from '../scenarios.m
  * matched command's `run()` and resolves with a `RunResult`, and for an error it
  * runs the `beforeError` hooks and, with `errorHandler: false`, rethrows. The
  * schema object is built in `build()` and `init`ed by `main()` on every call;
- * that is why its "build" cannot be separated from the parse.
+ * that is why its "build" cannot be separated from the parse. Since SIG-1345 that
+ * build still reads and refuses every declaration in the tree, but locks a declared
+ * child only when something asks for it, so in `wide-tree` the commands argv does
+ * not name are checked and never locked. SIG-1345 also declined a public entry that
+ * parses against a schema built once, so there is still no "prebuilt" row.
  *
  * `completion`, `schema` and `updates` are off because no benchmark here is
  * about the commands and the checks `main()` would otherwise add to an app that

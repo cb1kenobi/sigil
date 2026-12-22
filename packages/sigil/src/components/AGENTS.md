@@ -21176,8 +21176,9 @@ What changed, each with the invariant that makes it the same frame:
   `progress.ts` is what `progressView()` reads -- the label, the filled cells, the
   percentage and the rate and time left -- each worked out the way the view works it
   out, and `draw()` asks for a frame only when it differs from the last one it asked
-  for. A thousand updates of a forty-cell bar are about a hundred and forty different
-  frames. The effects stay stale until the next real frame, which is what they would
+  for. A thousand updates of a forty-cell bar are 120 different frames, 121 with the
+  one the constructor draws -- counted by SIG-1343, by the writes after each `current`
+  assignment; this said "about a hundred and forty" until SIG-1351. The effects stay stale until the next real frame, which is what they would
   have been told anyway. The `reportProgress()` call is unconditional and stays first:
   a report is not output. The quiet question is asked **after** the cheap one, because
   it reads the terminal and the environment and most updates never reach it.

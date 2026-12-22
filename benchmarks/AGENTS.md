@@ -277,6 +277,19 @@ ignored so that no command pays to fill a pipe, and takes memory from separate r
   between two samples. Verified on macOS that the value is in KiB as libuv reports
   it, against `process.memoryUsage().rss` (249.7 MiB against 249.7 MiB after a
   200 MiB allocation).
+- **On Linux it is `VmHWM` from `/proc/self/status`, because `ru_maxrss` there is not
+  the child's (SIG-1351).** The kernel carries it across `exec`, and the address space
+  a child had before `exec` was a copy of the harness's. So the first baseline from
+  the x64 Linux machine had one `rss` per suite, the same for every row and rising
+  from suite to suite -- 300,597,248 bytes for `node -e ''`, every sigil app and
+  oclif alike -- which was the harness's resident size, not any child's. `VmHWM` is the
+  high-water mark of the address space the process has now, which `exec` replaced.
+  Where it cannot be read the preload writes nothing and the result has no `rss`,
+  since no figure is better than the harness's under the child's name. macOS and
+  Windows keep `maxRSS`, which is the child's own there. `should not count what the
+  harness held when it spawned the child` in `lib/spawn.test.mjs` holds 300 MiB in the
+  test process while it measures `node -e 0`, and runs on Linux in CI. The test
+  that was already there could not see it, because a test process is small.
 - **A timed run never has the preload,** which a test pins from inside the child by
   logging `NODE_OPTIONS` and the memory file's variable on every run. What it
   measures is **the peak of that process**: a command that spawns grandchildren does
@@ -595,7 +608,9 @@ that look arbitrary:
   round 1 found the three sigil apps had 57: the tree had a group called `index`,
   which a routed directory reads as the directory itself and never as a command, so
   `db index *` was silently not there and `sigil check` said "80 commands" with no
-  warning. No node in the tree is called `index` now, and a test says so. The built
+  warning. Since SIG-1284 a routed directory called `index` is refused rather than
+  dropped, so that tree would now fail to start instead of losing three commands. No
+  node in the tree is called `index` now, and a test says so. The built
   app's schema carries no `version`, because `sigil build` reads `package.json`
   and adds the flag itself.
 - **Every spawned app sees a home of its own,** under `os.tmpdir()`: `HOME`,
@@ -780,6 +795,21 @@ work, so what differs has to be said.
   colour and a plain table would otherwise pass. `TERM=dumb` is lifted while colour is
   held, because kleur, which `prompts` draws with, is off under it whatever `FORCE_COLOR`
   says.
+
+  **chalk is the exception to "fails rather than measuring something else", found by
+  SIG-1351.** ora draws its frame with chalk's default instance, whose level is decided
+  when chalk is first imported, and the primitives suite imports chalk too, without
+  forcing colour, since it builds instances of its own. So in a run of both from a pipe --
+  the 2026-12-20 baseline, and the first run of the Benchmarks workflow -- chalk had
+  settled on no colour before ora was loaded, and ora drew its spinner plain while sigil
+  drew it cyan: 35,979 bytes on a terminal where a run of this suite alone wrote 45,989,
+  ten bytes a frame. The spinner check passed, because the mark ora settles on is
+  log-symbols' and was coloured, so the output as a whole had colour. Both halves are
+  fixed: `forceTruecolor()` sets the level of the chalk ora resolves while it is held, and
+  the spinner check reads the first frame for colour as well as the whole. A run of only
+  this suite and a run of every suite now agree on every byte in it, checked by
+  comparing the two run files.
+
 - **A thousand updates are a thousand paints where the library can paint them.** ora's
   `text` setter only stores a string and paints from a timer, so the scenario calls
   `render()`, which its README documents as "manually render a new frame", after each
@@ -848,7 +878,7 @@ work, so what differs has to be said.
   rate and time left, which this scenario does not show) differs, 120 updates of a thousand wrote anything for a forty-cell bar, measured
   by counting writes after each `current` assignment (121 frames with the one the constructor
   draws, which is fewer than the "about a hundred and forty" `progress.ts` and the runtime's
-  SIG-1338 entry say -- not touched here, outside `benchmarks/`). The bytes and the writes the notes
+  SIG-1338 entry said -- not touched here, outside `benchmarks/`, and corrected by SIG-1351). The bytes and the writes the notes
   quote (1,833 in 126) are the same on both sides of that change, which SIG-1338 checked, so no
   figure moved. The spinner notes stay: a spinner still draws every update, and the ticket's
   paint-only `setText` is about layout, which no note mentions. No note in this suite says a
@@ -982,8 +1012,12 @@ order a reader meets it.
   control's viewport), with no scrollbar. Ink has no list component, and the windowing
   pattern is the offset in state and the slice in view. Ink's rows carry the two-cell
   gutter a `ListView`'s pointer column occupies, so that the screens are the same.
-  sigil's first runs were slower than Ink's slice on this scenario, under load and not
-  quotable: that is a finding for the report (SIG-1283), and nothing here is tuned to it.
+  sigil's first runs were slower than Ink's slice on this scenario, and so was the
+  2026-12-20 baseline: 542 µs a frame against 447 (SIG-1341). SIG-1344 is what moved it --
+  a canvas that follows its content is laid out from what the last frame kept, so a
+  one-row scroll no longer places every row of the window again -- and the baseline
+  recorded after it, on another machine, has sigil ahead of Ink (the README's table
+  says by how much). Nothing here was tuned to it.
 - **`first-frame` runs on a pty, through `@ttylabs/pty`, with the environment pinned** (`link:../packages/pty`),
   because `runApp()` refuses a pipe and Ink's alternate screen wants a terminal, and
   Bun's `terminal` is not available under node. The clock starts before `spawn()` and

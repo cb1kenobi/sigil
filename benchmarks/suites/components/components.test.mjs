@@ -1,4 +1,4 @@
-import { forceTruecolor } from './competitors.mjs';
+import { forceTruecolor, oraChalk } from './competitors.mjs';
 import { createRig } from './fake-tty.mjs';
 import * as progress from './progress.mjs';
 import * as prompts from './prompts.mjs';
@@ -155,6 +155,41 @@ describe('the spinner scenario', () => {
     };
 
     expect(() => spinner.verify([plain])).toThrow(/wrote no colour/);
+  });
+
+  it('should be told when only the mark a spinner settles on is coloured', () => {
+    // ora's frame is chalk's and its mark is log-symbols', so a chalk with no colour left
+    // the output coloured as a whole: the check passed and the frames were timed plain
+    const chalk = /** @type {{ level: number }} */ (oraChalk);
+    const level = chalk.level;
+    chalk.level = 0;
+    try {
+      expect(() => spinner.verify([spinner.contenders[0]])).toThrow(
+        /ora drew its first frame with no colour/
+      );
+    } finally {
+      chalk.level = level;
+    }
+  });
+
+  it("should colour ora's frame when chalk decided on no colour before ora was loaded", () => {
+    // the primitives suite imports chalk, and run from a pipe ahead of this suite it left
+    // chalk at level 0 for ora: 35,979 bytes on a terminal where a run of this suite alone wrote 45,989
+    const chalk = /** @type {{ level: number }} */ (oraChalk);
+    const level = chalk.level;
+    chalk.level = 0;
+    try {
+      const held = forceTruecolor();
+      try {
+        expect(() => spinner.verify()).not.toThrow();
+        expect(chalk.level).toBe(3);
+      } finally {
+        held();
+      }
+      expect(chalk.level).toBe(0);
+    } finally {
+      chalk.level = level;
+    }
   });
 });
 

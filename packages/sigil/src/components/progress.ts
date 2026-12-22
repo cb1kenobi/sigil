@@ -725,7 +725,8 @@ export function createProgress(opts: ProgressOptions = {}): Progress {
    * and an update that leaves all four where they were is a frame whose flush
    * re-runs the effects to find that out, restyles nothing, lays out nothing and
    * paints nothing: a thousand updates of a bar that has forty cells and a
-   * percentage are about a hundred and forty different frames. The effects stay
+   * percentage are 120 different frames, 121 with the one the constructor draws
+   * (counted by SIG-1343, writes after each `current` assignment). The effects stay
    * stale until the next frame, which is what they would have been told anyway --
    * they would have written what they hold. A bar a caller drives from its own
    * timer sees no difference but the time.
