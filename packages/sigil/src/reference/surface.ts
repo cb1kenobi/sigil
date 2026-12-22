@@ -71,7 +71,8 @@
 
 import { choiceTokens, listedTokens, segmentFor, tokensFor } from '../completion/spec.js';
 import { declaredFeatures } from '../features/resolve.js';
-import { FeatureStore, installFeatures, withFeatures } from '../features/store.js';
+import { installFeatures, withFeatures } from '../features/slot.js';
+import { FeatureStore } from '../features/store.js';
 import { initCommand } from '../parser/command/init-command.js';
 import { GatedOffError, loadCommand } from '../parser/command/load-command.js';
 import type { OptionRegistry } from '../parser/option/option-registry.js';

@@ -1,7 +1,7 @@
 import debug from './debug/index.js';
 import { errorHandler } from './error-handler.js';
 import { fireBeforeError, stateFromError } from './error-hooks.js';
-import { withFeatures } from './features/store.js';
+import { withFeatures } from './features/slot.js';
 import { assertSerialized, formatFor } from './format.js';
 import { loadCatalog } from './i18n/index.js';
 import { inCall } from './nested-call.js';
@@ -27,7 +27,7 @@ import { trimTrailingNewlines } from './util/trim-trailing-newlines.js';
 
 export * from './types.js';
 export { command } from './command.js';
-export { getFeature, listFeatures, setFeature } from './features/store.js';
+export { getFeature, listFeatures, setFeature } from './features/slot.js';
 export { options } from './options.js';
 export { errorExitCode, errorHandler, renderError } from './error-handler.js';
 // written in a leaf module so that a layer below this one can ask it without the handler

@@ -1,4 +1,4 @@
-import { gatedOff } from '../../features/store.js';
+import { gatedOff } from '../../features/slot.js';
 import { type AnyCommand, Internal, InternalCommand } from '../../types.js';
 import { diagnostic } from '../../util/diagnostic.js';
 import { escapeControls } from '../../util/escape-controls.js';

@@ -1,7 +1,7 @@
 import debug from '../../debug/index.js';
 import { mountChains } from '../../extensions/chain.js';
 import { ExtensionError } from '../../extensions/error.js';
-import { gatedOff } from '../../features/store.js';
+import { gatedOff } from '../../features/slot.js';
 import { __ } from '../../i18n/index.js';
 import { Command, Internal, InternalCommand } from '../../types.js';
 import { isCLIError } from '../../util/cli-error.js';

@@ -1,6 +1,6 @@
-import { currentFeatures } from '../features/store.js';
+import { currentFeatures } from '../features/slot.js';
+import type { FeatureName } from '../features/types.js';
 import { Computed, State } from '../signals/index.js';
-import type { FeatureName } from '../types.js';
 import { onCleanup } from './owner.js';
 
 /**

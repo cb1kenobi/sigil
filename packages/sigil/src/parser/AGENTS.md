@@ -4502,6 +4502,16 @@ every declaration.
   listener in a full-screen app calling `getFeature()` -- and **`gatedOff()` never uses
   it**: whether a declaration is admitted is decided in the call that is building it or
   not at all.
+- **The root entry carries the slot and nothing that settles a feature.** `features/slot.ts` is
+  the per-call slot, `gatedOff()` and the three reads, 1,632 B on a path every app takes
+  (`FeatureReader` is the interface it asks of a store, and `NO_FEATURES` is an object literal
+  of it); `FeatureStore`, the list variable, the config read and `decideFeatures` are
+  `features/store.ts` and `features/resolve.ts`, which `parse()` imports only when the schema
+  declares `features`. The types are `features/types.ts` rather than `types.ts`, because the
+  declaration of `@ttylabs/sigil/renderer` reads `FeatureName` and reaching `types.ts` for it
+  put a reference to `NodeJS` in a declaration an app compiles with `types: []`
+  (`should refuse a plain object as a context` in `dist.test.ts` is what caught it). The root
+  entry's ceiling in `dist.test.ts` moved to 34 KiB for the slot and the checks.
 - **Reads are imported calls.** `getFeature()`, `setFeature()` and `listFeatures()` from the
   root and `useFeature()` from `/renderer`, which answers a read-only `Computed`-shaped
   cell (never a bare boolean, which would not follow a change, and never a writable
@@ -4522,7 +4532,8 @@ every declaration.
   command, the markdown reference, the completion script or an error. `sigil reference`
   resolves from the declared defaults (`gates: 'defaults'`) and prints no name; the
   snapshot is the developer's own file and records every declaration with its gate
-  (`gates: 'all'`); MCP runs under the call's own answers (`gates: 'current'`) and forwards
+  (`gates: 'all'`); the `schema` command and MCP run under the call's own answers
+  (`gates: 'current'`: what an agent reads is what this run's user could type), and MCP forwards
   them to the nested `main()` it starts, through `decideFeatures`, so a child agrees with
   its host. A feature that is on shows exactly as it would without a gate.
 - **A gate that only the module declares applies once the module loads, and is warned

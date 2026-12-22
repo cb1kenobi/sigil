@@ -1256,6 +1256,18 @@ registered when the schema is, so it is for a test and for the code that reads
 `getFeature()`. A feature has to be declared to be set, which is the same
 `SIGIL_FEATURE_UNKNOWN`.
 
+**The types**, from `@ttylabs/sigil`:
+
+| Type                 | What it is                                                                                                                       |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `FeatureDeclaration` | one value of `features`: `{ desc, default }`                                                                                     |
+| `FeatureName`        | what a `feature` takes: any string, or one of the keys of `FeatureNames` once an app has declared some                           |
+| `FeatureNames`       | an empty interface an app fills in by declaration merging, `interface FeatureNames { newShip: true }`, so a typo is a type error |
+| `FeatureInfo`        | one entry of `listFeatures()`: `name`, `desc`, `default`, `value` and the `source` that answered                                 |
+| `FeatureSource`      | `'environment'`, `'set'`, `'config'`, `'decided'` or `'default'`                                                                 |
+| `FeatureConfig`      | what `main({ config })` takes: a `Config`, or anything with a synchronous `get(path)`                                            |
+| `FeatureDecider`     | `main({ decideFeatures })`: `(declared) => { [name]: boolean }`, or a promise of one                                             |
+
 A command module that says `feature` only inside itself is gated once it loads, and
 until then a routed command is listed, so name the gate where it is read before
 anything loads: on the placeholder, or in the `commands.json` entry

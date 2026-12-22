@@ -1,4 +1,4 @@
-import { validFeaturesEnv } from '../features/store.js';
+import { validFeaturesEnv } from '../features/slot.js';
 import type { Schema, Settings } from '../types.js';
 import { diagnostic } from '../util/diagnostic.js';
 

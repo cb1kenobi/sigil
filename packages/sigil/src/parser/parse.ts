@@ -1,8 +1,7 @@
 import debug from '../debug/index.js';
 import { attachState, fireBeforeError } from '../error-hooks.js';
 import { unusableExtension } from '../extensions/error.js';
-import { resolveFeatures } from '../features/resolve.js';
-import { inFeatureSlot, installFeatures, NO_FEATURES, withFeatures } from '../features/store.js';
+import { inFeatureSlot, installFeatures, NO_FEATURES, withFeatures } from '../features/slot.js';
 import { outputFormats } from '../format.js';
 import { inEnglish } from '../i18n/engine.js';
 import { __ } from '../i18n/index.js';
@@ -189,6 +188,9 @@ export async function parse(opts: ParseOptions = {}): Promise<ParseState> {
     if (schema.features === undefined) {
       installFeatures(NO_FEATURES);
     } else {
+      // imported here, and not at the top, because the root entry carries the slot and what
+      // reads it and nothing that settles a feature: an app with none never loads the rest
+      const { resolveFeatures } = await import('../features/resolve.js');
       await resolveFeatures({
         config: opts.config,
         decide: opts.decideFeatures,

@@ -5,10 +5,11 @@ import { escapeControls } from '../util/escape-controls.js';
 import {
   type DeclaredFeature,
   FEATURE_NAME,
-  FeatureStore,
+  type FeatureReader,
   installFeatures,
   NO_FEATURES,
-} from './store.js';
+} from './slot.js';
+import { FeatureStore } from './store.js';
 
 /**
  * Settles every declared feature once, before argv is walked, and installs the answer for
@@ -150,7 +151,7 @@ export function parseFeatureList(list: string): Map<string, boolean> {
  * @param inputs - What the call has.
  * @returns The store.
  */
-export async function resolveFeatures(inputs: FeatureInputs): Promise<FeatureStore> {
+export async function resolveFeatures(inputs: FeatureInputs): Promise<FeatureReader> {
   const declared = declaredFeatures(inputs.schema);
 
   // nothing declared is the common app, and it reads nothing: no variable, no config, no call
