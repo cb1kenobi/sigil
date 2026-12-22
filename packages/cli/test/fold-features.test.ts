@@ -460,6 +460,33 @@ export default {
     }
   });
 
+  it('should refuse a registering call on a registry it cannot name, rather than take it out', () => {
+    // `opts` may be the options registry, and taking the call out would free `--turbo`
+    for (const source of [
+      `export default { hook({ options: opts }) { opts.add({ name: 'turbo', feature: 'off' }); } };`,
+      `export default { async hook(ctx) { const r = ctx.registry; await r.add({ name: 'x', feature: 'off' }); } };`,
+      `export default { hook() { reg().add({ name: 'x', feature: 'off' }); } };`,
+      `const list = [];\nlist.push({ name: 'x', feature: 'off' });\nexport default { commands: list };`,
+    ]) {
+      const { code, failures } = declarations(source);
+
+      expect(failures, source).toHaveLength(1);
+      expect(failures[0]!.message).toContain(
+        'a registry the build cannot tell is `commands`, `args` or `options`'
+      );
+      expect(code, source).toBe(source);
+    }
+  });
+
+  it('should take out a call on commands or args, whatever holds the registry', () => {
+    const { code, failures } = declarations(
+      `export default { hook({ cmd, args }) { cmd.commands.add({ name: 'x', feature: 'off' }); this.args.push({ name: '[y]', feature: 'off' }); args.push({ name: '[z]', feature: 'off' }); } };`
+    );
+
+    expect(failures).toEqual([]);
+    expect(code).toBe(`export default { hook({ cmd, args }) { void 0; void 0; void 0; } };`);
+  });
+
   it('should still delete an entry of a commands map, through the type syntax around it', () => {
     const { code, failures } = declarations(
       `export default { commands: { keep: {}, gone: { feature: 'off' } } as const };`

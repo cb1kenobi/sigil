@@ -55,7 +55,13 @@ import { locate, parseModule } from './parse-module.ts';
 import { walk } from './walk.ts';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
 import MagicString from 'magic-string';
-import type { ArrayExpression, Expression, Node, ObjectExpression } from 'oxc-parser';
+import type {
+  ArrayExpression,
+  CallExpression,
+  Expression,
+  Node,
+  ObjectExpression,
+} from 'oxc-parser';
 
 /** The text a module has to hold to be asked at all: the build narrows on this natively. */
 export const DECLARATIONS_RE: RegExp = /feature/;
@@ -363,6 +369,17 @@ export function foldDeclarations(
     }
 
     if (parent?.type === 'CallExpression' && registers(parent)) {
+      // only a call on `commands` or `args` is taken out: one on a registry the build cannot
+      // name may be an `options` registry, whose option taken out would free its spelling
+      const held = registry(parent);
+      if (held !== 'commands' && held !== 'args') {
+        fail(
+          object.start,
+          `this declaration names "${shown}", which is settled off, and is handed to a call on a registry the build cannot tell is \`commands\`, \`args\` or \`options\`, so it cannot tell whether to take the call out or keep its spelling refused; call it on the registry by that name, as \`commands.add()\`, \`args.push()\` or \`options.add()\``
+        );
+        return;
+      }
+
       if (parent.arguments.length === 1 && unread(parent)) {
         overwritten.push({ end: parent.end, start: parent.start, text: 'void 0' });
         sites++;
@@ -498,21 +515,7 @@ export function foldDeclarations(
       parent?.type === 'CallExpression' &&
       registers(parent) &&
       parent.arguments.length === 1 &&
-      (() => {
-        const callee = unwrapShallow(parent.callee as Expression);
-        if (callee.type !== 'MemberExpression') {
-          return false;
-        }
-        // `options.add()`, `cmd.options.add()`, `this.options.add()`: whatever holds the registry
-        const receiver = unwrapShallow(callee.object as Expression);
-        return (
-          (receiver.type === 'Identifier' && receiver.name === 'options') ||
-          (receiver.type === 'MemberExpression' &&
-            !receiver.computed &&
-            receiver.property.type === 'Identifier' &&
-            receiver.property.name === 'options')
-        );
-      })();
+      registry(parent) === 'options';
 
     const spells = object.properties.some(
       (member) =>
@@ -549,6 +552,31 @@ export function foldDeclarations(
     }
     return holder?.type === 'Property' && !holder.computed
       ? propertyKey(holder as Property)
+      : undefined;
+  }
+
+  /**
+   * The name of the registry a registering call is made on, read off the receiver:
+   * `options.add()`, `cmd.options.add()` and `this.options.add()` are all `options`. A
+   * receiver of any other name -- `opts`, `registry`, a call -- is `undefined`, because the
+   * build cannot tell what it holds.
+   *
+   * @param call - A call `registers()` accepts.
+   * @returns `options`, `commands`, `args` or whatever the receiver is called.
+   */
+  function registry(call: CallExpression): string | undefined {
+    const callee = unwrapShallow(call.callee as Expression);
+    if (callee.type !== 'MemberExpression') {
+      return undefined;
+    }
+    const receiver = unwrapShallow(callee.object as Expression);
+    if (receiver.type === 'Identifier') {
+      return receiver.name;
+    }
+    return receiver.type === 'MemberExpression' &&
+      !receiver.computed &&
+      receiver.property.type === 'Identifier'
+      ? receiver.property.name
       : undefined;
   }
 

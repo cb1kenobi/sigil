@@ -4660,7 +4660,10 @@ every declaration.
     do something besides carry the literal, and an `add()` or a `push()` given several arguments is
     refused rather than voided whole). An entry of a map held by anything else -- a variable, a helper call --
     fails the build, because the build cannot tell a `commands` map from an `options` map there, and
-    deleting an option frees its spelling. A call taken out is written as `void 0`, so only where nothing
+    deleting an option frees its spelling. So does an `add()` or a `push()` on a registry not called
+    `commands` or `args` -- `opts.add()` from `hook({ options: opts })`, a registry in a variable, one a
+    call returns -- for the same reason: the receiver's name is the only thing that says which
+    registry it is. A call taken out is written as `void 0`, so only where nothing
     reads what it returns -- a statement of its own, the operand of an `await` that is one, or an
     arrow function's body that is a `.forEach()` callback. Anywhere else (`.then(done)`, a `const`, a
     length, a `.map()` callback) the build fails naming
