@@ -1577,7 +1577,12 @@ it.
   comes after the refusal has returned (`AppContext` is public, and an embedder that provides
   it with an `App` of its own has made its own promise about `input`). What `runApp()` returns keeps `InputRouter | undefined`,
   because that is where a refusal shows, and `AppContext` itself stays `App | undefined`
-  for the component that works with or without an app. `app.input?.` still compiles
+  for the component that works with or without an app. **`useApp()` checks what the cast
+  promises (SIG-1385):** an `app.input` of `undefined` throws `SIGIL_APP_WITHOUT_INPUT`, after
+  the `SIGIL_USE_APP_OUTSIDE_APP` check, because `AppContext` is public and an embedder's
+  app with no router would otherwise be a `TypeError` far from the cause. A runtime
+  `=== undefined` and no change to a type: `runApp()` can never trip it, and what it returns
+  keeps `InputRouter | undefined`. `app.input?.` still compiles
   on the narrowed handle, so nothing broke; the examples, demos and docs that used it
   inside a body lost the `?.`, and so did the guards that threw on `undefined`. The test in
   `test/renderer/app.test.ts` is a type test, so `pnpm check` is where it fails: it assigns

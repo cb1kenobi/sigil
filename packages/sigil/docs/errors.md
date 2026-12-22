@@ -49,6 +49,22 @@ runApp(() => {
 });
 ```
 
+## SIGIL_APP_WITHOUT_INPUT
+
+useApp() found an app that has no input router.
+
+`useApp()` answers an `App` whose `input` is an `InputRouter`, so that a component body can register a key without guarding. `runApp()` always provides one: an app that refused to start never runs a component, and one that started has built its router first. This is raised when something else provided `AppContext` with an app of its own and left `input` out, rather than letting the missing router surface as a `TypeError` on `undefined` somewhere later.
+
+**Fix.** Give the app you provide an `input`, or run the component under `runApp()`. A component that can work without a router reads `AppContext` and checks.
+
+```js
+provideContext(AppContext, { exit() {} }, () => useApp()); // refused: no input
+runApp(() => {
+  const app = useApp(); // fine: runApp() built the router
+  return box();
+});
+```
+
 ## SIGIL_ASYNC_EFFECT
 
 An effect body may not be async.
