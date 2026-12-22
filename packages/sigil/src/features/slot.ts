@@ -2,8 +2,8 @@ import debug from '../debug/index.js';
 import { mountChains } from '../extensions/chain.js';
 import { diagnostic } from '../util/diagnostic.js';
 import { escapeControls } from '../util/escape-controls.js';
+import { builtWithSettledOff } from './built.js';
 import { FEATURE_NAME } from './list.js';
-import { builtWithSettled } from './settled.js';
 import type { FeatureInfo, FeatureName } from './types.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 
@@ -199,7 +199,7 @@ export function gatedOff(feature: unknown, where: () => string): boolean {
     // a build that settled a feature deleted its entry from `features` when it settled it off, and
     // a declaration in a module the build did not rewrite may still name it: that is a gate that is
     // closed, which is what the build would have made it, and not a schema that forgot a name
-    if (builtWithSettled()) {
+    if (builtWithSettledOff()) {
       return true;
     }
 

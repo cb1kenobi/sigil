@@ -403,7 +403,8 @@ export function foldDeclarations(
    * as off with nothing to look up.
    */
   function optionSpelling(object: ObjectExpression): { node: Node; text: string } | undefined {
-    // the type syntax around the literal goes with it: an `as const` is not part of a spelling
+    // what is around the literal -- parentheses, `as const` -- is left where it is, and the literal
+    // alone is replaced, so what is written is still source that parses
     let node: Node = object;
     let parent = parents.get(node);
     while (parent && ERASED.has(parent.type)) {
@@ -435,10 +436,17 @@ export function foldDeclarations(
       parent.arguments.length === 1 &&
       (() => {
         const callee = unwrapShallow(parent.callee as Expression);
+        if (callee.type !== 'MemberExpression') {
+          return false;
+        }
+        // `options.add()`, `cmd.options.add()`, `this.options.add()`: whatever holds the registry
+        const receiver = unwrapShallow(callee.object as Expression);
         return (
-          callee.type === 'MemberExpression' &&
-          unwrapShallow(callee.object as Expression).type === 'Identifier' &&
-          (unwrapShallow(callee.object as Expression) as { name: string }).name === 'options'
+          (receiver.type === 'Identifier' && receiver.name === 'options') ||
+          (receiver.type === 'MemberExpression' &&
+            !receiver.computed &&
+            receiver.property.type === 'Identifier' &&
+            receiver.property.name === 'options')
         );
       })();
 
@@ -460,7 +468,7 @@ export function foldDeclarations(
       )
       .map((member) => source.slice(member.start, member.end));
 
-    return { node, text: `{ ${[...carried, 'feature: false'].join(', ')} }` };
+    return { node: object, text: `{ ${[...carried, 'feature: false'].join(', ')} }` };
   }
 
   /** Whether a call registers a declaration: `options.add({ ... })`, `args.push({ ... })`. */

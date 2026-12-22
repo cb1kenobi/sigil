@@ -1212,7 +1212,7 @@ export default {
 
 `feature` is a string literal and never a function, so a build can read it. A name is
 an identifier, a feature is on or off and nothing else, and one that is not declared
-is a mistake the schema refuses (`SIGIL_FEATURE_UNKNOWN`). Where it is not on, the
+is a mistake the schema refuses (`SIGIL_FEATURE_UNKNOWN`) -- except in an app built with a feature settled off, where it is a gate that is closed. Where it is not on, the
 declaration is not registered: `deployer ship` is `Unexpected argument "ship"`, and
 `--turbo` is `Unknown option` even with `allowUnknownOptions` on, because it was
 never an undeclared option -- an app that passed it through would be answering a

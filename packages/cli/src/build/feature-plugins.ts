@@ -112,7 +112,7 @@ export function featurePlugins(options: FeaturePluginsOptions): FeaturePlugins {
        * Folds `getFeature()`, `useFeature()` and `setFeature()` called with the name of a settled
        * feature, so the branch that asked is dead code the minifier drops.
        *
-       * The filter is the text of the three names and not the module they are imported from, since
+       * The filter is the text of the three names or of the package's own name, and not the module they are imported from, since
        * a re-export, a namespace and a `require()` all mention them and one of those is a way of
        * reading that has to be refused rather than missed.
        */
@@ -146,7 +146,9 @@ export function featurePlugins(options: FeaturePluginsOptions): FeaturePlugins {
           severity: 'error',
         }));
 
-      return [...failures, ...missed];
+      // a module that failed reports nothing it removed, and the entry it would have removed is not
+      // a second thing wrong with the build
+      return failures.length ? [...failures] : missed;
     },
     plugins,
   };

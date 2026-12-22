@@ -201,7 +201,7 @@ export function settledOut(
 /**
  * The `define` entry the bundler is given for the settled names.
  *
- * Only the names settled **on**. A name settled off is removed from the schema by the rewrite
+ * Only the names settled **on**, and an empty name when anything is settled off. A name settled off is removed from the schema by the rewrite
  * (SIG-1368), so in the built app it is undeclared and reads `false` with no map to ask; keeping it
  * here would put the name in the bundle that the rewrite exists to take out. SIG-1367 held both,
  * for the stage where the schema's text still shipped.
@@ -214,10 +214,15 @@ export function settledOut(
  */
 export function featuresDefine(settled: ReadonlyMap<string, boolean>): Record<string, string> {
   const on = Object.fromEntries([...settled].filter(([, value]) => value));
+  const anyOff = [...settled.values()].includes(false);
 
-  // written even where it is `{}`, because that is how a built app knows it was built with a
-  // feature settled, which is what closes a gate that names one this build took out
-  return settled.size === 0 ? {} : { [FEATURES_DEFINE]: quote(JSON.stringify(on)) };
+  // an empty name, which no feature can have, says that something was settled off and says nothing
+  // of what: it is how a built app knows a gate that names an undeclared feature names one this
+  // build took out, and is closed for it, where a typo in a build that took nothing out is still
+  // an error
+  return settled.size === 0
+    ? {}
+    : { [FEATURES_DEFINE]: quote(JSON.stringify(anyOff ? { ...on, '': false } : on)) };
 }
 
 /**

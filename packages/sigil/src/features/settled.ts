@@ -36,7 +36,8 @@ export function settledFeatures(): ReadonlyMap<string, boolean> {
     const parsed: unknown = JSON.parse(__SIGIL_FEATURES__);
     if (parsed !== null && typeof parsed === 'object') {
       for (const [name, value] of Object.entries(parsed)) {
-        if (typeof value === 'boolean') {
+        // the empty name is the build's mark that something was settled off, and is no feature
+        if (name !== '' && typeof value === 'boolean') {
           settled.set(name, value);
         }
       }
@@ -47,18 +48,4 @@ export function settledFeatures(): ReadonlyMap<string, boolean> {
   }
 
   return settled;
-}
-
-/**
- * Whether this app was built with a feature settled, one way or the other.
- *
- * A name settled off is in no byte of the build, so what a built app knows of it is that it is not
- * declared -- and a gate that names it, in a module the build did not rewrite, reads that as
- * closed (SIG-1368). `settledFeatures()` cannot say, since a build that settled only names off
- * writes `{}`.
- *
- * @returns Whether the build wrote the define.
- */
-export function builtWithSettled(): boolean {
-  return typeof __SIGIL_FEATURES__ === 'string';
 }

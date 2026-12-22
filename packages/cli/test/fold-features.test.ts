@@ -6,7 +6,7 @@ import { tempDir } from './temp.ts';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -350,13 +350,13 @@ export default {
     expect(code).toBe(`export default { options: { turbo: { feature: false } } };`);
   });
 
-  it('should keep an option written in parentheses or with a type assertion, and drop the wrapper with it', () => {
+  it('should keep an option written in parentheses or with a type assertion, and leave the wrapper where it was', () => {
     const { code } = declarations(
       `export default { options: { '--a': ({ feature: 'off' }), '--b': { feature: 'off' } as const } };`
     );
 
     expect(code).toBe(
-      `export default { options: { '--a': { feature: false }, '--b': { feature: false } } };`
+      `export default { options: { '--a': ({ feature: false }), '--b': { feature: false } as const } };`
     );
   });
 
@@ -368,6 +368,25 @@ export default {
     expect(code).toBe(
       `export default { options: { '-q': { name: 'quick', alias: ['--fast'], negate: true, feature: false } } };`
     );
+  });
+
+  it('should keep an option in parentheses where it is not in a map, and still parse', () => {
+    const { code } = declarations(
+      `export const mk = () => ({ format: '--x', desc: 'd', feature: 'off' });\n({ format: '--y', feature: 'off' });`
+    );
+
+    expect(code).toBe(
+      `export const mk = () => ({ format: '--x', feature: false });\n({ format: '--y', feature: false });`
+    );
+  });
+
+  it('should keep a name-only option whatever holds the registry it is added to', () => {
+    const { code } = declarations(
+      `export default { hook({ cmd }) { cmd.options.add({ name: 'turbo', feature: 'off' }); this.options.add({ name: 'fast', feature: 'off' }); } };`
+    );
+
+    expect(code).toContain(`cmd.options.add({ name: 'turbo', feature: false })`);
+    expect(code).toContain(`this.options.add({ name: 'fast', feature: false })`);
   });
 
   it('should keep an option handed to options.add() by its name alone', () => {
@@ -600,6 +619,21 @@ describe('featurePlugins', () => {
     ]);
   });
 
+  it('should not add a second complaint about the schema where it failed', () => {
+    const { finish, plugins } = featurePlugins({ own: () => true, schema: FILE, settled: SETTLED });
+
+    expect(
+      transform(
+        plugins[0]!,
+        `const d = { feature: 'off', desc: 'x' };\nexport default { features: { off: {} } };`,
+        FILE
+      )
+    ).toBeNull();
+    expect(finish().map((one) => one.message)).toEqual([
+      expect.stringContaining('the build can delete one only where'),
+    ]);
+  });
+
   it('should collect what each plugin refuses, and hand it back once the bundle is made', () => {
     const { finish, plugins } = featurePlugins({ own: () => true, schema: FILE, settled: SETTLED });
     const [declaring, reading] = plugins;
@@ -617,7 +651,6 @@ describe('featurePlugins', () => {
     expect(finish().map((one) => one.message)).toEqual([
       expect.stringContaining('the build can delete one only where'),
       expect.stringContaining('is used as a value rather than called'),
-      expect.stringContaining('the `features` entry of "off"'),
     ]);
   });
 
@@ -832,7 +865,7 @@ describe('sigil build, folding settled features out of the code', () => {
 
     // the one the map holds is the one whose name may stay; the other is in no byte of the output
     expect(everything(out)).not.toContain(NAME);
-    expect(everything(out)).toContain('{"zqAmberKeep":true}');
+    expect(everything(out)).toContain('{"zqAmberKeep":true,"":false}');
     expect(ask(['open'], '-zqAmberKeep').stdout).toContain('amber=true');
   }, 60_000);
 
@@ -949,7 +982,7 @@ describe('sigil build, folding settled features out of the code', () => {
       writeFileSync(join(outside, 'schema.js'), schema);
       writeFileSync(
         join(app, 'src', 'index.js'),
-        `export { default } from ${JSON.stringify(join(outside, 'schema.js'))};\n`
+        `export { default } from ${JSON.stringify(displayPath(relative(join(app, 'src'), join(outside, 'schema.js'))))};\n`
       );
 
       const { err } = await build({ [NAME]: false });

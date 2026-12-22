@@ -4532,7 +4532,9 @@ every declaration.
   config value is a `CLIError` (the app's config rather than the schema, and a message for the
   person who wrote it); and `SIGIL_FEATURE_UNKNOWN` is a
   declaration's `feature:` naming nothing declared -- found when the declaration is built,
-  so a typo is a failure on every run rather than a command that is quietly always off.
+  so a typo is a failure on every run rather than a command that is quietly always off -- except in an
+  app built with a feature settled off, where an undeclared gate is closed ("A gate that names a
+  feature the build took out", below).
 - **The order is the environment, then the config, then the app's function, then the
   default, and the first that has an answer wins** (the owner decided that the environment
   always wins). The environment is **one list variable**, `<NAME>_FEATURES`, upper-cased
@@ -4628,15 +4630,17 @@ every declaration.
     build cannot be asked to skip it; the settle tests pin what the tree loses instead.
   - **The map holds the names settled on and none settled off (SIG-1368).** A name settled off
     is in no byte of the bundle, and the map is a byte of it, so the define is `{"a":true}`, and
-    `{}` when nothing is settled on -- written anyway, since its presence is how a built app knows it was built with
-    a feature settled (`builtWithSettled()`). The runtime's rule is unchanged and needs nothing for it: a
+    `{}` when nothing is settled on, plus an empty name when anything is settled **off**, which no
+    feature can have and which is how a built app knows it was built with one
+    (`builtWithSettledOff()`, in a file of its own so that the root entry does not carry the map's reader). The runtime's rule is unchanged and needs nothing for it: a
     name the store does not hold is _undeclared_, which reads `false`, and `setFeature()` of it
     throws `SIGIL_FEATURE_UNKNOWN` -- so a read the build could not fold still answers `false`
     for a name settled off. **The promise is scoped and the docs say what it is.** `sigil build`
     and `sigil package` leave no _recognisable reference_ to a feature settled off, and no module
     behind a settled-off command, in what they write: `bundleOnce()` runs two rolldown transforms
     over the app's own modules (`sigil:feature-declarations`, `sigil:feature-reads`, built by
-    `featurePlugins()` and selected by id and by the text `feature` or a read's name), and
+    `featurePlugins()` and selected by id and by the text `feature`, or by a read's name or the package's own, which is how a
+    namespace used as a value is found), and
     anything neither can read is a build **failure**, never a silent leftover. What it does not
     cover is written in `sigil-json.md` under "What the promise does not cover" and each item is
     a decision, not an oversight: a wrapper (`isOn(name)`), `getFeature(variable)` (the runtime
@@ -4676,9 +4680,10 @@ every declaration.
     module the build does not rewrite -- a dependency, a shared helper outside the root -- may still
     declare `feature: 'x'` for a name this build settled off, and the schema no longer declares it:
     `gatedOff()` answered `SIGIL_FEATURE_UNKNOWN`, which crashed a command that was open. In an
-    app built with anything settled (`builtWithSettled()`: the define is written even as `{}`) an
-    undeclared name in a gate is a gate that is closed, which is what the build would have made it.
-    An unbuilt app keeps the error, and so does a typo in a built one that settled nothing. A
+    app built with a feature settled **off** (`builtWithSettledOff()`: the define carries an empty
+    name) an undeclared name in a gate is a gate that is closed, which is what the build would have
+    made it. An unbuilt app keeps the error, and so does a typo in a build that settled names on and
+    took none out; a typo in one that did is closed and not reported, which is the price. A
     hand-written `feature: false` on any declaration reads the same as a build-written one: closed.
   - **A read of a settled feature is a constant (`fold-reads.ts`).** `getFeature('x')` is the
     boolean; `useFeature('x')` is a `new Computed(() => v)`, imported from

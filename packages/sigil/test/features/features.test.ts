@@ -225,7 +225,8 @@ describe('a gate in a built app that names a feature the build settled off', () 
   });
 
   it('should be closed rather than an error, in an app built with something settled', async () => {
-    vi.stubGlobal('__SIGIL_FEATURES__', '{}');
+    // the mark the build writes beside what it settled, which names nothing
+    vi.stubGlobal('__SIGIL_FEATURES__', '{"":false}');
     const out = await runCommand({
       argv: ['deploy2'],
       schema: gated({ features: { other: { default: true } } }),
@@ -233,6 +234,16 @@ describe('a gate in a built app that names a feature the build settled off', () 
 
     expect(out.err).toContain('Unexpected argument "deploy2"');
     expect(out.err).not.toContain('SIGIL_FEATURE_UNKNOWN');
+  });
+
+  it('should still be an error where the build settled names on and took nothing out', async () => {
+    vi.stubGlobal('__SIGIL_FEATURES__', '{"other":true}');
+    const out = await runCommand({
+      argv: ['deploy2'],
+      schema: gated({ features: { other: { default: true } } }),
+    });
+
+    expect(out.err).toContain('which the schema does not declare');
   });
 
   it('should still be an error in an app that was not built with any', async () => {
