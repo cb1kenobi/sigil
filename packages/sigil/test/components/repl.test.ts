@@ -1,5 +1,5 @@
 import type { AutocompleteRange } from '../../src/components/autocomplete.js';
-import { text } from '../../src/components/prompt.js';
+import { textPrompt } from '../../src/components/prompt.js';
 import { createHistory } from '../../src/components/repl-history.js';
 import {
   createRepl,
@@ -1128,7 +1128,7 @@ describe('a command that takes the terminal', () => {
       onSubmit: async (line) => {
         ran.push(line);
         if (line === 'name') {
-          answers.push(await text({ frameMs: 0, message: 'Name?', terminal: term.terminal }));
+          answers.push(await textPrompt({ frameMs: 0, message: 'Name?', terminal: term.terminal }));
         }
       },
     });

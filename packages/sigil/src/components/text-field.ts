@@ -1,7 +1,7 @@
 /**
  * A text field: one line of editable text, as an element a tree can hold.
  *
- * The `text()` prompt's editor without the prompt around it. A prompt mounts a
+ * `textPrompt()`'s editor without the prompt around it. A prompt mounts a
  * live region of its own and resolves a promise, so it cannot sit inside another
  * tree -- and a rename dialog, a login form or a settings screen is exactly that.
  * This is the field on its own: focusable, edited with the keys the prompt

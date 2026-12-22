@@ -25,7 +25,7 @@
  * under the question. Either way it ends by printing the values the prompts
  * resolved with, since where an answer is drawn changes nothing about what it is.
  */
-import { PromptError, select, sort, text, toggle } from '@ttylabs/sigil/components';
+import { PromptError, select, sort, textPrompt, toggle } from '@ttylabs/sigil/components';
 import { createTestTerminal, KEYS, tick } from '@ttylabs/sigil/testing';
 
 const QUESTION = 'Which change should we apply first?';
@@ -46,10 +46,10 @@ const prompts = [
     name: 'sort(), whose answer is the whole order',
   },
   {
-    ask: (where) => text({ ...where, message: QUESTION }),
+    ask: (where) => textPrompt({ ...where, message: QUESTION }),
     key: 'text',
     keys: ['Show the diff', KEYS.enter],
-    name: 'text(), which used to cut the answer rather than stack it',
+    name: 'textPrompt(), which used to cut the answer rather than stack it',
   },
   {
     ask: (where) => toggle({ ...where, message: 'Send a notification for every change?' }),

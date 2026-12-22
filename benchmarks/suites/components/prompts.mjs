@@ -25,7 +25,7 @@ import { assertColoured, clack, Enquirer, inquirer, prompts } from './competitor
 import { createRig, type } from './fake-tty.mjs';
 import { replay } from './replay.mjs';
 import { strip } from '@ttylabs/sigil/ansi';
-import { confirm, multiselect, select, text } from '@ttylabs/sigil/components/prompt';
+import { confirm, multiselect, select, textPrompt } from '@ttylabs/sigil/components/prompt';
 import { KEYS } from '@ttylabs/sigil/testing';
 import { performance } from 'node:perf_hooks';
 
@@ -195,7 +195,7 @@ export const contenders = [
     name: 'sigil prompts',
     package: '@ttylabs/sigil',
     ask: {
-      text: (rig) => text({ message: KINDS.text.message, terminal: rig.terminal }),
+      text: (rig) => textPrompt({ message: KINDS.text.message, terminal: rig.terminal }),
       confirm: (rig) => confirm({ message: KINDS.confirm.message, terminal: rig.terminal }),
       select: (rig) =>
         select({ message: KINDS.select.message, choices: CHOICES, terminal: rig.terminal }),

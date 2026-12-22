@@ -8,7 +8,7 @@ import {
   multiline,
   offsetIn,
   PromptError,
-  text,
+  textPrompt,
 } from '../../src/components/prompt.js';
 import {
   arrange,
@@ -245,7 +245,7 @@ describe('multiline()', () => {
       // the claim is per prompt, so the one prompt that asks for it must not have
       // changed the answer for the four that do not
       const ui = screenSetup();
-      const answer = settle(text({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal }));
+      const answer = settle(textPrompt({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal }));
 
       await type(ui.stdin, 'x', CTRL_D);
 
@@ -1106,7 +1106,7 @@ describe('multiline()', () => {
   });
 
   describe('a paste', () => {
-    it('should keep the line breaks, which is the inverse of what text() does', async () => {
+    it('should keep the line breaks, which is the inverse of what textPrompt() does', async () => {
       const ui = screenSetup();
       const answer = multiline({ ansi: ui.ansi, message: 'Hm', terminal: ui.terminal });
 
@@ -1119,7 +1119,7 @@ describe('multiline()', () => {
       // the inversion asserted as an inversion rather than as two claims: the
       // same bytes, the two fields, the two answers
       const ui = screenSetup();
-      const answer = text({ ansi: ui.ansi, message: 'Hm', terminal: ui.terminal });
+      const answer = textPrompt({ ansi: ui.ansi, message: 'Hm', terminal: ui.terminal });
 
       await type(ui.stdin, `${PASTE_START}one\ntwo${PASTE_END}`, ENTER);
 

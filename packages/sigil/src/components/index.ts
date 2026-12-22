@@ -154,7 +154,7 @@ export {
   separator,
   type Separator,
   type SubmitKey,
-  text,
+  textPrompt,
   type TextOptions,
 } from './subpaths/prompt.js';
 export { type LineLexer } from './subpaths/token.js';

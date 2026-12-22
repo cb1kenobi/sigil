@@ -19,7 +19,7 @@
  * Piped there is nobody to ask, so the second half sends the keys a person would
  * have typed through a test terminal and prints the screen after each one.
  */
-import { confirm, group, select, text } from '@ttylabs/sigil/components';
+import { confirm, group, select, textPrompt } from '@ttylabs/sigil/components';
 import { createTestTerminal, KEYS, pressEscape, tick } from '@ttylabs/sigil/testing';
 
 /**
@@ -47,7 +47,8 @@ function ask(opts) {
 
     // `value` first and the step after it: the first time through the field
     // opens on the suggestion, and every time after on what was typed
-    name: (_answers, step) => text({ ...opts, message: 'Project name', value: 'my-app', ...step }),
+    name: (_answers, step) =>
+      textPrompt({ ...opts, message: 'Project name', value: 'my-app', ...step }),
 
     ok: ({ name, pm }, step) =>
       confirm({ ...opts, message: `Create ${name} with ${pm}?`, ...step }),

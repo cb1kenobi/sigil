@@ -96,7 +96,7 @@
       "terminal",
       "theme"
     ],
-    "signature": "function text(opts: TextOptions): Promise<string>"
+    "signature": "function textPrompt(opts: TextOptions): Promise<string>"
   },
   "keys": [
     {
@@ -122,7 +122,7 @@
       ]
     }
   ],
-  "registryDescription": "The six prompts: text, multiline, password, confirm, select and multiselect",
+  "registryDescription": "The six prompts: textPrompt, multiline, password, confirm, select and multiselect",
   "source": "packages/sigil/src/components/prompt.ts",
   "views": {
     "accessible": {

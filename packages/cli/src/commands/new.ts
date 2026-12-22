@@ -45,7 +45,7 @@ import {
   type Tui,
 } from '../scaffold/index.ts';
 import { command, type AnyCommand, CLIError } from '@ttylabs/sigil';
-import { confirm, select, text } from '@ttylabs/sigil/components/prompt';
+import { confirm, select, textPrompt } from '@ttylabs/sigil/components/prompt';
 import { writeOut, writeTo } from '@ttylabs/sigil/output';
 import { expand } from '@ttylabs/sigil/paths';
 import { which } from '@ttylabs/sigil/which';
@@ -414,7 +414,7 @@ async function askName(given: string | undefined, yes: boolean, parent: string):
   }
 
   return (
-    await text({
+    await textPrompt({
       message: 'What is it called?',
       validate: (value) => typedNameProblem(value, parent),
     })
@@ -596,7 +596,7 @@ export async function askTui(
   // no default: the name is the command somebody types every time they open the
   // app, so it is theirs to choose, and an empty answer cannot be submitted
   const command = (
-    await text({
+    await textPrompt({
       message: 'What is the command called?',
       validate: (value) => commandNameProblem(value.trim()),
     })

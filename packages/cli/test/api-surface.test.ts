@@ -562,16 +562,16 @@ describe('documentedIn()', () => {
         '',
         '#### Prompts',
         '',
-        '`text()` asks.',
+        '`textPrompt()` asks.',
         '',
         '`commandPalette`, from `@ttylabs/sigil/components/palette`.',
       ].join('\n')
     );
-    expect(documented.get('./components')?.has('text')).toBe(true);
-    expect(documented.get('./components/prompt')?.has('text')).toBeFalsy();
+    expect(documented.get('./components')?.has('textPrompt')).toBe(true);
+    expect(documented.get('./components/prompt')?.has('textPrompt')).toBeFalsy();
     expect(documented.get('./components/palette')?.has('commandPalette')).toBe(true);
     expect(documented.get('./components')?.has('commandPalette')).toBe(true);
-    expect(documented.get('./components/palette')?.has('text')).toBeFalsy();
+    expect(documented.get('./components/palette')?.has('textPrompt')).toBeFalsy();
   });
 
   it('should not read the words of an import path in a prose span as names', () => {

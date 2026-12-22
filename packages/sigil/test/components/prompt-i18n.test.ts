@@ -1,5 +1,11 @@
 import { commandPalette } from '../../src/components/palette.js';
-import { confirm, multiline, multiselect, select, text } from '../../src/components/prompt.js';
+import {
+  confirm,
+  multiline,
+  multiselect,
+  select,
+  textPrompt,
+} from '../../src/components/prompt.js';
 import { type Catalog, loadCatalog } from '../../src/i18n/index.js';
 import { parse } from '../../src/parser/parse.js';
 import type { ParseState, Schema } from '../../src/types.js';
@@ -361,9 +367,9 @@ describe('a translated prompt that cannot be answered', () => {
     });
     const ui = screenSetup({ inputTTY: false });
 
-    await expect(text({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal })).rejects.toThrow(
-      'Kann "Name?" nicht fragen: die Eingabe ist kein Terminal'
-    );
+    await expect(
+      textPrompt({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal })
+    ).rejects.toThrow('Kann "Name?" nicht fragen: die Eingabe ist kein Terminal');
   });
 
   it('should translate the message for a stdin that ended', async () => {
@@ -371,7 +377,7 @@ describe('a translated prompt that cannot be answered', () => {
       'Input ended before the prompt was answered': 'Eingabe endete vor der Antwort',
     });
     const ui = screenSetup();
-    const answer = settle(text({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal }));
+    const answer = settle(textPrompt({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal }));
 
     await tick();
     ui.stdin.end();
@@ -382,7 +388,7 @@ describe('a translated prompt that cannot be answered', () => {
   it('should translate the message for an abort', async () => {
     await translated({ Cancelled: 'Abgebrochen' });
     const ui = screenSetup();
-    const answer = settle(text({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal }));
+    const answer = settle(textPrompt({ ansi: ui.ansi, message: 'Name?', terminal: ui.terminal }));
 
     await type(ui.stdin, '\u0003');
 

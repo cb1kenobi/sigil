@@ -1,4 +1,4 @@
-import { confirm, select, text } from '../../src/components/index.js';
+import { confirm, select, textPrompt } from '../../src/components/index.js';
 import { runLinePrompt } from '../../src/components/prompt.js';
 import { DISABLE_PASTE } from '../../src/terminal/sequences.js';
 import { setup, tick } from './helpers.js';
@@ -66,7 +66,7 @@ describe('a prompt answered on a terminal whose write fails at detach', () => {
   it('should resolve with the answer and report the failure once (SIG-692)', async () => {
     const heard: unknown[] = [];
     const ui = detachFails();
-    const answer = text({
+    const answer = textPrompt({
       message: 'name?',
       onError: (error) => void heard.push(error),
       terminal: ui.terminal,
@@ -98,7 +98,7 @@ describe('a prompt answered on a terminal whose write fails at detach', () => {
 
   it('should resolve and say nothing when the caller gave no onError (SIG-692)', async () => {
     const ui = detachFails();
-    const answer = text({ message: 'name?', terminal: ui.terminal });
+    const answer = textPrompt({ message: 'name?', terminal: ui.terminal });
     await tick();
     ui.stdin.send('a');
     await tick();
@@ -114,7 +114,7 @@ describe('a prompt given up on a terminal whose write fails at detach', () => {
   it('should reject with what ended it, not with the write (SIG-692)', async () => {
     const heard: unknown[] = [];
     const ui = detachFails();
-    const answer = text({
+    const answer = textPrompt({
       message: 'name?',
       onError: (error) => void heard.push(error),
       terminal: ui.terminal,
@@ -135,7 +135,7 @@ describe('a prompt given up on a terminal whose write fails at detach', () => {
     const heard: unknown[] = [];
     const ui = detachFails();
     const controller = new AbortController();
-    const answer = text({
+    const answer = textPrompt({
       message: 'name?',
       onError: (error) => void heard.push(error),
       signal: controller.signal,
@@ -155,7 +155,7 @@ describe('a prompt given up on a terminal whose write fails at detach', () => {
 
   it('should reject when the input ends, whatever the write does (SIG-692)', async () => {
     const ui = detachFails();
-    const answer = text({ message: 'name?', terminal: ui.terminal });
+    const answer = textPrompt({ message: 'name?', terminal: ui.terminal });
     const caught = answer.catch((error: unknown) => error);
     await tick();
     ui.stdin.end();
@@ -172,7 +172,7 @@ describe('a prompt asked as lines, on a terminal whose write fails at detach', (
   it('should resolve with the answer and report the failure once (SIG-692)', async () => {
     const heard: unknown[] = [];
     const ui = detachFails();
-    const answer = text({
+    const answer = textPrompt({
       accessible: true,
       message: 'name?',
       onError: (error) => void heard.push(error),
@@ -194,7 +194,7 @@ describe('a prompt asked as lines, on a terminal whose write fails at detach', (
   it('should reject with what cancelled it, not with the write (SIG-692)', async () => {
     const heard: unknown[] = [];
     const ui = detachFails();
-    const answer = text({
+    const answer = textPrompt({
       accessible: true,
       message: 'name?',
       onError: (error) => void heard.push(error),
@@ -249,7 +249,7 @@ describe('a prompt asked as lines, on a terminal whose write fails at detach', (
       }
       return write(chunk);
     };
-    const answer = text({ accessible: true, message: 'name?', terminal: ui.terminal });
+    const answer = textPrompt({ accessible: true, message: 'name?', terminal: ui.terminal });
 
     await expect(answer).rejects.toThrow('pipe broke');
     // the router was stopped rather than left reading with a raw stdin

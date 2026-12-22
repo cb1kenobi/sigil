@@ -500,7 +500,7 @@ toolchain's one reader.
   question nobody was shown. It is set after the caller's options rather than
   before, so it cannot be overridden: a prompt that could be silenced is a hang.
   What that costs is that a prompt **discards** the value, so it cannot refuse a
-  bad one -- `text({ quiet: 'nope' })` asks its question where
+  bad one -- `textPrompt({ quiet: 'nope' })` asks its question where
   `createSpinner({ quiet: 'nope' })` throws, which is the throw timing differing
   rather than the strictness.
 

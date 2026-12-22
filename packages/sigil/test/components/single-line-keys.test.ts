@@ -3,7 +3,7 @@ import { list } from '../../src/components/list.js';
 import { number } from '../../src/components/number.js';
 import { commandPalette } from '../../src/components/palette.js';
 import { path } from '../../src/components/path.js';
-import { password, type PromptError, text } from '../../src/components/prompt.js';
+import { password, type PromptError, textPrompt } from '../../src/components/prompt.js';
 import { createInput } from '../../src/input/index.js';
 import { parse } from '../../src/parser/parse.js';
 import type { ParseState } from '../../src/types.js';
@@ -13,7 +13,7 @@ import { describe, expect, it } from 'vitest';
 /**
  * The key table every single-line field shares (SIG-410).
  *
- * It was written out once per field, and the copies drifted: `text()` ignored
+ * It was written out once per field, and the copies drifted: `textPrompt()` ignored
  * Ctrl-W, Ctrl-K, Alt-B, Alt-F and Alt-Backspace while `TextField` took them. The
  * same keys are driven through every field here, over the same value, and each is
  * asked what it holds -- so a field that stops sharing the table, or a new one
@@ -107,9 +107,9 @@ const fields: Record<string, () => Promise<Asked>> = {
     const done = quiet(path({ ansi: ui.ansi, message: 'Pick', terminal: ui.terminal }));
     return Promise.resolve({ done, read: () => after(ui, 'Pick'), ui });
   },
-  text() {
+  textPrompt() {
     const ui = screenSetup({ columns: 60 });
-    const done = quiet(text({ ansi: ui.ansi, message: 'Pick', terminal: ui.terminal }));
+    const done = quiet(textPrompt({ ansi: ui.ansi, message: 'Pick', terminal: ui.terminal }));
     return Promise.resolve({ done, read: () => after(ui, 'Pick'), ui });
   },
 };

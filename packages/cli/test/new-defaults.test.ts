@@ -34,7 +34,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('@ttylabs/sigil/components/prompt', () => ({
   confirm: vi.fn(async (options: { default?: boolean }) => options.default ?? true),
   select: vi.fn(async (options: { value?: unknown }) => options.value),
-  text: vi.fn(async () => ''),
+  textPrompt: vi.fn(async () => ''),
 }));
 
 const REAL = { ...DEFAULTS };

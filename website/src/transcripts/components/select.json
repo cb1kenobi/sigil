@@ -124,7 +124,7 @@
       "output": "\u001b[33m⚠ \u001b[0mNo answer, using us-east-1\n\u001b[32m✔ \u001b[0mDeploying to us-east-1"
     }
   },
-  "registryDescription": "The six prompts: text, multiline, password, confirm, select and multiselect",
+  "registryDescription": "The six prompts: textPrompt, multiline, password, confirm, select and multiselect",
   "source": "packages/sigil/src/components/prompt.ts",
   "views": {
     "accessible": {

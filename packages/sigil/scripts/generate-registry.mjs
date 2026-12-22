@@ -94,7 +94,7 @@ const ENTRIES = [
     name: 'large-text',
   },
   {
-    desc: 'The six prompts: text, multiline, password, confirm, select and multiselect',
+    desc: 'The six prompts: textPrompt, multiline, password, confirm, select and multiselect',
     name: 'prompt',
   },
   {

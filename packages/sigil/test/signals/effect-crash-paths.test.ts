@@ -23,7 +23,7 @@
  */
 
 import { createDecrypt, type Decrypt } from '../../src/components/decrypt.js';
-import { select, text as ask } from '../../src/components/index.js';
+import { select, textPrompt as ask } from '../../src/components/index.js';
 import { box, text as label } from '../../src/element/index.js';
 import { main } from '../../src/index.js';
 import { createInput } from '../../src/input/index.js';

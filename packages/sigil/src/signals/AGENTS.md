@@ -996,6 +996,16 @@ the entry it belongs to.
   now rather than branding the type; a brand would be a change to what `createContext()`
   returns.
 
+**`effect()`/`resource()` and `createEffect()`/`createResource()` are two families, and the
+difference is documented rather than renamed (SIG-1271).** The first pair is on `signals` and
+has no owner: it lives until the disposer it returned (or `resource().dispose()`) is called. The
+second is on `renderer`, belongs to the current owner and is disposed with the component. The
+names stay, because the signals layer sits below the owner tree and `effect()` is the TC39-shaped
+name; the README's `sigil/signals` section opens with a two-row table, the `sigil/renderer`
+section points back at it, and the skill carries the same table. A coded diagnostic for a bare
+`effect()` in a body, which an earlier version of the ticket proposed, was not part of this
+decision and is not here.
+
 ### A resource: an async value, built on the graph and not in it
 
 `resource()` (`src/signals/resource.ts`) and the renderer's `createResource()`

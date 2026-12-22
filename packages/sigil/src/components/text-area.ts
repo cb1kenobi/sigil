@@ -2,7 +2,7 @@
  * A text area: several lines of editable text, as an element a tree can hold.
  *
  * The `multiline()` prompt's editor without the prompt around it, the way
- * `TextField()` is `text()`'s -- for a commit message box, a notes pane, or an
+ * `TextField()` is `textPrompt()`'s -- for a commit message box, a notes pane, or an
  * editor a full-screen app is built around. It is built from what the prompt is
  * built from: `editing.ts` for every edit, `layoutField()` for where each cluster
  * of a line goes, `offsetIn()` for the column a vertical move aims at, and the

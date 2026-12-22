@@ -30,7 +30,7 @@ import {
   isCancel,
   outro,
   select,
-  text,
+  textPrompt,
 } from '@ttylabs/sigil/components';
 import { createTestTerminal, ctrl, KEYS, tick } from '@ttylabs/sigil/testing';
 
@@ -46,7 +46,7 @@ import { createTestTerminal, ctrl, KEYS, tick } from '@ttylabs/sigil/testing';
 function ask(opts) {
   return group(
     {
-      name: () => text({ ...opts, message: 'Project name', default: 'my-app' }),
+      name: () => textPrompt({ ...opts, message: 'Project name', default: 'my-app' }),
 
       // the choices are a function of an earlier answer, which is a closure over
       // what the group handed this step

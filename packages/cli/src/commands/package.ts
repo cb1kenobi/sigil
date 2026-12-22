@@ -132,7 +132,7 @@ import {
   utilityRules,
 } from './_inspect.ts';
 import { command, type AnyCommand, CLIError } from '@ttylabs/sigil';
-import { PromptError, select, text } from '@ttylabs/sigil/components/prompt';
+import { PromptError, select, textPrompt } from '@ttylabs/sigil/components/prompt';
 import { table } from '@ttylabs/sigil/components/table';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { canReadKeys } from '@ttylabs/sigil/input';
@@ -1009,7 +1009,7 @@ async function askRuntime(target: Target): Promise<Spec> {
   // "the exact version our other service pins", which is the ordinary reason to
   // care about a version at all
   const runtime = picked.slice('custom:'.length);
-  const typed = await text({
+  const typed = await textPrompt({
     message: `Which ${runtime} version?`,
     placeholder: runtime === 'bun' ? '1.3.14' : '26.12.1',
   });

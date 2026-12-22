@@ -1041,7 +1041,7 @@ broken in both directions, neither caused by translation.
   it does, the tail is what decides. One expression rather than a second
   mechanism, and it is the same change that fixed the clipping.
 
-- **Nothing about `text()`, `password()` or `select()` moved**, and that is
+- **Nothing about `textPrompt()`, `password()` or `select()` moved**, and that is
   measured rather than read off the code. By construction each passes no tail,
   `Math.max(1, 0)` is the `- 1` that was there, and `rest` is the same number it
   was -- and "by construction" is exactly the kind of claim this file records as

@@ -4506,6 +4506,24 @@ what `terminal.height` answers when there is no terminal to ask.
 Prompts, a spinner, a progress bar, and a table. Plain functions that render
 strings into a live region — no virtual DOM and no reconciler, because the
 render target is text: re-rendering a frame and diffing lines _is_ the diff.
+Most of them also come as elements for a full-screen app, which the next table sorts out.
+
+#### The forms a component comes in
+
+A component can come in up to five forms, and the name says which one you are
+calling. Not every component has every form: a prompt is only the lowercase
+function, and `Badge` is one that has the first three.
+
+| Form                                  | Returns                                                                               | Use it for                                                                                   |
+| ------------------------------------- | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `badge()`, `table()`, `select()`      | A string, or what a prompt was answered with                                          | A plain CLI: you print the string, or the prompt asks and waits                              |
+| `Badge`, `Button`, `Tabs`             | An `Element`, built from props                                                        | A full-screen app, in JSX or the `ui` tag: `<Badge label="PASS" />`                          |
+| `badgeView()`, `tableView()`          | The built tree: an `Element`, or an `{ element, width }` pair where the width matters | Your own component, or a table cell. On the component's own subpath, not the barrel          |
+| `createSpinner()`, `createProgress()` | A handle you drive: it starts, updates and stops                                      | Work whose state changes over time. The handle draws itself in a live region                 |
+| `describeButton()`, `describeTabs()`  | A function that takes the descriptions back off                                       | Telling a router what a control's keys do, for a key-help footer. On the component's subpath |
+
+The lowercase and `*View()` forms need no running app, so a test can call them
+directly. The PascalCase form is the one a tree mounts.
 
 #### Import a component from its own subpath
 
@@ -4553,7 +4571,7 @@ from it. Importing two subpaths loads the stack they share once.
 
 ```js
 import {
-  text,
+  textPrompt,
   multiline,
   password,
   confirm,
@@ -4561,7 +4579,7 @@ import {
   multiselect,
 } from '@ttylabs/sigil/components/prompt';
 
-const name = await text({ message: 'Project name', default: 'my-app' });
+const name = await textPrompt({ message: 'Project name', default: 'my-app' });
 const secret = await password({ message: 'Token' });
 const ok = await confirm({ message: 'Continue?' });
 
@@ -4577,12 +4595,12 @@ const features = await multiselect({
 });
 ```
 
-`text()` takes `default`, `placeholder`, `mask`, and a `validate` that may be
+`textPrompt()` takes `default`, `placeholder`, `mask`, and a `validate` that may be
 async — return a string to reject the answer with that message.
 
 **A prompt can name the option that answers it**, so a run with nobody to ask --
 an agent, a CI job, a script -- has a way past it and is told what that way is.
-`text()`, `password()`, `confirm()`, `select()` and `multiselect()` take `option`,
+`textPrompt()`, `password()`, `confirm()`, `select()` and `multiselect()` take `option`,
 an option's spelling or an argument's name, and the `state` the command's `run()`
 was handed:
 
@@ -4612,7 +4630,7 @@ answers no with nothing else declared. Where only `--yes` is declared, `--no-yes
 an undeclared option, and an undeclared `no-` is not read as negation, so it answers
 nothing: the prompt still asks, and a schema with `allowUnknownOptions: false` refuses it. A given value is
 held to what a typed one is: `select()` and `multiselect()` refuse a value that is
-not one of the choices on offer, a disabled one included, and `text()` runs its
+not one of the choices on offer, a disabled one included, and `textPrompt()` runs its
 `validate`, each as `invalid-value`. `min` and `max` are about what a person ticks
 and are not applied. Naming an option the command does not declare, or passing
 `option` without `state`, is a `PromptError`: that is the app's mistake, not the
@@ -4632,7 +4650,7 @@ is usually an earlier answer to a question that has since changed.
 `commandPalette()`, from `@ttylabs/sigil/components/palette`, takes none: it is
 not asked for a value.
 
-Editing keys are the usual ones, and the same in every single-line field -- `text()`,
+Editing keys are the usual ones, and the same in every single-line field -- `textPrompt()`,
 `number()`, `path()`, `list()`, `autocomplete()`, the palette's query and
 `TextField` -- through `editLine()` in `@ttylabs/sigil/components/editing` (its
 `EditLineOptions` is `{ words }`, and `words: false` is how `password()` leaves the
@@ -4660,7 +4678,7 @@ That is `multiselect()`, `groupMultiselect()`, `gridMultiselect()`, `autocomplet
 `multiline()`, `sort()` and `selectRow()`. It is one row at every width: what does
 not fit is dropped whole, least important first, and the row ends in `…`. It goes
 once the prompt is answered, so the log keeps the question and the answer. The
-arrows are not listed, since they are the keys nobody has to be told, and `text()`,
+arrows are not listed, since they are the keys nobody has to be told, and `textPrompt()`,
 `select()` and `confirm()` draw no footer — `confirm()`'s `(Y/n)` already names its
 keys. A prompt asked with `back: true`, which is what `group()` does, adds
 `esc back` to its footer. A key is matched the way `bind()` matches one, modifiers and all, so
@@ -4689,7 +4707,7 @@ await select({ message: 'Target', choices, signal: controller.signal });
 ```
 
 `TextOptions`, `ConfirmOptions`, `SelectOptions<T>`, `MultiselectOptions<T>` and
-`MultilineOptions`, from `@ttylabs/sigil/components/prompt`, are what `text()`, `confirm()`,
+`MultilineOptions`, from `@ttylabs/sigil/components/prompt`, are what `textPrompt()`, `confirm()`,
 `select()`, `multiselect()` and `multiline()` take, for an app that builds an options object
 apart from the call. For `askRemotely()` the asker is a `RemoteAsker`: it is handed a
 `RemoteQuestion` -- `{ kind, message, choices?, default?, min?, max? }`, each choice as
@@ -4729,15 +4747,15 @@ Create it? (Y/n) y
 
 | Prompt                            | As a line                                                                                                                           |
 | --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `text()`                          | The question, then the reply. Enter alone answers `default`, which is said in the question                                          |
+| `textPrompt()`                    | The question, then the reply. Enter alone answers `default`, which is said in the question                                          |
 | `password()`                      | Nothing is echoed, and the default is not said                                                                                      |
 | `multiline()`                     | The question names the submit key; Enter breaks the line and the submit key answers                                                 |
 | `confirm()`                       | `(Y/n)`, then `y`, `yes`, `n` or `no` -- or the catalog's own -- and Enter alone for the default                                    |
 | `select()`                        | A numbered list and a number. Enter alone takes the choice the drawn list would open on                                             |
 | `multiselect()`                   | The same list and numbers separated by commas, with ranges (`1-3, 5`). Enter alone keeps what was ticked and `none` answers nothing |
-| `number()`                        | `text()`'s line, read by the parser and held to `min` and `max` on Enter. Up and Down do not step                                   |
-| `list()`                          | `text()`'s line, split on the separator the way the drawn field splits it                                                           |
-| `path()`                          | `text()`'s line, `~` expanded and `root` applied. Tab completes as a shell does; a second lists, asking first at 100 or more        |
+| `number()`                        | `textPrompt()`'s line, read by the parser and held to `min` and `max` on Enter. Up and Down do not step                             |
+| `list()`                          | `textPrompt()`'s line, split on the separator the way the drawn field splits it                                                     |
+| `path()`                          | `textPrompt()`'s line, `~` expanded and `root` applied. Tab completes as a shell does; a second lists, asking first at 100 or more  |
 | `maskedText()`                    | The template said once, `(format: (___) ___-____)`, and the reply read raw or formatted. A character no slot takes is refused       |
 | `toggle()`                        | Both names, `(off/on) (default: off)`, and a whole name as the reply                                                                |
 | `selectKey()`                     | The list lettered by its keys, `o) Overwrite`, and one key as the reply: not a label or a position. `expand` still lists            |
@@ -4816,7 +4834,7 @@ what a date is. `min` and `max` are inclusive at the precision shown (a `max` of
 the afternoon of the 20th allows the 20th when only the date is shown): a step or
 typed entry that would leave the range lands on the nearest bound, and an
 `initial` given outside it is kept as it is and refused on Enter with an error
-line. `validate` is the same as `text()`'s. `initial` defaults to now, truncated
+line. `validate` is the same as `textPrompt()`'s. `initial` defaults to now, truncated
 to what is shown and pulled into the range.
 
 `DateOptions` is what `date()` takes: the prompt's options and `calendar`, `time`,
@@ -5121,7 +5139,7 @@ keeps the caret visible.
 
 > [!NOTE]
 > A pasted block **keeps its line breaks here**, which is the deliberate inverse
-> of `text()` — a one-line field flattens them, because obeying a break there is
+> of `textPrompt()` — a one-line field flattens them, because obeying a break there is
 > what makes a paste submit half an address. Keeping them is the entire point of
 > having more than one line.
 
@@ -5275,7 +5293,7 @@ less, or a `min` above the `max`, rejects the prompt rather than asking it.
 > a prompt needs, such as fetching what it would offer, ask
 > [`canReadKeys()`](#sigilinput) first: it is the check every prompt makes.
 
-`askRemotely(asker)` gives `text()`, `confirm()`, `select()` and `multiselect()`
+`askRemotely(asker)` gives `textPrompt()`, `confirm()`, `select()` and `multiselect()`
 somebody to ask when there is no terminal: the asker is handed the question --
 its kind, message, choices by label, default, and a multiselect's bounds -- and
 answers, declines, or returns `undefined` to say it cannot ask that, in which case
@@ -5293,14 +5311,14 @@ is how [`@ttylabs/mcp`](https://github.com/cb1kenobi/sigil/tree/main/packages/mc
 
 ```js
 import { cancel, group, intro, isCancel, outro } from '@ttylabs/sigil/components/group';
-import { confirm, select, text } from '@ttylabs/sigil/components/prompt';
+import { confirm, select, textPrompt } from '@ttylabs/sigil/components/prompt';
 
 intro('create-app');
 
 try {
   const answers = await group(
     {
-      name: () => text({ message: 'Project name' }),
+      name: () => textPrompt({ message: 'Project name' }),
       // a later step is handed what the earlier ones answered
       template: ({ name }) =>
         select({ message: `Template for ${name}`, choices: ['app', 'library'] }),
@@ -5338,7 +5356,7 @@ the prompt and that prompt goes back on Escape and opens on its earlier answer:
 
 ```js
 const answers = await group({
-  name: (_, step) => text({ message: 'Project name', value: 'my-app', ...step }),
+  name: (_, step) => textPrompt({ message: 'Project name', value: 'my-app', ...step }),
   pm: ({ name }, step) =>
     select({ message: `Package manager for ${name}`, choices: ['npm', 'pnpm'], ...step }),
   ok: (_, step) => confirm({ message: 'Create it?', ...step }),
@@ -5797,7 +5815,7 @@ const hosts = await list({ message: 'Hosts', separator: /[\s,]+/ });
 
 One line, split on a separator and returned as a `string[]` -- what a set of tags
 or hostnames wants, and a poor fit for `multiselect()`, which needs every option
-known in advance. The field is the line `text()` draws, shown exactly as typed; it
+known in advance. The field is the line `textPrompt()` draws, shown exactly as typed; it
 is read as a list when Enter is pressed, and the settled line shows the entries.
 
 | Option        | Meaning                                                                          |
@@ -5822,7 +5840,7 @@ the prompt, as does an `initial` array that would not come back out of its own l
 (an entry holding the separator, say). `splitList(line, separator)` and
 `joinList(items, separator)` are exported for applying the same rule to a value that
 did not come from a prompt. A pasted block is flattened onto the line, like
-`text()`'s.
+`textPrompt()`'s.
 
 `ListOptions` is what `list()` takes: `default`, `initial`, `value`, `placeholder`,
 `separator` and `validate`.
@@ -5955,7 +5973,7 @@ directory fills it in and keeps asking.
 | `root`        | Where a relative path starts. Default: the working directory                     |
 | `initial`     | What the field starts with                                                       |
 | `placeholder` | Shown dimmed while the field is empty                                            |
-| `validate`    | As `text()`: return a string to reject the answer with that message              |
+| `validate`    | As `textPrompt()`: return a string to reject the answer with that message        |
 | `rows`        | How many candidates are shown at once                                            |
 
 The answer is the path **as typed**, with two exceptions: `~` is expanded (through
@@ -8971,7 +8989,7 @@ if (await dialog.result) rename(name.get());
 ```
 
 One line of editable text as an element, so it can sit in a form, a dialog or
-any other tree -- the `text()` prompt's editor without the prompt's live region
+any other tree -- `textPrompt()`'s editor without the prompt's live region
 around it. It is focusable, and while it has the focus it draws a caret; a field
 without the focus draws none, so a form of several shows one.
 
@@ -11222,8 +11240,9 @@ means no timer**: a CLI that prints one line never starts a loop, and frames
 coalesce to `frameMs`, thirty a second by default.
 
 Everything a component creates belongs to an **owner**, which is what lets an
-unmount take the effects with it. `createEffect()` and `onCleanup()` register with
-the owner, `onMount()` runs after the first frame, and `createRoot()` starts an
+unmount take the effects with it. `createEffect()`, `createResource()` and `onCleanup()` register with
+the owner (`effect()` and `resource()` from [`sigil/signals`](#sigilsignals) have no owner, and
+live until their disposer is called), `onMount()` runs after the first frame, and `createRoot()` starts an
 owner of your own. Disposing one disposes its children first and then runs its
 cleanups in reverse, the order things were built in, undone. A `Cleanup` is that
 function. An `onCleanup()` inside an effect runs before the effect runs again;
@@ -11536,7 +11555,7 @@ resolveOutput({ live: process.stdout.isTTY === true }); // 'quiet'
 ```
 
 A component that is the answer rather than the progress says so where it mounts,
-with `quiet: false` on its `MountOptions` — which is what `text()` and the other
+with `quiet: false` on its `MountOptions` — which is what `textPrompt()` and the other
 prompts do.
 
 It is `mountLive()`'s rule and never `render()`'s, which is the line on the
@@ -11992,6 +12011,18 @@ rather than invented here — so `Signal.State` and `Signal.Computed` can be
 swapped for the native ones when they land, and anyone who has used signals
 anywhere already knows them. `effect()`, `flush()`, and the scheduler are sigil's
 own: the proposal deliberately leaves scheduling out.
+
+**Two families, and the difference is who ends them.** Inside a component, use the
+ones from `sigil/renderer`; outside one, the ones from here.
+
+| Call                                 | From                      | Lifetime                                                                                   |
+| ------------------------------------ | ------------------------- | ------------------------------------------------------------------------------------------ |
+| `createEffect()`, `createResource()` | `@ttylabs/sigil/renderer` | Owned by the component that created it, and disposed when that component goes              |
+| `effect()`, `resource()`             | `@ttylabs/sigil/signals`  | No owner: it lives until you call the disposer it returned, or a resource's dispose method |
+
+A bare `effect()` in a component body runs, and is not ended when the component
+goes: keep the disposer it returns and call it from `onCleanup()`, or use
+`createEffect()`, which does that for you.
 
 ```js
 import { Signal, effect } from '@ttylabs/sigil/signals';

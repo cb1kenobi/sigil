@@ -1,7 +1,7 @@
 /**
  * A path prompt: a text field that completes against the file system.
  *
- * It is `text()` with one addition, and the addition is the whole of the
+ * It is `textPrompt()` with one addition, and the addition is the whole of the
  * component. Tab fills in as much of the path as every candidate in the
  * directory being typed agrees on, a list of those candidates sits under the
  * field, and the arrow keys walk it. What is typed is still the answer; the list
@@ -789,7 +789,7 @@ export function path(opts: PathOptions): Promise<string> {
       });
 
       if (value === '') {
-        // the caret is on screen from the first frame, for `text()`'s reason
+        // the caret is on screen from the first frame, for `textPrompt()`'s reason
         const hint = opts.placeholder ?? '';
         const end = boundary(hint, 0, 1);
         before.setText('');
@@ -895,7 +895,7 @@ export function path(opts: PathOptions): Promise<string> {
         finished = true;
         promptAnswered(mark);
         // the field is `nowrap` and was cut to what the head left it, so the
-        // answer settles in the slot every prompt settles in, `text()`'s reason
+        // answer settles in the slot every prompt settles in, `textPrompt()`'s reason
         field.setProps({ display: 'none' });
         settled.show(answer);
         setPromptNote(complaint, undefined);
@@ -970,7 +970,7 @@ function askToList(count: number, listed: readonly string[]): PromptLineKeyQuery
 }
 
 /**
- * `path()` as a line: `text()`'s, answered the way the drawn field answers, and
+ * `path()` as a line: `textPrompt()`'s, answered the way the drawn field answers, and
  * completed on Tab the way a shell completes.
  *
  * The drawn field's list changes under it with every keystroke, which is the
