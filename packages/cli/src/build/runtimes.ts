@@ -52,6 +52,7 @@
 
 import { windowsWord, word } from '../shell.ts';
 import {
+  BUN_BYTECODE_FROM,
   BUN_COMPILES_FROM,
   canBuildSea,
   NODE_BUILD_SEA,
@@ -780,6 +781,37 @@ export function bunVersion(exec: string): string {
   }
 
   return version;
+}
+
+/**
+ * The release a `bun` is, or nothing when it will not say.
+ *
+ * What `bunVersion()` reads, without what it refuses: a host-target compile has always
+ * worked with any Bun, a canary and one older than `BUN_COMPILES_FROM` included, and
+ * deciding whether bytecode may be asked for is no reason to stop it. Nothing is thrown
+ * for a `bun` that cannot run or says something that is not a release; the answer is
+ * that the version is not known, which the caller treats as too old for what it was
+ * asking (SIG-1388).
+ *
+ * @param exec - The `bun` executable.
+ * @returns Its release version, or undefined.
+ */
+export function bunRelease(exec: string): string | undefined {
+  const run = spawnSync(exec, ['--revision'], { encoding: 'utf-8', timeout: 30_000 });
+  const version = (run.stdout ?? '').trim().split('+')[0] ?? '';
+
+  return run.error || run.status !== 0 || !isVersion(version) ? undefined : version;
+}
+
+/**
+ * Whether a Bun release can compile a bundle to bytecode, which `sigil package` asks of
+ * every Bun binary it writes (SIG-1388).
+ *
+ * @param version - The bundler's release, or undefined when it would not say.
+ * @returns Whether it is `BUN_BYTECODE_FROM` or newer.
+ */
+export function canBytecode(version: string | undefined): boolean {
+  return version !== undefined && compare(version, BUN_BYTECODE_FROM) >= 0;
 }
 
 /**

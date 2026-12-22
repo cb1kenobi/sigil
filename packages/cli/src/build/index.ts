@@ -77,6 +77,7 @@ export {
 export { bindingName, importBindings, reachable, unwrap, type ImportBindings } from './bindings.ts';
 export {
   ARCHES,
+  BUN_BYTECODE_FROM,
   assertCompilable,
   assertToolchain,
   binaryName,
@@ -244,8 +245,10 @@ export {
 } from './update-check.ts';
 export {
   bunTargetRuntime,
+  bunRelease,
   bunTriple,
   bunVersion,
+  canBytecode,
   canEmbed,
   choices,
   compare,

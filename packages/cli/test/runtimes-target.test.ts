@@ -37,7 +37,8 @@ vi.mock('@ttylabs/sigil/paths', async (importOriginal) => ({
   cache: (...paths: string[]) => join(box, 'cache', ...paths),
 }));
 
-const { bunTargetRuntime, bunVersion, fetchNote, local } = await import('../src/build/runtimes.ts');
+const { bunRelease, bunTargetRuntime, bunVersion, canBytecode, fetchNote, local } =
+  await import('../src/build/runtimes.ts');
 
 const POSIX = process.platform !== 'win32';
 
@@ -240,6 +241,46 @@ describe('what a bundler reports', () => {
 
   it.skipIf(!POSIX)('should refuse what is not a version at all', () => {
     expect(() => bunVersion(stub('../../x', '../../x'))).toThrow(/release version/);
+  });
+
+  describe('as bunRelease() reads it, which refuses nothing (SIG-1388)', () => {
+    it.skipIf(!POSIX)('should be the release, as bunVersion() says it', () => {
+      expect(bunRelease(stub('1.4.4', '1.4.4+38afee6c8'))).toBe('1.4.4');
+    });
+
+    it.skipIf(!POSIX)(
+      'should answer a Bun that is too old for a runtime, which a host build takes',
+      () => {
+        expect(bunRelease(stub('1.2.20', '1.2.20+abcdef123'))).toBe('1.2.20');
+      }
+    );
+
+    it.skipIf(!POSIX)('should answer nothing for a canary or for what is not a version', () => {
+      expect(bunRelease(stub('1.4.5', '1.4.5-canary.1+237bba51e'))).toBeUndefined();
+      expect(bunRelease(stub('../../x', '../../x'))).toBeUndefined();
+    });
+
+    it('should answer nothing for a bun that cannot be run', () => {
+      expect(bunRelease(join(box, 'no-such-bun'))).toBeUndefined();
+    });
+  });
+
+  describe('as bytecode is asked of it (SIG-1388)', () => {
+    it.each([
+      ['1.4.1', true],
+      ['1.4.4', true],
+      ['1.5.0', true],
+      ['1.10.0', true],
+      ['2.0.0', true],
+      // an ES module takes bytecode from 1.3.9, and 1.4.1 is where a build for another platform does
+      ['1.4.0', false],
+      ['1.3.14', false],
+      ['1.3.9', false],
+      ['1.2.23', false],
+      [undefined, false],
+    ])('should say %s is %s', (version, can) => {
+      expect(canBytecode(version)).toBe(can);
+    });
   });
 
   it('should say which platform a fetch is for', () => {
