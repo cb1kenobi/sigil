@@ -10674,7 +10674,7 @@ names these, all exported as types from `@ttylabs/sigil/input`:
 | `BindingInfo`                                                | one entry of `bindings()`: `description`, `group`, `keys`, `priority`, `scope`                                                                                                                                             |
 | `KeyHold`, `LeaderBindings`                                  | what `hold()` and `leader()` hand back                                                                                                                                                                                     |
 | `KeyPattern`, `SequenceHandler`, `SequenceNode`              | one key of a spec; what a sequence binding runs, handed the keys that completed it; a node of the trie                                                                                                                     |
-| `FocusRing`                                                  | `input.focus`: `current` (a signal), `focus(element)`, `next()`, `previous()` and `ring()`                                                                                                                                 |
+| `FocusRing`, `FocusSignal`, `FocusMove`                      | `input.focus`: `current` (a signal that also has `onMove(listener)`, called at every move with the element left and the one reached), `focus(element)`, `next()`, `previous()` and `ring()`                                |
 | `MouseEvent`, `MouseHandler`, `MouseOptions`, `MouseSurface` | see [the mouse](#the-mouse)                                                                                                                                                                                                |
 | `MouseButton`, `MouseEventKind`, `WheelDirection`            | the buttons (`left`, `middle`, `right`, `extra1` to `extra4`), the kinds and the wheel directions the mouse's events carry                                                                                                 |
 
@@ -12526,9 +12526,24 @@ const form = createForm({ user: '' }, { user: present }, { asyncChecks: { user: 
 ```
 
 `touchOnLeave(focus, form, fields)` touches a field when the focus leaves its
-control. `focus` is anything with a `get()` that answers the focused element --
-`input.focus.current` -- and `fields` maps each control to the key it edits. Call
-it in a component body, since it makes an effect. The error line itself, a text
+control. `focus` is `input.focus.current` and `fields` maps each control to the key it
+edits. Call it in a component body, since the owner is what stops it. **Every field
+left is touched, however many moves land in one frame**: a fast Tab-Tab touches the
+field in the middle too, because `input.focus.current` calls `onMove()` at each
+move. A `focus` that is only a `get()` is read once per frame, and a field the focus
+passed through between two frames is not touched. What it reads is a `FocusSource`:
+
+```ts
+import type { FocusSource } from '@ttylabs/sigil/form';
+
+const source: FocusSource = {
+  get: () => focused,
+  // optional: what makes every move visible, as `input.focus.current` does
+  onMove: (listener) => subscribe(listener),
+};
+```
+
+The error line itself, a text
 node over `field.message`, and what Enter does on a form that is not valid, are
 left to the app: `examples/settings` shows both.
 

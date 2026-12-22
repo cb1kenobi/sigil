@@ -682,7 +682,8 @@ was tested, and the sabotage pass, are in
 
 - **Touched is the focus leaving a field once, read off the router.** Not the
   first edit: `not an email address` after typing `a` is about a value nobody has
-  finished. `touchOnLeave()` watches `input.focus.current` in an effect rather
+  finished. `touchOnLeave()` listens to `input.focus.current`'s moves (SIG-1371; it
+  was an effect, which a Tab-Tab between two frames slipped past) rather
   than the field's own `onFocusChange`, because `TextField` owns that hook and
   refuses it in `props` (SIG-305's table).
 

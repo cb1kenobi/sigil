@@ -87,7 +87,7 @@ import {
 // `SEQUENCE_TIMEOUT` is still named where it always was
 export { SEQUENCE_TIMEOUT };
 // and the reader's, for the same reason: defined with the code that waits on them
-export type { FocusRing } from './focus-ring.js';
+export type { FocusMove, FocusRing, FocusSignal } from './focus-ring.js';
 // the double-click interval is defined with the router's own click count, which reads it
 export { DOUBLE_CLICK_MS } from './pointer.js';
 export type { MouseEvent, MouseHandler, MouseOptions, MouseSurface } from './pointer.js';

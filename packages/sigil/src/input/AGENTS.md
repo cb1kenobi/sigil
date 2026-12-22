@@ -921,6 +921,41 @@ the entry it belongs to.
   the `inside` conjunct is the same answer said twice, which the click's own
   comment records for its own guard.
 
+### A listener at each move of the focus (SIG-1371)
+
+`input.focus.current` is a `FocusSignal`: a `State` with `onMove(listener)` on it, which
+calls the listener once per move the ring commits, with the element that had the
+focus and the one that has it, and returns what removes it. A signal is read at most
+once per frame by anything that reacts to it, so two Tabs before a frame are one
+change of value to an effect and two moves to the person pressing them; the form's
+`touchOnLeave()` is the reader that needed the second (see "Every field left is
+touched" in `packages/sigil/src/form/AGENTS.md`). It is a subclass of `State` rather
+than a second thing handed beside it, so `input.focus.current` is still the one
+object an app already passes and nothing it wrote changed; and it is `/form`'s
+structural `FocusSource` rather than a type `/form` imports, which is how the input
+stack stays out of that entry.
+
+- **Called at the commit, with the focus that really moved.** In the `then` step of
+  `moveFocus()`, after `current.set()` and before the scroll into view and before any
+  `onFocusChange` is told, so a listener reads `current` and finds the new element and
+  writes an ordinary state. The previous element is read off `current` before the
+  write and **not** off `focus()`'s own `previous`, which is the element a move this
+  one superseded was writing towards: a mark callback that moves the focus while
+  `one -> two` is written makes it `one -> three`, and `two` never held the focus, so
+  nothing is announced for it. `should name the element that really had the focus when
+  a move was superseded` fails with `previous` put back.
+- **One call per move, not per frame and not per value.** A `focus()` onto the
+  element that already has it returns before anything, as it always did, so it says
+  nothing. A handler of `onFocusChange` that moves the focus on makes a move of its own
+  and is announced in order.
+- **Every listener is called, and what they threw is raised after.** The scroll into
+  view runs whatever a listener threw, for the reason the three steps of a move each
+  run: a listener's own bug must not leave the focus half-committed. It is raised the
+  way `moveFocus()` raises everything else, once the move is whole.
+- **Disposal is the subscriber's.** There is no owner in the input stack to dispose a
+  listener, so `onMove()` hands back its unsubscribe, which is what `onCleanup()` is
+  given.
+
 ### Key sequences
 
 A binding was one key, so `g g`, `Ctrl-X Ctrl-S` and a leader key were all

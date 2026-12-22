@@ -1,5 +1,6 @@
 import { box, type Element } from '../../src/element/index.js';
 import { createForm, touchOnLeave } from '../../src/form/index.js';
+import { createFocusRing } from '../../src/input/focus-ring.js';
 import { createRoot } from '../../src/renderer/index.js';
 import { flush, State } from '../../src/signals/index.js';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -173,6 +174,136 @@ describe('touchOnLeave', () => {
     focus.set(undefined);
     flush();
     expect(form.fields.a.touched.get()).toBe(false);
+  });
+});
+
+/**
+ * The same form over the router's own focus, which is what `input.focus.current` is, with no
+ * frame between one move and the next -- a fast Tab-Tab, or keys buffered behind a slow frame.
+ */
+describe('touchOnLeave over the router focus (SIG-1371)', () => {
+  const make = () => {
+    const form = createForm({ a: '', b: '', c: '' });
+    const first = box({ focusable: true });
+    const second = box({ focusable: true });
+    const third = box({ focusable: true });
+    const root = box({}, first, second, third);
+    const { focus } = createFocusRing({ clearSequence: () => {}, root });
+    touchOnLeave(
+      focus.current,
+      form,
+      new Map<Element, 'a' | 'b' | 'c'>([
+        [first, 'a'],
+        [second, 'b'],
+        [third, 'c'],
+      ])
+    );
+    flush();
+    return { first, focus, form, second, third };
+  };
+
+  it('should touch the field the focus passed through when it went from A to C in one frame', () => {
+    const { first, focus, form, second, third } = make();
+    focus.focus(first);
+    focus.focus(second);
+    focus.focus(third);
+    flush();
+    expect(form.fields.a.touched.get()).toBe(true);
+    expect(form.fields.b.touched.get(), 'the field in the middle was left too').toBe(true);
+    expect(form.fields.c.touched.get(), 'the field it ends on has not been left').toBe(false);
+  });
+
+  it('should touch the field the focus left and came back to within one frame', () => {
+    const { first, focus, form, second } = make();
+    focus.focus(first);
+    flush();
+    focus.focus(second);
+    focus.focus(first);
+    flush();
+    expect(form.fields.a.touched.get(), 'out and back is still a leave').toBe(true);
+    expect(form.fields.b.touched.get()).toBe(true);
+  });
+
+  it('should touch what a Tab and a Shift-Tab walked past, with no frame between them', () => {
+    const { first, focus, form } = make();
+    focus.focus(first);
+    focus.next();
+    focus.next();
+    focus.previous();
+    expect(form.fields.a.touched.get()).toBe(true);
+    expect(form.fields.b.touched.get()).toBe(true);
+    expect(form.fields.c.touched.get()).toBe(true);
+  });
+
+  it('should touch nothing while the focus arrives', () => {
+    const { first, focus, form } = make();
+    focus.focus(first);
+    flush();
+    expect(form.fields.a.touched.get(), 'touched means left once').toBe(false);
+  });
+
+  it('should touch the field as the focus leaves it and not on the frame after', () => {
+    const { first, focus, form, second } = make();
+    focus.focus(first);
+    focus.focus(second);
+    // no flush: a frame has not run, which is the whole of the defect
+    expect(form.fields.a.touched.get()).toBe(true);
+  });
+
+  it('should touch a field when the focus leaves it for nothing', () => {
+    const { first, focus, form } = make();
+    focus.focus(first);
+    focus.focus(undefined);
+    expect(form.fields.a.touched.get()).toBe(true);
+  });
+
+  it('should touch nothing for an element it was not told about', () => {
+    const form = createForm({ a: '' });
+    const known = box({ focusable: true });
+    const stranger = box({ focusable: true });
+    const { focus } = createFocusRing({ clearSequence: () => {}, root: box({}, known, stranger) });
+    touchOnLeave(focus.current, form, new Map<Element, 'a'>([[known, 'a']]));
+    focus.focus(stranger);
+    focus.focus(known);
+    expect(form.fields.a.touched.get()).toBe(false);
+  });
+
+  it('should stop listening when the owner it was called under is disposed', () => {
+    const form = createForm({ a: '' });
+    const only = box({ focusable: true });
+    const { focus } = createFocusRing({ clearSequence: () => {}, root: box({}, only) });
+    let dispose = (): void => {};
+    createRoot((end) => {
+      dispose = end;
+      touchOnLeave(focus.current, form, new Map<Element, 'a'>([[only, 'a']]));
+    });
+    focus.focus(only);
+    dispose();
+    focus.focus(undefined);
+    expect(form.fields.a.touched.get()).toBe(false);
+  });
+
+  it('should leave a source with only get() read once per frame, which is a limit and not a promise', () => {
+    const form = createForm({ a: '', b: '', c: '' });
+    const [first, second, third] = [box(), box(), box()];
+    const source = new State<Element | undefined>(undefined);
+    touchOnLeave(
+      source,
+      form,
+      new Map<Element, 'a' | 'b' | 'c'>([
+        [first, 'a'],
+        [second, 'b'],
+        [third, 'c'],
+      ])
+    );
+    flush();
+    source.set(first);
+    flush();
+    source.set(second);
+    source.set(third);
+    flush();
+    expect(form.fields.a.touched.get()).toBe(true);
+    expect(form.fields.b.touched.get(), 'the frame never saw the focus on b').toBe(false);
   });
 });
 
