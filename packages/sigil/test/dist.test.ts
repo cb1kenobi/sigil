@@ -1415,8 +1415,9 @@ const CEILINGS: Record<string, [kib: number, measured: number]> = {
   'internal/toolchain': [420, 215_348],
   'jsx-dev-runtime': [358, 183_070],
   'jsx-runtime': [358, 182_836],
-  // SIG-338: the signal graph and the owner tree, which is what `touchOnLeave()`'s effect
-  // is made of, and no element, component or terminal -- `Element` is a type-only import
+  // SIG-338: the signal graph and the owner tree, which is what `touchOnLeave()` is made of
+  // (SIG-1371: a listener on the focus's own signal, and the input stack is not in it), and no
+  // element, component or terminal -- `Element` is a type-only import
   form: [26, 12_984],
   layout: [28, 14_064],
   // SIG-538, SIG-542: `node:fs` and nothing else, which is what keeps `main()` able

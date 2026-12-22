@@ -24,7 +24,7 @@
  */
 
 import type { Element } from '../element/index.js';
-import { createEffect } from '../renderer/owner.js';
+import { createEffect, onCleanup } from '../renderer/owner.js';
 import { createResource } from '../renderer/resource.js';
 import { Computed, State, untrack } from '../signals/index.js';
 
@@ -258,6 +258,25 @@ export function createForm<V extends object>(
 }
 
 /**
+ * What `touchOnLeave()` reads the focus from: the router's `input.focus.current`, or anything
+ * with a `get()`.
+ *
+ * Written as a shape and not as the router's type, so that this entry stays the signal graph and
+ * the owner tree and the input stack stays out of it (`AGENTS.md` beside this file). `onMove` is
+ * what `input.focus.current` has beyond a plain signal.
+ */
+export interface FocusSource {
+  /** The focused element now. */
+  get(): Element | undefined;
+  /**
+   * Calls a function at every move of the focus -- the element that had it and the one that has
+   * it now -- at the moment it moves, and returns what stops it. A source without it is read once
+   * per frame instead, which is every move it sees and not every move there was.
+   */
+  onMove?(listener: (previous: Element | undefined, next: Element | undefined) => void): () => void;
+}
+
+/**
  * Touches a field when the focus leaves it, so its error shows from then on.
  *
  * Leaving rather than typing, because an error that appears at the first key --
@@ -266,15 +285,35 @@ export function createForm<V extends object>(
  * Watched on the router's focus rather than on the field's own `onFocusChange`,
  * which `TextField` owns and refuses in its `props`. Call it in a component body.
  *
+ * **Every field left is touched, however many moves land in one frame.** A fast Tab-Tab, or keys
+ * buffered behind a slow frame, moves the focus from one field to the next and on again before
+ * anything is drawn, and the field in the middle was left all the same. With the router's own
+ * `input.focus.current` each move is seen as it is made. A source with only `get()` is read in
+ * an effect, which runs at most once per frame and so sees the focus at one frame and the focus
+ * at the next, and none of what happened in between: a field the focus passed through, or was
+ * left and came back to, is not touched. That is the limit of a source that cannot say, and not
+ * something to build on.
+ *
  * @param current - The router's focus: `input.focus.current`.
  * @param form - The form the fields are in.
  * @param fields - Each field's control, and the key it edits.
  */
 export function touchOnLeave<V extends object>(
-  current: { get(): Element | undefined },
+  current: FocusSource,
   form: Form<V>,
   fields: ReadonlyMap<Element, keyof V>
 ): void {
+  if (current.onMove !== undefined) {
+    onCleanup(
+      current.onMove((previous) => {
+        const left = previous === undefined ? undefined : fields.get(previous);
+        if (left !== undefined) {
+          form.touch(left);
+        }
+      })
+    );
+    return;
+  }
   let last: Element | undefined;
   createEffect(() => {
     const now = current.get();

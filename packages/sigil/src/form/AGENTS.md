@@ -29,15 +29,55 @@ behaviour unchanged and its own tests passing.
 
 - **`touchOnLeave()` comes with it, with the signature it had, and takes no
   router.** It is the one part that reads the focus, and what it needs of it is
-  `{ get(): Element | undefined }` -- `input.focus.current` is one -- so the
-  published type names that and not `InputRouter`, which would have put the input
-  stack in the entry. It is an effect, so it is called in a component body and the
-  owner disposes it. The reason it exists at all is unchanged from the example:
+  `FocusSource`, a shape -- `{ get(): Element | undefined; onMove?(listener) }`,
+  which `input.focus.current` is -- so the published type names that and not
+  `InputRouter`, which would have put the input stack in the entry. It is called
+  in a component body and the owner disposes it (see the next entry for how it
+  listens). The reason it exists at all is unchanged from the example:
   `TextField` owns `onFocusChange` and refuses it in `props`, so a field's
   leaving is read off the router. A control that is not in the map it is handed
   is nothing to touch, and arriving never touches: touched means _left_ once,
   because an error that appears at the first key is about a value nobody has
   finished.
+
+- **Every field left is touched, however many moves land in one frame, and that is
+  a listener and not an effect (SIG-1371).** `touchOnLeave()` was an effect over
+  the focus signal, which keeps the last element it saw and touches that field when
+  the focus has moved on. An effect runs at most once per frame, so it compared the
+  focus of one frame with the focus of the next and saw none of the moves between:
+  **out and back** (email, name, email) never touched the email, and **through**
+  (A, B, C) touched A and never B -- which a fast Tab-Tab produces, and which left
+  B's error hidden until B was focused and left again. Keystrokes were never lost,
+  since a key reaches the focused control as it is read; what was lost is the
+  `touched` flag, which decides when an error first shows. Chris's decision was
+  that a fast typist must lose nothing, so every field left is touched.
+
+  The focus ring writes `current` once per move, synchronously, so every move is
+  visible at that moment and the effect was the only thing discarding them.
+  `input.focus.current` is a `FocusSignal` (`src/input/focus-ring.ts`): the `State`
+  it was, plus `onMove(listener)`, called once per committed move with the element
+  that had the focus and the one that has it, and returning its unsubscribe.
+  `touchOnLeave()` subscribes and hands the unsubscribe to `onCleanup()`, so the
+  owner disposes it as it disposed the effect. **This entry still imports nothing
+  from `input/`**: `FocusSource` is declared here as a shape, `onMove` is optional
+  on it, and the ceiling in `test/dist.test.ts` did not move.
+
+  What a bare `{ get() }` gets is **today's behaviour, documented as a limit**,
+  and the published signature did not change: a source with no `onMove` is read in
+  the effect, once per frame, and a field the focus passed through between two
+  frames is not touched. Refusing it was the alternative and would have broken a
+  signature for a caller (a test double, a focus of an app's own) the ticket's
+  analysis did not need broken; a source that can say it has `onMove`, and one that
+  cannot is told so in the type's own words. The effect path is kept exactly as it
+  was, and `should leave a source with only get() read once per frame` pins it, so
+  nobody mistakes it for the supported shape.
+
+  Where the listener is called is the ring's `then` step, after `current` names the
+  new element and before the scroll into view and any `onFocusChange`: it reads the
+  committed focus, and what it writes is an ordinary write. See "A listener at each
+  move of the focus" in `packages/sigil/src/input/AGENTS.md`. `touch()` is idempotent,
+  so touching a field again on every leave costs nothing, and arriving still touches
+  nothing: touched means left once.
 
 - **The error line is the app's, and is not published as an element.** `Problem`
   in the example is one text node over `field.message`, which is already the

@@ -63,6 +63,11 @@ export function App() {
   onMount(() => app.input.focus.focus(name));
 ```
 
+Every field left is touched, however fast the focus moves: Tab twice before a frame is drawn and
+the field in the middle was left all the same, so its error shows too. That holds for
+`app.input.focus.current`, which tells `touchOnLeave()` of each move as it is made. A focus that is
+only a `get()` is read once per frame and cannot say what happened between two.
+
 Save is where the form's whole answer is used. `form.valid` is false while any field has an error or
 a check is pending, and `form.touch()` with no argument shows every error at once, which is what an
 Enter on an invalid form should do. `form.commit()` returns the values and records them as saved, so

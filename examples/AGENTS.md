@@ -682,7 +682,8 @@ was tested, and the sabotage pass, are in
 
 - **Touched is the focus leaving a field once, read off the router.** Not the
   first edit: `not an email address` after typing `a` is about a value nobody has
-  finished. `touchOnLeave()` watches `input.focus.current` in an effect rather
+  finished. `touchOnLeave()` listens to `input.focus.current`'s moves (SIG-1371; it
+  was an effect, which a Tab-Tab between two frames slipped past) rather
   than the field's own `onFocusChange`, because `TextField` owns that hook and
   refuses it in `props` (SIG-305's table).
 
@@ -720,7 +721,7 @@ was tested, and the sabotage pass, are in
   `actions: []` until then, because an action could not be disabled and a dialog
   with actions opened on a button. The form's state is made before `openModal()` --
   it is signals, and Sign in has to read it while the body is yet to be built --
-  and the fields and `touchOnLeave()`, which has an effect, are in the `body`
+  and the fields and `touchOnLeave()`, which holds a subscription, are in the `body`
   function (SIG-335), which the dialog's owner disposes with the buttons' own
   effects. Sign in is not marked `default`: the password field's `onSubmit` takes
   Enter first, and is what shows every error on an invalid one. The dialog used to
