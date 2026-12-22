@@ -214,7 +214,9 @@ const owed = new WeakMap<Tree, Reveal>();
  * overlay follows with `scrollIntoView()` and an extra paint per call showed in its own
  * frame counter. Nothing pending means the boxes the call read are current, and a
  * request left anyway would be paid by whichever frame happens to lay out next, which
- * is how a view gets scrolled back to a focus nobody has looked at since.
+ * is how a view gets scrolled back to a focus nobody has looked at since. A signal
+ * written and not yet flushed has marked nothing, so it is invisible here: that is the
+ * limit, and the element tree's AGENTS.md records it.
  */
 function defer(target: Element, margin: number): void {
   const tree = target.tree;

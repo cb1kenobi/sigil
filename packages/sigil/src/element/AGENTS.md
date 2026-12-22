@@ -1024,16 +1024,22 @@ straight after it and an `onScroll` handler has always heard it in the middle of
 leaves a request on the element's tree, and the frame looks again once it has arranged:
 
 - **`scrollIntoView()` records it, not the ring**, so an app calling it by hand gets the same
-  guarantee and `focus-ring.ts` is untouched. One request per tree, the latest, in a
-  `WeakMap` in `scroll.ts` -- not a sixth set on `Marks`, which is public and read by the
+  guarantee (within the limit below) and `focus-ring.ts` is untouched. One request per tree, the latest, in a
+  `WeakMap` in `scroll.ts` -- not a new set on `Marks`, which is public and read by the
   README, and not a hook on the element, because `onLayout` is a single function that a
   tooltip already owns. It is left **only when the tree holds a change that implies a
   layout** (a `classes`, `within`, `children`, `layout` or `props` mark), because that change
   has asked for the frame that will pay it. A first version asked for one with a paint mark of
   its own, and the debug overlay -- which follows with `scrollIntoView()` from `onFrame()` --
   drew `f17 # -P` where it had drawn `f15 # --`: two frames and a paint it had not asked for,
-  caught by the website's recorded demo of it. With nothing pending the boxes the call read
-  are current and there is nothing to correct.
+  caught by the website's recorded demo of it. With nothing pending in the tree the boxes the
+  call read are current as far as the call can see -- which is the limit: a **signal write
+  that no effect has flushed yet** marks nothing until the frame's own flush, so a by-hand
+  `scrollIntoView()` right after one leaves no request and reads stale boxes (round 2 measured it:
+  the row ended off screen). The focus ring is not exposed, because its own move marks
+  `classes` and `within` before it calls. Closing it would mean leaving a request on every
+  call and asking for a frame, which is what the first version did; a caller that writes a
+  signal and reveals in one handler can reveal from an effect, after the write lands.
 - **The frame takes it with the marks and pays it only if it lays out.** `takeReveal()` is
   next to `drainMarks()` at the top of the frame; after `layoutInto()`, `revealAfterLayout()`
   runs the same walk against the boxes just written, and a scroll it makes goes through the
@@ -1070,5 +1076,15 @@ left`). Two limits were left: a target hidden (`display: none`) between the call
 is revealed from the box it last had, since `reveal()` reads `box` and the layout writes none
 for it -- the immediate scroll has always had the same limit, and the ring already skips what
 a sheet hides; and a request made from inside a frame (an `onScroll` during the reveal, an
-`onMount`) is taken by the **next** frame, which its own marks have already asked for, so it
-is paid there or dropped there like any other.
+`onMount`) is taken by the **next** frame, which its own marks asked for; a layout that frame
+does not do drops it, and one made from the reveal's own `onScroll` is drained by the second
+settle and so always dropped. It terminates, and it is a limit rather than a loop (measured by
+review: no frame follows past the one it asks for).
+
+Three more, from round 2. A reveal that scrolls leaves **one trailing frame that lays out and
+paints nothing**: the in-frame `scrollTo()` marks layout, which asks for a frame, and
+`settleAgain()` has already drained the mark; it is bounded at one and shows in a frame
+counter only on a frame that scrolled. One request per tree means an `onScroll` handler that
+reveals an unrelated element by hand takes the outer call's request with it. And every focus
+move allocates a request, a small object and an offsets array dropped by the next frame, because
+the move's own marks satisfy the condition: it discriminates by-hand calls only.
