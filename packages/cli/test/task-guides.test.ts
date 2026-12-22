@@ -206,10 +206,10 @@ describe('the form that saves', () => {
     // Arriving at a field says nothing about it, so the email is still quiet.
     expect(screen()).not.toContain('Use name@example.com');
 
-    // One key and one frame at a time: what an effect saw is what the focus was when it ran,
-    // and a frame timer that fires between two keys of one `press()` runs it at that point
-    // (SIG-1362), so a test that presses several and asserts at the end reads a screen that
-    // depends on how long the machine took.
+    // A frame after every key that moves the focus: what an effect saw is what the focus was when
+    // it ran, and a frame timer that fires between two keys of one `press()` runs it at that
+    // point (SIG-1362), so a test that presses several and asserts at the end reads a screen
+    // that depends on how long the machine took.
     //
     // Going back to the name leaves the email, and leaving is what says it is wrong.
     await term.press(KEYS.shiftTab);
