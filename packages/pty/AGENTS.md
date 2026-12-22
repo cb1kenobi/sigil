@@ -420,8 +420,20 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
   it away` blocks the host for 1.5 s, so that there is nothing to recover, and `should not say the
   output may be incomplete for a run whose terminal closed by itself` runs a child that writes
   and one that does not. Sabotaged: `watchHangup()` always answering false fails the first two,
-  always true fails the third and every other test that compares an exit exactly. The last is the
-  one that can fail on a host stalled for 200 ms around an exit, which is what the flag is for.
+  always true fails the third alone. The third is the one that can fail on a host stalled for
+  200 ms around an exit, which is what the flag is for.
+
+  **A test of the code or the signal does not compare the flag (SIG-1365).** Every other exact
+  comparison of a `PtyExit` in `spawn.test.ts` goes through `settled()`, which takes
+  `outputMayBeIncomplete` off where `discardsUnreadOutput()` says it can appear and returns the
+  exit as it was elsewhere, so a flag on Linux or Windows still fails. The first version of the
+  flag made every `toStrictEqual({ code, signal: null })` hold only for a host that read in time,
+  which a starved one does not: `should let the process exit once a child it ran has ended` failed
+  on a macOS runner with the flag added, and `done.mjs` run 150 times under 60 busy loops
+  printed it 7 times. The same test run 80 times under that load failed 14 times before and 0
+  after. What `settled()` leaves alone is the tests whose subject is the flag: the three above,
+  `toMatchObject` where it was already used, and the `wrote` and `silent` runs of the third, which
+  assert absence.
   `sigil mcp` says it in the footer and in `app_stop`: see "A program whose output may be
   incomplete" in `packages/cli/AGENTS.md`.
 

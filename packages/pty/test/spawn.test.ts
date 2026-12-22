@@ -12,6 +12,23 @@ const windows = process.platform === 'win32';
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
+/**
+ * An exit with the one field a test about the exit itself has no say over taken off, where
+ * it can legitimately be there (SIG-1365). `outputMayBeIncomplete` is set on macOS when the
+ * terminal did not close by itself, which a host starved of CPU makes true of any run -- 7
+ * of 150 runs of `done.mjs` under 60 busy loops -- and a test of the code or the signal is
+ * not a test of the output. Elsewhere the exit is returned as it is, so the flag showing up
+ * on Linux or Windows still fails the comparison, which is what `discardsUnreadOutput()`
+ * says and what the test of the flag itself pins.
+ */
+function settled(exit: PtyExit): Omit<PtyExit, 'outputMayBeIncomplete'> {
+  if (!discardsUnreadOutput(process.platform)) {
+    return exit;
+  }
+  const { outputMayBeIncomplete: _flag, ...rest } = exit;
+  return rest;
+}
+
 /** Whether a process is still running, asked the way that works on every platform. */
 function alive(pid: number): boolean {
   try {
@@ -118,7 +135,7 @@ describe('spawn() under Node', () => {
       term: 'xterm-256color',
     });
     pty.write('q');
-    expect(await pty.exited).toStrictEqual({ code: 7, signal: null });
+    expect(settled(await pty.exited)).toStrictEqual({ code: 7, signal: null });
   });
 
   it('should drop an inherited COLUMNS and LINES, and keep one the caller passes', async () => {
@@ -166,7 +183,7 @@ describe('spawn() under Node', () => {
     async () => {
       const pty = spawn('sh', ['-c', 'exit 4'], { env: { PATH: undefined } });
 
-      expect(await pty.exited).toStrictEqual({ code: 4, signal: null });
+      expect(settled(await pty.exited)).toStrictEqual({ code: 4, signal: null });
     }
   );
 
@@ -212,7 +229,7 @@ describe('spawn() under Node', () => {
     await out.until('"read"');
     pty.write(new TextEncoder().encode('q'));
 
-    expect(await pty.exited).toStrictEqual({ code: 7, signal: null });
+    expect(settled(await pty.exited)).toStrictEqual({ code: 7, signal: null });
     expect(events(out.text())).toContainEqual({ read: 'hé' });
     // every chunk is bytes, on every platform: Windows has strings only, and they are encoded
     expect(out.chunks.length).toBeGreaterThan(0);
@@ -233,7 +250,7 @@ describe('spawn() under Node', () => {
       return e;
     });
 
-    expect(exit).toStrictEqual({ code: 3, signal: null });
+    expect(settled(exit)).toStrictEqual({ code: 3, signal: null });
     // ConPTY redraws rather than passing bytes through, so on Windows only the end is
     // the same; elsewhere it is every byte, the line discipline adding nothing to a line
     // with no line feed in it
@@ -276,7 +293,7 @@ describe('spawn() under Node', () => {
         return e;
       });
 
-      expect(exit).toStrictEqual({ code: 3, signal: null });
+      expect(settled(exit)).toStrictEqual({ code: 3, signal: null });
       expect(atExit).toBe(6003);
     }
   );
@@ -300,7 +317,7 @@ describe('spawn() under Node', () => {
         return e;
       });
 
-      expect(exit).toStrictEqual({ code: 3, signal: null });
+      expect(settled(exit)).toStrictEqual({ code: 3, signal: null });
       expect(atExit).toBe(503);
     }
   );
@@ -540,7 +557,7 @@ describe('spawn() under Node', () => {
     await read(pty).until('ready');
     pty.kill();
 
-    expect(await pty.exited).toStrictEqual({ code: null, signal: 'SIGHUP' });
+    expect(settled(await pty.exited)).toStrictEqual({ code: null, signal: 'SIGHUP' });
   });
 
   it.skipIf(windows)('should send the signal it is given', async () => {
@@ -548,7 +565,7 @@ describe('spawn() under Node', () => {
     await read(pty).until('ready');
     pty.kill('SIGTERM');
 
-    expect(await pty.exited).toStrictEqual({ code: null, signal: 'SIGTERM' });
+    expect(settled(await pty.exited)).toStrictEqual({ code: null, signal: 'SIGTERM' });
   });
 
   it.skipIf(!windows)(
@@ -560,7 +577,7 @@ describe('spawn() under Node', () => {
       const exit = await pty.exited;
 
       // STATUS_CONTROL_C_EXIT, reported unsigned the way Node's own child reports an exit code
-      expect(exit).toStrictEqual({ code: 0xc000013a, signal: null });
+      expect(settled(exit)).toStrictEqual({ code: 0xc000013a, signal: null });
     }
   );
 
@@ -696,7 +713,7 @@ describe('spawn() under Node', () => {
     const dir = dirname(process.execPath);
     const pty = spawn('node', [fixture('flood.mjs'), '1'], { env: { PATH: dir } });
 
-    expect(await pty.exited).toStrictEqual({ code: 3, signal: null });
+    expect(settled(await pty.exited)).toStrictEqual({ code: 3, signal: null });
     expect(() => spawn('node', [], { env: { PATH: '' } })).toThrow(/ENOENT/);
   });
 
@@ -708,7 +725,7 @@ describe('spawn() under Node', () => {
 
     // a timeout is a status of null: something the pty held was keeping the host alive
     expect(host.status, host.stderr).toBe(0);
-    expect(host.stdout.trim()).toBe(JSON.stringify({ code: 3, signal: null }));
+    expect(settled(JSON.parse(host.stdout) as PtyExit)).toStrictEqual({ code: 3, signal: null });
   });
 
   it('should hang up the session when the host exits without ending the child', async () => {
