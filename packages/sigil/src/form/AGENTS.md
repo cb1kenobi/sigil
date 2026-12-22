@@ -104,7 +104,9 @@ behaviour unchanged and its own tests passing.
   the legitimate way a helper written for both situations behaves, and the renderer's
   AGENTS.md records no decision for a warning there. Pinned by the four
   tests under `touchOnLeave over the router focus (SIG-1371)`, one per path with no owner and one
-  for stopping twice on each path.
+  for stopping twice on each path. The `onMove` one subscribes another listener first and
+  checks it still hears every move after both stops, because a second unsubscribe that goes
+  wrong does so silently: it takes some other listener rather than throwing.
 
 - **The error line is the app's, and is not published as an element.** `Problem`
   in the example is one text node over `field.message`, which is already the

@@ -328,10 +328,16 @@ describe('touchOnLeave over the router focus (SIG-1371)', () => {
     expect(form.fields.a.touched.get()).toBe(false);
   });
 
-  it('should stop once when the owner and the caller both stop it (SIG-1375)', () => {
+  it('should stop once, and leave every other listener, when the owner and the caller both stop it (SIG-1375)', () => {
     const form = createForm({ a: '' });
     const only = box({ focusable: true });
     const { focus } = createFocusRing({ clearSequence: () => {}, root: box({}, only) });
+    // subscribed first, so an unsubscribe that removed whichever listener it found when called
+    // a second time would take this one rather than nothing
+    const heard: (Element | undefined)[] = [];
+    focus.current.onMove((previous) => {
+      heard.push(previous);
+    });
     let dispose = (): void => {};
     let stop = (): void => {};
     createRoot((end) => {
@@ -339,7 +345,11 @@ describe('touchOnLeave over the router focus (SIG-1371)', () => {
       stop = touchOnLeave(focus.current, form, new Map<Element, 'a'>([[only, 'a']]));
     });
     dispose();
-    expect(() => stop()).not.toThrow();
+    stop();
+    focus.focus(only);
+    focus.focus(undefined);
+    expect(heard, 'the other listener heard both moves').toEqual([undefined, only]);
+    expect(form.fields.a.touched.get(), 'a stopped listener touches nothing').toBe(false);
   });
 
   it('should leave a source with only get() read once per frame, which is a limit and not a promise', () => {
