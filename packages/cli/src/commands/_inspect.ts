@@ -414,7 +414,9 @@ export function checkConfig(found: Inspection): Diagnostic[] {
       parseSpec(packaging.runtime);
     }
 
-    const targets = (packaging?.target ?? []).map((target) => parseTarget(target));
+    for (const target of packaging?.target ?? []) {
+      parseTarget(target);
+    }
 
     // what `package` refuses about "aot" from the file alone, by the same functions (SIG-1389). A file
     // that names no runtime is one `package` will ask about, and AOT is Bun's, so it is read as Bun:
