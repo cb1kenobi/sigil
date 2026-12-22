@@ -78,6 +78,7 @@ export { bindingName, importBindings, reachable, unwrap, type ImportBindings } f
 export {
   ARCHES,
   assertAot,
+  BUN_BYTECODE_FROM,
   assertCompilable,
   assertToolchain,
   binaryName,
@@ -248,6 +249,7 @@ export {
   bunTargetRuntime,
   bunTriple,
   bunVersion,
+  canBytecode,
   canEmbed,
   choices,
   compare,

@@ -3,6 +3,7 @@ import { writeExecutable } from '../../sigil/test/executable.ts';
 import {
   assertAot,
   BUN_AOT_FROM,
+  BUN_NO_AUTOLOAD_FLAGS,
   compileWithBun,
   hostTarget,
   isHostTarget,
@@ -165,9 +166,23 @@ describe('refusing an AOT build from what is known before anything is read', () 
   });
 
   it('should name what was refused, escaped, when it is an executable', () => {
-    expect(() => assertAotVersion('1.4.4', 'forged\u001b]0;x\u0007 (Bun 1.4.4)')).toThrow(
-      /^(?![^]*\u001b)/
-    );
+    let said = '';
+
+    try {
+      assertAotVersion('1.4.4', 'forged\u001b]0;x\u0007 (Bun 1.4.4)');
+    } catch (error) {
+      said = (error as Error).message;
+    }
+
+    expect(said).toContain('forged');
+    expect(said).not.toContain('\u001b');
+    expect(said).not.toContain('\u0007');
+  });
+
+  it('should hold a prerelease to a version past the floor, as bytecode does', () => {
+    expect(() => assertAotVersion('1.5.0-canary.1')).toThrow(/needs Bun/);
+    expect(() => assertAotVersion('1.5.1-canary.1')).not.toThrow();
+    expect(() => assertAotVersion('1.4.9-canary.1')).toThrow(/needs Bun/);
   });
 });
 
@@ -186,6 +201,8 @@ describe('compileWithBun with aot', () => {
       try {
         compileWithBun({
           aot: true,
+          // asked for, and a binary that has no bytecode to cache must not say so
+          bytecode: true,
           entry: 'entry.js',
           exec: join(dir, 'bun'),
           out: join(box, 'binary'),
@@ -202,6 +219,8 @@ describe('compileWithBun with aot', () => {
       // an extension is `import()`ed from disk, and without this it is `it isn't in this executable`
       expect(args).toContain('--aot-allow-code-from-disk');
       expect(args).toContain(`--target=bun-${label(hostTarget())}`);
+      // what the working directory holds is not the app's to read, on this path as on every other
+      expect(args).toEqual(expect.arrayContaining([...BUN_NO_AUTOLOAD_FLAGS]));
       // bytecode is a JIT cache, and `--obfuscate` empties every function name
       expect(args).not.toContain('--bytecode');
       expect(args).not.toContain('--obfuscate');
@@ -359,6 +378,8 @@ describe('sigil package --aot', () => {
 
       expect(args).toContain('--aot');
       expect(args).toContain('--aot-allow-code-from-disk');
+      // sigil package asks for bytecode of a Bun that has it, and not of an ahead-of-time build
+      expect(args).not.toContain('--bytecode');
     },
     60_000
   );
@@ -383,7 +404,10 @@ describe('sigil package --aot', () => {
         JSON.stringify({ package: { aot: false, runtime: 'bun' } })
       );
       await withBun(stub.dir, () => sigil('package', app, '--out', join(out, 'bins')));
-      expect(readFileSync(stub.ran, 'utf-8')).not.toContain('--aot');
+      const jit = readFileSync(stub.ran, 'utf-8');
+      expect(jit).not.toContain('--aot');
+      // the same Bun, so this is what the other path says and the one above did not
+      expect(jit).toContain('--bytecode');
     },
     120_000
   );

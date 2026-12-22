@@ -117,3 +117,45 @@ exit 1`;
 
   return dir;
 }
+
+let recordings = 0;
+
+/** The file in a recording stub's directory that has a line for every compile it was asked for. */
+export const COMPILES = 'compiles';
+
+/**
+ * A directory holding a `bun` that says which release it is, and writes down how it was asked to
+ * compile (SIG-1388).
+ *
+ * One line per compile in `COMPILES`: every argument, joined by spaces with the script's own
+ * newlines folded -- the form that embeds a runtime is handed one. It writes what `stubBun()`'s
+ * fake does, a placeholder where `--outfile` says and the runtime it was handed otherwise, so a
+ * run goes as far as signing.
+ *
+ * @param version - What `--revision` answers, before the `+` and a build id.
+ * @returns The directory to put first on `PATH`.
+ */
+export function recordingBun(version: string): string {
+  // its own directory each time: the record is a file in it, and a test reads its own
+  const dir = join(box, `bin-recording-${++recordings}-${version}`);
+  const file = join(dir, 'bun');
+
+  mkdirSync(dir, { recursive: true });
+  writeExecutable(
+    file,
+    `#!/bin/sh
+[ "$1" = "--revision" ] && { echo ${version}+abcdef123; exit 0; }
+[ "$1" = "--version" ] && { echo ${version}; exit 0; }
+printf '%s\\n' "$*" | tr '\\n' ' ' >> '${join(dir, COMPILES)}'
+echo >> '${join(dir, COMPILES)}'
+[ "$1" = "--no-install" ] && { cp "$7" "$5"; exit 0; }
+if [ "$1" = "build" ]; then
+  for a in "$@"; do [ "$prev" = "--outfile" ] && out="$a"; prev="$a"; done
+  echo PLACEHOLDER > "$out"; exit 0
+fi
+exit 1
+`
+  );
+
+  return dir;
+}

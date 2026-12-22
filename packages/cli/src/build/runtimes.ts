@@ -53,7 +53,8 @@
 import { windowsWord, word } from '../shell.ts';
 import {
   BUN_AOT_FROM,
-  BUN_COMPILES_FROM,
+  BUN_AUTOLOAD_OFF_FROM,
+  BUN_BYTECODE_FROM,
   canBuildSea,
   NODE_BUILD_SEA,
   RUNTIMES,
@@ -747,14 +748,18 @@ export async function resolve(
  * second -- `1.4.5` -- and only the first says `1.4.5-canary.1+237bba51e`, so
  * reading `--version` made the canary refusal unreachable. A stable release
  * prints `1.4.4+38afee6c8`; the `+` is a build id and is dropped. A canary is
- * refused, because there is no published digest to check its runtime against.
+ * refused, because there is no published digest to check its runtime against --
+ * unless the run has no use for one (`canary`), where it is read for the floor alone.
+ * A prerelease is then held to a version past the floor rather than to it, since a
+ * canary of 1.3.4 is older than the release.
  *
  * @param exec - The `bun` executable.
+ * @param options - `canary`: a prerelease is accepted.
  * @returns Its version.
  * @throws If it cannot be run, is a prerelease, does not report a version, or is
- *   older than one that can embed a runtime it was handed.
+ *   older than one that keeps a binary out of its working directory (SIG-1387).
  */
-export function bunVersion(exec: string): string {
+export function bunVersion(exec: string, options: { readonly canary?: boolean } = {}): string {
   const run = spawnSync(exec, ['--revision'], { encoding: 'utf-8', timeout: 30_000 });
 
   if (run.error) {
@@ -766,21 +771,51 @@ export function bunVersion(exec: string): string {
   const said = run.stdout.trim();
   const version = said.split('+')[0] ?? '';
 
-  if (run.status !== 0 || !isVersion(version)) {
+  const core = version.replace(/-.*$/, '');
+  const accepted = options.canary === true ? isVersion(core) : isVersion(version);
+
+  if (run.status !== 0 || !accepted) {
     throw new CLIError(
-      `${escapeControls(exec)} did not report a release version (it said "${escapeControls(said.slice(0, 80))}"), so there is no published digest to check the runtime it would embed for another platform against.\n  Use a release of Bun, with --runtime bun@<version>.`
+      `${escapeControls(exec)} did not report a release version (it said "${escapeControls(said.slice(0, 80))}"), so there is no telling whether it can keep a binary from reading its working directory, nor a published digest to check the runtime it would embed for another platform against.\n  Use a release of Bun, with --runtime bun@<version>.`
     );
   }
 
   // before anything is fetched: a Bun that cannot embed a runtime it was handed
-  // would only be found out after the download, by `assertEmbedded()`
-  if (compare(version, BUN_COMPILES_FROM) < 0) {
+  // would only be found out after the download, by `assertEmbedded()`. And the same
+  // floor is what makes the binary's own flags mean anything (SIG-1387): a Bun below it
+  // takes `--no-compile-autoload-dotenv` and the rest, ignores them, and writes a binary
+  // that reads `.env` and runs `bunfig.toml`'s `preload` from wherever it is run
+  if (
+    compare(core, BUN_AUTOLOAD_OFF_FROM) < 0 ||
+    (core !== version && core === BUN_AUTOLOAD_OFF_FROM)
+  ) {
     throw new CLIError(
-      `${escapeControls(exec)} is Bun ${version}, which accepts "compile" in Bun.build() and ignores it, so it cannot embed the runtime sigil verified for another platform; use ${BUN_COMPILES_FROM} or newer.`
+      `${escapeControls(exec)} is Bun ${version}, which takes the flags that keep a compiled binary from reading a .env, a bunfig.toml (whose preload runs code), a tsconfig.json and a package.json from the directory it is run in, and ignores them, so every binary it wrote would read them.\n  Use ${BUN_AUTOLOAD_OFF_FROM} or newer.`
     );
   }
 
   return version;
+}
+
+/**
+ * Whether a Bun release can compile a bundle to bytecode, which `sigil package` asks of
+ * every Bun binary it writes (SIG-1388).
+ *
+ * A prerelease is held to a version past the floor rather than to it, as `bunVersion()` holds
+ * one to its own: a canary of 1.4.1 is older than the release.
+ *
+ * @param version - The bundler's release, which a canary spells with a suffix.
+ * @returns Whether it is `BUN_BYTECODE_FROM` or newer.
+ */
+export function canBytecode(version: string | undefined): boolean {
+  if (version === undefined) {
+    return false;
+  }
+
+  const core = version.replace(/-.*$/, '');
+  const diff = compare(core, BUN_BYTECODE_FROM);
+
+  return diff > 0 || (diff === 0 && core === version);
 }
 
 /**
@@ -797,7 +832,12 @@ export function bunVersion(exec: string): string {
  * @throws If `version` predates AOT.
  */
 export function assertAotVersion(version: string, what = `Bun ${version}`): void {
-  if (compare(version, BUN_AOT_FROM) < 0) {
+  // a prerelease is held to a version past the floor rather than to it, as `canBytecode()` holds
+  // one: a canary of 1.5.0 is older than the release
+  const core = version.replace(/-.*$/, '');
+  const diff = compare(core, BUN_AOT_FROM);
+
+  if (diff < 0 || (diff === 0 && core !== version)) {
     throw new CLIError(
       `"aot" needs Bun ${BUN_AOT_FROM} or newer, and ${escapeControls(what)} is older: an older Bun accepts --aot, ignores it and writes an ordinary binary that runs on the JIT, with nothing said.\n  Use --runtime bun@${BUN_AOT_FROM} or newer, or drop "aot".`
     );

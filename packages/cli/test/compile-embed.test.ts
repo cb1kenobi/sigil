@@ -7,6 +7,7 @@ import {
   parseTarget,
   type Target,
 } from '../src/build/compile.ts';
+import { canBytecode } from '../src/build/runtimes.ts';
 import { tempDir } from './temp.ts';
 import { whichSync } from '@ttylabs/sigil/which';
 import { spawnSync } from 'node:child_process';
@@ -33,6 +34,13 @@ import { afterEach, describe, expect, it } from 'vitest';
 const box = tempDir('sigil-embed-');
 const POSIX = process.platform !== 'win32';
 const hasBun = Boolean(whichSync('bun'));
+
+/** The release the `bun` on PATH says it is, as `sigil package` reads it; undefined if it is none. */
+function releaseOf(bun: string | null | undefined): string | undefined {
+  return bun
+    ? spawnSync(bun, ['--revision'], { encoding: 'utf-8' }).stdout.split('+')[0]?.trim()
+    : undefined;
+}
 
 /**
  * A target that is not this machine's, that Bun can build, and that needs no
@@ -102,22 +110,101 @@ describe('compiling for a platform that is not this one', () => {
       // **in the object `Bun.build()` is given** -- the word is also the name of
       // a variable the script destructures, so finding it anywhere proves nothing
       expect(readFileSync(ran, 'utf-8')).toMatch(/compile:\s*\{[^}]*\bexecutablePath\b/);
-      // absolute, because the script does not run where the caller did
-      expect(args.slice(-4)).toEqual([
+      // absolute, because the script does not run where the caller did. The choice about
+      // bytecode is after them, so that every position before it is what it was (SIG-1388)
+      expect(args.slice(-5, -1)).toEqual([
         join(process.cwd(), 'entry.js'),
         out,
         `bun-${label(other)}`,
         embed,
       ]);
-      expect(args.slice(-4).filter((one) => !isAbsolute(one) && !one.startsWith('bun-'))).toEqual(
-        []
-      );
+      expect(
+        args.slice(-5, -1).filter((one) => !isAbsolute(one) && !one.startsWith('bun-'))
+      ).toEqual([]);
+      expect(args.at(-1)).toBe('no-bytecode');
       // and not from the app's own directory, whose `bunfig.toml` a script
       // would load -- `preload` included, which `bun build` never does
       expect(cwd).not.toBe(process.cwd());
       expect(existsSync(cwd)).toBe(false);
     }
   );
+
+  describe.skipIf(!POSIX)('bytecode (SIG-1388)', () => {
+    /** How the stand-in was run: its arguments, and the script it was handed. */
+    const ranWith = (
+      name: string,
+      options: { bytecode?: boolean; embed?: string; target: Target }
+    ) => {
+      const { exec, ran } = recorder(name, 1000);
+
+      if (options.embed) {
+        writeFileSync(options.embed, 'x'.repeat(500));
+      }
+
+      try {
+        compileWithBun({
+          ...(options.bytecode === undefined ? {} : { bytecode: options.bytecode }),
+          ...(options.embed ? { embed: options.embed } : {}),
+          entry: 'entry.js',
+          exec,
+          out: join(box, `${name}.out`),
+          target: options.target,
+        });
+      } catch {
+        // signing what the stand-in wrote fails on macOS; it ran first, and how it ran is the
+        // thing being read
+      }
+
+      return readFileSync(ran, 'utf-8').trimEnd().split('\n');
+    };
+
+    it('should ask the host form for bytecode as an ES module, in that order of flags', () => {
+      const args = ranWith('bun-host-bytecode', { bytecode: true, target: hostTarget() });
+
+      // `--format=esm` with it, or a bundle with a top-level await is refused by the cjs default
+      expect(args).toContain('--bytecode');
+      expect(args.indexOf('--format=esm')).toBe(args.indexOf('--bytecode') + 1);
+      // and a flag of the compile, so it is before the entry rather than a stray word after it
+      expect(args.indexOf('--bytecode')).toBeLessThan(
+        args.indexOf(join(process.cwd(), 'entry.js'))
+      );
+    });
+
+    it.each([undefined, false])(
+      'should leave both flags out of the host form when it is %s',
+      (asked) => {
+        const args = ranWith('bun-host-plain', {
+          ...(asked === undefined ? {} : { bytecode: asked }),
+          target: hostTarget(),
+        });
+
+        expect(args).toContain('--compile');
+        expect(args.some((one) => one.startsWith('--bytecode') || one.startsWith('--format'))).toBe(
+          false
+        );
+      }
+    );
+
+    it('should pass the embedding form the choice, and have its script build the option from it', () => {
+      const asked = ranWith('bun-embed-bytecode', {
+        bytecode: true,
+        embed: join(box, 'runtime-bytecode'),
+        target: other,
+      });
+      const left = ranWith('bun-embed-plain', {
+        embed: join(box, 'runtime-plain'),
+        target: other,
+      });
+
+      expect(asked.at(-1)).toBe('bytecode');
+      expect(left.at(-1)).toBe('no-bytecode');
+      // in the object `Bun.build()` is given, with the format it needs: the word is also the
+      // name of a variable the script destructures, so finding it anywhere proves nothing
+      expect(asked.join('\n')).toMatch(
+        /Bun\.build\(\{[\s\S]*?sourcemap: 'none',\s*\.\.\.\(bytecode === 'bytecode' && \{ bytecode: true, format: 'esm' \}\),?\s*\}\);/
+      );
+    });
+  });
 
   it.skipIf(!POSIX)('should refuse a bun that exits cleanly without writing a binary', () => {
     // a Bun that predates `compile` in `Bun.build()` takes it, ignores it and
@@ -323,5 +410,58 @@ describe('compiling for a platform that is not this one', () => {
       );
     },
     120_000
+  );
+
+  describe.skipIf(!hasBun || !canBytecode(releaseOf(whichSync('bun'))))(
+    'bytecode, with the real bun (SIG-1388)',
+    () => {
+      // an entry with a top-level `await`, as the one `sigil build` writes has, and enough
+      // functions that what a bytecode cache adds to the binary is far more than any noise
+      const source = `await Promise.resolve();\n${Array.from(
+        { length: 400 },
+        (_, one) =>
+          `export function f${one}(a, b) { return [a, b].map((x) => x * ${one} + (a ?? 0)).join('-'); }`
+      ).join('\n')}\nconsole.log(typeof f399, 'ran');\n`;
+      const exe = process.platform === 'win32' ? '.exe' : '';
+
+      const compiled = (name: string, bytecode: boolean, embed?: string) => {
+        const bun = whichSync('bun') as string;
+        const entry = join(box, `${name}.mjs`);
+        const out = join(box, `${name}${exe}`);
+
+        writeFileSync(entry, source);
+        compileWithBun({
+          bytecode,
+          ...(embed ? { embed } : {}),
+          entry,
+          exec: bun,
+          out,
+          target: hostTarget(),
+        });
+
+        return out;
+      };
+
+      it('should compile an entry with a top-level await to bytecode, which is larger, and run it', () => {
+        const plain = compiled('real-plain', false);
+        const withIt = compiled('real-bytecode', true);
+
+        expect(spawnSync(withIt, { encoding: 'utf-8' }).stdout).toBe('function ran\n');
+        // what a bytecode cache adds: not a figure to pin, since it is the runtime's to change
+        expect(statSync(withIt).size).toBeGreaterThan(statSync(plain).size + 20_000);
+      }, 120_000);
+
+      it('should do the same through the script that embeds a runtime it was handed', () => {
+        const embed = join(box, 'runtime-for-bytecode');
+
+        copyFileSync(whichSync('bun') as string, embed);
+
+        const plain = compiled('real-embed-plain', false, embed);
+        const withIt = compiled('real-embed-bytecode', true, embed);
+
+        expect(spawnSync(withIt, { encoding: 'utf-8' }).stdout).toBe('function ran\n');
+        expect(statSync(withIt).size).toBeGreaterThan(statSync(plain).size + 20_000);
+      }, 120_000);
+    }
   );
 });

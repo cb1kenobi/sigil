@@ -453,6 +453,10 @@ is an error on stderr with stdout empty. A format means nobody is asked, even at
 - The runtime is required: `--runtime bun` or `--runtime node`, optionally
   pinned (`bun@<version>`), or `package.runtime` in `sigil.json`. A runtime that
   is not installed is downloaded, verified and cached.
+- A Bun binary reads no `.env`, `bunfig.toml` (whose `preload` runs code), `tsconfig.json` or
+  `package.json` from the directory it is run in, as a Node binary does not: `sigil package` passes
+  Bun's opt-outs. A Bun older than 1.3.4 would ignore them, so it is refused, and a variable
+  an option reads with `env:` comes from the real environment alone.
 - Bun cross-compiles: one machine can build several `--target`s
   (`darwin-arm64`, `darwin-x64`, `linux-arm64`, `linux-x64`, `windows-x64`).
   Node builds only the machine it runs on, and refuses another target.

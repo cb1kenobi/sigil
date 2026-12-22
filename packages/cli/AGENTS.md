@@ -8666,7 +8666,7 @@ about what a valid app is would be the worse half of the feature.
   `compile` in `Bun.build()` takes the option, ignores it, writes nothing and
   answers `success: true` -- 1.2.20 does and 1.2.21 does not (measured at both,
   with 1.2.15 and 1.2.23 either side) -- so `bunVersion()` refuses a bundler below
-  1.2.21 before anything is fetched, and `assertEmbedded()` stays as the backstop,
+  1.2.21 before anything is fetched (since SIG-1387, below 1.3.4), and `assertEmbedded()` stays as the backstop,
   refusing a run that left no binary, or one under half the size of the runtime
   in it. And what is at
   the output is removed **first**, because that size check passes a stale binary:
@@ -8966,6 +8966,66 @@ about what a valid app is would be the worse half of the feature.
   table that changes it is not being node. That 15ms is a bigger lever than
   every bundle-shape decision in this file put together, and it is the real
   argument for Bun -- not the cross-compilation, which is merely convenient.
+
+- **A Bun binary is compiled to bytecode, from Bun 1.4.1, and a Bun before it compiles without and
+  says so (SIG-1388).** `--bytecode` stores what JavaScriptCore would otherwise parse at every
+  start, and it is the one startup lever that works with the JIT runtime on every target, cross
+  targets included. Measured on darwin-arm64 with Bun 1.5.0, a four-command app from `sigil new
+  --layout multi` built by `sigil build`, 40 runs per variant interleaved, medians, load average
+  1.1 before and after:
+
+  |                           | size     | `hello` | `--help` |
+  | ------------------------- | -------- | ------- | -------- |
+  | without bytecode          | 139.3 MB | 20.0 ms | 27.7 ms  |
+  | `--bytecode --format=esm` | 143.0 MB | 10.1 ms | 15.2 ms  |
+
+  Both paths pass it: the CLI form (`--bytecode --format=esm`) for a host target, and
+  `COMPILE_WITH`'s `Bun.build()` (`bytecode: true, format: 'esm'`) for a target that embeds a
+  verified runtime. **`--format=esm` is not optional with it**: the entry `sigil build` writes has a
+  top-level `await`, and the default format answers `Top-level await is currently not supported
+  with the "cjs" output format`. The script is told which by a last positional argument,
+  `bytecode` or `no-bytecode`, so that every position before it is where it was; building the
+  script's text instead would have meant a template where there is a constant.
+
+  **The floor is 1.4.1, and it is higher than the first Bun that takes the flag.** `--bytecode`
+  with `--format=esm` is Bun 1.3.9's (its release notes: "now supported"), and 1.2.23 refuses it
+  with `format must be 'cjs' when bytecode is true` while 1.3.14, 1.4.4, 1.4.5 and 1.5.0 write the
+  binary and run it -- all five measured. Bun 1.4.1's notes are what set the floor: "cross-compilation
+  with `--bytecode` is now supported", it did not work when building to or from Windows x64 on
+  macOS or Linux before it, and the cache format became the same on every platform. `sigil package`
+  builds for other platforms from one machine, so asking for a thing that fails for some of them
+  is not on offer at a version where it does. Releases 1.3.9 to 1.4.0 were read from those notes
+  and not run. A bundler under the floor -- SIG-1387 refuses anything under 1.3.4, so what is
+  left is 1.3.4 to 1.4.0 -- compiles without it and says so in a note
+  (`Compiling without bytecode: ...`), which `--json` carries like every note. It is **not
+  refused**: bytecode is a speed-up, and the refusal below 1.3.4 is SIG-1387's, for a reason that
+  is about what a binary reads. A canary is held to a version past the floor, the way
+  `bunVersion()` holds one to its own.
+
+  **The compile functions do not decide.** `CompileOptions.bytecode` is off when unset, because
+  `compileWithBun()` does not know which Bun it was handed and an older one refuses the flag
+  outright; `sigil package` reads the bundler's version once for the run -- it already did, since
+  SIG-1387 needs it for every Bun run, host targets included -- and passes `true` from
+  `BUN_BYTECODE_FROM`.
+
+  **Behaviour a bytecode binary does not change**, probed against the same entry compiled both
+  ways: `fn.toString()` is the transpiled source in both, a stack's `line:column` is identical,
+  `class` and function names are, a dynamic `import()` of a chunk and `import.meta` are, and an
+  uncaught error from a timer prints the same frame. The native addon hook runs under it --
+  `package-addon.test.ts` and `native-packages.test.ts` pass against a 1.5.0 bundler, and
+  `examples/xxhash` packaged and hashed a file -- and so does the extension loader
+  (`extension-bundled.test.ts`). So there is **no `package.bytecode` setting**: the ticket's
+  condition for one was a difference an app could meet, and none was found. A future one is a
+  `"bytecode": false` under `package` and an entry here saying what differed.
+
+  The bytecode is JavaScriptCore's and is not stable across Bun versions, which is a fact about
+  the runtime this already guarantees: the bundler and the runtime inside a binary are always the
+  same release ("Bun: the compiler and the runtime must be the same version" in `runtimes.ts`).
+  A binary for another platform was built here for linux-x64 and windows-x64 with a real 1.5.0
+  and embeds the verified runtime; it cannot be run on this machine, so a cross build is pinned by
+  its arguments (`package-command.test.ts`, `compile-embed.test.ts`) and not by a run. A host
+  build with a real Bun does run on every CI operating system, at the 1.4.4 the workflows install,
+  which is over the floor.
 
 - **All three forms render byte-identical output, which is the correctness claim
   the rest rests on.** The `styled` fixture draws a panel with utility classes,
@@ -10278,6 +10338,110 @@ about what a valid app is would be the worse half of the feature.
   the `['--input-type', 'module']` spelling is one only node accepts -- bun
   reads `module` as a script path. `['-']` works on both. None of it is caused
   by packaging and none of it is fixed here.
+
+- **A Bun binary reads nothing from the directory it is run in, and a Bun that could not be told
+  so is refused (SIG-1387).** `bun build --compile` writes an executable that loads a `.env`
+  and a `bunfig.toml` from its **working directory** on start -- `preload` in that file runs
+  code, so a packaged app run inside somebody's cloned repository ran that repository's script
+  before its own first line, and an option declared with `env:` took its value from a file the
+  user never pointed it at. A Node single executable does neither, so the two runtimes also
+  disagreed about one app. It is not new in Bun 1.5: 1.4.4 does it too. `compileBun()` passes
+  `--no-compile-autoload-dotenv --no-compile-autoload-bunfig` and the same for `tsconfig` and
+  `package-json`, and `COMPILE_WITH` passes `autoloadDotenv`, `autoloadBunfig`,
+  `autoloadTsconfig` and `autoloadPackageJson` as `false` in `Bun.build()`'s `compile` object,
+  the form that embeds a verified runtime (`BUN_NO_AUTOLOAD_FLAGS` is the one list for the first).
+
+  **The floor is 1.3.4, and it is a refusal and not a warning, because every one of these is
+  accepted and ignored by an older Bun.** Measured on darwin-arm64, each release from 1.3.0 to
+  1.3.6 as both bundler and runtime (which is how `sigil package` resolves them), through both
+  forms, with a `.env`, a `bunfig.toml` whose `preload` prints, a `tsconfig.json` with `paths` and
+  a `package.json` with `imports` in the directory the binary ran in: 1.3.0, 1.3.1 and 1.3.2 ignore
+  the dotenv and bunfig flags and read both; 1.3.3 is the first that honours them, in the
+  `executablePath` embed as well; but 1.3.3 has no flag for the other two and **reads
+  both files, resolving a `paths` alias and an `imports` specifier from the working directory**.
+  1.3.4 is the first with all four, and the first where `tsconfig.json` and `package.json` are
+  off by default. 1.2.23 accepts the flags and honours none. So `BUN_AUTOLOAD_OFF_FROM` is
+  `1.3.4`, and `bunVersion()` refuses below it with a message that says why. It replaced
+  `BUN_COMPILES_FROM` (1.2.21), which it subsumes: the Bun that does not write a binary through
+  `Bun.build()` is a Bun older than this one.
+
+  **The version is asked for every Bun run, not only one with a cross target.** It was read
+  only to fetch a runtime for another platform, so a host-only run never asked and would have
+  compiled with whatever `bun` was first on `PATH`. `resolveEmbeds()` reads it once, as it did,
+  and a run with no cross target accepts a **canary** past the floor, which it used to refuse
+  for having no published digest to check -- a digest nothing is fetched against. A canary of
+  1.3.4 itself is older than the release, so the prerelease has to be past the floor and not at
+  it. `compileWithBun()` itself does **not** ask, because its callers hand it stand-in
+  executables and it is not where `--revision` was ever read; a caller that skips `sigil
+  package` is on its own for the floor, and the flags are passed regardless.
+
+  **All four are passed although two are off by default from 1.3.4**, because what this command
+  tells somebody about a binary should not rest on a default a later release can change. Bun
+  1.5's `--aot` flips the first two off by itself and is not what makes them off here.
+  `tsconfig.json` and `package.json` are not observable on a current Bun with the flags dropped
+  (the default already refuses them), so `test/compile-autoload.test.ts` pins those two by the
+  invocation, and the two that a real binary can show -- the `.env` and the `preload` -- by
+  running one in a directory holding both, through both forms. Sabotaged flag by flag and name
+  by name: dropping any of the eight fails a named test, the real-binary pair for the first two.
+
+### An ahead-of-time build is opt-in, host-only, and refused where it cannot work (SIG-1389)
+
+`"package": { "aot": true }` in `sigil.json`, or `--aot` on `sigil package`, compiles with Bun
+1.5.0's `bun compile` (`bun build --compile --aot`), which writes machine code instead of a
+bundle the JIT runs. It is **experimental in Bun** and off by default here. Measured on
+2026-12-22 on darwin-arm64, over a four-command app from `sigil new --layout multi`, medians of
+40 interleaved runs: 67 MB, `hello` in 8.2 ms, `--help` in 9.2 ms and 20.9 MB peak, against
+139 MB, 20.3 ms, 27.5 ms and 22.6 MB for the JIT, and 144 MB, 10.1 ms, 14.9 ms for the JIT with
+`--bytecode` (SIG-1388). `examples/hello` built with it draws, counts a key and quits on a real
+pty, and `examples/xxhash` hashes through its native addon: the addon is an embedded file the
+loader writes out and loads, which is what could not have been assumed and what
+`package-addon.test.ts` now runs under `--aot` as well, so **no refusal for an app that embeds
+addons was needed**.
+
+- **Refused before anything is fetched or built, with the reason.** `assertAot()` (pure,
+  `compile.ts`) refuses `--runtime node` and any target that is not the host, for the **whole
+  set**: `bun compile --target=bun-linux-x64` on a Mac fails with `bun compile can't
+  cross-compile. It only builds for the platform it runs on`, and refusing target by target would
+  build the host's binary and then say no to the rest. `assertAotVersion()` (`runtimes.ts`)
+  refuses a Bun under `BUN_AOT_FROM` (1.5.0) and is asked twice: of a **pinned** version before
+  `resolveExec()` downloads it, and of the bundler's version once `bundlerVersion()` has read it
+  (the one read SIG-1388 made for the run, so a `bun` on `PATH` is judged by what it is). A
+  prerelease is held to a version past the floor, as `canBytecode()` holds one. `sigil check`
+  asks the same two functions of the file (`checkConfig()`), reading a file with no runtime as
+  Bun's, so a `sigil.json` that `package` would refuse is one `check` refuses.
+- **The version is the only guard against an old Bun, because an old Bun does not refuse.**
+  Measured: 1.4.5 accepts `--aot`, ignores it and writes an ordinary 89 MB JIT binary, exit 0 --
+  the same shape as `--compile-executable-path` on 1.3.0 and the reason `BUN_AUTOLOAD_OFF_FROM`
+  exists. `compileWithBun()` cannot ask: `runtimes.ts` imports `compile.ts`, so it would be a
+  cycle, and `CompileOptions.aot` says the version is the caller's, as `bytecode` does. The test
+  that runs a real `--aot` build asserts the binary is **smaller** than the same app's JIT build
+  rather than that it ran, since a binary that ignored the flag runs.
+- **`--aot-allow-code-from-disk` is always passed** (`AOT_ARGS`). Without it a dynamic `import()`
+  of a file that is not in the executable fails at run time with `it isn't in this
+  executable`, and `importModule()` (which mounts extensions) and `require-module.ts`'s
+  `createRequire(process.execPath)` both draw four build warnings (`TS100064`, `TS100096`) that
+  the flag removes. It cost +1.7% size and about 0.4 ms of startup. It is not an option because
+  there is no app of ours it is safe to leave off for.
+- **No `--bytecode`, no `--obfuscate`, no `--trim`.** Bytecode is a JIT cache and `compileBun()`
+  drops it when `aot` is set (one rule there, so a direct caller is covered, and `package.ts` does
+  not say it twice); the build note that a binary was compiled without bytecode is not said for an
+  AOT build, which has none to miss. `--obfuscate` empties every function name and so every stack
+  trace, and `--trim` saved 5 MB of 67. The autoload opt-outs (SIG-1387) are on this path as on
+  every other, and `.env` and `bunfig.toml` are already off under `--aot`.
+- **`aot` takes no runtime to embed.** `bun compile` embeds the compiling bun's own runtime, and
+  `compileWithBun()` refuses an `embed` beside it. `sigil package` never gives one for the host,
+  which is the only target left. It always uses the CLI form and never `Bun.build()`.
+- **Signing is unchanged.** The output is ad-hoc signed (`adhoc`, verified with `codesign
+  --verify`), `signsOn()` re-signs every darwin binary as before, and `--sign` applies.
+- **`--aot` turns it on and only the file turns it off**, as `--no-shake` does in the other
+  direction: a declared flag always has a value, so the flag cannot beat `"aot": false` or
+  `"aot": true`. It is in the guide's table of flags that beat a key.
+- **CI runs it.** `bun-version` in `test.yml` (both places) and `publish.yml` is 1.5.0, from
+  1.4.4, so the AOT tests run there; `package-aot.test.ts` fails on CI rather than skipping when
+  there is no Bun of 1.5.0 or newer (`aot-bun.ts`), the rule `bunPty()` follows.
+- **What was not decided here.** A cross-platform AOT release is Bun's to allow: when
+  `bun compile` can target another platform, `assertAot()`'s second refusal is the line to
+  relax, with a test of the arguments for a non-host target, which this Mac cannot run.
 
 ### A markdown command reference, and a surface snapshot
 
