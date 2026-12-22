@@ -77,3 +77,39 @@ it. What it does not see, for the two demos with a `volatile` text, is a change 
 where text sits, since `said()` collapses white space and the border; delete the two files to force
 it. Measured: a full run over the committed tree left `git status`
 clean, where before it changed those two files.
+
+**A capture run that stops partway leaves the committed files alone (SIG-1363).**
+`scripts/capture-transcripts.ts` emptied `src/transcripts/components/` and then ran every component's
+capture, so a run that stopped between the two -- the machine crashed on 2026-12-21 -- left 84
+tracked deletions behind. Nothing about the capture was wrong; the order was. The demos and their
+recordings already ran their captures before emptying anything, which is the shape this makes the
+rule for all three. `replacing()` in `scripts/lib/swap.ts` hands a callback an empty sibling
+directory for each target (`.components.staging` beside `components/`), and only when the callback
+returns does it rename each target aside, rename its staging directory into place and remove what was
+moved aside. A throw, or a rejection, removes the staging directories and leaves every target exactly
+as it was, **both** of two targets when the second is the one that failed -- `demos/` and
+`public/demo-sessions/` are swapped together, since one without the other is a page with a capture and
+no recording. A process killed inside the callback leaves the targets untouched and a staging
+directory, which the next run removes before it starts; a kill inside the swap itself, which is two
+renames per target and no writes, can leave a target missing beside its complete replacement, and
+the next run recovers by writing both again. The staging directory is a sibling rather than a
+directory under `os.tmpdir()` so that the swap is a `rename` and never a copy across devices.
+
+SIG-1358's rule is untouched, and needed nothing: the script reads the committed cast and poster
+**before** the swap and hands the same bytes to the callback, so an unchanged recording is written
+back byte for byte. What the guides' transcripts and `home/screens.json` do is not part of this: each
+is one file written in place after its capture succeeded, so there is nothing to empty and a run
+that stops leaves some files rewritten and none deleted.
+
+`test/capture-swap.test.ts` is the guard, run against a temporary directory rather than by running
+every demo: a callback that throws, and one that rejects after an `await`, leave the target
+byte-identical with no staging directory beside it; both targets survive when the second fails; a
+stale staging directory is discarded. A last test reads the script and fails when it calls `rmSync`
+on anything but the guide's scratch app, because the defect was one line and a helper that nothing
+uses protects nothing. Sabotaged both ways: emptying the targets before `fill` runs fails four of the
+eight, and putting `rmSync(componentsDir, ...)` back in the script fails the source check.
+
+Measured: a full run over the committed tree wrote all 84 components, 132 demos and 16 recordings,
+left no staging directory and no deletion, and changed one file, `public/demo-sessions/element/08-scroll.cast`
+-- a recording `said()` read as different from the committed one, which is SIG-1358's comparison
+and not this change's. It was restored rather than committed.
