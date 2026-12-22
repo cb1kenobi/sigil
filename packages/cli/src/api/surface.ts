@@ -163,6 +163,14 @@ interface Declarations {
 /** A declaration file's exports, by file. */
 const cache = new Map<string, Declarations>();
 
+/**
+ * Forgets every declaration file read so far, for a long-lived process that finds the
+ * package it read has been replaced in place.
+ */
+export function forgetDeclarations(): void {
+  cache.clear();
+}
+
 /** The files being read now, so a cycle of re-exports is named rather than recursed into. */
 const reading = new Set<string>();
 

@@ -295,6 +295,14 @@ session does.
 | `app_resize` | Gives the terminal a new size, which the program hears as `SIGWINCH`, and answers with the screen  |
 | `app_stop`   | Hangs the program up (and kills it if it ignores that), answers how it ended and its screen        |
 | `app_list`   | Lists the sessions, running and ended, until `app_stop` forgets them; for when an id is lost       |
+| `api_lookup` | Looks an export of the installed `@ttylabs/sigil` up, or lists a subpath's exports; starts nothing |
+
+`api_lookup` is the other thing an agent that writes a screen needs from the same server, and it
+is not about a session. It is `sigil api` as a tool: `name: "createResource"` answers which
+subpath exports it, its signature and the guide that shows it, and `name: "./components"` lists
+what a subpath exports, so an import is read off the version the app has installed rather than
+guessed. From a shell, `sigil api createResource` and `sigil api ./components --json` say the
+same. It reads from the server's `--cwd` or the directory it was started in.
 
 A session of the `hello` example, as an agent sees it:
 

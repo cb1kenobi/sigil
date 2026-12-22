@@ -68,6 +68,7 @@ describe('sigil mcp', () => {
       'app_resize',
       'app_stop',
       'app_list',
+      'api_lookup',
     ]);
     for (const tool of tools) {
       expect(tool.inputSchema, tool.name).toMatchObject({ type: 'object' });
