@@ -204,8 +204,8 @@ importers:
         specifier: 6.1.5
         version: 6.1.5
       tsdown:
-        specifier: 0.23.10
-        version: 0.23.10(typescript@7.1.2)
+        specifier: 0.23.11
+        version: 0.23.11(typescript@7.1.2)
       turbo:
         specifier: 2.11.17
         version: 2.11.17
@@ -520,8 +520,8 @@ importers:
         specifier: 6.1.5
         version: 6.1.5
       tsdown:
-        specifier: 0.23.10
-        version: 0.23.10(typescript@7.1.2)
+        specifier: 0.23.11
+        version: 0.23.11(typescript@7.1.2)
       typescript:
         specifier: 7.1.2
         version: 7.1.2
@@ -557,8 +557,8 @@ importers:
         specifier: 6.1.5
         version: 6.1.5
       tsdown:
-        specifier: 0.23.10
-        version: 0.23.10(typescript@7.1.2)
+        specifier: 0.23.11
+        version: 0.23.11(typescript@7.1.2)
       typescript:
         specifier: 7.1.2
         version: 7.1.2
@@ -585,8 +585,8 @@ importers:
         specifier: 6.1.5
         version: 6.1.5
       tsdown:
-        specifier: 0.23.10
-        version: 0.23.10(typescript@7.1.2)
+        specifier: 0.23.11
+        version: 0.23.11(typescript@7.1.2)
       typescript:
         specifier: 7.1.2
         version: 7.1.2
@@ -616,8 +616,8 @@ importers:
         specifier: 6.1.5
         version: 6.1.5
       tsdown:
-        specifier: 0.23.10
-        version: 0.23.10(typescript@7.1.2)
+        specifier: 0.23.11
+        version: 0.23.11(typescript@7.1.2)
       typescript:
         specifier: 7.1.2
         version: 7.1.2
@@ -640,8 +640,8 @@ importers:
         specifier: 6.1.5
         version: 6.1.5
       tsdown:
-        specifier: 0.23.10
-        version: 0.23.10(typescript@7.1.2)
+        specifier: 0.23.11
+        version: 0.23.11(typescript@7.1.2)
       typescript:
         specifier: 7.1.2
         version: 7.1.2
@@ -668,8 +668,8 @@ importers:
         specifier: 6.1.5
         version: 6.1.5
       tsdown:
-        specifier: 0.23.10
-        version: 0.23.10(typescript@7.1.2)
+        specifier: 0.23.11
+        version: 0.23.11(typescript@7.1.2)
       typescript:
         specifier: 7.1.2
         version: 7.1.2
@@ -692,8 +692,8 @@ importers:
         specifier: 6.1.5
         version: 6.1.5
       tsdown:
-        specifier: 0.23.10
-        version: 0.23.10(typescript@7.1.2)
+        specifier: 0.23.11
+        version: 0.23.11(typescript@7.1.2)
       typescript:
         specifier: 7.1.2
         version: 7.1.2
@@ -713,8 +713,8 @@ importers:
         specifier: 6.1.5
         version: 6.1.5
       tsdown:
-        specifier: 0.23.10
-        version: 0.23.10(typescript@7.1.2)
+        specifier: 0.23.11
+        version: 0.23.11(typescript@7.1.2)
       typescript:
         specifier: 7.1.2
         version: 7.1.2
@@ -2931,15 +2931,15 @@ packages:
     engines: {node: 20 || >=22}
     hasBin: true
 
-  rolldown-plugin-dts@0.31.0:
-    resolution: {integrity: sha512-SPVqnLmdRYVGBoKzMR2wr6sKGW5b5Ykt7tzWCzfypucTu2p8iAK0n3xZnIwdU89tF0qyX0UIUBmqz4cVAjHVOw==}
+  rolldown-plugin-dts@0.31.3:
+    resolution: {integrity: sha512-LpBw1Svo9yx/MTzo5zeFpnmsFCpmMm+3Iq+/lYVoV83XTpEtjElcoSdmcAVuXRYP4UU6MynvISdmPw5Fl6gQSg==}
     engines: {node: ^22.18.0 || ^24.11.0 || >=26.0.0}
     peerDependencies:
       '@volar/typescript': ~2.4.0
       '@vue/language-core': ^3.2.0
       rolldown: ^1.5.0
-      tsrs: '*'
-      typescript: ^5.0.0 || ^6.0.0 || ~7.0.0 || ~7.1.0-0 || ~7.1.1-0
+      tsrs: ~7.1.0
+      typescript: ^5.0.0 || ^6.0.0 || ~7.0.0 || ~7.1.0
       vue-tsc: ^3.2.0
     peerDependenciesMeta:
       '@volar/typescript':
@@ -3072,14 +3072,14 @@ packages:
   trough@2.2.0:
     resolution: {integrity: sha512-tmMpK00BjZiUyVyvrBK7knerNgmgvcV/KLVyuma/SC+TQN167GrMRciANTz09+k3zW8L8t60jWO1GpfkZdjTaw==}
 
-  tsdown@0.23.10:
-    resolution: {integrity: sha512-xNdB3cr1deeYZl6if1b4GUcRN+3wO6bJSUj04Fd0Qtm6jWjQX29oybtPGSgDSqjt8qCOW6/qSwweK0qovOJnCw==}
+  tsdown@0.23.11:
+    resolution: {integrity: sha512-xxQ5u3Lnn0l32cQ34RvQOeY6TBpkTnNkYWaSE72tM8GsiO9I2qILBqanHJauJpTe9H5jzcLfAED0HSVoifRDXw==}
     engines: {node: ^22.18.0 || ^24.11.0 || >=26.0.0}
     hasBin: true
     peerDependencies:
       '@arethetypeswrong/core': ^0.18.1
-      '@tsdown/css': 0.23.10
-      '@tsdown/exe': 0.23.10
+      '@tsdown/css': 0.23.11
+      '@tsdown/exe': 0.23.11
       '@vitejs/devtools': '*'
       publint: ^0.3.8
       tsx: '*'
@@ -5112,7 +5112,7 @@ snapshots:
       glob: 15.0.3
       package-json-from-dist: 1.0.1
 
-  rolldown-plugin-dts@0.31.0(rolldown@1.5.1)(typescript@7.1.2):
+  rolldown-plugin-dts@0.31.3(rolldown@1.5.1)(typescript@7.1.2):
     dependencies:
       get-tsconfig: 5.0.0-beta.7
       obug: 3.0.0
@@ -5280,7 +5280,7 @@ snapshots:
 
   trough@2.2.0: {}
 
-  tsdown@0.23.10(typescript@7.1.2):
+  tsdown@0.23.11(typescript@7.1.2):
     dependencies:
       cac: 7.1.1
       defu: 6.1.7
@@ -5290,7 +5290,7 @@ snapshots:
       obug: 3.0.0
       picomatch: 4.0.7
       rolldown: 1.5.1
-      rolldown-plugin-dts: 0.31.0(rolldown@1.5.1)(typescript@7.1.2)
+      rolldown-plugin-dts: 0.31.3(rolldown@1.5.1)(typescript@7.1.2)
       tinyexec: 1.5.1
       tinyglobby: 0.2.17
       tinyps: 0.5.2
