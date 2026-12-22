@@ -1,4 +1,5 @@
 import { box, type Element } from '../../src/element/index.js';
+import { runApp } from '../../src/renderer/app.js';
 import {
   createEffect,
   createResource,
@@ -69,6 +70,27 @@ describe('a bare effect() or resource() in a component body', () => {
     const { terminal } = createTestTerminal({ columns: 20, rows: 4 });
 
     const error = thrown(() => render(() => (effect(() => {}), box()), { terminal }));
+
+    expect(error?.code).toBe('SIGIL_BARE_EFFECT_IN_COMPONENT');
+  });
+
+  it('should throw in the root component of runApp(), which provideContext() wraps', () => {
+    const { terminal } = createTestTerminal({ columns: 20, rows: 4 });
+
+    const error = thrown(() =>
+      runApp(() => (effect(() => {}), box()), { detect: false, terminal })
+    );
+
+    expect(error?.code).toBe('SIGIL_BARE_EFFECT_IN_COMPONENT');
+  });
+
+  it('should still throw after a createEffect() ran in the same body, so its body restored the mark', () => {
+    const error = thrown(() =>
+      inComponent(() => {
+        createEffect(() => {});
+        effect(() => {});
+      })
+    );
 
     expect(error?.code).toBe('SIGIL_BARE_EFFECT_IN_COMPONENT');
   });

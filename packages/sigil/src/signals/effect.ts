@@ -57,7 +57,8 @@ let currentOwner: Owner | undefined;
 /**
  * Whether the innermost thing running is a component body, which is the synchronous
  * call of the component function and nothing it opens a scope for. Set by the
- * renderer through `runAsComponentBody()`, which is the only writer, and read by
+ * renderer through `runAsComponentBody()`, the only way in from outside, and cleared by an
+ * effect's body and `unowned()`; read by
  * the bare `effect()` and `resource()`, which refuse to be made there. See "A bare
  * effect() or resource() in a component body throws" in `AGENTS.md`.
  *

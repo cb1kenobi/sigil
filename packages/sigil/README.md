@@ -11937,7 +11937,7 @@ A bare `effect()` or `resource()` called while a component body runs throws
 [`SIGIL_BARE_EFFECT_IN_COMPONENT`](docs/errors.md#sigil_bare_effect_in_component),
 because nothing would end it when the component goes: use `createEffect()` or
 `createResource()`, which do that for you. Where one should outlive the component,
-wrap it in `unowned()` and call the disposer it returns from `onCleanup()`.
+wrap it in `unowned()` and keep the disposer it returns: it is yours to call.
 
 ```js
 import { Signal, effect } from '@ttylabs/sigil/signals';

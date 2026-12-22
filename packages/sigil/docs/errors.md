@@ -79,7 +79,7 @@ A bare effect() or resource() was made in a component body.
 
 The check is for the call of the component function itself, while it runs. It does not apply to an effect's own body, whether on its first run or a later one, where an effect made is that effect's child and ends with it. Nor does it apply to a callback that runs after the body has returned, such as `onMount()`, a key handler or a timer, which is not in a body.
 
-**Fix.** Use `createEffect()` or `createResource()` from `@ttylabs/sigil/renderer`. Where an effect really should outlive the component, wrap the call in `unowned()` from `@ttylabs/sigil/signals` and keep the disposer: what is made inside it is yours to end. `runWithOwner()` opts out the same way, and hands what it makes to the owner you give it.
+**Fix.** Use `createEffect()` or `createResource()` from `@ttylabs/sigil/renderer`. Where an effect really should outlive the component, wrap the call in `unowned()` from `@ttylabs/sigil/signals` and keep the disposer: what is made inside it is yours to end. `runWithOwner()` opts out the same way, but it does not make a bare `effect()` owned: only `createEffect()` and `onCleanup()` made inside it belong to the owner you give it, so a bare effect made there is yours to end too. A component that no owner is running, such as one called outside `render()` and `createRoot()`, is not checked.
 
 ```js
 import { createEffect } from '@ttylabs/sigil/renderer';
@@ -88,8 +88,7 @@ import { effect, unowned } from '@ttylabs/sigil/signals';
 function Clock() {
   effect(() => tick()); // refused: nothing would end it
   createEffect(() => tick()); // fine: ends with Clock
-  const stop = unowned(() => effect(() => tick())); // fine: yours to end
-  onCleanup(stop);
+  const stop = unowned(() => effect(() => tick())); // fine: yours to end, so keep `stop`
   return box();
 }
 ```

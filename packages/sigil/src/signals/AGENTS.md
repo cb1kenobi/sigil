@@ -1010,7 +1010,7 @@ out, is the entry below (SIG-1382).
 `SIGIL_BARE_EFFECT_IN_COMPONENT` (SIG-1382), with `unowned()` as the way out.** Decided to
 throw rather than warn: a bare effect made in a body is never ended by the component, so it
 keeps running against a tree that is gone, and a warning is the form that gets ignored until the
-app leaks. Four decisions came with it.
+app leaks. Five decisions came with it.
 
 - **How the signals layer knows.** One module-level boolean in `effect.ts`, set by
   `runAsComponentBody()` and read by `refuseBareInComponent()`. Neither is on the entry
@@ -1027,10 +1027,14 @@ app leaks. Four decisions came with it.
   `runComponent()` simply calls, is not marked either: there is no tree for an effect to
   outlive, and `createEffect()` there makes an unowned one too.
 - **`unowned()` and `runWithOwner()` both opt out**, because `runWithOwner()` calls `unowned()`:
-  both are the caller saying whose the lifetime is, and one of them hands it to an owner. So does
-  `provideContext()`'s scope, for the same reason, which means a bare `effect()` written directly
-  inside a `provideContext()` or `Show` callback is not caught. The check is a guard for the
-  common mistake and not a proof; a component those scopes call re-marks the boolean.
+  both are the caller saying whose the lifetime is. `runWithOwner()` does not make a bare
+  `effect()` owned -- measured: it still runs after the owner is disposed -- so the guide says
+  the effect is the caller's to end there too. So does every scope that goes through it, which means a
+  bare `effect()` written directly inside a `provideContext()`, `Show` or `For` callback is not
+  caught, and a component those scopes call re-marks the boolean. `runApp()` wraps the app's
+  function in `provideContext()`, so it marks that call itself in `app.ts`. The check is a guard
+  for the common mistake and not a proof. A cleanup that runs synchronously inside a body (a
+  disposer called there) sees the boolean still set: contrived, and left.
 - **`resource()` is refused only without an `effect` option.** `createResource()` passes
   `createEffect` and is the owned form; a resource that names its own effect has said whose it
   is. The check is at the top of `resource()` so the message names `resource()` and not the
