@@ -395,7 +395,8 @@ The habits that break here come from React and Ink:
 
 - **Inside a component, use `createEffect()` and `onCleanup()`** from
   `@ttylabs/sigil/renderer`, not a bare `effect()`. They belong to the
-  component and are disposed with it. `onMount()` runs after the first frame
+  component and are disposed with it. A bare `effect()` or `resource()` in a
+  body throws `SIGIL_BARE_EFFECT_IN_COMPONENT`; `unowned()` is the way out. `onMount()` runs after the first frame
   that drew the component, which is when its layout exists.
 - **Call `useApp()` in the component body** and keep what it returns:
   `app.input` is the key router and `app.exit()` ends the app. A key handler or

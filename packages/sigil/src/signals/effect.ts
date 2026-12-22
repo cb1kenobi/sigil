@@ -55,6 +55,59 @@ type Owner = Set<() => void>;
 let currentOwner: Owner | undefined;
 
 /**
+ * Whether the innermost thing running is a component body, which is the synchronous
+ * call of the component function and nothing it opens a scope for. Set by the
+ * renderer through `runAsComponentBody()`, the only way in from outside, and cleared by an
+ * effect's body and `unowned()`; read by
+ * the bare `effect()` and `resource()`, which refuse to be made there. See "A bare
+ * effect() or resource() in a component body throws" in `AGENTS.md`.
+ *
+ * Cleared for the length of an effect's body and of `unowned()`, so it answers for
+ * the code running now and never for a body further out that this was called from.
+ */
+let inComponentBody = false;
+
+/**
+ * Runs a component's function with the signals layer told that a body is running.
+ *
+ * What lets the layer below the owner tree refuse a bare `effect()` in a component
+ * without importing the tree: the renderer says so here, around the one call
+ * that is a body, and this layer reads one boolean. Not exported from the entry,
+ * like `adoptIntoRun()`, so an app cannot set it.
+ *
+ * @param fn - The call of the component function.
+ * @returns Whatever it returned.
+ */
+export function runAsComponentBody<T>(fn: () => T): T {
+  const previous = inComponentBody;
+  inComponentBody = true;
+  try {
+    return fn();
+  } finally {
+    inComponentBody = previous;
+  }
+}
+
+/**
+ * Refuses a bare `effect()` or `resource()` made while a component body runs.
+ *
+ * Both have no owner, so nothing would end one when the component goes: the effect
+ * would keep running against a tree that is no longer there. Not exported from
+ * the entry; `resource()` calls it for the one it makes.
+ *
+ * @param name - Which of the two was called, as the message names it.
+ */
+export function refuseBareInComponent(name: 'effect' | 'resource'): void {
+  if (inComponentBody) {
+    throw diagnostic(
+      Error,
+      'SIGIL_BARE_EFFECT_IN_COMPONENT',
+      `A bare ${name}() was called while a component body was running: it has no owner, so nothing ends it when the component goes. Use ${name === 'effect' ? 'createEffect()' : 'createResource()'} from @ttylabs/sigil/renderer, or wrap the call in unowned() and call the disposer yourself`
+    );
+  }
+}
+
+/**
  * Whatever a callback returned, if it is a cleanup.
  *
  * An `async` body returns a promise, and storing that as the cleanup means the
@@ -758,14 +811,19 @@ export function createEffects(): Effects {
         runCleanups((error) => deliver(error, slot));
         const outer = currentOwner;
         const outerSlot = bodySlot;
+        const outerComponent = inComponentBody;
         currentOwner = children;
         bodySlot = slot;
+        // an effect body is not a component body: a bare effect made in one is its
+        // child, and ends with it, on the first run and on every run after
+        inComponentBody = false;
         bodies++;
         try {
           cleanup = asCleanup(fn());
         } finally {
           currentOwner = outer;
           bodySlot = outerSlot;
+          inComponentBody = outerComponent;
           bodies--;
           // the body may have disposed this very effect, and `dispose()` cut
           // the edges of a computed that was still running: every read the
@@ -1061,11 +1119,15 @@ export function currentRun(): unknown {
  */
 export function unowned<T>(fn: () => T): T {
   const previous = currentOwner;
+  const previousComponent = inComponentBody;
   currentOwner = undefined;
+  // the caller has said the lifetime is theirs, which is what the refusal asks for
+  inComponentBody = false;
   try {
     return fn();
   } finally {
     currentOwner = previous;
+    inComponentBody = previousComponent;
   }
 }
 
@@ -1074,6 +1136,21 @@ export function unowned<T>(fn: () => T): T {
  * stops it.
  */
 export function effect(fn: () => void | (() => void), options?: EffectOptions): () => void {
+  refuseBareInComponent('effect');
+  return defaultEffects.effect(fn, options);
+}
+
+/**
+ * The default scope's effect, without the refusal `effect()` makes in a component body.
+ *
+ * What the renderer's `createEffect()` makes an effect with where its owner has no
+ * scope of its own: it is called from a component body by design, and the effect
+ * is the owner's to dispose. Not exported from the entry.
+ */
+export function defaultScopeEffect(
+  fn: () => void | (() => void),
+  options?: EffectOptions
+): () => void {
   return defaultEffects.effect(fn, options);
 }
 

@@ -16,8 +16,13 @@
  * order things were built in, undone.
  */
 
-import { adoptIntoRun, currentRun } from '../signals/effect.js';
-import { effect as defaultEffect, type EffectOptions, unowned, untrack } from '../signals/index.js';
+import {
+  adoptIntoRun,
+  currentRun,
+  defaultScopeEffect as defaultEffect,
+  runAsComponentBody,
+} from '../signals/effect.js';
+import { type EffectOptions, unowned, untrack } from '../signals/index.js';
 import { raise, refuseAsync } from '../signals/raise.js';
 import { setOwnerPath } from '../util/diagnostic.js';
 import { escapeControls } from '../util/escape-controls.js';
@@ -825,7 +830,7 @@ export function runComponent<P, R>(component: (props: P) => R, props: P): R {
   }
   const owner = new OwnerNode(current);
   owner.component = component;
-  return scoped(owner, () => component(props));
+  return scoped(owner, () => runAsComponentBody(() => component(props)));
 }
 
 /**

@@ -70,6 +70,7 @@ import {
   parseFallbackKey,
   type MouseSurface,
 } from '../input/index.js';
+import { runAsComponentBody } from '../signals/effect.js';
 import { type Cascade, parseStylesheet, type Stylesheet } from '../style/index.js';
 import { type Terminal, terminal as defaultTerminal } from '../terminal/index.js';
 import { parseTheme, themedCascade } from '../theme/index.js';
@@ -1318,7 +1319,9 @@ export function runApp(component: () => Element, opts: AppOptions = {}): App {
     }
     const root = (): Element =>
       provideContext(AppContext, app, () => {
-        host.append(component());
+        // marked here as well as in `render()`, which marks this wrapper and not the
+        // app's own function: `provideContext()` opens a scope, and a scope clears it
+        host.append(runAsComponentBody(component));
         // after the body, so a key-help footer lists "quit" last, where an app
         // puts it. In here rather than beside the router so that a spec which is
         // not one key throws the way a body that throws does: `render()` gives

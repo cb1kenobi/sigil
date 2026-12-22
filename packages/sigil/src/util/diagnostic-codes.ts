@@ -26,6 +26,7 @@ export const DIAGNOSTICS = {
   SIGIL_APP_VIEW_UNAVAILABLE: 'App.view was read when no renderer exists.',
   SIGIL_APP_WITHOUT_INPUT: 'useApp() found an app that has no input router.',
   SIGIL_ASYNC_EFFECT: 'An effect body may not be async.',
+  SIGIL_BARE_EFFECT_IN_COMPONENT: 'A bare effect() or resource() was made in a component body.',
   SIGIL_COMPUTED_CYCLE: 'A computed read itself.',
   SIGIL_COMPUTED_TOO_DEEP: 'A chain of computeds was too deep to read in one go.',
   SIGIL_COMPUTED_WRITE: 'A computed wrote to a signal.',

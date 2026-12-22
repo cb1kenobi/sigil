@@ -1,8 +1,9 @@
-import { text } from '../src/element/index.js';
+import { box, type Element, text } from '../src/element/index.js';
 import { type App, AppContext, runApp, useApp } from '../src/renderer/app.js';
-import { provideContext } from '../src/renderer/index.js';
-import { Computed, createEffects, State, Watcher } from '../src/signals/index.js';
+import { createRoot, provideContext } from '../src/renderer/index.js';
+import { Computed, createEffects, effect, State, Watcher } from '../src/signals/index.js';
 import { Cascade, parseStylesheet } from '../src/style/index.js';
+import { jsx } from '../src/template/runtime.js';
 import { createTestTerminal } from '../src/testing/index.js';
 import { parseTheme } from '../src/theme/index.js';
 import { CLIError } from '../src/util/cli-error.js';
@@ -168,6 +169,9 @@ describe('where a code is raised', () => {
     const raised: Record<string, { code?: string; error: Error }> = {};
 
     raised.SIGIL_ASYNC_EFFECT = code(() => createEffects().effect((async () => {}) as never));
+    raised.SIGIL_BARE_EFFECT_IN_COMPONENT = code(() =>
+      createRoot(() => jsx((): Element => (effect(() => {}), box()), {}))
+    );
     raised.SIGIL_COMPUTED_CYCLE = code(() => {
       const c: Computed<number> = new Computed(() => c.get() + 1);
       c.get();
