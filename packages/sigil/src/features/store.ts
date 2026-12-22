@@ -1,5 +1,7 @@
 import { CLIError } from '../util/cli-error.js';
+import { diagnostic } from '../util/diagnostic.js';
 import { escapeControls } from '../util/escape-controls.js';
+import { settledFeatures } from './settled.js';
 import type { DeclaredFeature, FeatureReader } from './slot.js';
 import type { FeatureConfig, FeatureInfo, FeatureSource } from './types.js';
 
@@ -8,6 +10,11 @@ type Listener = (value: boolean) => void;
 /** The features of one call. */
 export class FeatureStore implements FeatureReader {
   readonly declared: ReadonlyMap<string, DeclaredFeature>;
+  /**
+   * What the build settled, for the names this schema declares: nothing moves these, which is what
+   * settling is. Empty for an app that was not built, or built with none.
+   */
+  readonly #frozen = new Map<string, boolean>();
   /** Names the environment variable decided, which nothing below it can move. */
   readonly #pinned = new Map<string, boolean>();
   /** Names `setFeature()` wrote, which outrank everything. */
@@ -22,9 +29,17 @@ export class FeatureStore implements FeatureReader {
 
   constructor(declared: ReadonlyMap<string, DeclaredFeature>) {
     this.declared = declared;
+    const settled = settledFeatures();
     for (const [name, decl] of declared) {
-      this.#values.set(name, decl.default);
-      this.#sources.set(name, 'default');
+      const frozen = settled.get(name);
+      if (frozen === undefined) {
+        this.#values.set(name, decl.default);
+        this.#sources.set(name, 'default');
+      } else {
+        this.#frozen.set(name, frozen);
+        this.#values.set(name, frozen);
+        this.#sources.set(name, 'settled');
+      }
     }
   }
 
@@ -67,8 +82,18 @@ export class FeatureStore implements FeatureReader {
     return this.#values.get(name) ?? false;
   }
 
-  /** `setFeature()`: an override for the length of the run, which wins over every source. */
+  /**
+   * `setFeature()`: an override for the length of the run, which wins over every source -- but
+   * one, because a build settled it and that is fixed for the life of the build.
+   */
   override(name: string, value: boolean): void {
+    if (this.#frozen.has(name)) {
+      throw diagnostic(
+        Error,
+        'SIGIL_FEATURE_SETTLED',
+        `setFeature("${escapeControls(name)}") names a feature this build settled, which cannot be changed at run time`
+      );
+    }
     this.#set.set(name, value);
     this.#settle(name);
   }
@@ -137,7 +162,12 @@ export class FeatureStore implements FeatureReader {
     let value: boolean;
     let source: FeatureSource;
 
-    if (this.#set.has(name)) {
+    if (this.#frozen.has(name)) {
+      // settled: none of the sources below is asked, the config included, so a value in it that is
+      // not a boolean is no error for a feature it can no longer move
+      value = this.#frozen.get(name)!;
+      source = 'settled';
+    } else if (this.#set.has(name)) {
       value = this.#set.get(name)!;
       source = 'set';
     } else if (this.#pinned.has(name)) {

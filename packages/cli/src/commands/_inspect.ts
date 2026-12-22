@@ -30,6 +30,7 @@ import {
   checkMainSettings,
   checkRelativeExtensions,
   checkRuntime,
+  checkSettled,
   planExtensions,
   checkSchemaUpdateCheck,
   compileTemplates,
@@ -46,6 +47,8 @@ import {
   parseTarget,
   readAppCatalogs,
   readAppCommands,
+  readDeclaredFeatures,
+  readSettled,
   resolveCommandTree,
   schemaModule,
   TemplateCompileError,
@@ -409,6 +412,17 @@ export function checkConfig(found: Inspection): Diagnostic[] {
       parseTarget(target);
     }
 
+    // a name the file settles that the schema does not declare (SIG-1367), which `build` refuses.
+    // The flag is a build's own and is not here: a file is what `check` reads
+    const unsettled = checkSettled(
+      readSettled(config.features, undefined),
+      () => readDeclaredFeatures(found.app),
+      {
+        config: configFile(root),
+        schema: schemaModule(found.app.entry),
+      }
+    );
+
     // the guard `build` raises before it bundles, asked with the defaults it
     // would use: `build.out` from the file, cleaning on, and no `--bin`. No
     // `writes`: those are asked only of a build that is not cleaning, which is
@@ -423,6 +437,7 @@ export function checkConfig(found: Inspection): Diagnostic[] {
       });
     } catch (e: unknown) {
       return [
+        ...unsettled,
         {
           file: config.build?.out === undefined ? found.app.entry : configFile(root),
           message: (e as Error).message,
@@ -431,7 +446,7 @@ export function checkConfig(found: Inspection): Diagnostic[] {
       ];
     }
 
-    return [];
+    return unsettled;
   } catch (e: unknown) {
     return [{ file: configFile(root), message: (e as Error).message, severity: 'error' }];
   }

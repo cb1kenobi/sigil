@@ -116,13 +116,24 @@ export {
   isFile,
   landsAt,
   readAppCommands,
+  readDeclaredFeatures,
   readManifest,
   resolveSpecifier,
   type AppCommands,
   type AppManifest,
+  type DeclaredFeatures,
   type DiscoveredApp,
   type DiscoverOptions,
 } from './discover.ts';
+export {
+  checkSettled,
+  featuresDefine,
+  featuresIgnored,
+  readSettled,
+  settledNote,
+  settleTree,
+  type SettledFeatures,
+} from './features.ts';
 export {
   planExtensions,
   type BundledCommand,

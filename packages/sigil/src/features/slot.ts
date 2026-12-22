@@ -2,6 +2,7 @@ import debug from '../debug/index.js';
 import { mountChains } from '../extensions/chain.js';
 import { diagnostic } from '../util/diagnostic.js';
 import { escapeControls } from '../util/escape-controls.js';
+import { FEATURE_NAME } from './list.js';
 import type { FeatureInfo, FeatureName } from './types.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 
@@ -24,9 +25,6 @@ export interface DeclaredFeature {
   readonly default: boolean;
   readonly desc?: string;
 }
-
-/** A feature name: an identifier, which keeps `,`, `-` and whitespace out of a list. */
-export const FEATURE_NAME: RegExp = /^[A-Za-z_$][\w$]*$/u;
 
 /** A name an environment variable may have, which is what `featuresEnv` is checked against. */
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/u;

@@ -32,6 +32,7 @@
 import { CLIError } from '@ttylabs/sigil';
 import { createConfigSync, json, type ConfigLayer, type ConfigSchema } from '@ttylabs/sigil/config';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
+import { FEATURE_NAME } from '@ttylabs/sigil/internal/toolchain';
 import { existsSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 
@@ -238,6 +239,16 @@ export interface SigilConfig {
   /** Where ejected components land, relative to the app. */
   readonly components?: string;
   /**
+   * The features this app's build settles (SIG-1367), by name: `true` is on, `false` is off.
+   *
+   * Top level, because it is a fact about the app and not a bundler knob, and an object of
+   * booleans rather than a list, because that is what a name in a file is: it is read, never
+   * computed, which is what settling at build time means. A name it leaves out stays a runtime
+   * feature. `sigil build --features` is merged over it name by name, the flag winning. Only
+   * `sigil build` settles: `sigil package` does not.
+   */
+  readonly features?: Readonly<Record<string, boolean>>;
+  /**
    * The locale the app falls back on when nothing else named one.
    *
    * Top level rather than under `build`, because it is a fact about the app
@@ -310,6 +321,13 @@ export const FIELDS: Readonly<
   reference: ['out', 'snapshot'],
   updateCheck: ['distTag', 'package', 'path', 'prefix', 'registry', 'repo', 'type', 'url'],
 };
+
+/**
+ * The keys whose value is a map with names of its own, which the schema's vocabulary cannot
+ * type: `features` holds a feature's name for each key. `readFeatures()` is their reader, and the
+ * guide holds them to the page with `CONFIG_SCHEMA`'s keys.
+ */
+export const FREEFORM: readonly string[] = ['features'];
 
 /**
  * What the file may hold, in the parser's own type vocabulary.
@@ -445,6 +463,7 @@ export function readSigilConfig(root: string): SigilConfig {
   const compileCache = config.get('compileCache') as boolean | undefined;
   const components = readName(config.get('components'), 'components', file);
   const crashes = config.get('crashes') as SigilConfig['crashes'];
+  const features = readFeatures(config.get('features'), file);
   const locale = readName(config.get('locale'), 'locale', file);
   const packaging = readSection(config.get('package'), 'package', file);
   const reference = readSection(config.get('reference'), 'reference', file);
@@ -460,6 +479,7 @@ export function readSigilConfig(root: string): SigilConfig {
       components: readRelative(components, 'components', file),
     }),
     ...(crashes !== undefined && { crashes }),
+    ...(features && { features }),
     ...(locale !== undefined && { locale }),
     ...(packaging && { package: readPackage(packaging as PackageConfig, file) }),
     ...(reference && { reference: readReference(reference as ReferenceConfig, file) }),
@@ -520,6 +540,46 @@ function readSection(
   }
 
   return Object.keys(section).length > 0 ? section : undefined;
+}
+
+/**
+ * The `features` section: an object of feature names, each `true` or `false`.
+ *
+ * Read strictly, which is not what the rest of this file does -- a string is coerced to a
+ * boolean elsewhere -- because `"features": { "legacyAuth": "no" }` is a build that settles
+ * what the author may not have meant to, and the one value this setting exists to make certain of
+ * is the one a build then cannot take back. A name is held to the rule a name in a schema is,
+ * so that one a list could not spell is refused here too.
+ *
+ * @param value - What the merged view holds at `features`.
+ * @param file - The file that was read, for the messages.
+ * @returns The settled names, or `undefined` where the file settled none.
+ * @throws If it is not an object, or a name is not one, or a value is not `true` or `false`.
+ */
+function readFeatures(value: unknown, file: string): Record<string, boolean> | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new CLIError(
+      `${file}: "features" must be an object of feature names, each true or false`
+    );
+  }
+
+  const settled: Record<string, boolean> = Object.create(null) as Record<string, boolean>;
+  for (const [name, setting] of Object.entries(value)) {
+    if (!FEATURE_NAME.test(name)) {
+      throw new CLIError(
+        `${file}: "features" holds "${escapeControls(name)}", which is not a feature name; a name is an identifier`
+      );
+    }
+    if (typeof setting !== 'boolean') {
+      throw new CLIError(`${file}: "features.${name}" must be true or false`);
+    }
+    settled[name] = setting;
+  }
+
+  return Object.keys(settled).length > 0 ? settled : undefined;
 }
 
 /**

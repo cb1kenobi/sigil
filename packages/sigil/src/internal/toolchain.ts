@@ -28,6 +28,10 @@
  */
 
 export { inEnglish } from '../i18n/engine.js';
+// what a build reads and writes about a settled feature (SIG-1367): the one definition of a name, of the
+// list `--features` is written in, and of the identifier the settled values reach the runtime through
+export { FEATURE_NAME, parseFeatureList } from '../features/list.js';
+export { FEATURES_DEFINE } from '../features/settled.js';
 export { commandSlotIsOptional, usageTakesOptions } from '../help/command-slot.js';
 export { descriptionLine } from '../util/description-line.js';
 export { type DiagnosticParts, splitDiagnostic } from '../util/diagnostic.js';

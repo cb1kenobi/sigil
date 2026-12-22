@@ -992,6 +992,93 @@ function warnFeaturesEnv(
   });
 }
 
+/** What `readDeclaredFeatures()` found, and where it could not read. */
+export type DeclaredFeatures =
+  | { readonly names: readonly string[] }
+  | { readonly diagnostic: Diagnostic; readonly unreadable: true };
+
+/**
+ * The feature names the app's schema declares, read off its source (SIG-1367).
+ *
+ * What `sigil build` asks before it settles anything: a name `sigil.json` or `--features` settles
+ * that the schema does not declare is a typo that would ship the feature the author meant to remove,
+ * so it fails the build and `sigil check` says so. The names are the keys of the schema's
+ * `features` literal, read through the spreads the build can resolve, as the schema's `commands`
+ * is. A block it cannot read -- a computed key, a spread of something the build cannot see, an
+ * accessor, two schemas in one module -- is `unreadable` and says why, because answering `none`
+ * there would call every settled name a typo, and answering `all` would call none one.
+ *
+ * @param app - The app.
+ * @returns The names, or why they could not be read, with where.
+ */
+export function readDeclaredFeatures(app: DiscoveredApp): DeclaredFeatures {
+  const file = schemaModule(app.entry);
+  const parsed = parseModule(file, readFileSync(file, 'utf-8'));
+  const resolver = sealedResolver(parsed);
+  const lacks = lacksResolver(parsed);
+  const unreadable = (message: string, at?: number): DeclaredFeatures => ({
+    diagnostic: {
+      ...(at === undefined ? { file } : locate(parsed, at)),
+      message,
+      severity: 'error',
+    },
+    unreadable: true,
+  });
+
+  const { schema, schemas } = soleSchemaWith(parsed, 'features');
+
+  if (!schemas.length) {
+    // no literal declares one, so the app has none -- unless the schema carries it from somewhere
+    // the build cannot see, which is a spread of an import or a computed key in the schema's own
+    // literal
+    const root = soleSchemaWith(parsed, 'commands').schema;
+    const carried = root
+      ? flatten(root, resolver).find(
+          (member) =>
+            (member.type === 'SpreadElement' || member.computed) &&
+            mayCarry(member, 'features', lacks)
+        )
+      : undefined;
+
+    return carried
+      ? unreadable(
+          'this schema may carry `features` from a spread or a computed key the build cannot read, so the features it declares are not known and a settled name cannot be checked against them; write `features` as an object literal in the schema',
+          carried.start
+        )
+      : { names: [] };
+  }
+
+  if (!schema) {
+    return unreadable(
+      `found ${schemas.length} schemas in this module that declare \`features\`, and the build cannot say which the app runs, so a settled name cannot be checked against them`,
+      schemas[1]!.start
+    );
+  }
+
+  const block = lastPlain(schema, 'features', resolver);
+  const literal = block ? objectLiteral(block.value) : undefined;
+  if (!block || !literal) {
+    return unreadable(
+      '`features` is not an object literal, so the features it declares cannot be read at build time and a settled name cannot be checked against them; write it as an object literal',
+      block?.start ?? schema.start
+    );
+  }
+
+  const names: string[] = [];
+  for (const member of flatten(literal, resolver)) {
+    const name = member.type === 'SpreadElement' ? undefined : propertyKey(member);
+    if (name === undefined) {
+      return unreadable(
+        'this feature is declared by a spread or a computed key, so the features the schema declares cannot be read at build time and a settled name cannot be checked against them; write each name out',
+        member.start
+      );
+    }
+    names.push(name);
+  }
+
+  return { names };
+}
+
 /** What a placeholder says help shows before its module loads. */
 interface PlaceholderFacts extends CommandFacts {
   /** Whether it declares a `desc` at all, readable or not. */

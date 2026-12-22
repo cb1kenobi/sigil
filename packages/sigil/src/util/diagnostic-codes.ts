@@ -54,6 +54,7 @@ export const DIAGNOSTICS = {
   SIGIL_DEFAULT_INVALID: 'A default was a value its own declaration refuses.',
   SIGIL_FEATURE_INVALID:
     'A feature was declared, named or answered with something that is not one.',
+  SIGIL_FEATURE_SETTLED: 'A feature this build settled was set at run time.',
   SIGIL_FEATURE_UNKNOWN: 'A declaration or a call named a feature the schema does not declare.',
   SIGIL_FOREIGN_INTERNAL: 'An object built by another copy of sigil was handed to this one.',
   SIGIL_HELP_HOOK_RECURSION: 'A help hook asked for the help it was contributing to.',

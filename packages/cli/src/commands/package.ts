@@ -71,6 +71,7 @@ import {
   resolve,
   type BundleResult,
   compileCacheIgnored,
+  featuresIgnored,
   type Diagnostic,
   DiagnosticError,
   type Lease,
@@ -268,6 +269,11 @@ const pkg: AnyCommand = command({
     // for both commands (SIG-1354)
     if (sigilConfig.compileCache) {
       learn([compileCacheIgnored(configFile(found.app.root), 'package')]);
+    }
+
+    // and the features it settles, which a binary keeps the runtime gate for (SIG-1367)
+    if (sigilConfig.features) {
+      learn([featuresIgnored(configFile(found.app.root))]);
     }
 
     const out = resolveOut(

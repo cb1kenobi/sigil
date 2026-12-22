@@ -46,9 +46,11 @@ export interface FeatureDeclaration {
 /**
  * Where a feature's value was read from, in the order the sources are asked.
  *
- * `'set'` is `setFeature()`, which outranks the rest for the length of the run.
+ * `'set'` is `setFeature()`, which outranks the rest for the length of the run, and `'settled'`
+ * is the build: a feature `sigil build` settled answers it whatever else is asked, and nothing
+ * outranks it.
  */
-export type FeatureSource = 'config' | 'decided' | 'default' | 'environment' | 'set';
+export type FeatureSource = 'config' | 'decided' | 'default' | 'environment' | 'set' | 'settled';
 
 /** One feature as `listFeatures()` reports it. */
 export interface FeatureInfo {

@@ -32,7 +32,7 @@ Either name is read as JSONC, so comments and trailing commas are fine in `sigil
 
 A few rules hold for every key:
 
-- **Keys are grouped.** `build`, `package`, `reference` and `updateCheck` are sections, each an object holding the keys listed under it below. `compileCache`, `components`, `crashes` and `locale` are top level, because each is a fact about the app rather than a bundler setting.
+- **Keys are grouped.** `build`, `package`, `reference` and `updateCheck` are sections, each an object holding the keys listed under it below. `compileCache`, `components`, `crashes`, `features` and `locale` are top level, because each is a fact about the app rather than a bundler setting.
 - **A key the toolchain does not know is ignored, not reported.** That holds at the top level and inside a section, so a misspelled key silently does nothing. Check the spelling against this page.
 - **Values are checked when they are read.** A string where a boolean was declared is coerced the way an option's value is, so `"sourcemap": "off"` is `false` and `"sourcemap": "nope"` is an error naming the setting. A list is an array of non-empty strings. A name or a path may not be `""`, except `updateCheck.prefix`, where an empty string is an answer.
 - **A flag beats the file, and the file beats the default.** See [Flags and the file](#flags-and-the-file) for the places where that is subtler than it sounds.
@@ -82,6 +82,35 @@ Type: `"message"` or `"stack"`. Default: `"message"`, in the built app. Read by:
 What a crash prints in the built app. A crash is an error the program did not mean to report: anything that is not a `CLIError`, a usage error or a system error, such as a `TypeError` out of a command's `run()`. A run from source prints the error with its stack, styled. A built app prints one generic line and no stack, which is the answer for nearly everyone, and `sigil build` bakes `"message"` in. This key is the override: `"stack"` gives a built app the stack a source run prints, for a tool whose users are developers.
 
 It is baked into the generated entry and not read at run time. A `crashes` that the app's own schema declares in `settings` wins over it. An app that bundles an entry of its own, with `--bin`, is not generated for, so says it in its schema.
+
+### `features`
+
+Type: `object` of booleans. Default: none. Read by: `sigil build` and `sigil check`.
+
+Features the build **settles**: `"newDeploy": false` turns the feature off for every run of what this build makes, and `true` turns it on. A feature is the `features` block of your schema and a `feature: 'name'` on a command, an option or an argument; see [Features](../README.md#features). Left to the runtime, a feature is decided by the list variable, the config and your own function, and the person running the app can switch it on. A settled one cannot be switched: it is fixed for the life of that build, which is a different promise from a runtime gate and not a faster version of one.
+
+```jsonc
+{
+  "features": {
+    // off in every run of this build, whatever the environment or the config says
+    "legacyAuth": false,
+    // on, and an ordinary command: the gate is gone
+    "newDeploy": true,
+  },
+}
+```
+
+A name the file lists is settled, and a name it leaves out stays a runtime feature. The value of each is `true` or `false` and nothing else: a string is refused here where other keys coerce one, because this is the setting a build cannot take back. It is data and never computed, which is what settling at build time means, so a feature decided by a function or a remote call is a runtime feature. A name has to be an identifier. `--features newDeploy,-legacyAuth` settles for one build, in the syntax of the list variable, and is merged over this key name by name, the flag winning.
+
+What a settled feature does in the build:
+
+- **Settled off:** a command it gates, by `feature` on its placeholder or in its directory's `commands.json`, is left out of the built app with its subcommands, so no `import()` is written for it and the module behind a routed one is not in the bundle.
+- **Settled on:** the gate is dropped, and the command is an ordinary one.
+- **In the built runtime**, `getFeature()` answers the settled value whatever the list variable, the config and `decideFeatures` say, those are not asked, and `setFeature()` refuses the name with `SIGIL_FEATURE_SETTLED`. A gated option or argument is absent for the same reason, since the settled value is what the runtime reads. A feature nobody settled keeps the runtime's rules, and an app run from source is never settled.
+
+What it does **not** do yet: the schema module is bundled whole, so the `features` block, every `feature: 'x'` written in a module, a gated option's declaration and an inline handler are still in the bundle, and so is a gated branch inside a shared module. Do not read a settled-off feature as one that has left no trace of itself; what leaves is the command's module and its subtree, and the next stage of this work is the rest. Put a gated command's gate where the build can see it before its module loads -- on the placeholder or in `commands.json` -- or settling cannot drop it, and `sigil check` says so.
+
+A name that is not in the schema's `features` is an error from `sigil build` and from `sigil check`, because a typo would otherwise ship the feature you meant to remove. So is a `features` block the build cannot read as an object literal, while there is a name to check against it. Only `sigil build` settles: `sigil package` warns that it ignored the key, and a binary keeps the runtime gate.
 
 ### `locale`
 
@@ -256,6 +285,7 @@ A flag says what one invocation wants and the file says what the app is always b
 | ------------------------------ | ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `--out` (`build`)              | `build.out`                           | Only when it is not `dist`: the flag's own default is `dist`, so `--out dist` cannot beat a different file.                                                                                           |
 | `--out` (`package`)            | `package.out`                         | The same, with `release`.                                                                                                                                                                             |
+| `--features`                   | `features`                            | Name by name: the flag settles the names it lists and the file keeps the rest. Several flags are one list.                                                                                            |
 | `--name`                       | `build.name`                          | Always.                                                                                                                                                                                               |
 | `--external`                   | `build.external`                      | It replaces the list; it does not add to it.                                                                                                                                                          |
 | `--no-shake`, `--no-sourcemap` | `build.shake`, `build.sourcemap`      | In the off direction only. A flag that is declared always has a value, so asking for either one on explicitly is indistinguishable from the default and cannot turn back on what the file turned off. |

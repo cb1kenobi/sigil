@@ -1175,6 +1175,32 @@ describe('sigil package', () => {
   });
 
   describe('the binary', () => {
+    // SIG-1367. Only `sigil build` settles a feature, so a binary made from a `sigil.json` that does
+    // keeps the runtime gate for each of them, and the one file has to keep working for both commands
+    it.skipIf(!hasBuildSea)(
+      'should say it settles no feature, since only sigil build does',
+      async () => {
+        const app = linkedFixture(join(fixtures, 'buildable'), 'sigil-pkg-features-');
+        writeFileSync(join(app, CONFIG_FILE), '{ "features": { "legacyAuth": false } }\n');
+
+        const { err } = await sigil(
+          'package',
+          app,
+          '--out',
+          out,
+          '--runtime',
+          'node',
+          '--target',
+          label(hostTarget())
+        );
+
+        expect(process.exitCode).toBeFalsy();
+        expect(err).toContain(`${CONFIG_FILE}: warning: "features" is ignored by sigil package`);
+        expect(err.match(/"features" is ignored/g)).toHaveLength(1);
+      },
+      60_000
+    );
+
     // SIG-1354. `"compileCache"` is the build's launcher, and a Node single executable embeds one
     // script and cannot import a second -- so `package` writes none, and says it ignored the key
     it.skipIf(!hasBuildSea)(

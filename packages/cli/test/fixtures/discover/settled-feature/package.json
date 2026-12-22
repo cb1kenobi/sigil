@@ -1,0 +1,7 @@
+{
+  "name": "settled-feature",
+  "type": "module",
+  "dependencies": {
+    "@ttylabs/sigil": "*"
+  }
+}

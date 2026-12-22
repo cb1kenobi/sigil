@@ -940,3 +940,134 @@ describe('an extension whose own declaration is malformed', () => {
     expect(out.err).not.toMatch(/feature/iu);
   });
 });
+
+/**
+ * What a build settled (SIG-1367): `sigil build` writes the settled names as a `define`, and the
+ * built runtime answers them whatever else is asked. The test puts the identifier where the define
+ * would, which is how the update check's own tests reach `check()`.
+ */
+describe('a feature the build settled', () => {
+  /** The identifier the build defines, set where a built runtime finds it. */
+  function settle(values: Record<string, boolean>): void {
+    vi.stubGlobal('__SIGIL_FEATURES__', JSON.stringify(values));
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('should answer the settled value over the list variable and the config', async () => {
+    settle({ newDeploy: false });
+    vi.stubEnv('DEMO_FEATURES', 'newDeploy');
+    const config = { get: (path: string) => (path === 'features.newDeploy' ? true : undefined) };
+    let seen: unknown;
+    const out = await runCommand({
+      argv: ['peek'],
+      config,
+      schema: {
+        commands: {
+          deploy2: { feature: 'newDeploy', run: () => 'v2' },
+          peek: {
+            run: () => {
+              seen = { info: listFeatures(), value: getFeature('newDeploy') };
+            },
+          },
+        },
+        features: { newDeploy: { default: true } },
+        name: 'demo',
+      } as Schema,
+    });
+
+    expect(out.code).toBe(0);
+    expect(seen).toEqual({
+      info: [{ default: true, name: 'newDeploy', source: 'settled', value: false }],
+      value: false,
+    });
+  });
+
+  it('should leave a gated command absent for a feature settled off, whatever the environment says', async () => {
+    settle({ newDeploy: false });
+    const out = await ran(['deploy2'], 'newDeploy');
+
+    expect(out.code).toBe(2);
+    expect(out.err).toContain('Unexpected argument "deploy2"');
+    expect(out.err).not.toMatch(/newDeploy|feature/iu);
+  });
+
+  it('should keep a gated command for a feature settled on, though the environment says off', async () => {
+    settle({ newDeploy: true });
+    const out = await ran(['deploy2'], '-newDeploy');
+
+    expect(out.result).toEqual({ ok: true, value: 'v2' });
+  });
+
+  it('should refuse setFeature() for a settled name, and answer the same afterwards', async () => {
+    settle({ newDeploy: false });
+    let thrown: unknown;
+    let after: boolean | undefined;
+    await runCommand({
+      argv: ['go'],
+      schema: {
+        commands: {
+          go: {
+            run: () => {
+              try {
+                setFeature('newDeploy', true);
+              } catch (error) {
+                thrown = error;
+              }
+              after = getFeature('newDeploy');
+            },
+          },
+        },
+        features: { newDeploy: {} },
+        name: 'demo',
+      } as Schema,
+    });
+
+    expect((thrown as { code?: string }).code).toBe('SIGIL_FEATURE_SETTLED');
+    expect(after).toBe(false);
+  });
+
+  it('should leave a feature nobody settled to the ordinary sources', async () => {
+    settle({ other: false });
+    vi.stubEnv('DEMO_FEATURES', 'newDeploy');
+    const out = await runCommand({ argv: ['deploy2'], schema: gated() });
+
+    expect(out.result).toEqual({ ok: true, value: 'v2' });
+  });
+
+  it('should not ask the app’s function, or read a config that is not a boolean, for a settled name', async () => {
+    settle({ newDeploy: true });
+    const decide = vi.fn(() => ({ newDeploy: false }));
+    const out = await runCommand({
+      argv: ['deploy2'],
+      config: { get: () => 'maybe' },
+      decideFeatures: decide,
+      schema: gated(),
+    });
+
+    expect(decide).not.toHaveBeenCalled();
+    expect(out.result).toEqual({ ok: true, value: 'v2' });
+  });
+
+  it('should never move a useFeature() cell', async () => {
+    settle({ newDeploy: false });
+    const store = new FeatureStore(new Map([['newDeploy', { default: true }]]));
+    const heard: boolean[] = [];
+    store.subscribe('newDeploy', (value) => heard.push(value));
+    store.pin('newDeploy', true);
+    store.decide('newDeploy', true);
+
+    expect(store.get('newDeploy')).toBe(false);
+    expect(heard).toEqual([]);
+  });
+
+  it('should be ignored when the define will not parse, as an unbuilt app is', () => {
+    vi.stubGlobal('__SIGIL_FEATURES__', '{not json');
+
+    expect(new FeatureStore(new Map([['newDeploy', { default: true }]])).get('newDeploy')).toBe(
+      true
+    );
+  });
+});

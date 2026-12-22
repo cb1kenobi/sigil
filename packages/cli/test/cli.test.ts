@@ -1809,6 +1809,39 @@ describe('@ttylabs/cli', () => {
       }
     });
 
+    it('should move the hash of a build over a `--features` flag, which is no file (SIG-1367)', () => {
+      // `sigil build --features` settles a feature for one build, so two builds that differ by it are
+      // two bundles. A flag is not a file and `inputs` cannot name it; it reaches the hash through the
+      // arguments turbo passes to the task, which is what a CI matrix over features writes
+      const repo = resolve(root, '../..');
+      const hash = (...extra: string[]) => {
+        const result = spawnSync(
+          process.execPath,
+          [
+            resolve(repo, 'node_modules/turbo/bin/turbo'),
+            'run',
+            'build',
+            '--filter=@ttylabs/cli',
+            '--dry-run=json',
+            ...extra,
+          ],
+          { cwd: repo, encoding: 'utf-8' }
+        );
+        expect(result.status, result.stderr).toBe(0);
+        return (
+          JSON.parse(result.stdout) as { tasks: { hash: string; taskId: string }[] }
+        ).tasks.find((entry) => entry.taskId === '@ttylabs/cli#build')!.hash;
+      };
+
+      const plain = hash();
+
+      expect(plain).toMatch(/^[0-9a-f]{16}$/);
+      expect(hash('--', '--features', 'newDeploy')).not.toBe(plain);
+      expect(hash('--', '--features', 'newDeploy')).not.toBe(
+        hash('--', '--features', '-newDeploy')
+      );
+    }, 60_000);
+
     /**
      * The files `tsc` compiles for one tsconfig, as paths relative to the
      * package it runs in and forward-slashed, read off the compiler with

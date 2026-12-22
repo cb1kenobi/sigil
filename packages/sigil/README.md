@@ -1265,7 +1265,7 @@ registered when the schema is, so it is for a test and for the code that reads
 | `FeatureName`        | what a `feature` takes: any string, or one of the keys of `FeatureNames` once an app has declared some                           |
 | `FeatureNames`       | an empty interface an app fills in by declaration merging, `interface FeatureNames { newShip: true }`, so a typo is a type error |
 | `FeatureInfo`        | one entry of `listFeatures()`: `name`, `desc`, `default`, `value` and the `source` that answered                                 |
-| `FeatureSource`      | `'environment'`, `'set'`, `'config'`, `'decided'` or `'default'`                                                                 |
+| `FeatureSource`      | `'settled'`, `'environment'`, `'set'`, `'config'`, `'decided'` or `'default'`                                                    |
 | `FeatureConfig`      | what `main({ config })` takes: a `Config`, or anything with a synchronous `get(path)`                                            |
 | `FeatureDecider`     | `main({ decideFeatures })`: `(declared) => { [name]: boolean }`, or a promise of one                                             |
 
@@ -1283,6 +1283,24 @@ command leaves the root's `run` or help to answer a bare argv.
 
 `sigil reference` resolves from the declared defaults and prints no feature name, and the
 surface snapshot records every declaration with its gate. `demos/parser/15-features.js` runs all of it.
+
+**Settling one at build time.** A feature the environment can turn on is a runtime feature.
+`sigil build` can instead fix one for the life of that build, in `sigil.json`:
+
+```jsonc
+{ "features": { "newShip": false, "dryRuns": true } }
+```
+
+or for one build, over the file name by name, with `sigil build --features newShip,-dryRuns`
+(the list variable's syntax). A settled name is not asked of the environment, the config or
+`decideFeatures`; `getFeature()` answers it and `setFeature()` refuses it
+(`SIGIL_FEATURE_SETTLED`). A command gated by a settled-off feature is left out of the built app
+with its subcommands, so its module is not in the bundle, and one settled on is an ordinary
+command. A name the schema does not declare fails the build, and `sigil check` says so.
+Only `sigil build` settles, not `sigil package`. This is **not** yet "no trace": the schema
+module is bundled whole, so the `features` block, a `feature: 'name'` written in a module and
+an inline handler are still in the built app. The `sigil.json` guide has the full account:
+[`features`](docs/sigil-json.md#features).
 
 ---
 
