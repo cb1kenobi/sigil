@@ -4349,13 +4349,11 @@ written into the name), and each completion rule dropped (the walk, the spec).
   The options of a deferred command wait in its `OptionRegistry` (`addSync(it, owned,
   defer)`, `lockPending()`), which only that command's `lockCommand()` reaches.
 - **A command with an `init` hook is never deferred**, because the hook is handed the command
-  the moment it is built, and neither is a root, a placeholder a route walk makes, a mounted
-  extension, a loaded module's merge or what a hook adds with `commands.add(declaration)`:
-  `lazy` is passed from one place. They are the commands whose subtrees are small or
-  whose callers hold the result at once, and each could be moved the same way if it
-  measured. **A deferred command's arguments are locked eagerly** (`initArg()`'s two
-  properties), which is a handful of properties on a command that has any and none on the
-  fifty-command tree; it was left rather than given a second pending list.
+  the moment it is built, and neither is a root, a loaded module's merge or what a hook adds
+  with `commands.add(declaration)`: `lazy` is passed from the places that build a child. A
+  placeholder from a path or a route walk, a mounted extension and a deferred command's arguments
+  were left out of this first change as small, and moved the same way when they measured
+  (SIG-1356, below).
 - **No Proxy, and no change to the shapes.** The registry is the same `Map` subclass with
   its readers overridden. Whether a command is still waiting is a `WeakSet` in
   `lock-command.ts` and **not** a key on `Internal`: that object is spread into the data of
@@ -4400,6 +4398,61 @@ written into the name), and each completion rule dropped (the walk, the spec).
   `subcommands` has fifteen options in a tree of seven commands, and gains what that is worth. The gain is
   therefore the shape SIG-1337 predicted -- up to about a third of `wide-tree`, and more than that
   in the event -- and is nothing for an app of a few commands, which is nearly every app.
+
+### A placeholder, a mounted extension and an argument are locked the same way (SIG-1356)
+
+- **What was decided.** SIG-1345 left three things built eagerly "if they measure", and
+  each was measured in an interleaved A/B before it was taken, over `main()` with
+  `tinybench`: nine rounds of 400 ms, `before` being the base build and `after` this one,
+  medians of each round's p50 and the ratio of the two, with `uptime` load 5.4 to 12.6 and the
+  inline fifty-command tree as the control (0.99). All three were taken, by the same mechanism
+  and with no second one: `deferLock()` and `lockCommand()` in `command/lock-command.ts`.
+
+  | scenario                                         | before | after  | ratio |
+  | ------------------------------------------------ | ------ | ------ | ----- |
+  | `commands: './dir'`, fifty modules, one argv     | 219 us | 191 us | 0.86  |
+  | fifty `commands: { name: './x.mjs' }` paths      | 636 us | 610 us | 0.96  |
+  | twenty mounted extensions                        | 134 us | 122 us | 0.92  |
+  | fifty commands of three arguments each           | 202 us | 138 us | 0.78  |
+  | ten directories of five modules, two levels      | 125 us | 122 us | 0.97  |
+  | fifty inline commands of three options (control) | 198 us | 195 us | 0.99  |
+
+  A routed app already paid little, as the ticket guessed, because a walk is lazy per level:
+  the gain is in `lockDerived()` over every route of a level that is read, which was 9.1 % of
+  self time on the fifty-module directory and is gone after, with `readdir` at 15.6 % of what is
+  left. A path declared by name is dominated by the `stat` calls that decide whether it is a
+  file, a directory or a package, so its 4 % is all the locking was. An extension's cost is
+  the `stat` and the address pattern that read where it is; locking was 7 % of it. Arguments are
+  the large one, 0.78 on a tree of 150, and the ceiling by making `initArg()` skip its
+  `lockDerived()` outright was 0.68.
+
+- **Placeholders and extensions only pass `lazy`.** `resolveCommandPath()`, `commandAtPath()`,
+  `directoryCommand()`, `routeCommand()` (which is also what `loadCommandDir()` builds each level
+  with) and the mount's `initCommand()` pass the flag `resolveCommand()` already did. None of
+  them can carry an `init` hook -- a route's declaration is a name, an alias, a `default`, a
+  `desc` and `hidden` -- so `defer` is always true for them, and each is put in a
+  `CommandRegistry`, which locks on the way out, with one exception that is not one: a mounted
+  extension that is skipped is never registered and nobody holds it. A package a walk found, and
+  a module's own merge, are built from a module's declaration and are still built as ever.
+- **An argument's two properties wait with its command, and only there.**
+  `initArg(it, defer)` records an argument in a `WeakSet` instead of calling `lockDerived()`, and
+  `lockCommand()` locks every argument of the command it locks, through `lockArg()`, which
+  does nothing for one that was locked when it was built. The set is not a key on the argument's
+  `Internal` state, for the reason `lock-command.ts` gives for a command's. `initArgs()` passes
+  the flag through from `initCommand()`, which passes its own `defer`, so an `init` hook, a root
+  and anything a hook pushes with `args.push()` are locked when they are built. The message names an
+  argument as it was named when the lock was made, which is when it is made and not when the build
+  ran -- the name cannot move in between, because the list is only reachable through a command
+  the registry has not yet handed out.
+- **Held by `test/parser/lazy-lock-built.test.ts`**, beside and not inside `lazy-lock.test.ts`,
+  whose cases are unchanged: a routed command, one declared by name, a directory command, a level
+  a walk read, a mounted extension and an argument are each unlocked until the registry hands
+  them out and locked after, every way of reading a registry is asked, a run naming one of ten
+  locks that one (and its two arguments) and no other, and a bad route name and a bad argument in a
+  command nobody named still throw. Sabotaged three ways, each failing what it should: the
+  placeholders and the extension built eagerly again (five tests), `defer` not passed to
+  `initArgs()` (the unlocked flag and the count), and `lockCommand()` not locking arguments (those two
+  and the message).
 
 ### Type inference
 
