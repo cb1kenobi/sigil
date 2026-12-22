@@ -1,5 +1,7 @@
+import { gatedOff } from '../../features/store.js';
 import { type Argument, type InternalArgument } from '../../types.js';
 import { diagnostic } from '../../util/diagnostic.js';
+import { escapeControls } from '../../util/escape-controls.js';
 import { initArg } from './init-arg.js';
 import { argSpelling } from './spelling.js';
 
@@ -21,7 +23,7 @@ export function initArgs(
   where: string
 ): InternalArgument[] {
   return normalizeArgs(
-    decls.map((decl) => initArg(decl)),
+    decls.map((decl) => initArg(decl)).filter((arg) => admitted(arg, where)),
     where
   );
 }
@@ -63,4 +65,17 @@ export function normalizeArgs(args: InternalArgument[], where: string): Internal
   }
 
   return args;
+}
+
+/**
+ * Whether an argument exists: the one whose feature is off is not declared, so the
+ * promotion rule below is asked of the list that is left and an argument a hook pushes
+ * is held to the same answer.
+ *
+ * @param arg - A built argument.
+ * @param where - What the list belongs to, for the message of a refusal.
+ * @returns Whether the argument stays.
+ */
+export function admitted(arg: InternalArgument, where: string): boolean {
+  return !gatedOff(arg.feature, () => `the "${escapeControls(arg.name)}" argument of ${where}`);
 }

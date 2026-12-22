@@ -43,8 +43,8 @@ class Client {
   onRequest?: (request: Response) => Record<string, unknown>;
   #next = 1;
 
-  constructor(cwd = app) {
-    this.#server = spawn(process.execPath, ['dev.mjs', 'mcp'], { cwd });
+  constructor(cwd = app, env: NodeJS.ProcessEnv = process.env) {
+    this.#server = spawn(process.execPath, ['dev.mjs', 'mcp'], { cwd, env });
     createInterface({ input: this.#server.stdout }).on('line', (line) => {
       this.lines.push(line);
       // every line on stdout has to be protocol: this throws on anything else,
@@ -111,8 +111,12 @@ afterEach(() => {
 });
 
 /** A server, initialized, with the client capabilities given. */
-async function connect(capabilities: Record<string, unknown> = {}, cwd?: string): Promise<Client> {
-  const client = new Client(cwd);
+async function connect(
+  capabilities: Record<string, unknown> = {},
+  cwd?: string,
+  env?: NodeJS.ProcessEnv
+): Promise<Client> {
+  const client = new Client(cwd, env);
   clients.push(client);
   await client.request('initialize', {
     capabilities,
@@ -185,6 +189,37 @@ describe('a sigil app over MCP', () => {
     expect(byName.get('db_migrate')?.annotations).toEqual({ destructiveHint: true });
     expect(byName.get('db_migrate')?.title).toBe('fixture db migrate');
     expect(Object.keys(byName.get('echo')!.inputSchema.properties)).toEqual(['value']);
+  });
+
+  it('should offer a command behind a feature only where the run turned it on', async () => {
+    const names = async (client: Client): Promise<string[]> =>
+      ((await client.request('tools/list')).result as { tools: { name: string }[] }).tools.map(
+        (tool) => tool.name
+      );
+
+    const off = await connect();
+    const on = await connect({}, undefined, { ...process.env, FIXTURE_FEATURES: 'beta' });
+
+    // absent, and nothing in the list says there is a feature to turn on
+    expect(await names(off)).not.toContain('beta');
+    expect(JSON.stringify((await off.request('tools/list')).result)).not.toMatch(/beta/u);
+    expect(await names(on)).toContain('beta');
+    // and the call is matched in the process that runs it, with what this one resolved
+    expect((await callTool(on, 'beta')).structuredContent).toEqual({ beta: true });
+    expect((await off.request('tools/call', { name: 'beta' })).error?.code).toBe(-32602);
+  });
+
+  it("should run a tool the app's own function turned on, which the process that runs it was not told again", async () => {
+    // the function belongs to the run that started the server, and the call is matched by
+    // a nested `main()` that was handed none -- so what the server listed is what is run
+    const client = await connect({}, undefined, { ...process.env, FIXTURE_DECIDE: 'gamma' });
+
+    expect(
+      ((await client.request('tools/list')).result as { tools: { name: string }[] }).tools.map(
+        (tool) => tool.name
+      )
+    ).toContain('gamma');
+    expect((await callTool(client, 'gamma')).structuredContent).toEqual({ gamma: true });
   });
 
   it('should hand a positional starting with a dash to the command unchanged', async () => {

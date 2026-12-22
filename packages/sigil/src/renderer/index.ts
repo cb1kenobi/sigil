@@ -77,6 +77,7 @@ export { MAX_TIMER_DELAY } from '../util/timer.js';
 export { COMPONENT_NAMES } from './component-names.js';
 export { createResource } from './resource.js';
 export { trackedRaw } from './raw.js';
+export { useFeature } from './use-feature.js';
 export {
   type BlockModifier,
   enableSelection,

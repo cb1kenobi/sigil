@@ -1,0 +1,7 @@
+{
+  "name": "routes-feature",
+  "type": "module",
+  "dependencies": {
+    "@ttylabs/sigil": "*"
+  }
+}

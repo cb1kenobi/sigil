@@ -84,6 +84,7 @@ plain JavaScript, with the commands worth trying at the top of every one.
 - [Declaring arguments](#declaring-arguments)
 - [Declaring commands](#declaring-commands) — nesting, a single-command app, lazy loading, mounting another program, running one from another
 - [Settings](#settings)
+- [Features](#features) — `feature: 'name'` on a command, an option or an argument, and what turns it on
 - [Hooks](#hooks) — `afterRun`, `beforeError`, and what a hook may not do
 - [Output formats](#output-formats) — `--json`, `--format`, and a serialized error
 - [Help](#help)
@@ -1158,6 +1159,7 @@ the keys in the table below land on `state.settings`.
 | `assertCwd`                | `true`   | fail early if the working directory is gone           |
 | `crashes`                  | see text | what a crash prints: `'stack'`, or `'message'`        |
 | `errorHandler`             | built-in | `false` rethrows; a function replaces it              |
+| `featuresEnv`              | see text | the features list variable, or `false`                |
 | `helpExitCode`             | `0`      | the exit code after printing help                     |
 | `suggestions`              | `true`   | offer the nearest command or option a typo missed     |
 
@@ -1181,6 +1183,88 @@ falls through to the positional arguments. `Unknown option` is offered too, wher
 
 It costs nothing until something is about to throw, and reads no files to do it.
 Set `suggestions: false` where something other than a person parses the output.
+
+---
+
+## Features
+
+A feature is a boolean the app declares, and a command, an option or an argument
+that names it is **absent** until it is on: out of help, out of completion, out of
+"did you mean", out of `schema`, and an error to type. It is how a half-built
+command ships in a build and stays off for everyone until somebody turns it on.
+
+```js
+export default {
+  name: 'deployer',
+  features: {
+    newShip: { desc: 'The v2 pipeline' },
+    dryRuns: { default: true, desc: 'Say what would happen' },
+  },
+  commands: {
+    ship: {
+      feature: 'newShip',
+      options: { '--turbo': { desc: 'Skip the checks', feature: 'newShip' } },
+      run() {},
+    },
+  },
+};
+```
+
+`feature` is a string literal and never a function, so a build can read it. A name is
+an identifier, a feature is on or off and nothing else, and one that is not declared
+is a mistake the schema refuses (`SIGIL_FEATURE_UNKNOWN`). Where it is not on, the
+declaration is not registered: `deployer ship` is `Unexpected argument "ship"`, and
+`--turbo` is `Unknown option` even with `allowUnknownOptions` on, because it was
+never an undeclared option -- an app that passed it through would be answering a
+question the end user cannot see the answer to. Nothing an end user can read names a
+feature, and a feature that is on shows exactly as it would with no gate.
+
+**What decides it**, highest first:
+
+1. the environment's list, `DEPLOYER_FEATURES=newShip,-dryRuns` -- `name` turns one on,
+   `-name` off, a name nothing declares is ignored, and nothing else is read from the
+   environment. The variable is the schema's `name` upper-cased with anything that is
+   not a letter, digit or `_` turned into `_`, then `_FEATURES`: `SIGIL_FEATURES` where
+   there is no `name`, which every sigil app reads, so name the app.
+   `settings: { featuresEnv: 'DEPLOYER_ON' }` chooses another, and `false` reads none.
+2. the config handed to `main({ config })`, at `features.newShip` -- a `Config`, or
+   anything with a synchronous `get(path)`. A value that is not a boolean throws.
+3. the app's own function, `main({ decideFeatures })`, called once before argv is read
+   and awaited if it is async: an account, a remote flag service, a file. It returns an
+   object of booleans, and it is not called when the first two have already decided
+   every feature.
+4. the declared `default`, which is `false` where it is not written.
+
+There is no `--enable-feature`: a flag is for the person running one command, and a
+feature is for the person shipping the build.
+
+**Reading one in code** is a call you import, and `run()` is not handed an object of
+them:
+
+```js
+import { getFeature, listFeatures, setFeature } from '@ttylabs/sigil';
+import { useFeature } from '@ttylabs/sigil/renderer';
+
+getFeature('newShip'); // false, and false for a name nothing declares
+setFeature('newShip', true); // for this run, over everything above
+listFeatures(); // [{ name, desc, default, value, source }], for the app's own `features` command
+useFeature('newShip').get(); // a read-only signal, which follows the config
+```
+
+`setFeature()` changes the answer, not what was already built: commands and options are
+registered when the schema is, so it is for a test and for the code that reads
+`getFeature()`. A feature has to be declared to be set, which is the same
+`SIGIL_FEATURE_UNKNOWN`.
+
+A command module that says `feature` only inside itself is gated once it loads, and
+until then a routed command is listed, so name the gate where it is read before
+anything loads: on the placeholder, or in the `commands.json` entry
+(`{ "ship": { "feature": "newShip" } }`). `sigil check` and `sigil build` warn about
+the one that does not. A gated parent gates everything under it, and a gated `default`
+command leaves the root's `run` or help to answer a bare argv.
+
+`sigil reference` resolves from the declared defaults and prints no feature name, and the
+surface snapshot records every declaration with its gate. `demos/parser/15-features.js` runs all of it.
 
 ---
 

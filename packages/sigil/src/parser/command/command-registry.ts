@@ -1,3 +1,4 @@
+import { gatedOff } from '../../features/store.js';
 import { type AnyCommand, Internal, InternalCommand } from '../../types.js';
 import { diagnostic } from '../../util/diagnostic.js';
 import { escapeControls } from '../../util/escape-controls.js';
@@ -157,6 +158,14 @@ export class CommandRegistry extends Map<string, InternalCommand> {
 
   #register(cmd: InternalCommand): void {
     const { name } = cmd;
+
+    // a command whose feature is off does not exist: it is not registered, so it is not a
+    // name that matches, a spelling a sibling is refused for taking, a suggestion, a line
+    // of help or a word a shell completes -- nothing that reads this registry meets it.
+    // And a sibling of the same name behind the opposite gate is the one that registers
+    if (gatedOff(cmd.feature, () => `the "${escapeControls(name)}" command`)) {
+      return;
+    }
 
     this.assertReachable(cmd);
 

@@ -150,6 +150,11 @@ export interface RoutedBy {
    */
   readonly default?: boolean;
   /**
+   * Whether the placeholder, or the `commands.json` entry, already declares a
+   * `feature`, in which case the module repeating it says nothing wrong.
+   */
+  readonly gated?: boolean;
+  /**
    * Whether the module is a directory's `index`, so that the advice names the
    * directory. Pointing a key at the `index` file makes it one command with no
    * subcommands, which loses everything else in the directory.
@@ -567,6 +572,24 @@ function unroutable(
       fallback.start,
       `"default" has no effect here: this module is read only after argv has matched "${shownRoute}", ` +
         `so it cannot make the command the default; ${advice}`
+    );
+  }
+
+  // a gate the module declares applies once it loads and not before, so help and a
+  // completion menu list the command in between; what keeps it out of them is the
+  // placeholder's or the entry's, which is read before anything is loaded. Said for a
+  // literal that is not the one already declared, and for one this cannot read
+  const gate = declared('feature');
+  if (gate && !routedBy.gated) {
+    const written = literalString(gate.value);
+    const shown = written === undefined ? '...' : escapeControls(written);
+    warn(
+      gate.start,
+      `"feature" gates this command only once its module is loaded: this module is read only after argv has matched "${shownRoute}", so help and completion list it whether or not the feature is on; ${
+        manifest
+          ? declareIn(manifest, `{ "feature": ${JSON.stringify(shown)} }`)
+          : `declare it on the schema key that routes this module instead, such as \`commands: { '${shownRoute}': { feature: '${shown}', path: '${target}' } }\``
+      }`
     );
   }
 

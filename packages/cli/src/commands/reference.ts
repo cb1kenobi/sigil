@@ -315,7 +315,14 @@ const reference: AnyCommand = command({
     let surface: Awaited<ReturnType<typeof commandSurface>>;
     try {
       loaded = await loadAppSchema({ cwd, entry: argv.entry as string | undefined });
-      surface = await commandSurface(loaded.schema);
+      // the snapshot is the developer's own file, committed beside the source that declares
+      // every feature, so it records every declaration with its gate. Every other artifact is
+      // what an end user could read, which is the program as the declared defaults leave it:
+      // a feature that is off is absent from it, and no page ever names one, so a page does
+      // not depend on whose machine wrote it
+      surface = await commandSurface(loaded.schema, {
+        gates: form === 'json' ? 'all' : 'defaults',
+      });
     } catch (err) {
       throw err instanceof CLIError ? err : new CLIError(errorMessage(err), { cause: err });
     }

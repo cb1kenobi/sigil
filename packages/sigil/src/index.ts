@@ -1,6 +1,7 @@
 import debug from './debug/index.js';
 import { errorHandler } from './error-handler.js';
 import { fireBeforeError, stateFromError } from './error-hooks.js';
+import { withFeatures } from './features/store.js';
 import { assertSerialized, formatFor } from './format.js';
 import { loadCatalog } from './i18n/index.js';
 import { inCall } from './nested-call.js';
@@ -26,6 +27,7 @@ import { trimTrailingNewlines } from './util/trim-trailing-newlines.js';
 
 export * from './types.js';
 export { command } from './command.js';
+export { getFeature, listFeatures, setFeature } from './features/store.js';
 export { options } from './options.js';
 export { errorExitCode, errorHandler, renderError } from './error-handler.js';
 // written in a leaf module so that a layer below this one can ask it without the handler
@@ -92,7 +94,7 @@ export function main(opts: AppOptions = {}): Promise<RunResult> {
   // in a slot of its own, so that every module this call imports for the app --
   // from the parse, from help, from completion -- reads the `importModule` this
   // call was given, and a nested call reads its own. See `import-module.ts`
-  return inCall(() => withModuleImports(() => withOutput(() => runMain(opts))));
+  return inCall(() => withModuleImports(() => withOutput(() => withFeatures(() => runMain(opts)))));
 }
 
 /**
@@ -157,6 +159,8 @@ async function runMain(opts: AppOptions): Promise<RunResult> {
     const parseOpts = {
       argv: opts.argv || process.argv.slice(2),
       env: process.env,
+      config: opts.config,
+      decideFeatures: opts.decideFeatures,
       input: opts.input,
       schema: opts.schema,
       settings,

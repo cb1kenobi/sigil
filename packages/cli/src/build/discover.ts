@@ -630,6 +630,7 @@ export function readAppCommands(app: DiscoveredApp): {
   // and `baseDir` are what the schema has, and the last spelling is the one that
   // runs (SIG-728)
   const resolver = sealedResolver(parsed);
+  warnFeaturesEnv(schema, parsed, diagnostics);
   const declared = lastPlain(schema, 'commands', resolver);
   const commandsSpelling = spellingIn(parsed, schema, 'commands');
   if (!declared) {
@@ -907,7 +908,8 @@ function readCommand(
       specifier,
       module,
       [named, ...(routing.alias ?? [])].join(', '),
-      routing.default === true
+      routing.default === true,
+      routing.feature !== undefined
     )
   );
 
@@ -935,6 +937,59 @@ function readCommand(
     name: named,
     ...(passthrough !== undefined ? { passthrough } : {}),
   };
+}
+
+/**
+ * Warns about a schema that declares `features` and gives the environment no name
+ * to turn them on by.
+ *
+ * The list variable is `<NAME>_FEATURES`, from the schema's `name`, and
+ * `SIGIL_FEATURES` where there is none -- one variable that every sigil app on a
+ * machine reads, so exporting it to turn one app's feature on turns the same name
+ * on in the others. A `settings.featuresEnv` is the other way to name one. A
+ * `name` or a `settings` that a spread or a computed key may carry is not known to
+ * be missing, and says nothing.
+ *
+ * @param schema - The schema literal.
+ * @param parsed - The module, for positions and the spreads it reads.
+ * @param diagnostics - Where to report.
+ */
+function warnFeaturesEnv(
+  schema: ObjectExpression,
+  parsed: ParsedModule,
+  diagnostics: Diagnostic[]
+): void {
+  const resolver = sealedResolver(parsed);
+  const features = lastPlain(schema, 'features', resolver);
+  if (!features) {
+    return;
+  }
+
+  const lacks = lacksResolver(parsed);
+  const mayHave = (object: ObjectExpression, key: string) =>
+    flatten(object, resolver).some((member) =>
+      member.type === 'SpreadElement' || member.computed
+        ? mayCarry(member, key, lacks)
+        : propertyKey(member) === key
+    );
+  if (mayHave(schema, 'name')) {
+    return;
+  }
+
+  if (mayHave(schema, 'settings')) {
+    const settings = lastPlain(schema, 'settings', resolver);
+    const inside = settings ? objectLiteral(settings.value) : undefined;
+    if (!inside || mayHave(inside, 'featuresEnv')) {
+      return;
+    }
+  }
+
+  diagnostics.push({
+    ...locate(parsed, features.start),
+    message:
+      '"features" is declared on a schema with no "name" and no "settings.featuresEnv", so the environment variable that turns one on is SIGIL_FEATURES, which every sigil app on the machine reads; give the schema a "name", or set "settings.featuresEnv" to a variable of its own',
+    severity: 'warning',
+  });
 }
 
 /** What a placeholder says help shows before its module loads. */
@@ -1400,8 +1455,8 @@ function placeholderRouting(
   diagnostics: Diagnostic[],
   nameString: string,
   refusal?: string
-): { alias?: readonly string[]; default?: boolean } {
-  const routing: { alias?: readonly string[]; default?: boolean } = {};
+): { alias?: readonly string[]; default?: boolean; feature?: string } {
+  const routing: { alias?: readonly string[]; default?: boolean; feature?: string } = {};
   const { name } = commandName(nameString);
 
   // read as the runtime reads the object it registers: the last spelling, with
@@ -1476,6 +1531,36 @@ function placeholderRouting(
       diagnostics.push({
         ...locate(parsed, (read ?? isDefault).start),
         message: `the "${name}" command's "default" is computed rather than a boolean literal, so it cannot be read at build time; ${refusal ?? defaultConsequence}`,
+        severity: refusal ? 'error' : 'warning',
+      });
+    }
+  }
+
+  // a gate is read when the command is registered, before its module could be
+  // loaded, so on a built app only the placeholder's keeps a gated command out of
+  // help and out of a completion menu until it is loaded. A name the schema's
+  // `features` does not declare is the runtime's error and is not asked here
+  const gate = unknown(
+    'feature',
+    'the built app will list the command, and anything it declares, whether or not the feature is on, until its module loads'
+  );
+  if (gate) {
+    const read = value(gate);
+    const gated = read ? literalString(read) : undefined;
+    if (gated !== undefined) {
+      routing.feature = gated;
+    } else if (read && isUndefined(read)) {
+      // not declared, as the runtime reads it
+    } else if (gate.method || (read && isWrongType(read, 'string'))) {
+      diagnostics.push({
+        ...locate(parsed, (read ?? gate).start),
+        message: `Expected feature in "${escapeControls(nameString)}" command to be a string`,
+        severity: 'error',
+      });
+    } else {
+      diagnostics.push({
+        ...locate(parsed, (read ?? gate).start),
+        message: `the "${name}" command's "feature" is computed rather than a string literal, so it cannot be read at build time; the built app will list it whether or not the feature is on, until its module loads`,
         severity: refusal ? 'error' : 'warning',
       });
     }
@@ -1982,7 +2067,8 @@ function routedByPlaceholder(
   specifier: string | undefined,
   module: string | undefined,
   name: string,
-  defaulted = false
+  defaulted = false,
+  gated = false
 ): RoutedBy | undefined {
   if (specifier === undefined || module === undefined) {
     return undefined;
@@ -1990,6 +2076,7 @@ function routedByPlaceholder(
 
   return {
     default: defaulted,
+    gated,
     index:
       /^index\.[cm]?[jt]sx?$/.test(basename(module)) && !/(^|[\\/])index\.[^\\/]*$/.test(specifier),
     name,

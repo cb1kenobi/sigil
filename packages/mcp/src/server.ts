@@ -121,7 +121,9 @@ export async function toolsOf(
 ): Promise<{ instructions?: string; program: string; tools: Tool[] }> {
   const own = ownPath(state);
   const program = state.schema.name ?? basename(process.argv[1] ?? 'cli');
-  const surface = await commandSurface({ ...state.schema, name: program });
+  // `current`: the tools are what this run's user could type, so a command whose feature is
+  // off is not a tool, and nothing in the list says one exists
+  const surface = await commandSurface({ ...state.schema, name: program }, { gates: 'current' });
   const excluded = new Set((opts.exclude ?? []).map((it) => it.trim().split(/\s+/).join(' ')));
 
   const tools: Tool[] = [];

@@ -230,6 +230,10 @@ function printCommand(
     fields.push(`${pad}default: ${command.default},`);
   }
 
+  if (command.feature !== undefined) {
+    fields.push(`${pad}feature: ${quote(command.feature)},`);
+  }
+
   if (command.hidden !== undefined) {
     fields.push(`${pad}hidden: ${command.hidden},`);
   }

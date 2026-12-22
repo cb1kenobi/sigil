@@ -70,8 +70,10 @@
  */
 
 import { choiceTokens, listedTokens, segmentFor, tokensFor } from '../completion/spec.js';
+import { declaredFeatures } from '../features/resolve.js';
+import { FeatureStore, installFeatures, withFeatures } from '../features/store.js';
 import { initCommand } from '../parser/command/init-command.js';
-import { loadCommand } from '../parser/command/load-command.js';
+import { GatedOffError, loadCommand } from '../parser/command/load-command.js';
 import type { OptionRegistry } from '../parser/option/option-registry.js';
 import {
   Internal,
@@ -89,6 +91,12 @@ import { programNameProblem } from '../util/program-name.js';
 
 /** One positional argument, in the place it is typed. */
 export interface SurfaceArgument {
+  /**
+   * The feature it is gated by, recorded only where the surface was asked for every
+   * declaration (`gates: 'all'`), which is the snapshot's. Never in a page or a schema an end
+   * user reads.
+   */
+  readonly feature?: string;
   /**
    * The values it accepts, as a reader can read them: each one as argv spells it, and
    * **escaped** (`\u{202E}`, `\x0A`) where it holds a control or format character, so a
@@ -148,6 +156,8 @@ export interface SurfaceArgument {
 
 /** One option, as argv reaches it. */
 export interface SurfaceOption {
+  /** The feature it is gated by. See {@link SurfaceArgument.feature}. */
+  readonly feature?: string;
   /**
    * The values it accepts, as a reader can read them: each one as argv spells it, and
    * **escaped** (`\u{202E}`, `\x0A`) where it holds a control or format character, so a
@@ -250,6 +260,8 @@ export interface SurfaceExample {
 
 /** One command, as the program accepts it. */
 export interface SurfaceCommand {
+  /** The feature it is gated by. See {@link SurfaceArgument.feature}. */
+  readonly feature?: string;
   /** Its positional arguments, in declaration order, which is the order they are typed. */
   readonly args: readonly SurfaceArgument[];
   /**
@@ -410,13 +422,27 @@ function examplesOf(examples: unknown): SurfaceExample[] {
 }
 
 /**
+ * The `feature` a declaration carries, as the surface records it: only for a surface asked
+ * for every declaration, since an entry of any other is an enabled one and is shown as it
+ * would be with no gate.
+ *
+ * @param feature - What the declaration said.
+ * @param gates - Whether gates are recorded.
+ * @returns The property, or nothing.
+ */
+function gateOf(feature: unknown, gates: boolean): { feature?: string } {
+  return gates && typeof feature === 'string' ? { feature } : {};
+}
+
+/**
  * One argument, as the surface records it.
  *
  * @param arg - The initialized argument.
  * @returns The record.
  */
-function argumentOf(arg: InternalArgument): SurfaceArgument {
+function argumentOf(arg: InternalArgument, gates: boolean): SurfaceArgument {
   return {
+    ...gateOf(arg.feature, gates),
     choices: choicesOf(arg.type, arg.choices),
     choiceValues: Array.isArray(arg.choices) ? [...arg.choices] : [],
     default: arg.default,
@@ -452,11 +478,12 @@ function argumentOf(arg: InternalArgument): SurfaceArgument {
  *   spellings reach it.
  * @returns The record.
  */
-function optionOf(opt: InternalOption, registry: OptionRegistry): SurfaceOption {
+function optionOf(opt: InternalOption, registry: OptionRegistry, gates: boolean): SurfaceOption {
   const { dest, envs, isFlag, long, selectsFormat, short } = opt[Internal];
   const reaches = (spelling: string): boolean => registry.find(spelling) === opt;
 
   return {
+    ...gateOf(opt.feature, gates),
     choices: choicesOf(opt.type, opt.choices),
     choiceValues: Array.isArray(opt.choices) ? [...opt.choices] : [],
     // help's own test: a flag's implied `false` is noise rather than
@@ -511,12 +538,14 @@ function commandOf(
   path: readonly string[],
   tokens: readonly string[],
   listed: readonly string[],
-  fallback: boolean
+  fallback: boolean,
+  gates: boolean
 ): SurfaceCommand {
   const internal = cmd[Internal];
 
   return {
-    args: internal.args.map(argumentOf),
+    ...gateOf(cmd.feature, gates),
+    args: internal.args.map((arg) => argumentOf(arg, gates)),
     default: fallback,
     desc: typeof cmd.desc === 'string' ? cmd.desc : undefined,
     destructive: annotationOf(cmd.destructive),
@@ -524,7 +553,7 @@ function commandOf(
     hidden: !!cmd.hidden,
     idempotent: annotationOf(cmd.idempotent),
     listed,
-    options: [...internal.options.values()].map((opt) => optionOf(opt, internal.options)),
+    options: [...internal.options.values()].map((opt) => optionOf(opt, internal.options, gates)),
     passthrough: cmd.passthrough === true,
     path,
     readOnly: annotationOf(cmd.readOnly),
@@ -553,13 +582,46 @@ function commandOf(
  *
  * @param schema - The app's schema, as it would be handed to `main()`.
  * @param options - `extensions`: whether mounted extensions are part of the surface.
+ *   `gates`: `'defaults'` (the default) is the program as its features' declared defaults
+ *   leave it, with a declaration whose feature is off absent and no feature named;
+ *   `'all'` is every declaration with its `feature` recorded, which is the snapshot's; and
+ *   `'current'` is the program as the `main()` call this runs under resolved its features,
+ *   which is what a tool server offers an agent.
  * @returns The surface.
  * @throws If the schema names no program, since a reference has to say what to
  *   type; or whatever initializing the schema or loading a command module threw.
  */
 export async function commandSurface(
   schema: Schema,
-  options: { extensions?: boolean } = {}
+  options: { extensions?: boolean; gates?: 'all' | 'current' | 'defaults' } = {}
+): Promise<CommandSurface> {
+  // a surface is read by something that is not the app's user: a page, a schema a tool
+  // reads, a snapshot. Each has to say what one is, and they do not agree. A **page** is
+  // what an end user could read, so it is the program as its declared defaults leave it --
+  // a feature that is off is absent and nothing names one, and it does not depend on whose
+  // machine wrote it. A **snapshot** is the developer's, committed beside the source that
+  // declares every feature name, and it records every declaration with its gate, so that
+  // a change to the surface shows in review whether or not the feature is on
+  const gates = options.gates === 'all';
+
+  // what an agent is offered is what this run's user could type, so a call already under
+  // `main()` reads the features it resolved
+  if (options.gates === 'current') {
+    return surfaceOf(schema, options, false);
+  }
+
+  return withFeatures(async () => {
+    if (!gates && schema?.features !== undefined) {
+      installFeatures(new FeatureStore(declaredFeatures(schema)));
+    }
+    return surfaceOf(schema, options, gates);
+  });
+}
+
+async function surfaceOf(
+  schema: Schema,
+  options: { extensions?: boolean },
+  gates: boolean
 ): Promise<CommandSurface> {
   const program = typeof schema?.name === 'string' ? schema.name.trim() : '';
 
@@ -612,7 +674,7 @@ export async function commandSurface(
   // the `?? 'global'` `parse()` carries has nothing to answer for
   const root = await initCommand({ ...schema, name: program }, undefined, schema.baseDir);
   // the root is never anybody's default, because it is not a child
-  const commands: SurfaceCommand[] = [commandOf(root, [], [], [], false)];
+  const commands: SurfaceCommand[] = [commandOf(root, [], [], [], false, gates)];
 
   /**
    * The registry entries already walked.
@@ -673,7 +735,16 @@ export async function commandSurface(
         continue;
       }
 
-      const loaded = await loadCommand(child, cmd);
+      let loaded: InternalCommand;
+      try {
+        loaded = await loadCommand(child, cmd);
+      } catch (error) {
+        // a module that declared a feature that is off: the command is not there
+        if (error instanceof GatedOffError) {
+          continue;
+        }
+        throw error;
+      }
       const here = [...path, segment];
 
       // pre-order: a command is recorded before what is under it, which is the
@@ -682,7 +753,7 @@ export async function commandSurface(
       // holds, for the reason the tokens are: its name string is the one argv
       // routes by
       commands.push(
-        commandOf(loaded, here, tokens, listedTokens(cmd, child, tokens), fallback === child)
+        commandOf(loaded, here, tokens, listedTokens(cmd, child, tokens), fallback === child, gates)
       );
       await walk(loaded, here);
     }

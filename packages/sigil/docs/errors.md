@@ -348,6 +348,31 @@ A `default` is the app's own, so a mistake in it is a mistake in the schema and 
 { format: '--mode <m>', choices: ['fast', 'safe'], default: 'quick' } // refused
 ```
 
+## SIGIL_FEATURE_INVALID
+
+A feature was declared, named or answered with something that is not one.
+
+A feature is a boolean the schema declares in `features`, with a name that is an identifier (a letter, `_` or `$`, then those and digits) and an object holding an optional `desc` string and an optional `default` that is `true` or `false`. This is raised when `features` is not an object of those, when a declaration's `feature` is not the name of one, when `decideFeatures` answers something that is not an object of booleans, and when `setFeature()` is given anything but `true` or `false`. A feature has two states, because a value with more is ordinary config.
+
+**Fix.** Declare each feature as `{ desc, default }`, write `feature: 'name'` with the name as a string, and answer `true` or `false`.
+
+```js
+features: { newDeploy: { desc: 'The v2 pipeline', default: 'no' } } // refused: a default is true or false
+```
+
+## SIGIL_FEATURE_UNKNOWN
+
+A declaration or a call named a feature the schema does not declare.
+
+A command, an option or an argument is gated by `feature: 'name'`, and `setFeature('name', value)` writes one, and each has to name a feature in the schema's `features`. Reading one is more forgiving: `getFeature('name')` answers `false` for a name nothing declares, because a built app may have removed the feature.
+
+**Fix.** Declare the feature, or correct the name -- the message quotes it and says what carried it.
+
+```js
+features: { newDeploy: {} },
+commands: { deploy2: { feature: 'newDeplyo', run() {} } } // refused: no such feature
+```
+
 ## SIGIL_FOREIGN_INTERNAL
 
 An object built by another copy of sigil was handed to this one.
@@ -469,7 +494,7 @@ hooks: {
 
 A settings value was not one sigil accepts.
 
-`settings` on the schema, and the `settings` given to `main()`, must be objects, and `crashes` is `'message'` or `'stack'`. A typo in `crashes` would print stacks to the people running a built app, so it is refused.
+`settings` on the schema, and the `settings` given to `main()`, must be objects, `crashes` is `'message'` or `'stack'`, and `featuresEnv` is `false` or the name of an environment variable. A typo in `crashes` would print stacks to the people running a built app, so it is refused.
 
 **Fix.** Pass an object and a value from the message.
 

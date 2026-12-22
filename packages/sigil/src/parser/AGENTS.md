@@ -4456,6 +4456,103 @@ written into the name), and each completion rule dropped (the walk, the spec).
   therefore the shape SIG-1337 predicted -- up to about a third of `wide-tree`, and more than that
   in the event -- and is nothing for an app of a few commands, which is nearly every app.
 
+### Features: a boolean the schema declares, and what it gates (SIG-1366)
+
+A feature is a name in `Schema.features` and a `feature: 'name'` on a command, an option or
+an argument, and a declaration whose feature is off is **absent from every place an end
+user can reach**, which is a different thing from filtered: it is never registered, so
+help, completion, "did you mean", the `schema` command, the REPL and the MCP tool list
+read the initialized registries and have nothing to hide. The code is `src/features/` and
+the gate is one question, `gatedOff()`, asked where each registry takes an entry:
+`CommandRegistry.#register`, `OptionRegistry.addSync` and `initArgs()`/`ArgumentList.push`.
+Where there is no feature store open -- the toolchain reading a schema with nobody
+having decided anything -- nothing is gated, so `sigil build` and `sigil check` see
+every declaration.
+
+- **A gate is a string literal, never a predicate.** A build has to read it without
+  running the app, as it reads `desc` and `hidden`, and a function would be a gate no
+  tool can see. Names are identifiers (`/^[A-Za-z_$][\w$]*$/`) because they are also
+  keys in a config path and in a list on the command line. Booleans only: a value with
+  more states is ordinary config. `default` is `true` or `false`. `SIGIL_FEATURE_INVALID` covers a malformed declaration, a
+  `feature:` that is not a name, and a non-boolean answer from `decideFeatures`; a non-boolean
+  config value is a plain `TypeError` (it is the app's config rather than the schema, and a code
+  links to a guide about the schema); and `SIGIL_FEATURE_UNKNOWN` is a
+  declaration's `feature:` naming nothing declared -- found when the declaration is built,
+  so a typo is a failure on every run rather than a command that is quietly always off.
+- **The order is the environment, then the config, then the app's function, then the
+  default, and the first that has an answer wins** (the owner decided that the environment
+  always wins). The environment is **one list variable**, `<NAME>_FEATURES`, upper-cased
+  from the schema's `name` with anything outside `[A-Z0-9_]` turned into `_`
+  (`SIGIL_FEATURES` with no name, `settings.featuresEnv` for another, `false` for none),
+  read as `a,-b` with exact names and unknown names ignored. There is **no per-feature
+  variable and no `--enable-feature`**: a flag is for the person running a command and a
+  feature is for the person shipping the build, and a list variable cannot collide with a
+  feature that is called `json` or `debug`. The variable's name is the one thing the
+  schema can override, which is what `featuresEnv` is for. An invalid `featuresEnv` reuses
+  `SIGIL_SETTINGS_INVALID`, since it is a setting.
+- **`decideFeatures` is asked once per `main()` call, before argv is walked, and only if
+  something is still undecided.** It is the seam for an account, a remote flag service or a
+  file: it may be async, it returns an object of booleans, and an app whose environment
+  and config already decided every feature never pays for it. A name it answers that is not
+  declared is ignored, one that is not a boolean is `SIGIL_FEATURE_INVALID`.
+- **A per-call slot, found through `AsyncLocalStorage` and a `latest` fallback.** `main()`
+  opens a slot and `parse()` opens its own when none is open, so a test that calls
+  `parse()` directly is a gated parse. Two concurrent `main()` calls do not see each
+  other's answers. `latest` is for a reader that lost its async context -- an event
+  listener in a full-screen app calling `getFeature()` -- and **`gatedOff()` never uses
+  it**: whether a declaration is admitted is decided in the call that is building it or
+  not at all.
+- **Reads are imported calls.** `getFeature()`, `setFeature()` and `listFeatures()` from the
+  root and `useFeature()` from `/renderer`, which answers a read-only `Computed`-shaped
+  cell (never a bare boolean, which would not follow a change, and never a writable
+  `State`, which would be a second way to set one). `run()` is not handed a `features`
+  object: it would have been a second way to ask, and one more thing a test of a command
+  has to build. `getFeature()` on a name nothing declares is `false`, logged under
+  `DEBUG=sigil:features`, and consults neither environment nor config, because a built app
+  may have had a feature removed. `setFeature()` is an in-memory override over every
+  source; it moves the answer and **not the tree**, so a command gated off when the tree
+  was built stays absent until one is built again (a REPL builds one per line).
+- **A disabled option's spelling is refused, never passed through.** `allowUnknownOptions`
+  turns `--turbo` into `turbo: true`, which would let a gated option be reached by anyone
+  who guessed it; so the registry remembers the spellings it declined (`#disabled`) and
+  `parseUnknownOptions()` throws the ordinary `Unknown option` for one that no active
+  option in the chain claims. It is the same message as for any unknown option, so what
+  the error says cannot be used to learn a feature exists.
+- **Nothing an end user reads names a feature.** The gate is not in help, the `schema`
+  command, the markdown reference, the completion script or an error. `sigil reference`
+  resolves from the declared defaults (`gates: 'defaults'`) and prints no name; the
+  snapshot is the developer's own file and records every declaration with its gate
+  (`gates: 'all'`); MCP runs under the call's own answers (`gates: 'current'`) and forwards
+  them to the nested `main()` it starts, through `decideFeatures`, so a child agrees with
+  its host. A feature that is on shows exactly as it would without a gate.
+- **A gate that only the module declares applies once the module loads, and is warned
+  about.** A routed command's module is not read until argv matches it, so the gate has to
+  be on the placeholder (`feature: 'x'`) or in the `commands.json` entry, where the
+  runtime and `sigil build` read it with `readRoutes()` and bake it. A module that says
+  `feature` and has neither is still gated -- `loadInChain()` throws `GatedOffError`, a
+  `UsageError` with the ordinary `Unexpected argument` message, and completion and
+  `commandSurface()` catch it and skip the command -- but it is listed until then, and
+  `sigil check` and `sigil build` say so. A gated parent gates its subtree; a gated
+  `default` command is not dispatched and the root's `run` or help answers.
+- **`sigil build` keeps gated declarations and records their gates, and settles nothing.**
+  The tree it bakes carries `feature` for a placeholder or an entry (the ninth key of
+  `PLACEHOLDER_KEYS`); the app decides at run time which are on. Removing a gated
+  declaration from the bundle when a build says a feature is off is SIG-1368's, on this
+  contract, and a build-time value is SIG-1367's. `sigil check` also warns about a schema
+  that declares `features` with no `name` and no `settings.featuresEnv` (the variable would
+  be `SIGIL_FEATURES`, which every app reads), and about a `feature` it cannot read as a
+  string literal.
+- **Not done, and why.** The type of a `feature:` is `FeatureName`, which is `string` until
+  an app augments the empty `FeatureNames` interface, so a typo is the runtime's
+  `SIGIL_FEATURE_UNKNOWN` and not the compiler's; inferring the names from the sibling
+  `features` literal needs the const-generic work `command()` already does for options and is a
+  follow-up. A nested `main()` inherits the host's answers only through MCP; a command
+  composing another app passes its own `config` and `decideFeatures`. A schema with `features`
+  and no `commands` is not checked for the missing `name` by `sigil check`.
+  `test/features/features.test.ts` pins the behavior; the end to end for a built app,
+  against the source app, is `a command behind a feature is baked with its gate` in
+  `packages/cli/test/build-command.test.ts`.
+
 ### Type inference
 
 - **`src/infer.ts` is `initOption()` and `initArg()` written again in the type

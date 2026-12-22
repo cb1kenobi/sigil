@@ -602,3 +602,49 @@ describe('the input schemas (SIG-717)', () => {
     expect(result.stderr).toContain('Nothing to check: name a destination with --out.');
   });
 });
+
+describe('a reference of an app with features (SIG-1366)', { timeout: BASH_TEST }, () => {
+  /** An app with a command behind a feature that is off by default. */
+  function gatedApp(): string {
+    const dir = tempApp();
+    writeFileSync(
+      join(dir, 'src', 'index.mjs'),
+      `export default {
+  name: 'temp-app',
+  features: { betaflag: {} },
+  commands: {
+    go: { desc: 'Go', run() {} },
+    newer: { desc: 'Only with the feature', feature: 'betaflag', run() {} },
+  },
+};\n`,
+      'utf-8'
+    );
+    return dir;
+  }
+
+  it('should write no page for what is off, and no page that names a feature', () => {
+    const dir = gatedApp();
+    const out = join(dir, 'docs');
+
+    expect(run(['reference', dir, '--out', out]).status).toBe(0);
+    expect(existsSync(join(out, 'go.md'))).toBe(true);
+    expect(existsSync(join(out, 'newer.md'))).toBe(false);
+    expect(readFileSync(join(out, 'index.md'), 'utf-8')).not.toMatch(/newer|betaflag/u);
+  });
+
+  it("should record every declaration and its gate in the snapshot, which is the developer's own", () => {
+    const dir = gatedApp();
+    const file = join(dir, 'surface.json');
+
+    expect(run(['reference', dir, '--json', '--out', file]).status).toBe(0);
+    const written = JSON.parse(readFileSync(file, 'utf-8')) as {
+      commands: { feature?: string; path: string[] }[];
+    };
+    expect(written.commands.find((cmd) => cmd.path.join(' ') === 'newer')?.feature).toBe(
+      'betaflag'
+    );
+    expect(written.commands.find((cmd) => cmd.path.join(' ') === 'go')).not.toHaveProperty(
+      'feature'
+    );
+  });
+});
