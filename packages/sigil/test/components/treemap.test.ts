@@ -2129,7 +2129,7 @@ describe('Treemap, with a tooltip at the tile under the pointer (SIG-500)', () =
             tooltip: {
               ascii: true,
               delay: 0,
-              input: useApp().input as InputRouter,
+              input: useApp().input,
               side: 'right',
               text,
             },
@@ -2231,7 +2231,7 @@ describe('Treemap, with a tooltip at the tile under the pointer (SIG-500)', () =
           tooltip: {
             ascii: true,
             delay: 0,
-            input: useApp().input as InputRouter,
+            input: useApp().input,
             // above, where there is room: `top` has none and flips below
             side: 'top',
             text: (key, item) => item.name,
@@ -2496,7 +2496,7 @@ describe('Treemap in ASCII (SIG-509)', () => {
           tooltip: {
             ascii: true,
             delay: 0,
-            input: useApp().input as InputRouter,
+            input: useApp().input,
             side: 'top',
             text: (key, item) => item.name,
           },

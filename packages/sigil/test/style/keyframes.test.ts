@@ -1,14 +1,13 @@
 import {
   Cascade,
-  cells,
   DEFAULT_MEDIA,
-  forcedMotion,
-  matchesMedia,
   type MediaContext,
-  parseMediaQueryList,
   parseStylesheet,
   StyleError,
 } from '../../src/style/index.js';
+import { forcedMotion } from '../../src/style/motion.js';
+import { matchesMedia, parseMediaQueryList } from '../../src/style/stylesheet.js';
+import { cells } from '../../src/style/value.js';
 import { themedCascade } from '../../src/theme/index.js';
 import { describe, expect, it } from 'vitest';
 

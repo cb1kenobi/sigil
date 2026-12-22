@@ -1,4 +1,5 @@
 {
   "secret": { "desc": "Only with the feature", "feature": "beta" },
-  "open": { "desc": "Always" }
+  "open": { "desc": "Always" },
+  "mixed": { "feature": "beta" }
 }

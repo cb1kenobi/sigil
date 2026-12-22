@@ -883,7 +883,7 @@ describe('extracting a command module', () => {
     const routing = (
       body: string,
       route = 'list',
-      rest: { default?: boolean; index?: boolean } = {}
+      rest: { default?: boolean; gated?: string; index?: boolean } = {}
     ) => extractCommand('list.js', `export default { ${body} };`, { name: route, ...rest }).routing;
 
     it('should say nothing when it was not told what routes to the module', () => {
@@ -949,6 +949,27 @@ describe('extracting a command module', () => {
       expect(routing(`alias: undefined`)).to.deep.equal([]);
       expect(routing(`default: undefined`)).to.deep.equal([]);
       expect(routing(`name: void 0, alias: void 0`)).to.deep.equal([]);
+    });
+
+    it("a module's feature that differed from its placeholder's was not warned about, since only whether there was one was recorded (SIG-1366)", () => {
+      // help lists the command by the route's feature, and once the module loads it is
+      // refused unless the module's is on too: listed, then `Unexpected argument`
+      const differs = '"feature" "b" differs from the "a" that "list" is routed with';
+      expect(routing(`feature: 'b'`, 'list', { gated: 'a' })[0]?.message).toContain(differs);
+      expect(routing(`feature: 'b'`, 'list', { gated: 'a' })[0]?.message).toContain(
+        'on the schema key that routes it'
+      );
+      // repeating the route's feature says nothing wrong
+      expect(routing(`feature: 'a'`, 'list', { gated: 'a' })).to.deep.equal([]);
+      // a feature this cannot read does not repeat anything
+      expect(routing(`feature: flag`, 'list', { gated: 'a' })[0]?.message).toContain(
+        'a "feature" this cannot read differs from the "a"'
+      );
+      // and with no gate on the route, the module's is the only one and applies late
+      expect(routing(`feature: 'b'`)[0]?.message).toContain(
+        '"feature" gates this command only once its module is loaded'
+      );
+      expect(routing(`desc: 'x'`, 'list', { gated: 'a' })).to.deep.equal([]);
     });
 
     it('should say nothing when the placeholder declares the default too', () => {

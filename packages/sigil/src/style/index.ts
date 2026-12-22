@@ -1,5 +1,18 @@
 /**
- * Style: the property set, the stylesheet, and the cascade.
+ * Style: what an app writes to style itself, and the cascade that reads it.
+ *
+ * `@ttylabs/sigil/style` is the stylesheet (`parseStylesheet()`), the cascade that
+ * resolves it (`Cascade`) and the restyler that keeps the answer current
+ * (`Restyler`), colours and how they degrade for the terminal, gradients, the quiet
+ * switch, and light and dark. It is **not** the stylesheet engine's own parts --
+ * `parseSelector()`, `parseDeclaration()`, `compareSpecificity()`, `expandShorthand()`, the
+ * value readers, `ORIGINS` and the rest. Nothing outside `packages/sigil/src` imported
+ * those, so SIG-1272 unexported them: in-repo code reads the module that defines each,
+ * and `@ttylabs/sigil/internal/toolchain` has the few the toolchain reads
+ * (`PROPERTIES`, `PROPERTY_NAMES`, `isProperty()`, `kebab()`, `readDeclarations()` and
+ * `getQuiet()`). A name is exported from here because a component, an example, a demo,
+ * another package or an app imports it, which is a fact about the repository and is
+ * re-read from the imports whenever the question comes up.
  *
  * `properties.ts` is the table everything else reads -- every property a
  * terminal can express, what it starts as, and whether it inherits. The layout
@@ -14,35 +27,16 @@
  * which is why the frame loop passes one in.
  *
  * ```js
- * import { Cascade, declare, parseStylesheet, PROPERTIES } from '@ttylabs/sigil/style';
- *
- * const style = declare({ padding: '1 2', color: 'red', 'flex-grow': '1' });
- * style.paddingLeft;  // 2
- * style.color;        // the palette index for red
- *
- * PROPERTIES.color.inherits;  // true
- * PROPERTIES.width.initial;   // { type: 'auto' }
+ * import { Cascade, parseStylesheet } from '@ttylabs/sigil/style';
  *
  * const cascade = new Cascade([parseStylesheet('.panel:focus > text { color: cyan }')]);
  * cascade.resolve(node, { parent: parentStyle, props: { padding: '1' } });
  * ```
  */
 
-import { escapeControls } from '../util/escape-controls.js';
-import { readSettings, resolveKeyword } from './declaration.js';
-import {
-  initialStyle,
-  inheritFrom,
-  isProperty,
-  type PropertyName,
-  type Style,
-} from './properties.js';
-import { isShorthand } from './shorthand.js';
-
 export {
   type AliasName,
   type AlignContent,
-  ANIMATABLE_PROPERTIES,
   type AnimationDirection,
   type AnimationFillMode,
   type AlignItems,
@@ -52,21 +46,10 @@ export {
   type Display,
   type FlexDirection,
   type FlexWrap,
-  COLOR_PROPERTIES,
-  LAYOUT_PROPERTIES,
-  inheritFrom,
-  INHERITED,
-  initialStyle,
-  INTERPOLATION,
   type Interpolation,
-  isProperty,
   type JustifyContent,
-  kebab,
   type Overflow,
-  parseDeclaration,
   type Position,
-  PROPERTIES,
-  PROPERTY_NAMES,
   type PropertyName,
   type Style,
   type TextAlign,
@@ -84,15 +67,8 @@ export {
   type ResolveOptions,
   applyProps,
 } from './cascade.js';
-export {
-  colorRgb,
-  degradeColor,
-  degradeStyle,
-  mixColors,
-  paletteRgb,
-  quantizeColor,
-} from './degrade.js';
-export { ease, type Easing, LINEAR, parseEasing, type StepPosition } from './easing.js';
+export { colorRgb, paletteRgb, quantizeColor } from './degrade.js';
+export { type Easing, type StepPosition } from './easing.js';
 export {
   type GradientBorder,
   type GradientBoxOptions,
@@ -102,18 +78,10 @@ export {
   gradientBox,
   gradientColors,
 } from './gradient.js';
-export { interpolate } from './interpolate.js';
-export { forcedMotion, type ReducedMotion, resolveMotion } from './motion.js';
-export { type OutputLevel, getQuiet, setQuiet, resolveOutput } from './output.js';
-export {
-  type ColorScheme,
-  forcedScheme,
-  luminance,
-  schemeForBackground,
-  schemeFromEnv,
-  schemeFromTerminalEnv,
-} from './scheme.js';
-export { type Dirty, type StyleTarget, type Update, difference, Restyler } from './invalidate.js';
+export { type ReducedMotion } from './motion.js';
+export { type OutputLevel, setQuiet, resolveOutput } from './output.js';
+export { type ColorScheme, forcedScheme, schemeFromEnv, schemeFromTerminalEnv } from './scheme.js';
+export { type Dirty, type StyleTarget, type Update, Restyler } from './invalidate.js';
 export {
   type Combinator,
   type Compound,
@@ -123,13 +91,8 @@ export {
   type Step,
   type StyleNode,
   type StyleState,
-  compareSpecificity,
-  matches,
-  parseSelector,
-  parseSelectorList,
-  STATES,
 } from './selector.js';
-export { expandShorthand, isShorthand, SHORTHAND_NAMES, type ShorthandName } from './shorthand.js';
+export { type ShorthandName } from './shorthand.js';
 export {
   type Keyframe,
   type Keyframes,
@@ -145,30 +108,13 @@ export {
   type Stylesheet,
   type StylesheetOptions,
   DEFAULT_MEDIA,
-  LAYERS,
-  matchesMedia,
-  ORIGINS,
-  parseMediaQueryList,
   parseStylesheet,
 } from './stylesheet.js';
-export {
-  AUTO,
-  cells,
-  type Length,
-  NONE,
-  parseBoolean,
-  parseColor,
-  parseInteger,
-  parseIterations,
-  parseLength,
-  parseTime,
-  percent,
-  StyleError,
-} from './value.js';
+export { type Length, StyleError } from './value.js';
+export { declare, type Declarations } from './declare.js';
 export { UTILITY_CSS } from './utilities.js';
 import { parseStylesheet, type Stylesheet } from './stylesheet.js';
 import { UTILITY_CSS } from './utilities.js';
-import { valueError } from './value.js';
 
 /** Parsed on the first ask and kept, the way `frameworkSheet()` keeps its own. */
 let utility: Stylesheet | undefined;
@@ -206,80 +152,4 @@ let utility: Stylesheet | undefined;
 export function utilitySheet(): Stylesheet {
   utility ??= parseStylesheet(UTILITY_CSS);
   return utility;
-}
-
-/** One declaration, as written: a property or shorthand, and its value. */
-export type Declarations = Record<string, string>;
-
-/**
- * Reads a set of declarations into the longhand properties they set.
- *
- * Shorthands are expanded first, and the longhand parsers do the reading -- so
- * a bad value inside `padding: 1 nonsense` is reported against `padding-right`,
- * which is the property that could not take it, rather than against the
- * shorthand, which could not say which part was wrong.
- *
- * A cascade keyword is refused here rather than guessed at: "what does this
- * declaration set" has no answer for `inherit` without a parent, and this
- * function has none. `declare()` does, and takes them.
- *
- * @param declarations - What was written.
- * @returns The properties and their parsed values.
- */
-export function readDeclarations(
-  declarations: Declarations
-): Partial<Record<PropertyName, unknown>> {
-  const out: Partial<Record<PropertyName, unknown>> = {};
-
-  for (const [name, value] of Object.entries(declarations)) {
-    for (const setting of readSettings(name, value)) {
-      if (setting.keyword) {
-        throw valueError(
-          `"${escapeControls(setting.keyword)}" is a cascade keyword: it means nothing without a cascade to resolve it against`
-        );
-      }
-      out[setting.property] = setting.value;
-    }
-  }
-
-  return out;
-}
-
-/**
- * A complete style: every property at its initial value, with these
- * declarations applied over the top.
- *
- * This is not the cascade -- there is no origin, no specificity, and no source
- * order here, and there is no parent to inherit from. It is what a single block
- * of declarations means on its own, which is what the cascade will be built out
- * of and what a test wants to write.
- *
- * @param declarations - What was written.
- * @param parent - A parent to inherit from. The initial values, if omitted.
- * @returns The resolved style.
- */
-export function declare(declarations: Declarations = {}, parent?: Style): Style {
-  const style = (parent ? inheritFrom(parent) : initialStyle()) as Record<PropertyName, unknown>;
-  for (const [name, value] of Object.entries(declarations)) {
-    for (const setting of readSettings(name, value)) {
-      style[setting.property] = setting.keyword
-        ? resolveKeyword(setting.keyword, setting.property, parent)
-        : setting.value;
-    }
-  }
-  return style as Style;
-}
-
-/**
- * Whether a name is something this system knows, shorthand or longhand.
- *
- * @param name - The property name, in CSS spelling or camelCase.
- * @returns Whether a declaration of it would be read.
- */
-export function isKnownProperty(name: string): boolean {
-  // asked directly rather than by parsing an empty value and reading the error
-  // message, which is what this used to do: that made the answer depend on the
-  // exact wording of a string in another module, and on no property's parser
-  // ever failing for a different reason that happened to read the same way
-  return isShorthand(name) || isProperty(name);
 }

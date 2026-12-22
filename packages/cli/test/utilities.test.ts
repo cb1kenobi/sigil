@@ -5,13 +5,11 @@ import {
   VARIANT_NAMES,
 } from '../src/utilities/index.js';
 import { box } from '@ttylabs/sigil/element';
+import { PROPERTIES, PROPERTY_NAMES, readDeclarations } from '@ttylabs/sigil/internal/toolchain';
 import {
   Cascade,
   parseStylesheet,
-  PROPERTIES,
-  PROPERTY_NAMES,
   type PropertyName,
-  readDeclarations,
   type StyleNode,
   type StyleState,
 } from '@ttylabs/sigil/style';

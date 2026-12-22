@@ -23,7 +23,8 @@
  * argues for itself in the ticket that adds it.
  *
  * The template names (`Expr`, `emit()`, `templateError()`, `templateDiagnostic()` and
- * `textValue()`, SIG-1229) bring the renderer's graph with them, which the lighter names
+ * `textValue()`, SIG-1229, and `parse()`, the IR types and the leaf rules the build emitter shares,
+ * SIG-1272) bring the renderer's graph with them, which the lighter names
  * above do not, and the ceiling for this entry in `dist.test.ts` says why that was accepted.
  */
 
@@ -32,11 +33,36 @@ export { inEnglish } from '../i18n/engine.js';
 // list `--features` is written in, and of the identifier the settled values reach the runtime through
 export { FEATURE_NAME, parseFeatureList } from '../features/list.js';
 export { FEATURES_DEFINE } from '../features/settled.js';
+// what the utility generator and the report read of the style layer, and nothing an app does
+// (SIG-1272): the property table, and the quiet switch's getter
+export { isProperty, kebab, PROPERTIES, PROPERTY_NAMES } from '../style/properties.js';
+export { readDeclarations } from '../style/declare.js';
+export { getQuiet } from '../style/output.js';
 export { commandSlotIsOptional, usageTakesOptions } from '../help/command-slot.js';
 export { descriptionLine } from '../util/description-line.js';
 export { type DiagnosticParts, splitDiagnostic } from '../util/diagnostic.js';
-// the template emitter and what the build emitter shares with it (SIG-1229)
-export { emit, Expr, templateDiagnostic, templateError, textValue } from '../template/ir.js';
+// the template emitter and what the build emitter shares with it (SIG-1229, SIG-1272)
+export {
+  type ComponentRef,
+  componentChildren,
+  emit,
+  Expr,
+  type IRElement,
+  type IRNode,
+  type IRProp,
+  type IRSlot,
+  type IRText,
+  rawParts,
+  refuseHandlerName,
+  refuseUnknownProps,
+  splitRefs,
+  templateDiagnostic,
+  templateError,
+  textPart,
+  textValue,
+  trackedFlag,
+} from '../template/ir.js';
+export { parse } from '../template/tag.js';
 // what the build bakes for the update check to read back (SIG-1240); a type, so no graph
 export type { BakedUpdateConfig } from '../updates/host.js';
 export { sleepSync } from '../util/sleep-sync.js';

@@ -14,6 +14,7 @@ import {
   withoutManifestKeys,
   write,
 } from './guides.ts';
+import { IMPORT_BLOCK_HEADING } from './import-block.ts';
 import { NESTED_VITEST_CACHE } from './own-suite.ts';
 import { tempDir } from './temp.ts';
 import { existsSync, readFileSync } from 'node:fs';
@@ -455,6 +456,10 @@ describe('the guides that excerpt an example', () => {
       let checked = 0;
       for (const { body, info } of blocks(readGuide(file))) {
         if (info === 'console') {
+          continue;
+        }
+        // the canonical import block is the guide's own, held by `import-block.test.ts`
+        if (body.startsWith(`${IMPORT_BLOCK_HEADING}\n`)) {
           continue;
         }
         const path = /^\/\/ ([\w./-]+)\n/.exec(body)?.[1];

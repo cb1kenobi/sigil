@@ -909,7 +909,7 @@ function readCommand(
       module,
       [named, ...(routing.alias ?? [])].join(', '),
       routing.default === true,
-      routing.feature !== undefined
+      routing.feature
     )
   );
 
@@ -2148,6 +2148,7 @@ const BAKED: ReadonlySet<string> = PLACEHOLDER_KEYS;
  * @param module - The file it resolved to.
  * @param name - Every spelling the placeholder is routed by, as a name string.
  * @param defaulted - Whether the placeholder declares `default: true`.
+ * @param gated - The `feature` the placeholder declares as a string literal, if any.
  * @returns How it is reached, or nothing where there is no module.
  */
 function routedByPlaceholder(
@@ -2155,7 +2156,7 @@ function routedByPlaceholder(
   module: string | undefined,
   name: string,
   defaulted = false,
-  gated = false
+  gated?: string
 ): RoutedBy | undefined {
   if (specifier === undefined || module === undefined) {
     return undefined;

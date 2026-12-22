@@ -58,7 +58,7 @@ export function createApp(load) {
       { initial: [] }
     );
 
-    app.input?.bind('r', () => refresh.set(refresh.get() + 1));
+    app.input.bind('r', () => refresh.set(refresh.get() + 1));
 ```
 
 `createApp()` takes the loader so a test can hand it one that fails. The exported `App` is that over
