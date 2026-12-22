@@ -96,12 +96,15 @@ behaviour unchanged and its own tests passing.
   refusal would have broken the test double and the app-owned focus the entry above
   keeps working. Under an owner the owner calls the same function at disposal and
   the caller needs not; calling it as well is harmless, because both stops are
-  idempotent. `onCleanup()` itself is **unchanged** and does not say so under
+  idempotent for sigil's own sources, and `FocusSource.onMove` says its unsubscribe must be.
+  One difference is left: a caller's stop on the `onMove` path leaves its closure in the
+  owner's cleanups until the owner goes, where `createEffect()`'s disposer takes itself off the
+  owner, and only `onCleanup()` could change that. `onCleanup()` itself is **unchanged** and does not say so under
   `DEBUG`: it would reach every caller, `onCleanup()` with no owner is
   the legitimate way a helper written for both situations behaves, and the renderer's
-  AGENTS.md records no decision for a warning there. Pinned by the three
-  tests under `touchOnLeave over the router focus (SIG-1371)`, one per path and one
-  for stopping twice.
+  AGENTS.md records no decision for a warning there. Pinned by the four
+  tests under `touchOnLeave over the router focus (SIG-1371)`, one per path with no owner and one
+  for stopping twice on each path.
 
 - **The error line is the app's, and is not published as an element.** `Problem`
   in the example is one text node over `field.message`, which is already the

@@ -308,6 +308,26 @@ describe('touchOnLeave over the router focus (SIG-1371)', () => {
     expect(form.fields.a.touched.get()).toBe(false);
   });
 
+  it('should stop a source with only get() when the owner and the caller both stop it (SIG-1375)', () => {
+    const form = createForm({ a: '' });
+    const only = box();
+    const source = new State<Element | undefined>(undefined);
+    let dispose = (): void => {};
+    let stop = (): void => {};
+    createRoot((end) => {
+      dispose = end;
+      stop = touchOnLeave(source, form, new Map<Element, 'a'>([[only, 'a']]));
+    });
+    flush();
+    source.set(only);
+    flush();
+    dispose();
+    stop();
+    source.set(undefined);
+    flush();
+    expect(form.fields.a.touched.get()).toBe(false);
+  });
+
   it('should stop once when the owner and the caller both stop it (SIG-1375)', () => {
     const form = createForm({ a: '' });
     const only = box({ focusable: true });
