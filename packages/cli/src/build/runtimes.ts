@@ -789,7 +789,7 @@ export function bunVersion(exec: string, options: { readonly canary?: boolean } 
     (core !== version && core === BUN_AUTOLOAD_OFF_FROM)
   ) {
     throw new CLIError(
-      `${escapeControls(exec)} is Bun ${version}, which takes the flags that keep a compiled binary from reading a .env, a bunfig.toml (whose preload runs code), a tsconfig.json and a package.json from the directory it is run in, and ignores them, so every binary it wrote would read them.\n  Use ${BUN_AUTOLOAD_OFF_FROM} or newer.`
+      `${escapeControls(exec)} is Bun ${escapeControls(version)}, which takes the flags that keep a compiled binary from reading a .env, a bunfig.toml (whose preload runs code), a tsconfig.json and a package.json from the directory it is run in, and ignores them, so every binary it wrote would read them.\n  Use ${BUN_AUTOLOAD_OFF_FROM} or newer.`
     );
   }
 
@@ -2220,7 +2220,7 @@ export function parseSpec(text: string): Spec {
     const [major, minor] = NODE_BUILD_SEA;
 
     throw new CLIError(
-      `Node ${version} cannot package itself: a single executable is built by injecting a blob into a node binary, and Node only gained the ability to do that for itself in ${major}.${minor}. Below that it can write the blob and nothing can inject it.\n  Use node@${major}.${minor}.0 or newer. If you want Node ${version.split('.')[0]}'s behaviour, bun@1.3 is node-compat 24 and bun@1.2 is node-compat 22, measured -- and needs no injection.`
+      `Node ${version} cannot package itself: a single executable is built by injecting a blob into a node binary, and Node only gained the ability to do that for itself in ${major}.${minor}. Below that it can write the blob and nothing can inject it.\n  Use node@${major}.${minor}.0 or newer. If you want Node ${version.split('.')[0]}'s behaviour, bun@1.3.4 or newer is node-compat 24, measured -- and needs no injection.`
     );
   }
 

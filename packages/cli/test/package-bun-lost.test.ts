@@ -69,11 +69,11 @@ vi.mock('../src/build/runtimes.ts', async (original) => {
 
   return {
     ...actual,
-    bunVersion: (exec: string) => {
+    bunVersion: (exec: string, options?: { readonly canary?: boolean }) => {
       plan.versions.push(exec);
       plan.beforeVersion?.(exec);
 
-      return plan.version ?? actual.bunVersion(exec);
+      return plan.version ?? actual.bunVersion(exec, options);
     },
     resolve: async (...args: Parameters<typeof actual.resolve>) => {
       const found = await actual.resolve(...args);

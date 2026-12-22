@@ -10375,6 +10375,15 @@ about what a valid app is would be the worse half of the feature.
   executables and it is not where `--revision` was ever read; a caller that skips `sigil
   package` is on its own for the floor, and the flags are passed regardless.
 
+  **The floor is enforced where the version is read, and nowhere earlier -- a limit, not an
+  oversight.** `parseSpec()` still accepts `bun@1.2.0` (a deliberate test says a Bun version is
+  unrelated to Node's floor) and the picker still lists cached and registry Bun below 1.3.4, so
+  `--runtime bun@1.3.0` is fetched and **then** refused by `resolveEmbeds()`, and an old `bun`
+  on `PATH` is a refusal rather than a fetch past it, as it is for Node. Filtering both would
+  mean a Bun floor in `parseSpec()` and the picker; it is a follow-up and not this fix. In
+  canary mode the part after the `-` is not validated, so `bunVersion()` escapes the version in
+  its message, the same way its other refusals escape what the executable said.
+
   **All four are passed although two are off by default from 1.3.4**, because what this command
   tells somebody about a binary should not rest on a default a later release can change. Bun
   1.5's `--aot` flips the first two off by itself and is not what makes them off here.
