@@ -26,9 +26,12 @@ const argRequiredRE = /^(?:<([\w-]+)(\.\.\.)?>|\[([\w-]+)(\.\.\.)?\]|([\w-]+?))\
  * first time.
  *
  * @param it - The argument declaration, or an already initialized argument.
+ * @param defer - Whether the command this is built for locks its arguments when something
+ * first asks for it, through `lockArg()`, rather than here (SIG-1356). Everything is
+ * still read and refused here; only `lockDerived()` waits.
  * @returns A new internal argument.
  */
-export function initArg(it: string | Argument | InternalArgument): InternalArgument {
+export function initArg(it: string | Argument | InternalArgument, defer = false): InternalArgument {
   if (it && typeof it === 'object' && Internal in it && it[Internal]?.state === InternalState.OK) {
     return it;
   }
@@ -124,13 +127,55 @@ export function initArg(it: string | Argument | InternalArgument): InternalArgum
   }) as InternalArgument;
 
   // ...but the name and the environment list were just read to build the
-  // destination and the fallbacks, so they cannot move afterwards
+  // destination and the fallbacks, so they cannot move afterwards -- now, or by the
+  // command that holds the argument when it is first asked for (SIG-1356)
+  if (defer) {
+    unlocked.add(internal);
+  } else {
+    lockArgNow(internal);
+  }
+
+  return internal;
+}
+
+/**
+ * The arguments that were built without being locked and have not been locked since.
+ *
+ * A `WeakSet` and not a key on the argument's `Internal` state, for the reason
+ * `lock-command.ts` gives for a command's: that object is a published type.
+ */
+const unlocked = new WeakSet<InternalArgument>();
+
+/**
+ * Makes an argument's `name` and `env` read-only, if `initArg()` left that for later.
+ *
+ * Called by `lockCommand()` for every argument of a command that was built with its
+ * locking deferred (SIG-1356), which is before any caller can hold the list. It does
+ * nothing for an argument that was locked when it was built, and the second time.
+ *
+ * @param arg - The argument.
+ */
+export function lockArg(arg: InternalArgument): void {
+  if (unlocked.delete(arg)) {
+    lockArgNow(arg);
+  }
+}
+
+/**
+ * Whether an argument still waits to be locked.
+ *
+ * @param arg - The argument.
+ * @returns `true` until `lockArg()` has run for it.
+ */
+export function isArgUnlocked(arg: InternalArgument): boolean {
+  return unlocked.has(arg);
+}
+
+function lockArgNow(arg: InternalArgument): void {
   lockDerived(
-    internal,
+    arg,
     ['env', 'name'],
     (prop) =>
       `Cannot set "${prop}" on the initialized "${escapeControls(arg.name)}" argument: it built the argument's destination and environment fallbacks, so declare another argument and replace this one in cmd[Internal].args instead`
   );
-
-  return internal;
 }
