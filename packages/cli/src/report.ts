@@ -92,8 +92,9 @@ import {
   toDisplayText,
 } from '@ttylabs/sigil/element';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
+import { getQuiet } from '@ttylabs/sigil/internal/toolchain';
 import { writeTo } from '@ttylabs/sigil/output';
-import { getQuiet, schemeFromEnv } from '@ttylabs/sigil/style';
+import { schemeFromEnv } from '@ttylabs/sigil/style';
 import { themedCascade } from '@ttylabs/sigil/theme';
 import { stringWidth } from '@ttylabs/sigil/width';
 import { terminalWidth } from '@ttylabs/sigil/wrap';

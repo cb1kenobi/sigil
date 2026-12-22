@@ -3848,44 +3848,20 @@ Each shape above is exported as a type.
 
 ### `sigil/template`
 
-The `ui` tag, its parser `parse()`, and the emitter's leaves -- `applyProp()`,
-`applyRef()`, `splitRefs()`, `refuseHandlerName()`, `applyText()`,
-`appendValue()`, `rawElement()`, `rootElement()`, `componentChildren()`,
-`rawParts()`, `refuseUnknownProps()`, `trackedFlag()`, `textPart()` and
-`runComponent()` -- which
-`sigil build`'s template compiler calls rather than restating, so a compiled
-template and an interpreted one cannot come to disagree about what a prop, a
-child or a `<raw>` means.
+The `ui` tag: a template written as a tagged string, which builds the same element tree the JSX
+frontend does and needs no build step. It is what `sigil new --tui` writes when you do not choose
+JSX.
 
-#### What `sigil build` writes into an app
+```js
+import { ui } from '@ttylabs/sigil/template';
 
-A compiled template is a call to each of these wherever the compiler could not
-settle the answer at build time, so they are in the app's built code and in an
-older `sigil build`'s output. **They are not meant to be called by hand, and they
-are covered by semver**: the signature and the meaning of each is the contract
-between a toolchain and the runtime an app installs, so a change to one is a
-major release of both packages, and an app that upgrades the runtime does not
-have to rebuild to keep working.
+const view = ui`<box class="row"><text>${() => count.get()} items</text></box>`;
+```
 
-| Export                                               | What the generated code asks it                                                                                                   |
-| ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `rootElement(value, loc?)`                           | whether what a template's root slot produced is an element; throws `SIGIL_TEMPLATE_ROOT` when it is not                           |
-| `applyProp(element, name, value, loc?)`              | write one prop: a function is a reactive thunk and gets an effect of its own, except the seven hooks, which are assigned once     |
-| `applyRef(element, value, loc?)`                     | call a `ref` with the element, after its props and children are built and untracked                                               |
-| `applyText(element, parts, loc?)`                    | set a `<text>`'s content from its pieces, reactive if any one of them is a thunk                                                  |
-| `appendValue(parent, value)`                         | append what an interpolated child produced: an element, text, an array of either, or nothing for `null`, `undefined` and booleans |
-| `rawElement(measure, paint, loc?, props?, tracked?)` | build a `<raw>`, plain or tracked                                                                                                 |
-| `runComponent(component, props)`                     | call a component under an owner of its own that records its name, which is what an error's `in <App> > <Item>` path is made of    |
-
-`loc` is the `SourceLocation` of where the template was written, which is what a
-template error points at. These are written from `@ttylabs/sigil/template`, with
-`box` and `text` from `@ttylabs/sigil/element`; from the root, `main`,
-`errorHandler` and `CLIError`; from `@ttylabs/sigil/i18n`, `loadMountedCatalog`
-and the `__` tag; and two keys, `Symbol.for('@ttylabs/sigil.builtCrashes')` and
-`Symbol.for('@ttylabs/sigil.bundledExtension')`, which a build writes on the schema
-and on a bundled extension's declaration to say how an app crashes and what was
-bundled into it. That list is the whole of the protocol, and a new import in what a
-build writes is a new entry on it.
+`sigil build` compiles these templates ahead of time, and the compiled code calls seven helpers
+that this entry also exports. They are listed [at the end](#used-by-compiled-output) and an app
+never calls one. What only the build emitter reads -- `parse()`, the IR types and the rules the
+two emitters share -- is the toolchain's own and an app gets no promise about it.
 
 A host element takes the seven hooks as props -- `onKey`, `onMouse`, `onPaste`,
 `onFocusChange`, `onScroll`, `onResize` and `onLayout` -- in JSX and in the tag,
@@ -3962,22 +3938,35 @@ property: `on-key`, `onkey` and the like say which name to write, and any other
 `on`-prefixed name given a function (`onClick=${fn}`) is "not an event this
 element has". No style property starts with `on`.
 
-#### The types: what `parse()` returns
+#### Used by compiled output
 
-`parse(strings, values)` returns the template's **IR**, a tree of three kinds of node that every
-frontend builds and the emitter turns into elements. Each is exported as a type.
+`sigil build` writes calls to these seven into an app, and **an app never calls one**. A compiled
+template is a call to each of them wherever the compiler could not settle the answer at build time,
+so they are in the app's built code and in an older `sigil build`'s output. They stay exported
+exactly as they are, and they are covered by semver ([What semver covers](#what-semver-covers)):
+the signature and the meaning of each is the contract between a toolchain and the runtime an app
+installs, so a change to one is a major release of both packages, and an app that upgrades the
+runtime does not have to rebuild to keep working.
 
-- `IRNode` is `IRElement | IRSlot | IRText`, one node of a template.
-- `IRElement` is `{ kind: 'element', type, props, children, loc? }`: a host element or a
-  component with its props and its children. `type` is the tag name, a `ComponentRef`, or an
-  interpolated expression that is not yet known to be one.
-- `IRProp` is `{ name, value }`, one prop before anything has decided whether it is static or a
-  reactive thunk.
-- `IRSlot` is `{ kind: 'slot', value, loc? }`, a value the frontend interpolated: it stays static
-  unless it is a function.
-- `IRText` is `{ kind: 'text', value, loc? }`, literal text the template carried.
-- `ComponentRef` is `(props: Record<string, unknown>) => Element`, a component as the IR holds it:
-  a function of props that produces one element.
+| Export                                               | What the generated code asks it                                                                                                   |
+| ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `rootElement(value, loc?)`                           | whether what a template's root slot produced is an element; throws `SIGIL_TEMPLATE_ROOT` when it is not                           |
+| `applyProp(element, name, value, loc?)`              | write one prop: a function is a reactive thunk and gets an effect of its own, except the seven hooks, which are assigned once     |
+| `applyRef(element, value, loc?)`                     | call a `ref` with the element, after its props and children are built and untracked                                               |
+| `applyText(element, parts, loc?)`                    | set a `<text>`'s content from its pieces, reactive if any one of them is a thunk                                                  |
+| `appendValue(parent, value)`                         | append what an interpolated child produced: an element, text, an array of either, or nothing for `null`, `undefined` and booleans |
+| `rawElement(measure, paint, loc?, props?, tracked?)` | build a `<raw>`, plain or tracked                                                                                                 |
+| `runComponent(component, props)`                     | call a component under an owner of its own that records its name, which is what an error's `in <App> > <Item>` path is made of    |
+
+`loc` is where the template was written, `{ line, column, file? }`, which is what a
+template error points at. These are written from `@ttylabs/sigil/template`, with
+`box` and `text` from `@ttylabs/sigil/element`; from the root, `main`,
+`errorHandler` and `CLIError`; from `@ttylabs/sigil/i18n`, `loadMountedCatalog`
+and the `__` tag; and two keys, `Symbol.for('@ttylabs/sigil.builtCrashes')` and
+`Symbol.for('@ttylabs/sigil.bundledExtension')`, which a build writes on the schema
+and on a bundled extension's declaration to say how an app crashes and what was
+bundled into it. That list is the whole of the protocol, and a new import in what a
+build writes is a new entry on it.
 
 ### `sigil/jsx-runtime` and `sigil/jsx-dev-runtime`
 
@@ -11162,29 +11151,36 @@ clipboard.
 
 ### `sigil/style`
 
-The property set: every property a terminal can express, what it starts as, and
-whether it inherits.
+CSS over a grid of cells: a stylesheet, the cascade that resolves it against an element, what a
+change restyles, how a colour degrades to what the terminal can show, gradients, light and dark,
+and `--quiet`.
 
 ```js
-import { declare, PROPERTIES } from '@ttylabs/sigil/style';
+import { declare } from '@ttylabs/sigil/style';
 
 const style = declare({ padding: '1 2', color: 'red', 'flex-grow': '1' });
 style.paddingLeft; // 2
 style.flexGrow; // 1
-
-PROPERTIES.color.inherits; // true
-PROPERTIES.width.initial; // { type: 'auto' }
+style.color; // 1, the palette's red
 ```
 
-This is the table the rest of the style system reads — the cascade, the layout
-engine, invalidation, and animation all ask it rather than keeping lists of
-their own, so a property is added in one place.
+`declare(declarations, parent?)` is a complete style -- every property at its initial value, with
+those declarations applied over the top -- and it is what a single block of declarations means on its
+own. It is not the cascade: there is no origin, no specificity and no source order, and the parent
+it inherits from is the one you pass. A bad value is a `StyleError`, and a cascade keyword
+(`inherit`, `initial` or `unset`) is taken, which is something only a call with a parent can answer.
 
 This is the layer above [`sigil/canvas`](#sigilcanvas) and under [`sigil/layout`](#sigillayout)
 and [`sigil/element`](#sigilelement): see [The layers](#the-layers-under-the-renderer). Nothing in it needs an
 element, a renderer or a terminal -- a selector is matched against a plain object -- so
 everything it exports can be called on its own, and the sections after the gradients say what
 each name is for.
+
+**The stylesheet engine is not exported.** What a stylesheet is read with -- the selector and
+declaration parsers, the value readers, the property tables, the origin and layer tables, and the
+easing and interpolation helpers -- is the runtime's own, and nothing in a component, an example, a
+demo or another package imported any of it, so an app has `parseStylesheet()` and writes CSS (SIG-1272).
+What only the toolchain reads of it is the toolchain's own, and an app gets no promise about that. The types stay, because a `Stylesheet`, a `Style` and a `Rule` are made of them.
 
 #### What is in, and what a terminal cannot have
 
@@ -11210,30 +11206,48 @@ are read nowhere else, which is CSS and is why `position` starts at `static`.
 
 #### One unit, and it is a cell
 
-```js
-parseLength('3'); // three cells — a bare number needs no unit
-parseLength('4ch'); // the same, for people used to writing it
-parseLength('50%'); // a share of the parent
-parseLength('auto');
-parseLength('1.5'); // throws: a terminal cannot draw half a cell
+```css
+.a {
+  width: 3; /* three cells -- a bare number needs no unit */
+}
+.b {
+  width: 4ch; /* the same, for people used to writing it */
+}
+.c {
+  width: 50%; /* a share of the parent */
+}
+.d {
+  width: auto;
+}
+.e {
+  width: 1.5; /* an error: a terminal cannot draw half a cell */
+}
 ```
 
 A fractional length is refused rather than rounded. Rounding silently is how a
 layout ends up a column out with nobody able to say which declaration did it.
-`NONE` is no limit, which is what `max-width` and `max-height` start as, and it
+`none` is no limit, which is what `max-width` and `max-height` start as, and it
 is a different answer from `auto`: a width of `auto` sizes to the content, and a
-maximum of `none` is unbounded. `cells(value)` builds a length of that many whole
-cells, truncating a fraction, and `percent(value)` builds one that is a share of
-the parent.
+maximum of `none` is unbounded.
 
 #### Colours
 
-```js
-parseColor('red'); // palette index 1
-parseColor('#ff8800'); // 24-bit
-parseColor('rgb(255, 136, 0)');
-parseColor('ansi(208)');
-parseColor('default'); // the terminal's own
+```css
+.a {
+  color: red; /* palette index 1 */
+}
+.b {
+  color: #ff8800; /* 24-bit */
+}
+.c {
+  color: rgb(255, 136, 0);
+}
+.d {
+  color: ansi(208);
+}
+.e {
+  color: default; /* the terminal's own */
+}
 ```
 
 A named colour stays a **palette index** rather than becoming an RGB value: the
@@ -11249,8 +11263,8 @@ box and layout properties do not.
 const parent = declare({ color: 'red', padding: '4' });
 const child = declare({}, parent);
 
-child.color; // red — inherited
-child.paddingTop; // 0 — a box is not
+child.color; // 1, red -- inherited
+child.paddingTop; // 0 -- a box is not
 ```
 
 Setting `color` on a container and having the text inside pick it up is the
@@ -11265,7 +11279,7 @@ horizontal, three leaving the left to match the right.
 
 ```js
 declare({ padding: '1 2' }).paddingLeft; // 2
-declare({ flex: '1' }); // grow 1, shrink 1, basis 0 — as in CSS
+declare({ flex: '1' }).flexGrow; // 1, shrink 1, basis 0 -- as in CSS
 declare({ border: 'red' }).borderStyle; // 'single'
 ```
 
@@ -11469,22 +11483,19 @@ which puts them on `table()`'s side of the line.
 #### Stylesheets, selectors and the cascade
 
 `parseStylesheet(source, { origin, layer })` reads a stylesheet and `new Cascade(sheets, media)`
-holds them. A sheet's **origin** (`app` by default) is where it came from, and `ORIGINS` lists
-them in cascade order, with the later beating the earlier: `framework`, `theme` and `app`. Its **layer**
-is where a rule that is not inside an `@layer` block sits, and `LAYERS` lists those the same way:
+holds them. A sheet's **origin** (`app` by default) is where it came from, and the origins are in
+cascade order, with the later beating the earlier: `framework`, `theme` and `app`. Its **layer**
+is where a rule that is not inside an `@layer` block sits, and the layers are in the same order:
 `base`, `components` and `utilities`. Three layers, fixed: an author cannot declare a fourth. A rule
-inside `@media` applies when `matchesMedia(lists, context)` says its lists all hold for a
-`MediaContext` (`width`, `height`, `colorLevel`, `colorScheme` and `reducedMotion`, which
-`DEFAULT_MEDIA` fills in as an 80 by 24 truecolour dark terminal with no preference), and
-`parseMediaQueryList(source)` reads the text after an `@media`: comma-separated alternatives of
+inside `@media` applies when its lists all hold for a `MediaContext` (`width`, `height`,
+`colorLevel`, `colorScheme` and `reducedMotion`, which `DEFAULT_MEDIA` fills in as an 80 by 24
+truecolour dark terminal with no preference), and a media query is comma-separated alternatives of
 `(feature: value)` tests joined by `and`, with no media types, `not` or `only`.
 
-`parseSelector(source)` reads one selector, and `parseSelectorList(source)` reads a
-comma-separated list into one selector for each. `matches(selector, node)` says whether
-a node matches one, and `compareSpecificity(a, b)` orders two specificities, negative,
-zero or positive. `STATES`
-is the state pseudo-classes an element can carry: `checked`, `disabled`, `focus`,
-`focus-within` and `hover`. The cascade resolves anything with a `type`, and optionally
+A selector is a compound of a type, `.class`, `#id`, `:first-child`, `:last-child`,
+`:nth-child()`, `:not()` and the state pseudo-classes an element can carry (`:checked`,
+`:disabled`, `:focus`, `:focus-within` and `:hover`), joined by the child, descendant and
+sibling combinators. The cascade resolves anything with a `type`, and optionally
 `classes`, `id`, `states`, `parent` and `children`, which a literal does as well as an element:
 
 ```js
@@ -11534,8 +11545,8 @@ next.restyled; // 1: how many were resolved again
 An `Update` is `layout` and `paint`, each a set of elements; `restyled`, a count; and `settled`,
 every element whose `styleOf()` or `levelOf()` may now answer differently, which is wider than
 `paint`, since an element can re-resolve to an equal style at a different colour depth.
-`difference(before, after)` is the comparison that decides which: the properties two styles
-disagree about, compared by value, since two resolutions of `width: 4` are two equal objects.
+Which of those a change is, is decided by comparing the properties two styles disagree about by
+value, since two resolutions of `width: 4` are two equal objects.
 `Dirty` names the three kinds of work, `style`, `layout` and `paint`, each implying the ones
 after it: a change to a style can move a box, and a moved box changes what is on screen.
 
@@ -11560,52 +11571,10 @@ so a panel that is shown and hidden is a leak without it. `StyleTarget` is what 
 reads, a `StyleNode` that also carries `props`. The renderer is the one caller that can make the
 promise, since it drains the tree's marks before every update.
 
-#### The property tables
-
-`PROPERTIES` is the table, and these are what is read off it, so that nothing keeps a list of its own:
-
-| Name                    | What it is                                                                                                      |
-| ----------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `PROPERTY_NAMES`        | Every property, for anything that walks the whole set                                                           |
-| `INHERITED`             | The properties a child takes from its parent: `color`, `visibility`, the text attributes and the rest           |
-| `COLOR_PROPERTIES`      | The properties that hold a colour: `color`, `backgroundColor` and `borderColor`                                 |
-| `LAYOUT_PROPERTIES`     | A `Set` of the properties a change to which can move a box. A change to any other is paint only                 |
-| `ANIMATABLE_PROPERTIES` | What `transition-property: all` watches                                                                         |
-| `INTERPOLATION`         | A `Map` from each property to how it interpolates: `color`, `length`, `integer`, `number`, `discrete` or `none` |
-| `SHORTHAND_NAMES`       | The shorthands: `padding`, `margin`, `inset`, `gap`, `border`, `flex`, `flex-flow`, `transition`, `animation`   |
-
-| Call                             | What it does                                                                                                                                                                       |
-| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `initialStyle()`                 | A style with every property at its initial value. A new object every call                                                                                                          |
-| `inheritFrom(parent)`            | A child's starting style: the parent's inherited properties, everything else initial                                                                                               |
-| `isProperty(name)`               | Whether a name is a property, in either spelling (any case for the kebab one). A shorthand is not: `isProperty('padding')` is `false`                                              |
-| `isShorthand(name)`              | Whether it is a shorthand                                                                                                                                                          |
-| `isKnownProperty(name)`          | Whether it is either, which is whether a declaration of it would be read                                                                                                           |
-| `kebab(name)`                    | `backgroundColor` to `background-color`                                                                                                                                            |
-| `parseDeclaration(name, value)`  | One longhand declaration, as `[property, value]` pairs: `('padding-left', '2')` is `[['paddingLeft', 2]]`                                                                          |
-| `readDeclarations(declarations)` | A record of declarations, shorthands included, as the longhand properties they set: `{ padding: '1 2' }` is `{ paddingTop: 1, paddingRight: 2, paddingBottom: 1, paddingLeft: 2 }` |
-| `expandShorthand(name, value)`   | A shorthand as the longhand declarations it stands for, still as source text                                                                                                       |
-
-A cascade keyword (`inherit`, `initial` or `unset`) is refused by `readDeclarations()`, since "what does
-this set" has no answer for `inherit` without a parent, and taken by `declare()`, which has one.
-
-#### Values, and the error they throw
-
-`parseLength()` and `parseColor()` are above; the rest of the value parsers read a source
-string the same way and name the property in the message of the error they throw:
-
-| Call                                   | Reads                                                                                                                      |
-| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `parseBoolean(input, name)`            | `true` or `false`, and the spellings `t`, `f`, `yes`, `y`, `no`, `n`, `on`, `off`, `1` and `0`, in any case                |
-| `parseInteger(input, name)`            | A whole number, negative included                                                                                          |
-| `parseIterations(input, name)`         | An iteration count, where `infinite` is `Infinity`                                                                         |
-| `parseTime(input, name, { negative })` | A time in **milliseconds**: `300ms`, `0.3s` and a bare `300` are all `300`. `negative: true` allows a delay to be negative |
-
-`AUTO` is the frozen `{ type: 'auto' }` length that is the initial value of `width`, `height`,
-`min-width`, `min-height`, `flex-basis` and the four insets.
+#### The error a stylesheet throws
 
 A value, a property or a stylesheet that cannot be read throws a **`StyleError`**, and an app
-that takes a stylesheet or a declaration from somewhere else catches it:
+that takes a stylesheet from somewhere else catches it:
 
 ```js
 import { parseStylesheet, StyleError } from '@ttylabs/sigil/style';
@@ -11631,48 +11600,36 @@ types reaches one, so it is not a `CLIError` and `main()` treats it as a crash.
 
 #### Colour depth
 
-A declared colour degrades to what the terminal can show, and the ladder is one function:
-`degradeColor(color, level)` takes truecolour to the xterm cube and grey ramp at level 2, to
-the nearest of the sixteen in Oklab at level 1, and to no colour at level 0. A colour _declared_
-as one of the sixteen passes through at levels 1 and 2, since it is the user's theme's to decide. `degradeStyle(style, level)`
-does it to every colour in a style and returns a new one. Nothing but the colours changes: a
-meaning carried by colour alone is lost at level 0, which is a reason to write `error` beside a
-red.
+A declared colour degrades to what the terminal can show, and the renderer does it: truecolour goes
+to the xterm cube and grey ramp at level 2, to the nearest of the sixteen in Oklab at level 1, and to
+no colour at level 0. A colour _declared_ as one of the sixteen passes through at levels 1 and 2,
+since it is the user's theme's to decide. Nothing but the colours changes: a meaning carried by
+colour alone is lost at level 0, which is a reason to write `error` beside a red.
 
-```js
-import { degradeColor, parseColor } from '@ttylabs/sigil/style';
-
-degradeColor(parseColor('#ff8800'), 2); // 208, the nearest cube colour
-degradeColor(parseColor('#ff8800'), 1); // 9, bright red
-degradeColor(parseColor('#ff8800'), 0); // the terminal's own colour
-```
-
-`degradeColor()` remembers its answers, which is right for the few dozen colours a stylesheet
-declares and wrong for a picture; `quantizeColor(color, level)` is the same answer worked out
-each time, for colours you computed. `colorRgb(color)` is the channels a colour stands for,
-whichever kind it is, and `paletteRgb(index)` is the channels of a palette index: the cube and the grey
-ramp are fixed by the xterm spec, and the basic sixteen are read off the xterm defaults, which
-a user's theme may not match. `mixColors(from, to, t)` mixes two 24-bit colours in Oklab, and is
-`undefined` for anything with no channels of its own (a palette colour is whatever the theme says,
-and the terminal's default has no RGB at all), which a transition reads as "snap at the midpoint".
+`quantizeColor(color, level)` is that ladder worked out each time and remembered nowhere, for colours
+you computed: a picture is a few thousand colours nobody declared, and a memo of them would never be
+let go. `colorRgb(color)` is the channels a colour stands for, whichever kind it is, and
+`paletteRgb(index)` is the channels of a palette index: the cube and the grey ramp are fixed by the
+xterm spec, and the basic sixteen are read off the xterm defaults, which a user's theme may not
+match. A transition between two colours mixes 24-bit ones in Oklab and snaps at the midpoint for
+anything with no channels of its own (a palette colour is whatever the theme says, and the
+terminal's default has no RGB at all).
 
 #### Light and dark, motion, and quiet
 
 Three questions a stylesheet's `@media` asks, each answered from the most specific source that
-has an answer. They are exported so that a program that is not a sigil renderer, or a tool that
-describes what one would do, reads the same answers.
+has an answer. The two about light and dark are exported so that a program that is not a sigil
+renderer, or a tool that describes what one would do, reads the same answers; motion is
+`SIGIL_REDUCED_MOTION`, under [Nothing moves where there is nothing to move on](#nothing-moves-where-there-is-nothing-to-move-on),
+and quiet is `setQuiet()` and `resolveOutput()`, under [`--quiet`](#--quiet-nothing-is-drawn-at-all).
 
-| Call                                          | What it answers                                                                                              |
-| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `forcedScheme(env)`                           | `light` or `dark` from `SIGIL_COLOR_SCHEME`, the one answer nothing overrules; `undefined` for anything else |
-| `schemeFromTerminalEnv(env)`                  | The scheme `COLORFGBG` implies, which is a hint: often stale, and wrong under tmux                           |
-| `schemeForBackground(r, g, b)`                | The scheme a background colour implies, by its `luminance(r, g, b)` against the midpoint                     |
-| `forcedMotion(env)`                           | `reduce` or `no-preference` from `SIGIL_REDUCED_MOTION`, which reads `1`, `on`, `yes` and `true` too         |
-| `resolveMotion({ live, reducedMotion, env })` | Whether anything should move: the app's own preference, then the override, then whether there is a terminal  |
-| `getQuiet()`                                  | What `setQuiet()` last recorded: `true` for `--quiet`, `false`, or `undefined` where nobody said             |
+| Call                         | What it answers                                                                                              |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `forcedScheme(env)`          | `light` or `dark` from `SIGIL_COLOR_SCHEME`, the one answer nothing overrules; `undefined` for anything else |
+| `schemeFromTerminalEnv(env)` | The scheme `COLORFGBG` implies, which is a hint: often stale, and wrong under tmux                           |
 
-All but `schemeForBackground()` and `getQuiet()` take the environment to read, which is `process.env`
-by default, so a test never reads the machine's. `luminance()` is ITU-R BT.601's weighting, 0 to 255.
+Both take the environment to read, which is `process.env` by default, so a test never reads the
+machine's.
 
 #### The utility sheet
 
@@ -11683,33 +11640,9 @@ It is ordinary CSS in the `utilities` layer, which is the last of the three, so 
 it is hundreds of rules most apps will never name, and a call to `utilitySheet()` in your own
 source is what lets `sigil build` keep only the rules your source could name.
 
-#### Timing, and what is between two values
-
-`parseEasing(source)` reads a timing function: `linear`, `ease`, `ease-in`, `ease-out`,
-`ease-in-out`, `step-start`, `step-end`, `steps(n, position)` or `cubic-bezier(a, b, c, d)`.
-`LINEAR` is the identity and the initial value of both timing-function properties, and
-`ease(easing, fraction)` is what a timing function turns a fraction into, which may leave `0..1`
-for a cubic-bezier that overshoots. `interpolate(property, from, to, t, level)` is the value a
-property holds `t` of the way from one value to another, by the rules `INTERPOLATION` lists:
-whole cells for a length, Oklab for two truecolour values, a snap at the midpoint for the rest.
-`level` is how much colour the destination can render, because a mix of two level-2 colours is
-off the cube and nothing downstream would degrade it again.
-
-```js
-import { ease, interpolate, parseEasing, cells } from '@ttylabs/sigil/style';
-
-const t = ease(parseEasing('ease-in'), 0.5); // 0.315
-interpolate('width', cells(4), cells(30), t, 3); // { type: 'cells', value: 12 }
-```
-
-These are pure, with no clock and no element. What runs them between frames -- the animator the
-renderer owns -- is not exported: it has no meaning outside a frame loop, and `Renderer.animating`
-says whether anything is in flight.
-
 #### The types
 
-**The property values.** `Style` is the resolved style: one field for every property, in the order
-`PROPERTIES` documents them. Each keyword property has a type of its own, and a field that holds
+**The property values.** `Style` is the resolved style: one field for every property. Each keyword property has a type of its own, and a field that holds
 a number or a `Length` has none beyond those.
 
 | Type                 | Property             | Values                                                                                          |
@@ -11734,37 +11667,36 @@ a number or a `Length` has none beyond those.
 | `AnimationFillMode`  | `animationFillMode`  | `'none'`, `'forwards'`, `'backwards'`, `'both'`                                                 |
 | `TransitionProperty` | `transitionProperty` | a list of `PropertyName`, or `'all'`                                                            |
 
-`PropertyName` is `keyof Style`, a longhand as the interface spells it (`paddingLeft`), which is
-what `PROPERTY_NAMES` lists and `parseDeclaration()` returns. `ShorthandName` is the nine
-shorthands `SHORTHAND_NAMES` lists, and `AliasName` is the three spellings that stand for a
+`PropertyName` is `keyof Style`, a longhand as the interface spells it (`paddingLeft`).
+`ShorthandName` is the nine shorthands -- `padding`, `margin`, `inset`, `gap`, `border`, `flex`,
+`flex-flow`, `transition` and `animation` -- and `AliasName` is the three spellings that stand for a
 longhand's own -- `font-style`, `font-weight` and `text-decoration`. Both are written out as
 unions rather than read off their tables, so that a misspelled JSX prop is a type error.
-`Interpolation` is the six ways `INTERPOLATION` says a property moves between two values:
+`Interpolation` is the six ways a property moves between two values:
 `'color'`, `'length'`, `'integer'`, `'number'`, `'discrete'` and `'none'`, which is not
 animatable and is a different answer from `discrete`, which flips at the midpoint.
 
 **Lengths and declarations.** `Length` is a length as the cascade holds it: `{ type: 'cells', value }`,
-`{ type: 'percent', value }`, `{ type: 'auto' }` or `{ type: 'none' }`, which is what `cells()`,
-`percent()`, `parseLength()` and `NONE` build. `Declarations` is `Record<string, string>`, one
-property or shorthand to its value as written, which `declare()` and `readDeclarations()` take.
-`PropValues` is the same for props -- `Record<string, boolean | number | string | undefined>`, read
+`{ type: 'percent', value }`, `{ type: 'auto' }` or `{ type: 'none' }`, which is what a width of `3`,
+`50%`, `auto` and `none` are read as. `Declarations` is `Record<string, string>`, one property or
+shorthand to its value as written, which `declare()` takes. `PropValues` is the same for props -- `Record<string, boolean | number | string | undefined>`, read
 as source text, so `width={10}` and `width="10"` are one declaration -- and an `undefined` is a
 prop nobody set, which is skipped.
 
-**Easing.** `Easing` is a timing function as `parseEasing()` returns it and `ease()` takes, with
+**Easing.** `Easing` is a timing function as the stylesheet reader holds it, with
 the `source` it was written as: `{ kind: 'linear' }`, `{ kind: 'cubic', points }` for the four
 numbers of a `cubic-bezier()`, or `{ kind: 'steps', count, position }`, where `StepPosition` is
 `'jump-start'`, `'jump-end'`, `'jump-none'` or `'jump-both'`.
 
 **Stylesheets.** `Stylesheet` is what `parseStylesheet()` returns: its `rules`, its `keyframes`
 by name, and its `origin`. `StylesheetOptions` is the second argument, `{ origin?, layer? }`.
-`Origin` is `'framework'`, `'theme'` or `'app'`, as `ORIGINS` lists them, and `Layer` is
-`'base'`, `'components'` or `'utilities'`, as `LAYERS` does. A `Rule` is `{ selectors,
+`Origin` is `'framework'`, `'theme'` or `'app'`, in cascade order, and `Layer` is
+`'base'`, `'components'` or `'utilities'`, in the same order. A `Rule` is `{ selectors,
 declarations, layer, media, order }`, and each `RuleDeclaration` is one longhand with whether it
 was `!important`. `Keyframes` is a named animation's `Keyframe[]`, each `{ offset, declarations }`,
 in offset order.
 
-**Media queries.** `MediaQueryList` is what `parseMediaQueryList()` returns: the comma-separated
+**Media queries.** `MediaQueryList` is what a rule's `@media` is read into: the comma-separated
 alternatives, any of which may hold. Each `MediaQuery` is the tests joined by `and`, all of which
 must, and each `MediaCondition` is `{ feature, kind, value }` with a `keyword` where the feature
 takes one. `kind` is `'boolean'` for a bare `(color-level)`, `'exact'`, `'min'` or `'max'`, and
@@ -11772,13 +11704,13 @@ takes one. `kind` is `'boolean'` for a bare `(color-level)`, `'exact'`, `'min'` 
 `'prefers-reduced-motion'`. `ColorScheme` is `'light'` or `'dark'` and `ReducedMotion` is
 `'no-preference'` or `'reduce'`, the two vocabularies those last two features take.
 
-**Selectors.** `Selector` is what `parseSelector()` returns: its `source`, its `specificity`, the
+**Selectors.** `Selector` is one parsed selector of a rule: its `source`, its `specificity`, the
 `steps` it is matched in, and the `key` it is filed under. A `Step` is a `Compound` -- the
 `simples` that must all match one element -- and the `Combinator` that relates it to the compound
 on its left: `'child'`, `'descendant'`, `'next-sibling'` or `'later-sibling'`. A `Simple` is
 one of `universal`, `type`, `id`, `class`, `state`, `first-child`, `last-child`, `nth-child` and
-`not`, discriminated by its `kind`, and a `state` names a `StyleState`, one of `STATES`.
-`Specificity` is the triple `[ids, classes, types]` that `compareSpecificity()` orders.
+`not`, discriminated by its `kind`, and a `state` names a `StyleState`: `checked`, `disabled`,
+`focus`, `focus-within` or `hover`. `Specificity` is the triple `[ids, classes, types]` the cascade orders by.
 
 **The cascade.** `ResolveOptions` is what `cascade.resolve()` takes after the node: the `parent`'s
 resolved `Style` to inherit from, and the element's own `props`. `Matched` is a rule that matched

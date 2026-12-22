@@ -1,16 +1,12 @@
 import { palette } from '../../src/canvas/index.js';
 import {
   type MediaContext,
-  AUTO,
-  cells,
   DEFAULT_MEDIA,
-  LAYERS,
-  matchesMedia,
-  ORIGINS,
-  parseMediaQueryList,
   parseStylesheet,
   StyleError,
 } from '../../src/style/index.js';
+import { LAYERS, matchesMedia, ORIGINS, parseMediaQueryList } from '../../src/style/stylesheet.js';
+import { AUTO, cells } from '../../src/style/value.js';
 import { describe, expect, it } from 'vitest';
 
 describe('reading a stylesheet', () => {

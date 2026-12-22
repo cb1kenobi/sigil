@@ -11,8 +11,9 @@
  * interpolated counts for nothing.
  */
 
-import { type IRNode, parse, ui } from '../../src/template/index.js';
+import { type IRNode } from '../../src/template/ir.js';
 import { Expr } from '../../src/template/ir.js';
+import { parse, ui } from '../../src/template/tag.js';
 import { sentence } from '../sentence.js';
 import { describe, expect, it } from 'vitest';
 

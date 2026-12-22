@@ -64,11 +64,10 @@
  */
 
 import { isHandlerProp } from '@ttylabs/sigil/element';
-import { Expr, templateDiagnostic, templateError } from '@ttylabs/sigil/internal/toolchain';
-import { byCodeUnit } from '@ttylabs/sigil/reference';
 import {
   type ComponentRef,
   componentChildren,
+  Expr,
   type IRElement,
   type IRNode,
   type IRProp,
@@ -77,9 +76,12 @@ import {
   refuseUnknownProps,
   type SourceLocation,
   splitRefs,
+  templateDiagnostic,
+  templateError,
   textPart,
   trackedFlag,
-} from '@ttylabs/sigil/template';
+} from '@ttylabs/sigil/internal/toolchain';
+import { byCodeUnit } from '@ttylabs/sigil/reference';
 
 /** One name the generated code imports, and what it calls it. */
 export interface CompiledBinding {

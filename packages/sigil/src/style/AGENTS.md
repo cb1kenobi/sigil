@@ -3011,3 +3011,59 @@ layers" says what each layer is and how they stack; this is how a name was sorte
   component cannot import it, which is why `progress.ts` still asks `mountLevel()`.
   `output.test.ts` checks it against `resolveOutput()` for every combination of statement
   and request, so the two cannot come to disagree.
+
+### The stylesheet engine is not exported, and what moved (SIG-1272)
+
+`@ttylabs/sigil/style` had 69 values, and 49 of them had no importer outside `packages/sigil/src`:
+43 were unexported and 6 moved, which leaves 20.
+Decided from import statements rather than a word search -- every `.ts`, `.tsx`, `.js` and
+`.mjs` file in the repository outside `packages/sigil/src` and its tests, plus the generated
+`registry/` (which is what a copied component imports), read with `oxc-parser` for specifiers
+that name the entry. The readers were `demos/`, `examples/`, `website/`, `benchmarks/`,
+`packages/cli` (source, tests and fixtures), `packages/screenshot` and the registry. What nobody
+imported was **unexported**: the selector and declaration parsers (`parseSelector()`,
+`parseSelectorList()`, `parseDeclaration()`, `compareSpecificity()`, `matches()`,
+`expandShorthand()`), the value readers (`parseColor()`, `parseLength()`, `parseTime()`,
+`parseEasing()` and the rest), the tables (`ORIGINS`, `LAYERS`, `STATES`, `INTERPOLATION`,
+`INHERITED`, `COLOR_PROPERTIES`, `LAYOUT_PROPERTIES`, `ANIMATABLE_PROPERTIES`,
+`SHORTHAND_NAMES`), the colour and easing helpers (`degradeColor()`, `degradeStyle()`,
+`mixColors()`, `ease()`, `interpolate()`, `LINEAR`), the motion and scheme plumbing
+(`forcedMotion()`, `resolveMotion()`, `schemeForBackground()`, `luminance()`), `matchesMedia()`,
+`parseMediaQueryList()`, `difference()`, `isKnownProperty()` and `AUTO`, `NONE`,
+`cells()` and `percent()`.
+
+- **What only the toolchain imports is on `./internal/toolchain`**: `PROPERTIES`,
+  `PROPERTY_NAMES`, `isProperty()`, `kebab()` and `readDeclarations()` (the utility generator in
+  `packages/cli/src/utilities/`) and `getQuiet()` (`report.ts`). `readDeclarations()` lives in
+  `style/declare.ts` beside `declare()` and `isKnownProperty()`, which used to be written in
+  `index.ts` itself (`declare()` is still exported, below): an entry file that is also where three functions are defined cannot stop
+  exporting them without moving them. In-repo importers (the element and template layers, the
+  theme, the renderer, and the tests) read the module that defines a name, the way SIG-1224 did.
+- **What stays is what somebody imports.** `Cascade`, `Restyler`, `parseStylesheet()`,
+  `applyProps()`, `DEFAULT_MEDIA` (the QR code), `colorRgb()` and `quantizeColor()` (the image and
+  the treemap), `paletteRgb()`, `forcedScheme()`, `schemeFromEnv()`, `schemeFromTerminalEnv()`
+  (`@ttylabs/screenshot`), `setQuiet()` and `resolveOutput()`, the gradients, `utilitySheet()`,
+  and **`UTILITY_CSS`**, which only two tests in `packages/cli` import but which is the raw text of
+  a documented sheet. Every **type** stays: they are what a `Stylesheet`, a `Style`, a `Rule` and a
+  `Cascade` are made of, and an unexported name in a public signature is one an app cannot write.
+- **`declare()` stays**, with its `Declarations` type, because
+  `packages/sigil/scripts/layout-measure.mjs` loads it from a built checkout, base and head, and builds
+  every layout's styles with it. That import is not a specifier: it is `import(join(root, 'dist',
+  'style.mjs'))`, so the scan above, which looks for the entry's name, missed it, and
+  `packages/cli/test/layout-measure.test.ts` failed when it went. **The scan is not complete for a
+  script that builds a path**; the full suite is what found it. A script that loads `dist/style.mjs`
+  by path is `terminal-probe.mjs` too, and takes `schemeFromEnv()`, which stays.
+- **`StyleError` stays** although nothing outside the runtime imports it, because
+  `parseStylesheet()` throws it and an app that reads a stylesheet from somewhere else catches it
+  with `instanceof`, which the README shows. It is the one name kept on a reasoning other than an
+  importer, and `layers.test.ts` says so by listing it among what must still be exported.
+- **The README's own examples were not counted as users.** `declare()` was the README's way to
+  build a `Style` for `layoutTree()`; the example now resolves one through a `Cascade`, which is
+  how the renderer does it. If that reads as worse than `declare()`, the fix is to export it again
+  with a reason, not to count a snippet.
+- **The README says so once**, at the top of `sigil/style`, and the sections that described the
+  engine (the property tables, the value parsers, timing and interpolation) are gone, with the
+  CSS examples they stood beside rewritten as CSS.
+  `should not export the stylesheet engine's own parts` in `layers.test.ts` holds the names off the
+  entry; `the toolchain's names` in `dist.test.ts` (`TOOLCHAIN`) holds the moved ones on the
+  toolchain entry and on no other.

@@ -4,7 +4,7 @@ import {
   type LayoutNode,
   measureSubtree,
 } from '../../src/layout/index.js';
-import { declare, type Declarations } from '../../src/style/index.js';
+import { declare, type Declarations } from '../../src/style/declare.js';
 import { box, boxes, checkInvariants, picture, text } from './helpers.js';
 import { describe, expect, it } from 'vitest';
 

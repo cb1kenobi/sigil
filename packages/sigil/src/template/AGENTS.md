@@ -770,15 +770,28 @@ grep for `new Error`.
   a `DiagnosticCode`). Every one is well inside the SIG-635
   ceilings.
 
-- **The seven helpers `sigil build` writes are documented as a protocol (SIG-1223).**
+- **The seven helpers `sigil build` writes are documented as a protocol (SIG-1223), and they are
+  at the end of the page (SIG-1272).**
   `rootElement`, `applyProp`, `applyRef`, `applyText`, `appendValue`, `rawElement` and
-  `runComponent` are in a table under "What `sigil build` writes into an app" in the
-  README, with the sentence that they are covered by semver and not meant to be called by
-  hand: a change to the signature or meaning of one is a major release of both packages,
-  which is the rule `packages/cli/AGENTS.md` records under SIG-1114. The same section
-  lists the rest of what a build writes (`box` and `text`; `main`, `errorHandler` and
-  `CLIError`; `loadMountedCatalog` and `__`; the two `Symbol.for` keys), because a
-  protocol listed in one place only is one a new import can join unseen. The other
-  exports of `./template` (`splitRefs`, `componentChildren`, `emit`, `Expr` and the rest)
-  are the compiler's and are not part of what a build writes; they stay as they were, and
-  `applyProps` is SIG-1225's to unexport.
+  `runComponent` are in a table under "Used by compiled output" -- the last subsection of
+  `sigil/template` in the README, and the last section of the website's module page, after the
+  exports table, which leaves them out -- with the sentence that an app never calls one, that
+  they are covered by semver, and a link to "What semver covers". A change to the signature or
+  meaning of one is a major release of both packages, which is the rule
+  `packages/cli/AGENTS.md` records under SIG-1114. The same subsection lists the rest of what a
+  build writes (`box` and `text`; `main`, `errorHandler` and `CLIError`; `loadMountedCatalog`
+  and `__`; the two `Symbol.for` keys), because a protocol listed in one place only is one a
+  new import can join unseen.
+- **Everything else `./template` exported moved to `./internal/toolchain` (SIG-1272).**
+  `componentChildren()`, `rawParts()`, `refuseHandlerName()`, `refuseUnknownProps()`,
+  `splitRefs()`, `textPart()` and `trackedFlag()` have one caller, the build emitter
+  (`packages/cli/src/template/emit.ts`), and compiled output never imports them; `parse()` and
+  the IR types (`IRNode`, `IRElement`, `IRProp`, `IRSlot`, `IRText`, `ComponentRef` and
+  `SourceLocation`) went with them, because nothing an app writes reads a parse: the `ui` tag
+  calls it for the app. This supersedes the earlier line here that the compiler's exports "stay as
+  they were". The entry now exports `ui` and the seven, and `should export the tag and the seven
+  names sigil build writes` in `test/template/jsx-exports.test.ts` and `should export from
+  ./template the tag and the build protocol` in `packages/cli/test/api-surface.test.ts` hold it
+  to exactly that. They are one definition, shared by the runtime and the toolchain, as
+  SIG-1222 moved the others: the two emitters agree about a prop, a child and a `<raw>` because
+  they read the same function. `applyProps` is SIG-1225's, and is not exported.

@@ -25,7 +25,7 @@ import type { KeyEvent, MouseEvent } from '../../src/input/index.js';
 import type { MouseButton, MouseEventKind, WheelDirection } from '../../src/input/mouse.js';
 import { onCleanup } from '../../src/renderer/index.js';
 import { flush, State } from '../../src/signals/index.js';
-import { isKnownProperty } from '../../src/style/index.js';
+import { isKnownProperty } from '../../src/style/declare.js';
 import { themedCascade } from '../../src/theme/index.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
