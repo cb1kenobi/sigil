@@ -18,6 +18,7 @@ import { run } from '../src/index.js';
 import { aotBun } from './aot-bun.ts';
 import { linkedFixture } from './copy-fixture.ts';
 import { removeTempDir, tempDir } from './temp.ts';
+import { CLIError } from '@ttylabs/sigil';
 import { whichSync } from '@ttylabs/sigil/which';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -178,6 +179,21 @@ describe('refusing an AOT build from what is known before anything is read', () 
     expect(said).toContain('forged');
     expect(said).not.toContain('\u001b');
     expect(said).not.toContain('\u0007');
+  });
+
+  it('should refuse a version that could not be read with a message, not a TypeError', () => {
+    let error: unknown;
+
+    try {
+      assertAotVersion(undefined, '/opt/bun/bin/bun');
+    } catch (caught) {
+      error = caught;
+    }
+
+    expect(error).toBeInstanceOf(CLIError);
+    expect((error as Error).message).toMatch(
+      new RegExp(`needs Bun ${BUN_AOT_FROM}.*/opt/bun/bin/bun could not be read`)
+    );
   });
 
   it('should hold a prerelease to a version past the floor, as bytecode does', () => {

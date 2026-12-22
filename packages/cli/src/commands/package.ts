@@ -395,7 +395,10 @@ const pkg: AnyCommand = command({
     // `bun` on PATH is whatever it is. Before the bundle, which takes seconds, and before the output
     // is emptied, so a refusal leaves the previous release as it was
     if (aot) {
-      assertAotVersion(bundler as string, `${exec.path} (Bun ${bundler})`);
+      assertAotVersion(
+        bundler,
+        bundler === undefined ? exec.path : `${exec.path} (Bun ${bundler})`
+      );
     }
 
     // an ahead-of-time binary has no bytecode, so there is nothing to say it is missing
