@@ -79,6 +79,39 @@ behaviour unchanged and its own tests passing.
   so touching a field again on every leave costs nothing, and arriving still touches
   nothing: touched means left once.
 
+- **`touchOnLeave()` returns what stops it, and has no owner rule of its own
+  (SIG-1375).** It was `void` and handed its unsubscribe to `onCleanup()`, which is
+  `current?.addCleanup(fn)` and does nothing with no current owner -- so a call
+  outside a component body subscribed for ever, touching the fields of a form
+  nobody drew and holding the form and the field map alive, and said nothing. The
+  subpath invites that caller (a form "not drawn by sigil's controls at all"). The
+  rule it follows is the one `createEffect()` already has, and it is the only rule
+  to follow: with no owner `createEffect()` is not refused -- it runs through the
+  default effect and returns the disposer, which is the caller's to call
+  (`createEffect()` in `src/renderer/owner.ts`, and "`effect()`/`resource()` and
+  `createEffect()`/`createResource()` are two families" in
+  `packages/sigil/src/signals/AGENTS.md`). So `touchOnLeave()` returns `() => void`
+  on both paths, `void` to a function breaks no caller, and **nothing refuses**: a
+  coded diagnostic would have been a second rule for the same situation, and a
+  refusal would have broken the test double and the app-owned focus the entry above
+  keeps working. Under an owner the owner calls the same function at disposal and
+  the caller needs not; calling it as well is harmless. `createEffect()`'s disposer is
+  idempotent, and on the `onMove` path `touchOnLeave()` guards the source's unsubscribe with a
+  flag so it is called once, rather than asking every `FocusSource` to survive a second call:
+  the custom sources this subpath is published for are the ones most likely to unsubscribe with
+  `splice(indexOf(fn), 1)`, which on a second call takes the last listener instead.
+  One difference is left: a caller's stop on the `onMove` path leaves its closure in the
+  owner's cleanups until the owner goes, where `createEffect()`'s disposer takes itself off the
+  owner, and only `onCleanup()` could change that. `onCleanup()` itself is **unchanged** and does not say so under
+  `DEBUG`: it would reach every caller, `onCleanup()` with no owner is
+  the legitimate way a helper written for both situations behaves, and the renderer's
+  AGENTS.md records no decision for a warning there. Pinned by the five
+  tests under `touchOnLeave over the router focus (SIG-1371)`: one per path with no owner, one
+  for stopping twice on each path, and one over a custom source whose unsubscribe does not
+  survive a second call. The `onMove` ones subscribe another listener first and check it
+  still hears every move after both stops, because a second unsubscribe that goes wrong does
+  so silently: it takes some other listener rather than throwing.
+
 - **The error line is the app's, and is not published as an element.** `Problem`
   in the example is one text node over `field.message`, which is already the
   contract -- the error once the field is touched and `''` before -- and where the

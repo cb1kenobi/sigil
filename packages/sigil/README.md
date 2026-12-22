@@ -12440,7 +12440,8 @@ const form = createForm({ user: '' }, { user: present }, { asyncChecks: { user: 
 
 `touchOnLeave(focus, form, fields)` touches a field when the focus leaves its
 control. `focus` is `input.focus.current` and `fields` maps each control to the key it
-edits. Call it in a component body, since the owner is what stops it. **Every field
+edits. Call it in a component body, where the owner stops it; it returns the function that
+stops it, which is what to call when there is no owner. **Every field
 left is touched, however many moves land in one frame**: a fast Tab-Tab touches the
 field in the middle too, because `input.focus.current` calls `onMove()` at each
 move. A `focus` that is only a `get()` is read once per frame, and a field the focus
