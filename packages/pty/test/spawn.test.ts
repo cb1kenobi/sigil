@@ -450,9 +450,9 @@ describe('spawn() under Node', () => {
     'should not say the output may be incomplete for a run whose terminal closed by itself (SIG-1321)',
     async () => {
       // the ordinary run, one that wrote and one that wrote nothing: the second is what a
-      // flag keyed to "nothing was delivered" would get wrong. Neither waited on node-pty's
-      // 200 ms for a terminal to close, so a host too slow to read for that long is the one
-      // thing that could fail this, which is also what the flag is for
+      // flag keyed to "nothing was delivered" would get wrong. A run that did wait on node-pty's
+      // 200 ms for a terminal to close is a host too slow to read, which is what the flag is
+      // for, so only a run that did not is held to its absence
       const began = performance.now();
       const wrote = spawn(process.execPath, [fixture('flood.mjs'), '10']);
       const silent = spawn(process.execPath, ['-e', 'process.exit(0)']);

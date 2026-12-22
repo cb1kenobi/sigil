@@ -420,8 +420,9 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
   it away` blocks the host for 1.5 s, so that there is nothing to recover, and `should not say the
   output may be incomplete for a run whose terminal closed by itself` runs a child that writes
   and one that does not. Sabotaged: `watchHangup()` always answering false fails the first two,
-  always true fails the third alone. The third is the one that can fail on a host stalled for
-  200 ms around an exit, which is what the flag is for.
+  always true fails the third alone (and, since SIG-1372, two of the unit tests of
+  `watchHangup()`). The third was the one that could fail on a host stalled for 200 ms around an
+  exit, which is what the flag is for; it now holds such a run to `settled()` instead.
 
   **A test of the code or the signal does not compare the flag (SIG-1365).** Every other exact
   comparison of a `PtyExit` in `spawn.test.ts` and `emulator.test.ts` goes through `settled()` (in
@@ -457,7 +458,9 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
   on it. The threshold is conservative in the direction that matters: the time is read when the
   test hears of the exit, which is never earlier than the exit, so a run is only ever taken for
   slower than it was. What it gives up is the strict check on a runner so slow that node alone
-  takes 200 ms to start and end, where it falls back to what `settled()` asserts, and the
+  takes 200 ms to start and end, where it falls back to what `settled()` asserts and nothing says
+  it did (on this Mac at a load average near 190 the pair took 45 to 157 ms, so the strict
+  check ran; how often it runs on the CI runners is not measured), and the
   alternatives were a retry, which the repository refuses, and `settled()` everywhere, which
   stops the tests asserting the thing their subject is.
 
