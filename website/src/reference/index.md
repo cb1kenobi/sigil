@@ -18,7 +18,7 @@ Lists the commands under it and takes no action of its own.
 | Command | Description |
 | --- | --- |
 | [`sigil add`](add.md) | Copy a component into your app, so you own it |
-| [`sigil api`](api.md) | Look an export of the installed @ttylabs/sigil up: its subpath, signature and docs |
+| [`sigil api`](api.md) | Look an export of the installed @ttylabs/sigil up, or list a subpath: its subpath, signature and docs |
 | [`sigil build`](build.md) | Build an app into a bundle that depends on nothing |
 | [`sigil check`](check.md) | Check an app without building it |
 | [`sigil mcp`](mcp.md) | Serve a full-screen app to an agent over MCP: start it, press keys, read the screen |

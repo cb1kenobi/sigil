@@ -262,7 +262,9 @@ describe('llms.txt', () => {
     const headings = lines.filter((line) => line.startsWith('## ')).map((line) => line.slice(3));
     const about = docsPage('/docs/about') !== undefined;
     assert.deepEqual(headings, [
-      'Docs',
+      'Start here',
+      'Guides',
+      'Reference',
       'Parser',
       'CLI',
       'Components',

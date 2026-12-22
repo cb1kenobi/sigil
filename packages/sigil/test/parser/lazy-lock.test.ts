@@ -1,4 +1,5 @@
 import { main } from '../../src/index.js';
+import { CommandRegistry } from '../../src/parser/command/command-registry.js';
 import { initCommand } from '../../src/parser/command/init-command.js';
 import { isUnlocked } from '../../src/parser/command/lock-command.js';
 import { parse } from '../../src/parser/parse.js';
@@ -257,6 +258,51 @@ describe('what a deferred command shows', () => {
     expect(first.name).toBe('cmd0');
     expect(lockedProps(first, ['options'])).toEqual([true]);
     expect(lockedProps(second, ['options'])).toEqual([true]);
+  });
+
+  it('should say what it does about every member Map.prototype has', () => {
+    // a registry locks what it hands out, so a `Map` method that returns a stored value is a way
+    // round the lock, and a runtime adds one now and then: `getOrInsert()` and
+    // `getOrInsertComputed()` came with node 26 and handed back an unlocked command until
+    // SIG-1345's review found them by hand. A member this list has not heard of fails here,
+    // naming it, on the runtime that has it (SIG-1355). An override is also an `@internal`
+    // one, since `MapIterator` is TypeScript 5.6's: `typescript-5.4.test.ts` is the other half
+    const overridden = [
+      'entries',
+      'forEach',
+      'get',
+      'getOrInsert',
+      'getOrInsertComputed',
+      'set',
+      'values',
+      Symbol.iterator,
+    ];
+    const leftAlone: Record<string | symbol, string> = Object.assign(Object.create(null), {
+      clear: 'removes, and hands out nothing',
+      constructor: 'is the class',
+      delete: 'answers whether it removed one',
+      has: 'answers whether a key is there',
+      keys: 'hands out names, which are not commands',
+      size: 'is a number',
+      [Symbol.toStringTag]: 'is a string',
+    });
+
+    const unclassified = Reflect.ownKeys(Map.prototype).filter(
+      (key) => !overridden.includes(key) && !Object.hasOwn(leftAlone, key)
+    );
+    expect(
+      unclassified.map(String),
+      'Map.prototype has a member CommandRegistry has not decided about: if it hands out a stored command, override it to lock what it returns, and list it here either way'
+    ).toEqual([]);
+
+    // an override that has gone is a way round the lock whatever the runtime has
+    const missing = overridden.filter((key) => !Object.hasOwn(CommandRegistry.prototype, key));
+    expect(missing.map(String)).toEqual([]);
+    // and a member left alone is one the registry does not write, or its reason is stale
+    const written = Reflect.ownKeys(leftAlone).filter(
+      (key) => key !== 'constructor' && Object.hasOwn(CommandRegistry.prototype, key)
+    );
+    expect(written).toEqual([]);
   });
 
   it('should lock a command whose init hook arrived while its own children were being built', async () => {

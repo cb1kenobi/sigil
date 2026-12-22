@@ -72,6 +72,7 @@ import { table } from '@ttylabs/sigil/components/table';
 import type { TextRun } from '@ttylabs/sigil/element';
 import { escapeControls, isSystemError } from '@ttylabs/sigil/error-handler';
 import { SIGIL_KEYS } from '@ttylabs/sigil/internal/i18n-keys';
+import { routeErrorPath } from '@ttylabs/sigil/internal/routes';
 import { writeOut } from '@ttylabs/sigil/output';
 import { isInside } from '@ttylabs/sigil/paths';
 import { existsSync, lstatSync, readFileSync, rmSync, statSync, type BigIntStats } from 'node:fs';
@@ -557,7 +558,7 @@ export function createNotes(): Notes {
  * @param root - The app's root.
  * @returns Its path.
  */
-function configFile(root: string): string {
+export function configFile(root: string): string {
   return join(root, CONFIG_FILES.find((name) => existsSync(join(root, name))) ?? CONFIG_FILES[0]);
 }
 
@@ -656,7 +657,13 @@ function walkCommandDir(dir: string, diagnostics: Diagnostic[]): readonly Resolv
     diagnostics.push(...tree.diagnostics);
     return tree.commands;
   } catch (e: unknown) {
-    diagnostics.push({ file: dir, message: (e as Error).message, severity: 'error' });
+    // a refusal that names the directory it is about is located there, and not at
+    // the commands directory the walk was asked about (SIG-1350)
+    diagnostics.push({
+      file: routeErrorPath(e) ?? dir,
+      message: (e as Error).message,
+      severity: 'error',
+    });
     return [];
   }
 }
