@@ -102,6 +102,34 @@ export function parseSelection(args: readonly string[], names: Names): Selection
   );
 }
 
+/** What one kind of a run is to do. */
+export interface Plan {
+  /** The names asked for, or `undefined` for the whole kind. */
+  names: readonly string[] | undefined;
+  /** Whether the kind is captured at all. */
+  run: boolean;
+  /** Whether the kind replaces its directories (`store()`'s `whole`) rather than writing into them. */
+  whole: boolean;
+}
+
+/**
+ * What a run is to do for a kind. The script asks this and nothing else, so that "a kind that was
+ * not asked for is not captured, and a named one never replaces a directory" is decided here,
+ * where a test reads it, and not in five lines of a script.
+ *
+ * @param selection - What `parseSelection()` read.
+ * @param kind - The kind.
+ * @returns Whether to capture it, which names, and whether to replace its directories.
+ */
+export function plan(selection: Selection, kind: Kind): Plan {
+  const chosen = selection[kind];
+  return {
+    names: chosen === 'all' ? undefined : chosen,
+    run: chosen !== undefined,
+    whole: chosen === 'all',
+  };
+}
+
 /** One directory and every file it is to hold, by path from it. */
 export interface Target {
   dir: string;

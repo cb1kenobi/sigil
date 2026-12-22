@@ -131,9 +131,13 @@ A kind is `guides`, `home`, `components` or `demos`. `kind:name` is one of it: a
 (`guides:testing.md`, with or without `.md`), a component slug (`components:text-prompt`), or a demo
 as the pages list it (`demos:components/53-settled-answers`, with or without the `demos/` and the
 `.js`). `home` is one file and takes no name. Arguments add up, a kind with and without names is the
-whole kind, and **no argument is every kind whole, exactly as before**. The component test's "run this again" message names the narrow form for the one component it
-found stale (`components:<slug>`); the other tests' messages keep the bare command, which is the
-full run and still right.
+whole kind, and **no argument is every kind whole, exactly as before**.
+
+The tests that say "run this again" name the narrow form where they know what is stale: the
+components test says `components:<slug>` for the one it found, and the demos test says
+`demos:<name>`. The guides', the home page's and the recordings' messages still say the bare
+command, which is the full run and still right; the recordings' one in particular re-records every
+recording that depends on the clock, so a reader who knows which demo is stale should name it.
 
 What makes "touches nothing else" true is the write, and `scripts/lib/capture-selection.ts`'s
 `store()` is the one place that makes it. A **whole** kind is written beside its directory and swapped

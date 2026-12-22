@@ -1,4 +1,4 @@
-import { parseSelection, SelectionError, store } from '../scripts/lib/capture-selection.ts';
+import { parseSelection, plan, SelectionError, store } from '../scripts/lib/capture-selection.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
@@ -132,6 +132,43 @@ describe('the arguments of the capture script', () => {
     assert.equal(ran.status, 2);
     assert.match(ran.stderr, /^ {2}components:text$/mu);
     assert.equal(ran.stdout, '');
+  });
+});
+
+describe('what a run does for each kind', () => {
+  it('should do nothing for a kind that was not asked for', () => {
+    const selection = parseSelection(['components:badge'], NAMES);
+
+    for (const kind of ['guides', 'home', 'demos'] as const) {
+      assert.equal(plan(selection, kind).run, false, kind);
+    }
+  });
+
+  it('should replace the directories of a whole kind, and only of a whole kind', () => {
+    assert.deepEqual(plan(parseSelection([], NAMES), 'components'), {
+      names: undefined,
+      run: true,
+      whole: true,
+    });
+    assert.deepEqual(plan(parseSelection(['components:badge'], NAMES), 'components'), {
+      names: ['badge'],
+      run: true,
+      whole: false,
+    });
+    assert.deepEqual(plan(parseSelection(['demos:style/03-animation'], NAMES), 'demos'), {
+      names: ['demos/style/03-animation.js'],
+      run: true,
+      whole: false,
+    });
+  });
+
+  it('should be what the script asks, and the only thing it asks', () => {
+    const source = readFileSync(SCRIPT, 'utf-8');
+
+    // a literal here is a swap that nothing above would notice: a named run replacing a directory
+    assert.equal(source.match(/\bstore\(/gu)?.length, 2);
+    assert.equal(source.match(/\.whole\b/gu)?.length, 2);
+    assert.doesNotMatch(source, /=== 'all'|\bstore\([^)]*\b(?:true|false)\)/u);
   });
 });
 

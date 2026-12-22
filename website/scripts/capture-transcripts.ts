@@ -11,6 +11,7 @@ import { COMPONENTS } from '../src/lib/components.ts';
 import {
   type Kind,
   parseSelection,
+  plan,
   type Selection,
   SelectionError,
   store,
@@ -21,7 +22,15 @@ import { said } from './lib/demo-session.ts';
 import { SESSIONS } from './lib/demo-sessions.ts';
 import { captureHome } from './lib/home-capture.ts';
 import { strip } from '@ttylabs/sigil/ansi';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+  writeSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 
@@ -98,20 +107,17 @@ try {
   if (!(error instanceof SelectionError)) {
     throw error;
   }
-  console.error(error.message);
+  // written to the descriptor, since a piped stderr is written asynchronously and `exit()` can cut a
+  // list of a hundred names short
+  writeSync(2, `${error.message}\n`);
   process.exit(2);
 }
-/** What a kind was asked for by name, or `undefined` when it was asked for whole or not at all. */
-const only = (kind: Kind): readonly string[] | undefined => {
-  const chosen = selection[kind];
-  return chosen === 'all' ? undefined : chosen;
-};
 
 mkdirSync(OUT, { recursive: true });
 
 for (const guide of GUIDES) {
-  const chosen = selection.guides;
-  if (!chosen || (chosen !== 'all' && !chosen.includes(guide.file))) {
+  const { names: chosen, run: wanted } = plan(selection, 'guides');
+  if (!wanted || (chosen && !chosen.includes(guide.file))) {
     continue;
   }
   const all = steps(guide, readGuide(guide.file)).steps;
@@ -163,7 +169,7 @@ for (const guide of GUIDES) {
   console.log(`  wrote ${relative(process.cwd(), file)}  ${runs.length} runs`);
 }
 
-if (selection.home) {
+if (plan(selection, 'home').run) {
   mkdirSync(join(OUT, 'home'), { recursive: true });
   const homeFile = join(OUT, 'home', 'screens.json');
   const home = await captureHome();
@@ -173,9 +179,10 @@ if (selection.home) {
   );
 }
 
-if (selection.components) {
+const componentsPlan = plan(selection, 'components');
+if (componentsPlan.run) {
   const componentsDir = join(OUT, 'components');
-  const components = await captureComponents(only('components'));
+  const components = await captureComponents(componentsPlan.names);
   const files: Record<string, string> = {};
   for (const [slug, capture] of Object.entries(components)) {
     files[`${slug}.json`] = `${JSON.stringify(capture, null, 2)}\n`;
@@ -190,16 +197,17 @@ if (selection.components) {
   // the whole kind is written beside the directory and swapped in once every one is, so that a
   // component that has gone leaves no capture behind and a run that stops partway leaves what was
   // committed (SIG-1363); the ones named are written where they are, and nothing else is touched
-  await store([{ dir: componentsDir, files }], selection.components === 'all');
+  await store([{ dir: componentsDir, files }], componentsPlan.whole);
   console.log(
     `  wrote ${relative(process.cwd(), componentsDir)}/  ${Object.keys(components).length} components`
   );
 }
 
-if (selection.demos) {
+const demosPlan = plan(selection, 'demos');
+if (demosPlan.run) {
   const demosDir = join(OUT, 'demos');
   const sessionsDir = join(import.meta.dirname, '../public/demo-sessions');
-  const chosen = only('demos');
+  const chosen = demosPlan.names;
   const demos = await captureDemosAlone(chosen);
   const sessions = await recordSessions(chosen);
   // what is committed, read before it is replaced: a recording of a demo that measures itself is a
@@ -249,7 +257,7 @@ if (selection.demos) {
       { dir: demosDir, files: cards },
       { dir: sessionsDir, files: sessionFiles },
     ],
-    selection.demos === 'all'
+    demosPlan.whole
   );
   console.log(
     `  wrote ${relative(process.cwd(), demosDir)}/  ${Object.keys(demos).length} demos, ${Object.keys(sessions).length} recordings`
