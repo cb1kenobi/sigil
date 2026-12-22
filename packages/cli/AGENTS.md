@@ -8666,7 +8666,7 @@ about what a valid app is would be the worse half of the feature.
   `compile` in `Bun.build()` takes the option, ignores it, writes nothing and
   answers `success: true` -- 1.2.20 does and 1.2.21 does not (measured at both,
   with 1.2.15 and 1.2.23 either side) -- so `bunVersion()` refuses a bundler below
-  1.2.21 before anything is fetched, and `assertEmbedded()` stays as the backstop,
+  1.2.21 before anything is fetched (since SIG-1387, below 1.3.4), and `assertEmbedded()` stays as the backstop,
   refusing a run that left no binary, or one under half the size of the runtime
   in it. And what is at
   the output is removed **first**, because that size check passes a stale binary:
@@ -10278,6 +10278,60 @@ about what a valid app is would be the worse half of the feature.
   the `['--input-type', 'module']` spelling is one only node accepts -- bun
   reads `module` as a script path. `['-']` works on both. None of it is caused
   by packaging and none of it is fixed here.
+
+- **A Bun binary reads nothing from the directory it is run in, and a Bun that could not be told
+  so is refused (SIG-1387).** `bun build --compile` writes an executable that loads a `.env`
+  and a `bunfig.toml` from its **working directory** on start -- `preload` in that file runs
+  code, so a packaged app run inside somebody's cloned repository ran that repository's script
+  before its own first line, and an option declared with `env:` took its value from a file the
+  user never pointed it at. A Node single executable does neither, so the two runtimes also
+  disagreed about one app. It is not new in Bun 1.5: 1.4.4 does it too. `compileBun()` passes
+  `--no-compile-autoload-dotenv --no-compile-autoload-bunfig` and the same for `tsconfig` and
+  `package-json`, and `COMPILE_WITH` passes `autoloadDotenv`, `autoloadBunfig`,
+  `autoloadTsconfig` and `autoloadPackageJson` as `false` in `Bun.build()`'s `compile` object,
+  the form that embeds a verified runtime (`BUN_NO_AUTOLOAD_FLAGS` is the one list for the first).
+
+  **The floor is 1.3.4, and it is a refusal and not a warning, because every one of these is
+  accepted and ignored by an older Bun.** Measured on darwin-arm64, each release from 1.3.0 to
+  1.3.6 as both bundler and runtime (which is how `sigil package` resolves them), through both
+  forms, with a `.env`, a `bunfig.toml` whose `preload` prints, a `tsconfig.json` with `paths` and
+  a `package.json` with `imports` in the directory the binary ran in: 1.3.0, 1.3.1 and 1.3.2 ignore
+  the dotenv and bunfig flags and read both; 1.3.3 is the first that honours them, in the
+  `executablePath` embed as well; but 1.3.3 has no flag for the other two and **reads
+  both files, resolving a `paths` alias and an `imports` specifier from the working directory**.
+  1.3.4 is the first with all four, and the first where `tsconfig.json` and `package.json` are
+  off by default. 1.2.23 accepts the flags and honours none. So `BUN_AUTOLOAD_OFF_FROM` is
+  `1.3.4`, and `bunVersion()` refuses below it with a message that says why. It replaced
+  `BUN_COMPILES_FROM` (1.2.21), which it subsumes: the Bun that does not write a binary through
+  `Bun.build()` is a Bun older than this one.
+
+  **The version is asked for every Bun run, not only one with a cross target.** It was read
+  only to fetch a runtime for another platform, so a host-only run never asked and would have
+  compiled with whatever `bun` was first on `PATH`. `resolveEmbeds()` reads it once, as it did,
+  and a run with no cross target accepts a **canary** past the floor, which it used to refuse
+  for having no published digest to check -- a digest nothing is fetched against. A canary of
+  1.3.4 itself is older than the release, so the prerelease has to be past the floor and not at
+  it. `compileWithBun()` itself does **not** ask, because its callers hand it stand-in
+  executables and it is not where `--revision` was ever read; a caller that skips `sigil
+  package` is on its own for the floor, and the flags are passed regardless.
+
+  **The floor is enforced where the version is read, and nowhere earlier -- a limit, not an
+  oversight.** `parseSpec()` still accepts `bun@1.2.0` (a deliberate test says a Bun version is
+  unrelated to Node's floor) and the picker still lists cached and registry Bun below 1.3.4, so
+  `--runtime bun@1.3.0` is fetched and **then** refused by `resolveEmbeds()`, and an old `bun`
+  on `PATH` is a refusal rather than a fetch past it, as it is for Node. Filtering both would
+  mean a Bun floor in `parseSpec()` and the picker; it is a follow-up and not this fix. In
+  canary mode the part after the `-` is not validated, so `bunVersion()` escapes the version in
+  its message, the same way its other refusals escape what the executable said.
+
+  **All four are passed although two are off by default from 1.3.4**, because what this command
+  tells somebody about a binary should not rest on a default a later release can change. Bun
+  1.5's `--aot` flips the first two off by itself and is not what makes them off here.
+  `tsconfig.json` and `package.json` are not observable on a current Bun with the flags dropped
+  (the default already refuses them), so `test/compile-autoload.test.ts` pins those two by the
+  invocation, and the two that a real binary can show -- the `.env` and the `preload` -- by
+  running one in a directory holding both, through both forms. Sabotaged flag by flag and name
+  by name: dropping any of the eight fails a named test, the real-binary pair for the first two.
 
 ### A markdown command reference, and a surface snapshot
 

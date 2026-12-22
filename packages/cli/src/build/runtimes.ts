@@ -52,7 +52,7 @@
 
 import { windowsWord, word } from '../shell.ts';
 import {
-  BUN_COMPILES_FROM,
+  BUN_AUTOLOAD_OFF_FROM,
   canBuildSea,
   NODE_BUILD_SEA,
   RUNTIMES,
@@ -746,14 +746,18 @@ export async function resolve(
  * second -- `1.4.5` -- and only the first says `1.4.5-canary.1+237bba51e`, so
  * reading `--version` made the canary refusal unreachable. A stable release
  * prints `1.4.4+38afee6c8`; the `+` is a build id and is dropped. A canary is
- * refused, because there is no published digest to check its runtime against.
+ * refused, because there is no published digest to check its runtime against --
+ * unless the run has no use for one (`canary`), where it is read for the floor alone.
+ * A prerelease is then held to a version past the floor rather than to it, since a
+ * canary of 1.3.4 is older than the release.
  *
  * @param exec - The `bun` executable.
+ * @param options - `canary`: a prerelease is accepted.
  * @returns Its version.
  * @throws If it cannot be run, is a prerelease, does not report a version, or is
- *   older than one that can embed a runtime it was handed.
+ *   older than one that keeps a binary out of its working directory (SIG-1387).
  */
-export function bunVersion(exec: string): string {
+export function bunVersion(exec: string, options: { readonly canary?: boolean } = {}): string {
   const run = spawnSync(exec, ['--revision'], { encoding: 'utf-8', timeout: 30_000 });
 
   if (run.error) {
@@ -765,17 +769,26 @@ export function bunVersion(exec: string): string {
   const said = run.stdout.trim();
   const version = said.split('+')[0] ?? '';
 
-  if (run.status !== 0 || !isVersion(version)) {
+  const core = version.replace(/-.*$/, '');
+  const accepted = options.canary === true ? isVersion(core) : isVersion(version);
+
+  if (run.status !== 0 || !accepted) {
     throw new CLIError(
-      `${escapeControls(exec)} did not report a release version (it said "${escapeControls(said.slice(0, 80))}"), so there is no published digest to check the runtime it would embed for another platform against.\n  Use a release of Bun, with --runtime bun@<version>.`
+      `${escapeControls(exec)} did not report a release version (it said "${escapeControls(said.slice(0, 80))}"), so there is no telling whether it can keep a binary from reading its working directory, nor a published digest to check the runtime it would embed for another platform against.\n  Use a release of Bun, with --runtime bun@<version>.`
     );
   }
 
   // before anything is fetched: a Bun that cannot embed a runtime it was handed
-  // would only be found out after the download, by `assertEmbedded()`
-  if (compare(version, BUN_COMPILES_FROM) < 0) {
+  // would only be found out after the download, by `assertEmbedded()`. And the same
+  // floor is what makes the binary's own flags mean anything (SIG-1387): a Bun below it
+  // takes `--no-compile-autoload-dotenv` and the rest, ignores them, and writes a binary
+  // that reads `.env` and runs `bunfig.toml`'s `preload` from wherever it is run
+  if (
+    compare(core, BUN_AUTOLOAD_OFF_FROM) < 0 ||
+    (core !== version && core === BUN_AUTOLOAD_OFF_FROM)
+  ) {
     throw new CLIError(
-      `${escapeControls(exec)} is Bun ${version}, which accepts "compile" in Bun.build() and ignores it, so it cannot embed the runtime sigil verified for another platform; use ${BUN_COMPILES_FROM} or newer.`
+      `${escapeControls(exec)} is Bun ${escapeControls(version)}, which takes the flags that keep a compiled binary from reading a .env, a bunfig.toml (whose preload runs code), a tsconfig.json and a package.json from the directory it is run in, and ignores them, so every binary it wrote would read them.\n  Use ${BUN_AUTOLOAD_OFF_FROM} or newer.`
     );
   }
 
@@ -2185,7 +2198,7 @@ export function parseSpec(text: string): Spec {
     const [major, minor] = NODE_BUILD_SEA;
 
     throw new CLIError(
-      `Node ${version} cannot package itself: a single executable is built by injecting a blob into a node binary, and Node only gained the ability to do that for itself in ${major}.${minor}. Below that it can write the blob and nothing can inject it.\n  Use node@${major}.${minor}.0 or newer. If you want Node ${version.split('.')[0]}'s behaviour, bun@1.3 is node-compat 24 and bun@1.2 is node-compat 22, measured -- and needs no injection.`
+      `Node ${version} cannot package itself: a single executable is built by injecting a blob into a node binary, and Node only gained the ability to do that for itself in ${major}.${minor}. Below that it can write the blob and nothing can inject it.\n  Use node@${major}.${minor}.0 or newer. If you want Node 24's behaviour, bun@1.3 (1.3.4 or newer) is node-compat 24, measured -- and needs no injection.`
     );
   }
 
