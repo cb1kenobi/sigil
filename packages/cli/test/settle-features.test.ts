@@ -224,7 +224,8 @@ describe('sigil build, settling features', () => {
     // SIG-1368: the build deletes a declaration a feature settled off, and a module cannot be deleted
     // from inside itself, so the gate a module alone declares is refused rather than left in
     expect(process.exitCode).toBe(1);
-    expect(err).toContain(join('commands', 'late.js'));
+    // a diagnostic names the file as the app spells it, with `/` on every platform
+    expect(err).toContain('src/commands/late.js:1:16: error');
     expect(err).toContain('"beta", which is settled off');
     expect(err).toContain('declare the gate on the placeholder or in the `commands.json` entry');
     expect(existsSync(join(out, 'placeholder-feature.mjs'))).toBe(false);

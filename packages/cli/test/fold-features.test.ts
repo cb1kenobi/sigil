@@ -6,7 +6,7 @@ import { tempDir } from './temp.ts';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative, resolve } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -457,7 +457,8 @@ export default {
       SETTLED
     );
 
-    expect(fold?.folded?.map.sources).toEqual([FILE]);
+    // a source map writes a path with `/` on every platform, so a Windows path comes back forward-slashed
+    expect(fold?.folded?.map.sources).toEqual([FILE.split(sep).join('/')]);
     expect(fold?.folded?.map.mappings).not.toBe('');
   });
 
