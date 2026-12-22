@@ -786,12 +786,14 @@ grep for `new Error`.
   `componentChildren()`, `rawParts()`, `refuseHandlerName()`, `refuseUnknownProps()`,
   `splitRefs()`, `textPart()` and `trackedFlag()` have one caller, the build emitter
   (`packages/cli/src/template/emit.ts`), and compiled output never imports them; `parse()` and
-  the IR types (`IRNode`, `IRElement`, `IRProp`, `IRSlot`, `IRText`, `ComponentRef` and
-  `SourceLocation`) went with them, because nothing an app writes reads a parse: the `ui` tag
+  the IR types (`IRNode`, `IRElement`, `IRProp`, `IRSlot`, `IRText`, `ComponentRef`)
+  went with them, because nothing an app writes reads a parse: the `ui` tag
   calls it for the app. This supersedes the earlier line here that the compiler's exports "stay as
   they were". The entry now exports `ui` and the seven, and `should export the tag and the seven
   names sigil build writes` in `test/template/jsx-exports.test.ts` and `should export from
   ./template the tag and the build protocol` in `packages/cli/test/api-surface.test.ts` hold it
   to exactly that. They are one definition, shared by the runtime and the toolchain, as
   SIG-1222 moved the others: the two emitters agree about a prop, a child and a `<raw>` because
-  they read the same function. `applyProps` is SIG-1225's, and is not exported.
+  they read the same function. `SourceLocation` stays on `./template` as a type, because it is in
+  the signature of six of the seven and an app that wraps one has to be able to write it.
+  `applyProps` is SIG-1225's, and is not exported.

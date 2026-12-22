@@ -3958,8 +3958,9 @@ runtime does not have to rebuild to keep working.
 | `rawElement(measure, paint, loc?, props?, tracked?)` | build a `<raw>`, plain or tracked                                                                                                 |
 | `runComponent(component, props)`                     | call a component under an owner of its own that records its name, which is what an error's `in <App> > <Item>` path is made of    |
 
-`loc` is where the template was written, `{ line, column, file? }`, which is what a
-template error points at. These are written from `@ttylabs/sigil/template`, with
+`loc` is the `SourceLocation` of where the template was written, `{ line, column, file? }`,
+which is what a template error points at. It is the one type this entry exports, because it is in
+the signature of six of the seven. These are written from `@ttylabs/sigil/template`, with
 `box` and `text` from `@ttylabs/sigil/element`; from the root, `main`,
 `errorHandler` and `CLIError`; from `@ttylabs/sigil/i18n`, `loadMountedCatalog`
 and the `__` tag; and two keys, `Symbol.for('@ttylabs/sigil.builtCrashes')` and

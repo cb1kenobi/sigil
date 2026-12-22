@@ -21,6 +21,14 @@
  * and not from here (SIG-1229, SIG-1272).
  */
 
-export { appendValue, applyProp, applyRef, applyText, rawElement, rootElement } from './ir.js';
+export {
+  appendValue,
+  applyProp,
+  applyRef,
+  applyText,
+  rawElement,
+  rootElement,
+  type SourceLocation,
+} from './ir.js';
 export { runComponent } from '../renderer/owner.js';
 export { ui } from './tag.js';

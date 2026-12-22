@@ -7376,7 +7376,7 @@ said and not the way that was least work:
   are left where they were -- `Definition`, `ListOptions`, `Parser`, `CsiSequence` and the
   rest -- because this test asks about values and a type check is its own follow-up (SIG-1231).
   SIG-1239 settled them: `Parser`, `ParserHandler`, `CsiSequence` and `Param` went with `createParser()`.
-- **Moved to `@ttylabs/sigil/internal/toolchain`, 5, where the toolchain is the only caller.**
+- **Moved to `@ttylabs/sigil/internal/toolchain`, 5 (SIG-1272 moved eighteen more: the template emitter's seven leaf rules and `parse()` with the IR types, and the style layer's `PROPERTIES`, `PROPERTY_NAMES`, `isProperty()`, `kebab()`, `readDeclarations()` and `getQuiet()`; `TOOLCHAIN` in `dist.test.ts` lists them all), where the toolchain is the only caller.**
   `Expr`, `emit()`, `templateDiagnostic()`, `templateError()` and `textValue()`: the ticket
   named them, and `packages/cli/src/template/` and `build/compile-templates.ts` plus two test
   files are all that import them. **This is not free, and it overturns a figure SIG-1222

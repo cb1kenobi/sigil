@@ -8,7 +8,7 @@
  * the thing props styling cannot do cleanly.
  *
  * ```js
- * import { matches, parseSelectorList } from '@ttylabs/sigil/style';
+ * import { matches, parseSelectorList } from './selector.js';
  *
  * const [selector] = parseSelectorList('.panel:focus > text');
  * selector.specificity;  // [0, 2, 1]

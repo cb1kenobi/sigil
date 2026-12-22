@@ -74,7 +74,6 @@ import {
   rawParts,
   refuseHandlerName,
   refuseUnknownProps,
-  type SourceLocation,
   splitRefs,
   templateDiagnostic,
   templateError,
@@ -82,6 +81,7 @@ import {
   trackedFlag,
 } from '@ttylabs/sigil/internal/toolchain';
 import { byCodeUnit } from '@ttylabs/sigil/reference';
+import type { SourceLocation } from '@ttylabs/sigil/template';
 
 /** One name the generated code imports, and what it calls it. */
 export interface CompiledBinding {

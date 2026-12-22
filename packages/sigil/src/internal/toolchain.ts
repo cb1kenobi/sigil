@@ -51,7 +51,6 @@ export {
   rawParts,
   refuseHandlerName,
   refuseUnknownProps,
-  type SourceLocation,
   splitRefs,
   templateDiagnostic,
   templateError,

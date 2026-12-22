@@ -3057,10 +3057,10 @@ imported was **unexported**: the selector and declaration parsers (`parseSelecto
   `parseStylesheet()` throws it and an app that reads a stylesheet from somewhere else catches it
   with `instanceof`, which the README shows. It is the one name kept on a reasoning other than an
   importer, and `layers.test.ts` says so by listing it among what must still be exported.
-- **The README's own examples were not counted as users.** `declare()` was the README's way to
-  build a `Style` for `layoutTree()`; the example now resolves one through a `Cascade`, which is
-  how the renderer does it. If that reads as worse than `declare()`, the fix is to export it again
-  with a reason, not to count a snippet.
+- **The README's own examples were not counted as users.** A snippet is not an importer, so
+  the sections of the README that documented the engine were removed rather than kept as a reason
+  to export it. `declare()` stayed for the script above, and that the `layoutTree()` example
+  also uses it is a coincidence rather than the reason.
 - **The README says so once**, at the top of `sigil/style`, and the sections that described the
   engine (the property tables, the value parsers, timing and interpolation) are gone, with the
   CSS examples they stood beside rewritten as CSS.
