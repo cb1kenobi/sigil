@@ -196,6 +196,10 @@ const config: UserConfig = defineConfig({
   },
   format: ['es'],
   minify: { mangle: { reserved: [...COMPONENT_NAMES] } },
+  // tsdown 0.23.11 turned this off by default, which keeps the full name of every
+  // binding one chunk imports from another: about 5% more bytes in every minified
+  // chunk, read by nobody. On is what rolldown does for a minified build.
+  outputOptions: { minifyInternalExports: true },
   platform: 'node',
   plugins: [inlineWorker, escapeControls],
   tsconfig: './tsconfig.build.json',
