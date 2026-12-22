@@ -57,6 +57,18 @@ pnpm bench:baseline               # every suite, written to baseline/<date>-<hos
 pnpm bench:summary                # rewrites the table below from the one run in baseline/
 ```
 
+The run can also be made on the project's self-hosted x64 Linux machine, by hand: the **Benchmarks**
+workflow in the Actions tab (`.github/workflows/benchmarks.yml`) runs every suite, or the ones it is
+given, and uploads the run file and its report as an artifact named `benchmarks`. It refuses to start
+while another job is running on that machine. To make that run the baseline, put its file in
+`baseline/` in place of the old one, run `pnpm bench:summary`, and commit both.
+
+```sh
+gh workflow run benchmarks.yml                                  # every suite
+gh workflow run benchmarks.yml -f suites=smoke -f quick=true    # a short check that the machine can run them
+gh run download <run-id> --name benchmarks --dir /tmp/bench    # the run file and report.md, once it has finished
+```
+
 `pnpm bench:report baseline/<file>.json` writes every table of that run, with the p95 and what each
 side does that another does not. `pnpm bench:summary --check` fails when the table below is not what
 the run says. `baseline/` holds the one run the table is written from; replacing the baseline means

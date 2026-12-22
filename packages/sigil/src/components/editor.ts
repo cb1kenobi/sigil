@@ -59,7 +59,7 @@ export interface EditorOptions extends Omit<PromptOptions, 'router'> {
   /**
    * What the file starts with, which the person then edits.
    *
-   * Not a fallback for an empty answer the way `text()`'s is: an editor shows
+   * Not a fallback for an empty answer the way `textPrompt()`'s is: an editor shows
    * what is in the file, so the default is *visible and editable* rather than
    * implied, and deleting it is how somebody says "nothing". Written as given.
    */

@@ -413,7 +413,7 @@ export function maskedText(opts: MaskedTextOptions): Promise<string> {
       setPromptNote(complaint, error);
 
       if (placeholder !== undefined && empty()) {
-        // the caret is on screen from the first frame, for `text()`'s reason
+        // the caret is on screen from the first frame, for `textPrompt()`'s reason
         const end = boundary(placeholder, 0, 1);
         before.setText('');
         caret.setText(placeholder.slice(0, end) || ' ');
@@ -504,7 +504,7 @@ export function maskedText(opts: MaskedTextOptions): Promise<string> {
       settle(answer: string): void {
         promptAnswered(mark);
         // the field is `nowrap` and was cut to what the head left it, so the
-        // answer settles in the slot every prompt settles in, `text()`'s reason
+        // answer settles in the slot every prompt settles in, `textPrompt()`'s reason
         field.setProps({ display: 'none' });
         settled.show(answer);
         setPromptNote(complaint, undefined);

@@ -1,5 +1,5 @@
 import { main } from '@ttylabs/sigil';
-import { text } from '@ttylabs/sigil/components/prompt';
+import { textPrompt } from '@ttylabs/sigil/components/prompt';
 
 await main({
   schema: {
@@ -11,7 +11,7 @@ await main({
         args: ['[title]'],
         async run({ argv }) {
           // ask when there is no title, fail when nobody can answer
-          const title = argv.title ?? (await text({ message: 'Title' }));
+          const title = argv.title ?? (await textPrompt({ message: 'Title' }));
           console.log(`Added "${title}"`);
         },
       },

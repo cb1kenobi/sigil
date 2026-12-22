@@ -1,5 +1,5 @@
 import { createDecrypt, decrypt } from '../../src/components/decrypt.js';
-import { text } from '../../src/components/index.js';
+import { textPrompt } from '../../src/components/index.js';
 import { createSpinner } from '../../src/components/spinner.js';
 import { tasks } from '../../src/components/tasks.js';
 import { createTypewriter } from '../../src/components/typewriter.js';
@@ -158,7 +158,7 @@ describe('a prompt that was answered, whose onError throws', () => {
         return write(chunk);
       };
 
-      const answer = text({
+      const answer = textPrompt({
         message: 'name?',
         onError: throwing(heard),
         terminal: ui.terminal,

@@ -15,7 +15,7 @@ import {
   selectRow,
   selectTree,
   sort,
-  text,
+  textPrompt,
 } from '../../src/components/index.js';
 import { commandPalette } from '../../src/components/palette.js';
 import { promptAnswerFits } from '../../src/components/prompt.js';
@@ -222,9 +222,9 @@ const prompts = {
       }),
     keys: [ENTER],
   },
-  text: {
+  textPrompt: {
     answer: 'Show the diff',
-    ask: (ui, message) => text({ ansi: ui.ansi, message, terminal: ui.terminal }),
+    ask: (ui, message) => textPrompt({ ansi: ui.ansi, message, terminal: ui.terminal }),
     keys: ['Show the diff', ENTER],
   },
 } satisfies Record<Exclude<PromptName, keyof typeof EXEMPT>, Row>;

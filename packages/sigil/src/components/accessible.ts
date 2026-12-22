@@ -10,7 +10,7 @@
 
 /**
  * The one option that turns a prompt into lines, on the prompts that have a line
- * form: `text()`, `password()`, `multiline()`, `confirm()`, `select()` and
+ * form: `textPrompt()`, `password()`, `multiline()`, `confirm()`, `select()` and
  * `multiselect()` here, and every prompt in a module of its own but
  * `commandPalette()` and `editor()`, which are drawn whatever the mode.
  */

@@ -42,7 +42,7 @@ export function isBack(error: unknown): error is PromptBack {
  * let a prompt go back a step and come back to an answer.
  *
  * Shaped as prompt options on purpose, so a step spreads it into whatever prompt it
- * asks -- `text({ message, ...step })` -- and every prompt reads both the same way.
+ * asks -- `textPrompt({ message, ...step })` -- and every prompt reads both the same way.
  * Each is present only when it says something, which is what makes the spread safe
  * in either position: `{ value: suggestion, ...step }` keeps the suggestion the
  * first time the step is asked and shows the earlier answer every time after.

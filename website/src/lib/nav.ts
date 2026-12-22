@@ -100,6 +100,7 @@ export const GUIDE_SLUGS = [
   'confirm-destructive',
   'test-a-screen',
   'update-check',
+  'features',
   'testing',
   'telemetry',
   'agent-friendly',

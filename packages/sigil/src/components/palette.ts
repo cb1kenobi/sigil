@@ -59,7 +59,7 @@ import {
   promptWindow,
   runPrompt,
   select,
-  text,
+  textPrompt,
 } from './prompt.js';
 
 export interface PaletteOptions extends Omit<PromptOptions, 'back' | 'message'>, CatalogOptions {
@@ -245,7 +245,7 @@ function slotMessage(slot: PaletteSlot): string {
  *   answer on whitespace was the other option and it cannot express a value with
  *   a space in it; a line each can. A value containing a newline is what this
  *   cannot express, which is the smaller loss.
- * - anything else: `text()`, validated with `checkSlotValue()`.
+ * - anything else: `textPrompt()`, validated with `checkSlotValue()`.
  *
  * @param slot - What to ask for.
  * @param opts - Where to read and draw.
@@ -279,7 +279,7 @@ async function askSlot(slot: PaletteSlot, opts: PaletteOptions): Promise<string[
 
   if (slot.multiple) {
     // a variadic slot is asked again until every line is one the parser takes,
-    // which is `text()`'s own validate loop one level up: a multiline field has
+    // which is `textPrompt()`'s own validate loop one level up: a multiline field has
     // no `validate`, so the complaint goes in the message and what was typed
     // comes back as the `initial` value to be fixed. Both halves were missing
     // and a review round found them: the loop discarded the parser's own
@@ -328,7 +328,7 @@ async function askSlot(slot: PaletteSlot, opts: PaletteOptions): Promise<string[
     return [slot.type === 'yesno' ? (yes ? 'yes' : 'no') : yes ? 'true' : 'false'];
   }
 
-  const answer = await text({
+  const answer = await textPrompt({
     ...shared,
     validate: (value) => checkSlotValue(slot, value),
   });
@@ -689,7 +689,7 @@ function runList(
 
       paste(block: string): void {
         // a one-line filter, so a pasted block's line breaks are flattened --
-        // the same answer `text()` gives, and the opposite of the multiline
+        // the same answer `textPrompt()` gives, and the opposite of the multiline
         // field's, which is the pair `editing.ts` keeps side by side
         insert(pastedLine(block));
         draw();

@@ -11,11 +11,11 @@ import {
   password,
   PromptError,
   select,
-  text,
+  textPrompt,
 } from '@ttylabs/sigil/components';
 
 try {
-  const name = await text({
+  const name = await textPrompt({
     message: 'Project name',
     default: 'my-app',
     validate: (value) => (/^[a-z][\w-]*$/.test(value) ? undefined : 'Lowercase, no spaces'),

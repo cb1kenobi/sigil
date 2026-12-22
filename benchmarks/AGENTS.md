@@ -1147,6 +1147,53 @@ order a reader meets it.
   public comparison is outward-facing and its wording needs the maintainer, so a page waits for the
   numbers to be reviewed; a shared runner's noise is larger than the differences being measured,
   and a number a scheduled job wrote would be quoted without anybody having looked at it. Both are
-  decisions and not omissions. Whether the correctness tests (`pnpm test` in `benchmarks/`) run in
-  normal CI is not settled here: no workflow runs them, and adding that is a follow-up that edits
-  `.github/workflows/`.
+  decisions and not omissions. The correctness tests (`pnpm test` in `benchmarks/`) have run in
+  normal CI since, as the `benchmarks` job in `test.yml`, which gates on the harness and records
+  no number. A run that records numbers can be started on a machine of the project's own, by hand,
+  which is the entry below.
+
+### A benchmark run is started by hand, on a machine that is only running it (SIG-1351)
+
+`.github/workflows/benchmarks.yml` runs `scripts/run.mjs` on the self-hosted x64 Linux machine
+and hands over the run file and its report. It is the entry above's refusal of a scheduled job kept
+rather than reversed: what that refusal is about is a number nobody chose to record, from a machine
+whose load nobody knows, and this is neither. How it is shaped, and why:
+
+- **`workflow_dispatch` and nothing else.** A push, a pull request or a schedule would record a
+  number nobody asked for, and a pull request from a fork must never reach a self-hosted machine,
+  which runs a job on the machine itself rather than in a fresh VM. GitHub offers the button only for
+  a workflow on the default branch, so a change to the file is tried after it merges. Two inputs: the
+  suites, separated by spaces (empty runs every one, in `SUITE_ORDER`), and `--quick`, for seeing
+  that the machine can run them before the long run.
+- **`[self-hosted, Linux, X64, bench]`, and the run refuses a machine that is doing something else.**
+  The machine has three runners registered, like the Mac mini, and `test.yml`'s Linux self-hosted
+  entry is switched off, so today nothing else lands there -- but a run timed beside another job is the
+  loaded-machine number the README warns about. Each job runs in a `Runner.Worker` process of its own,
+  so the first step counts them and fails when there is more than its own. It is checked once, before
+  the checkout; a job that starts beside it later is not seen, which is what the load average each
+  result records before and after its suite is for. `concurrency: benchmarks` keeps two dispatches
+  from overlapping each other.
+- **Node 26, which the 2026-12-20 baseline was recorded on**, so a new baseline differs from it by the
+  machine and the code and not by the runtime as well.
+- **The build is the five packages the `benchmarks` job in `test.yml` builds, and a test holds the
+  two lists equal.** That job is the one that fails when a suite starts to read a package the list
+  lacks, so it is the list's guard, and a second copy that could drift from it would be the one that
+  silently ran against a stale `dist/`. `should run the benchmarks by hand, on the x64 Linux machine,
+  over what the tests build` in `packages/cli/test/cli.test.ts` also holds the trigger, the runner
+  labels and the job limit, and the existing workflow guards apply to the new file as to the others:
+  every action pinned, pnpm installed into `runner.temp` (SIG-1139), no expression inside a run
+  block, no secret.
+- **The run is written to `$RUNNER_TEMP/bench`, uploaded, and committed by nobody.** Not to
+  `baseline/` or `results/`: the artifact is exactly the run file and its report, and a job that
+  wrote into the checkout would be a job whose output is a dirty tree. Committing from a job is a push
+  with a token that can write, which nothing here has needed, and a baseline is a file somebody reads
+  before it is quoted. So recording one is three steps on a checkout: the run file into `baseline/` in
+  place of the old one, `pnpm bench:summary`, and a commit of both. The report is also written to the
+  job summary. The upload is `if: always()`, so a run that failed in its last suite still hands over
+  the `.partial.json` of the ones that finished.
+- **The free-space report of `test.yml`'s self-hosted jobs runs at the end** (SIG-1313), since the
+  footprint suite installs into scratch directories and the machine's disk is shared with its other
+  runners.
+- **120 minutes.** The 2026-12-20 run took 15 minutes on an 18-core laptop, `tui` most of it; 120 is
+  room for a slower machine, and a hang frees the runner in two hours rather than GitHub's six
+  (SIG-1254).

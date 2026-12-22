@@ -2,7 +2,7 @@
  * A date prompt: segments you step or type into, returning a `Date`.
  *
  * The question this answers is what the interactive side of the parser's `date`
- * data type is. It used to be `text()` and a hope: a field that takes any string
+ * data type is. It used to be `textPrompt()` and a hope: a field that takes any string
  * and a `validate` that would have to re-implement the calendar. Here the value
  * is *built from segments* and then handed to the one reader the parser uses,
  * `transformValue(text, 'date')`, so the two cannot disagree about what a date

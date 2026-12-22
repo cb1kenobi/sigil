@@ -6636,7 +6636,7 @@ people's software and will move.
   prompt, and suggest nothing.** Enter on an empty project name used to submit,
   fail, and end the run; the TUI command's name was pre-filled with `dashboard`
   as both a default and a placeholder, so Enter made a command nobody chose, as
-  `my-cli` suggested a name nobody had. Both are `text()`'s `validate` now, which
+  `my-cli` suggested a name nobody had. Both are `textPrompt()`'s `validate` now, which
   shows the reason under the field and does not submit, so the answer is typed
   into the same prompt. The text is whatever the same functions the argument goes
   through say -- `nameProblem()` and `commandNameProblem()`, which answer `A name
@@ -12684,6 +12684,21 @@ guide's own declaration (a `githubChecker()` and the brew `message`) and asserts
 writes is the line `update-check.md` prints. It sits in `packages/sigil/test/` because the helper
 that names the cache file, `cacheFileName()`, is internal and the test imports it from `src/`; it
 is not exported for the sake of one test.
+
+**A test that reads the focus through an effect moves it once between frames (SIG-1362).** The form guide's test
+once sent `shiftTab, 'Al', tab, 'x'` in one `press()` and read the screen at the end, and
+failed once on macOS under load with the email's error showing where the test expected none.
+The cause was not the input layer: `shiftTab` is one chunk and one write, so no `ESC` was ever
+split from its `[Z`. It was the form. `touchOnLeave()` is an effect on the router's focus, and the
+app's frame loop runs it, so four keys that go email, name, email in the time between two frames
+are seen as the focus never having moved, and the email is never "left". A frame timer that fires
+between two of those keys runs the effect with the focus on the name, touches the email, and the
+next frame draws its message. Measured by pressing `shiftTab` and waiting 100ms of real time
+before the rest of the keys, which fails the old test every time. So the answer for a test is not
+a retry and not a longer wait but a `frame()` after every key that moves the focus: Tab out of the
+empty name, Shift-Tab back (which does leave the email, so it says so), then each run of typing. "Typing in a field is not leaving it" is its own test, over a form whose email is still
+untouched, because the flow above cannot keep an untouched email once it has been left.
+`ESCAPE_TIMEOUT` was not touched.
 
 ### The `sigil.json` guide is the one copy of the settings reference, and a test holds it to the reader (SIG-1359)
 

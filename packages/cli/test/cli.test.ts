@@ -817,8 +817,12 @@ describe('@ttylabs/cli', () => {
     const publishSteps = publishJobs?.get('publish')?.steps ?? [];
     const step = (name: string) => publishSteps.find((s) => s.name === name)?.lines ?? [];
 
-    it('should find both workflows', () => {
-      expect(workflows.map(({ file }) => file).sort()).toEqual(['publish.yml', 'test.yml']);
+    it('should find every workflow', () => {
+      expect(workflows.map(({ file }) => file).sort()).toEqual([
+        'benchmarks.yml',
+        'publish.yml',
+        'test.yml',
+      ]);
     });
 
     it('should pin every action to a commit SHA and name its release', () => {
@@ -851,7 +855,7 @@ describe('@ttylabs/cli', () => {
           )
       );
 
-      expect(steps.map(({ job }) => job)).toStrictEqual(['test.yml test']);
+      expect(steps.map(({ job }) => job)).toStrictEqual(['benchmarks.yml bench', 'test.yml test']);
       for (const { job, lines } of steps) {
         expect(
           lines.some((line) => /^\s+dest: \$\{\{ runner\.temp \}\}\//.test(line)),
@@ -906,6 +910,42 @@ describe('@ttylabs/cli', () => {
       ).toMatchObject({
         'test:leaks': 'node scripts/temp-leaks.mjs',
       });
+    });
+
+    it('should run the benchmarks by hand, on the x64 Linux machine, over what the tests build', () => {
+      // a number is worth quoting from a run somebody chose to make on a quiet
+      // machine, and a fork's pull request must never reach a self-hosted one,
+      // so the workflow has no trigger but the button (SIG-1351)
+      const bench = workflows.find(({ file }) => file === 'benchmarks.yml');
+      // the keys under `on:`, which run to the next line that starts a top-level key;
+      // split as the reader splits, since a Windows checkout ends each line with \r\n
+      const lines = bench?.text.split(/\r?\n/) ?? [];
+      const from = lines.indexOf('on:') + 1;
+      const to = lines.findIndex((line, at) => at >= from && /^\S/.test(line));
+      const triggers = from > 0 ? lines.slice(from, to === -1 ? undefined : to) : [];
+
+      expect(triggers.filter((line) => /^ {2}\w/.test(line))).toStrictEqual([
+        '  workflow_dispatch:',
+      ]);
+      const job = bench?.workflow.jobs.get('bench');
+      expect(job?.head).toContain('    runs-on: [self-hosted, Linux, X64, bench]');
+      expect(
+        job?.head.some((line) => /^ {4}timeout-minutes:\s*\d+\s*$/.test(line)),
+        'bench has no timeout-minutes'
+      ).toBe(true);
+
+      // the same packages as the correctness job, which is the one that fails when
+      // a suite starts to read a package the list lacks
+      const filters = (file: string, id: string) =>
+        workflows
+          .find((w) => w.file === file)
+          ?.workflow.jobs.get(id)
+          ?.steps.find((step) => step.name === 'Build what the benchmarks read')
+          ?.lines.filter((line) => line.includes('--filter='))
+          .map((line) => line.trim());
+
+      expect(filters('test.yml', 'benchmarks')?.length).toBeGreaterThan(0);
+      expect(filters('benchmarks.yml', 'bench')).toStrictEqual(filters('test.yml', 'benchmarks'));
     });
 
     it('should give every test.yml job a limit, and end a silent run, well inside six hours', () => {

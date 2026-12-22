@@ -1,5 +1,5 @@
 import { ESC, strip } from '@ttylabs/sigil/ansi';
-import { text } from '@ttylabs/sigil/components';
+import { textPrompt } from '@ttylabs/sigil/components';
 import {
   createTestTerminal,
   KEYS,
@@ -85,7 +85,7 @@ describe('the helpers through the published subpath', () => {
 
   it('should drive a prompt over the bundled terminal', async () => {
     const ui = createTestTerminal({ columns: 30 });
-    const answer = text({ message: 'Name?', terminal: ui.terminal });
+    const answer = textPrompt({ message: 'Name?', terminal: ui.terminal });
 
     await ui.press('chris', KEYS.enter);
 

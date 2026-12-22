@@ -2,7 +2,7 @@
  * A number prompt: a text field that only accepts what a number is made of,
  * and arrows that change the value.
  *
- * `text()` with a `validate` that parses is a number prompt that finds out it was
+ * `textPrompt()` with a `validate` that parses is a number prompt that finds out it was
  * given a letter after the fact. This refuses the letter as it is typed, steps
  * with Up and Down, holds the answer to a range, and -- the part that matters
  * most -- **asks the parser what a number is** rather than having an opinion of
@@ -15,7 +15,7 @@
  * ```
  *
  * The field is the one `multiline()` draws -- `layoutField()` and `fieldLayers()`
- * -- rather than a second copy of `text()`'s three-piece caret, so the caret, the
+ * -- rather than a second copy of `textPrompt()`'s three-piece caret, so the caret, the
  * grapheme handling and the cursor movement are the shared ones and there is no
  * editing logic in this file beyond deciding which characters may be typed.
  */

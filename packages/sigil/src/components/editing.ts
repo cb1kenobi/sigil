@@ -397,10 +397,10 @@ function isWordKey(k: Key): boolean {
 /**
  * The edit a key makes to a single line, or nothing when it is not an editing key.
  *
- * This is the key table every single-line field shares -- `TextField`, `text()`,
+ * This is the key table every single-line field shares -- `TextField`, `textPrompt()`,
  * `number()`, `path()`, the palette, `autocomplete()` and `list()` -- so that a
  * key means the same thing in all of them. It had been written out once per
- * field and the copies had drifted: `text()` ignored Ctrl-W while `TextField`
+ * field and the copies had drifted: `textPrompt()` ignored Ctrl-W while `TextField`
  * took a word off, and Alt-B moved the caret in one and typed nothing in the
  * other. Backspace, Delete, Left and Right take a word with Ctrl or Alt; Ctrl-W,
  * Alt-D, Alt-B, Alt-F, Home, End, Ctrl-A, Ctrl-E, Ctrl-U and Ctrl-K are the

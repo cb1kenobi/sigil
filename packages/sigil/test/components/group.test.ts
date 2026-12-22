@@ -14,7 +14,7 @@ import {
   PromptBack,
   PromptError,
   select,
-  text,
+  textPrompt,
 } from '../../src/components/prompt.js';
 import { setQuiet } from '../../src/style/index.js';
 import { createTerminal, type InputStream, type OutputStream } from '../../src/terminal/index.js';
@@ -459,7 +459,7 @@ describe('group()', () => {
       const opts = { ansi: ui.ansi, terminal: ui.terminal };
 
       const result = group({
-        name: () => text({ ...opts, message: 'Name?' }),
+        name: () => textPrompt({ ...opts, message: 'Name?' }),
         sure: ({ name }) => confirm({ ...opts, message: `Sure, ${name}?` }),
       });
 
@@ -482,7 +482,7 @@ describe('group()', () => {
 
       const result = group(
         {
-          name: () => text({ ...opts, message: 'Name?' }),
+          name: () => textPrompt({ ...opts, message: 'Name?' }),
           sure: () => confirm({ ...opts, message: 'Sure?' }),
         },
         { onCancel }
@@ -505,7 +505,7 @@ describe('group()', () => {
         const opts = { ansi: ui.ansi, terminal: ui.terminal };
 
         const result = group<{ name: string; ok: boolean; pm: string }>({
-          name: (_answers, step) => text({ ...opts, message: 'Name?', ...step }),
+          name: (_answers, step) => textPrompt({ ...opts, message: 'Name?', ...step }),
           pm: ({ name }, step) =>
             select({
               ...opts,

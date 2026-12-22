@@ -221,7 +221,7 @@ const ASKER = Symbol.for('@ttylabs/sigil.remoteAsker');
 const askers = globalThis as unknown as Record<symbol, RemoteAsker | undefined>;
 
 /**
- * Has `text()`, `confirm()`, `select()` and `multiselect()` ask somebody else
+ * Has `textPrompt()`, `confirm()`, `select()` and `multiselect()` ask somebody else
  * when there is no terminal to ask on, until the returned function is called
  * (SIG-722).
  *
@@ -1374,7 +1374,7 @@ function summaryOf(written: string): string {
  * @param opts - What to ask, and how to check the answer.
  * @returns What was typed.
  */
-export function text(opts: TextOptions): Promise<string> {
+export function textPrompt(opts: TextOptions): Promise<string> {
   // a masked field is a secret, and a secret is never handed to a remote asker
   const remote = (): Promise<string> | undefined =>
     opts.mask === undefined
@@ -1410,7 +1410,7 @@ export function text(opts: TextOptions): Promise<string> {
         }
         return answer;
       },
-      () => text({ ...opts, option: undefined }),
+      () => textPrompt({ ...opts, option: undefined }),
       undefined,
       remote
     );
@@ -1575,7 +1575,7 @@ export function text(opts: TextOptions): Promise<string> {
  * @returns What was typed.
  */
 export function password(opts: TextOptions): Promise<string> {
-  return text({ mask: '•', ...opts });
+  return textPrompt({ mask: '•', ...opts });
 }
 
 /**
@@ -1639,7 +1639,7 @@ export interface MultilineOptions extends PromptOptions, AccessibleOptions {
   /**
    * What the field starts with, which the person can then edit.
    *
-   * There is deliberately no `default`: `text()` has one because Enter alone is
+   * There is deliberately no `default`: `textPrompt()` has one because Enter alone is
    * the common gesture there, and here Enter is a newline -- so a field that is
    * meant to come up with something in it comes up with it *visible and
    * editable*, which is the better answer anyway.
@@ -2197,14 +2197,14 @@ function listRows(rows: number | undefined, height: number, reserved: number): n
  *
  * Enter inserts a newline, so submitting is a key of its own -- Ctrl-D by
  * default, and `submit` names another. That is the one thing that *had* to move
- * from `text()`; everything else here is the same editing rules over a list of
+ * from `textPrompt()`; everything else here is the same editing rules over a list of
  * lines, shared through `editing.ts` rather than written twice. The caret is
  * painted into the frame rather than by moving the terminal's own cursor, which
  * is what keeps the region's repaint arithmetic honest and is not this ticket's
  * to renegotiate.
  *
  * **A pasted block keeps its line breaks**, which is the deliberate inverse of
- * what `text()` does with one. The two rules sit next to each other in
+ * what `textPrompt()` does with one. The two rules sit next to each other in
  * `editing.ts` so that the inversion is visible rather than discovered: a
  * one-line field flattens a paste because obeying a break there submits half an
  * address, and a multiline field keeps them because keeping them is the entire
@@ -2585,7 +2585,7 @@ export function multiline(opts: MultilineOptions): Promise<string> {
       },
 
       paste(block: string): void {
-        // the opposite of what `text()` does with a block, and the reason is
+        // the opposite of what `textPrompt()` does with a block, and the reason is
         // under `pastedBlock()`: the breaks are what a multiline field is for
         // under `pastedBlock()`: the breaks are what a multiline field is for.
         // Cut to what the limit lets in, at a cluster, so a paste that does not
@@ -3948,7 +3948,7 @@ function runLine<T>(
   });
 }
 
-/** `text()` and `password()` as a line. */
+/** `textPrompt()` and `password()` as a line. */
 function lineText(opts: TextOptions, start: string): Promise<string> {
   // a masked field echoes nothing, so it says nothing about its default either --
   // read aloud is shown to everyone in the room -- and opens on no earlier answer,

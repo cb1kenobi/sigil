@@ -87,7 +87,7 @@ It is baked into the generated entry and not read at run time. A `crashes` that 
 
 Type: `object` of booleans. Default: none. Read by: `sigil build`, `sigil package` and `sigil check`.
 
-Features the build **settles**: `"newDeploy": false` turns the feature off for every run of what this build makes, and `true` turns it on. A feature is the `features` block of your schema and a `feature: 'name'` on a command, an option or an argument; see [Features](../README.md#features). Left to the runtime, a feature is decided by the list variable, the config and your own function, and the person running the app can switch it on. A settled one cannot be switched: it is fixed for the life of that build, which is a different promise from a runtime gate and not a faster version of one.
+Features the build **settles**: `"newDeploy": false` turns the feature off for every run of what this build makes, and `true` turns it on. A feature is the `features` block of your schema and a `feature: 'name'` on a command, an option or an argument; see [Features](features.md). Left to the runtime, a feature is decided by the list variable, the config and your own function, and the person running the app can switch it on. A settled one cannot be switched: it is fixed for the life of that build, which is a different promise from a runtime gate and not a faster version of one.
 
 ```jsonc
 {

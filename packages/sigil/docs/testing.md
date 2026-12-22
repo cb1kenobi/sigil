@@ -425,11 +425,11 @@ worth testing in its own right:
 
 ```ts
 // src/ask.ts
-import { text } from '@ttylabs/sigil/components/prompt';
+import { textPrompt } from '@ttylabs/sigil/components/prompt';
 import type { Terminal } from '@ttylabs/sigil/terminal';
 
 export function askName(terminal?: Terminal): Promise<string> {
-  return text({
+  return textPrompt({
     message: 'Project name',
     terminal,
     validate: (value) => (value.trim() === '' ? 'A project needs a name' : undefined),
