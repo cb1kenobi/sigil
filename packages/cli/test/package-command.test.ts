@@ -1185,9 +1185,13 @@ describe('sigil package', () => {
       const settleFixture = join(fixtures, 'discover', 'settled-feature');
       const NAME = binaryName('settled-feature', hostTarget());
 
-      /** What a packaged binary says when asked, with the list variable the schema's name makes. */
-      const ask = (argv: string[], features = '') =>
-        spawnSync(join(out, NAME), argv, {
+      /**
+       * What a packaged binary says when asked, with the list variable the schema's name makes.
+       * Each package goes to a directory of its own, which this never removes: a directory holding
+       * an executable a test ran is not one `rmSync()` can count on on Windows (SIG-1086).
+       */
+      const ask = (dir: string, argv: string[], features = '') =>
+        spawnSync(join(dir, NAME), argv, {
           cwd: tempDir('sigil-pkg-settled-cwd-'),
           encoding: 'utf-8',
           env: { ...process.env, SETTLEAPP_FEATURES: features },
@@ -1210,11 +1214,12 @@ describe('sigil package', () => {
           writeFileSync(join(app, CONFIG_FILE), JSON.stringify({ features }));
         }
 
-        const said = await sigil('package', app, '--out', out, ...runtime, ...rest);
+        const dir = tempDir('sigil-pkg-settled-out-');
+        const said = await sigil('package', app, '--out', dir, ...runtime, ...rest);
 
         expect(process.exitCode, said.err).toBeFalsy();
 
-        return { ...said, binary: readFileSync(join(out, NAME), 'latin1') };
+        return { ...said, dir, binary: readFileSync(join(dir, NAME), 'latin1') };
       }
 
       const node = ['--runtime', 'node', '--target', label(hostTarget())];
@@ -1229,20 +1234,19 @@ describe('sigil package', () => {
           const kept = await settle(node, undefined);
 
           expect(kept.binary.includes(MARKER)).toBe(true);
-          expect(ask(['secret'], 'zqBeta').stdout).toContain('secret ran');
-          rmSync(join(out, NAME), { force: true });
+          expect(ask(kept.dir, ['secret'], 'zqBeta').stdout).toContain('secret ran');
 
           const left = await settle(node, { zqBeta: false });
 
           expect(left.err).toContain('Settled zqBeta off, leaving out 1 command.');
           expect(left.binary.includes(MARKER)).toBe(false);
           // the environment cannot turn it back on, and the command is not there to be named
-          const ran = ask(['secret'], 'zqBeta');
+          const ran = ask(left.dir, ['secret'], 'zqBeta');
 
           expect(ran.stderr).toContain('Unexpected argument "secret"');
           expect(ran.stdout).toBe('');
           // and what is left still runs
-          expect(ask(['open']).stdout).toContain('open ran');
+          expect(ask(left.dir, ['open']).stdout).toContain('open ran');
         },
         240_000
       );
@@ -1254,13 +1258,15 @@ describe('sigil package', () => {
           const kept = await settle(bun, undefined);
 
           expect(kept.binary.includes(MARKER)).toBe(true);
-          rmSync(join(out, NAME), { force: true });
 
           const left = await settle(bun, { zqBeta: false });
 
           expect(left.binary.includes(MARKER)).toBe(false);
-          expect(ask(['secret'], 'zqBeta').stderr).toContain('Unexpected argument "secret"');
-          expect(ask(['open']).stdout).toContain('open ran');
+          expect(ask(left.dir, ['secret'], 'zqBeta').stderr).toContain(
+            'Unexpected argument "secret"'
+          );
+          // the define reaches this path too: a module reads the settled answer, not the variable's
+          expect(ask(left.dir, ['open'], 'zqBeta').stdout).toContain('beta=false');
         },
         240_000
       );
@@ -1269,7 +1275,7 @@ describe('sigil package', () => {
         'should let --features beat the file, name by name, and the environment lose to both',
         async () => {
           // the file keeps `secret`; the flag takes it out and puts the option's feature on
-          const { binary } = await settle(
+          const { binary, dir } = await settle(
             node,
             { zqBeta: true, zqTurbo: false },
             '--features',
@@ -1277,9 +1283,9 @@ describe('sigil package', () => {
           );
 
           expect(binary.includes(MARKER)).toBe(false);
-          expect(ask(['secret']).stderr).toContain('Unexpected argument "secret"');
+          expect(ask(dir, ['secret'], 'zqBeta').stderr).toContain('Unexpected argument "secret"');
           // settled on by the flag over a file that said off: the module reads its own answer
-          expect(ask(['open'], '-zqTurbo').stdout).toContain('turboFeature=true');
+          expect(ask(dir, ['open'], '-zqTurbo').stdout).toContain('turboFeature=true');
         },
         240_000
       );
@@ -1287,16 +1293,16 @@ describe('sigil package', () => {
       it.skipIf(!hasBuildSea)(
         'should answer a feature settled on though the environment says off',
         async () => {
-          await settle(node, { zqBeta: true, zqTurbo: true });
+          const { dir } = await settle(node, { zqBeta: true, zqTurbo: true });
 
-          expect(ask(['secret'], '-zqBeta').stdout).toContain('secret ran');
+          expect(ask(dir, ['secret'], '-zqBeta').stdout).toContain('secret ran');
           // and what a module reads back is the define's answer, which the environment cannot move
-          expect(ask(['open'], '-zqTurbo').stdout).toContain('turboFeature=true');
+          expect(ask(dir, ['open'], '-zqTurbo').stdout).toContain('turboFeature=true');
         },
         240_000
       );
 
-      it('should refuse a settled name the schema does not declare, before it bundles anything', async () => {
+      it('should refuse a settled name the schema does not declare, and package nothing', async () => {
         const app = linkedFixture(settleFixture, 'sigil-pkg-settled-bad-');
 
         const { err } = await sigil(

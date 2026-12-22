@@ -1285,13 +1285,13 @@ command leaves the root's `run` or help to answer a bare argv.
 surface snapshot records every declaration with its gate. `demos/parser/15-features.js` runs all of it.
 
 **Settling one at build time.** A feature the environment can turn on is a runtime feature.
-`sigil build` can instead fix one for the life of that build, in `sigil.json`:
+`sigil build` and `sigil package` can instead fix one for the life of that build, in `sigil.json`:
 
 ```jsonc
 { "features": { "newShip": false, "dryRuns": true } }
 ```
 
-or for one build, over the file name by name, with `sigil build --features newShip,-dryRuns`
+or for one build, over the file name by name, with `--features newShip,-dryRuns` on either
 (the list variable's syntax). A settled name is not asked of the environment, the config or
 `decideFeatures`; `getFeature()` answers it and `setFeature()` refuses it
 (`SIGIL_FEATURE_SETTLED`). A command gated by a settled-off feature is left out of the built app

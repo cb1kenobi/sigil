@@ -192,7 +192,7 @@ const pkg: AnyCommand = command({
       multiple: true,
     },
     '--features [list]': {
-      desc: 'Settle features for this build, as in newDeploy,-legacyAuth; over sigil.json, name by name',
+      desc: 'Settle features in the binary, as in newDeploy,-legacyAuth; over sigil.json, name by name',
       multiple: true,
     },
     '--name [name]': {
@@ -256,6 +256,24 @@ const pkg: AnyCommand = command({
     const config = sigilConfig.package ?? {};
     const build = sigilConfig.build ?? {};
 
+    // before the runtime is asked for, so a typo in a name is refused before a picker is shown or a
+    // listing fetched, and not on the run after `--runtime` was answered
+    // what this build settles (SIG-1367), read and checked exactly as `sigil build` does: the file,
+    // with the flag over it name by name, and an undeclared name an error
+    const settled = readSettled(sigilConfig.features, argv.features as string[] | undefined);
+    learn(
+      checkSettled(settled, () => readDeclaredFeatures(found.app), {
+        config: configFile(found.app.root),
+        schema: schemaModule(found.app.entry),
+      })
+    );
+    if (counts.fatal) {
+      if (data) {
+        return packageReport(found, notes.said, later);
+      }
+      throw failure(found, counts);
+    }
+
     const targets = chooseTargets(argv.target as string[] | undefined, config.target);
     const spec = await chooseRuntime(
       argv.runtime as string | undefined,
@@ -279,22 +297,6 @@ const pkg: AnyCommand = command({
     // for both commands (SIG-1354)
     if (sigilConfig.compileCache) {
       learn([compileCacheIgnored(configFile(found.app.root), 'package')]);
-    }
-
-    // what this build settles (SIG-1367), read and checked exactly as `sigil build` does: the file,
-    // with the flag over it name by name, and an undeclared name an error
-    const settled = readSettled(sigilConfig.features, argv.features as string[] | undefined);
-    learn(
-      checkSettled(settled, () => readDeclaredFeatures(found.app), {
-        config: configFile(found.app.root),
-        schema: schemaModule(found.app.entry),
-      })
-    );
-    if (counts.fatal) {
-      if (data) {
-        return packageReport(found, notes.said, later);
-      }
-      throw failure(found, counts);
     }
 
     const out = resolveOut(

@@ -412,8 +412,8 @@ export function checkConfig(found: Inspection): Diagnostic[] {
       parseTarget(target);
     }
 
-    // a name the file settles that the schema does not declare (SIG-1367), which `build` refuses.
-    // The flag is a build's own and is not here: a file is what `check` reads
+    // a name the file settles that the schema does not declare (SIG-1367), which `build` and `package` refuse.
+    // The flag is theirs and is not here: a file is what `check` reads
     const unsettled = checkSettled(
       readSettled(config.features, undefined),
       () => readDeclaredFeatures(found.app),

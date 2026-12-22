@@ -364,7 +364,7 @@ features: { newDeploy: { desc: 'The v2 pipeline', default: 'no' } } // refused: 
 
 A feature this build settled was set at run time.
 
-`sigil build` can settle a feature, with `"features": { "newDeploy": false }` in `sigil.json` or `--features newDeploy,-legacyAuth`. A settled feature is fixed for the life of that build, so what the list variable, the config and `decideFeatures` say about it is not asked, and `setFeature()` refuses it with this error. A feature nobody settled is still a runtime one.
+`sigil build` and `sigil package` can settle a feature, with `"features": { "newDeploy": false }` in `sigil.json` or `--features newDeploy,-legacyAuth`. A settled feature is fixed for the life of that build, so what the list variable, the config and `decideFeatures` say about it is not asked, and `setFeature()` refuses it with this error. A feature nobody settled is still a runtime one.
 
 **Fix.** Do not call `setFeature()` for a settled name, or leave the name out of `sigil.json` and `--features` so the build does not settle it. `getFeature()` answers the settled value.
 
