@@ -1375,8 +1375,11 @@ toolchain's one reader.
     drops them in `#changed()`, so `add()`, `remove()` and `replace()` send it to the node
     for the new list and leave every other cascade where it was. The hot path is one field
     read.
-  - **Only frozen sheets are shared.** `parseStylesheet()` freezes the sheet, its rules and
-    their selectors and declarations, so what it returns cannot change under a cache. A
+  - **Only frozen sheets are shared, and the gate is the sheet and its rule list.**
+    `parseStylesheet()` freezes the sheet, its rules and their selectors and declarations, so
+    what it returns cannot change under a cache. A hand-built sheet that freezes those two
+    and leaves a rule writable is trusted not to write it: checking every rule on every
+    `factsOf()` would put a pass over the sheet back on each mount. A
     `Stylesheet` is also a plain object an app can build by hand and go on writing to --
     the scratch-table entry above names that as a way into a resolve -- and a cascade over
     one keeps the index it built before a write, as it always has, which a shared one

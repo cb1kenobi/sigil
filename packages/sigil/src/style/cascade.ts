@@ -129,7 +129,7 @@ interface Seen {
 }
 
 /**
- * The bucket index, built once per change to the sheet set, and the table that
+ * The bucket index, built once per list of sheets, and the table that
  * deduplicates against it.
  *
  * The table lives here because its size is the index's rule count, and an index
@@ -530,7 +530,7 @@ export class Cascade {
    * is matched rather than selected.
    *
    * Built on the first ask and thrown away when a sheet is added, removed or
-   * replaced, the way the bucket index is -- a theme swapped at runtime is one of
+   * replaced, as the facts about the sheets are -- a theme swapped at runtime is one of
    * the three, and a keyframes map kept across that would answer for a sheet
    * nobody has.
    *
@@ -566,7 +566,7 @@ export class Cascade {
    * and a change to it restyles that element alone; when one does, it restyles
    * what a class change would. Every sheet is read, a rule inside a media query
    * that does not apply included, so the answer cannot go stale on a resize.
-   * Built on the first ask and thrown away with the bucket index.
+   * Built on the first ask, kept with the facts about the sheets (`SheetFacts`).
    *
    * @param state - The state.
    * @returns Whether a combinator can carry a change to it to another element.
@@ -636,7 +636,7 @@ export class Cascade {
    * there, and the element's other children keep the style they have. A `:not()`
    * is read through, as `statesBeyondSubject()` reads it. Every sheet is read, a
    * rule inside a media query that does not apply included, and the answer is
-   * thrown away with the bucket index, for the reason `readsSiblings()` says.
+   * kept with the facts about the sheets, for the reason `readsSiblings()` says.
    *
    * @returns Whether a rule is positional or relates siblings.
    */

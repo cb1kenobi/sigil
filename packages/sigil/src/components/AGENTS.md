@@ -2758,7 +2758,16 @@ the subpath that owns it. This is the direction SIG-1226 took for the eight them
   one rule. Moving the other fifteen onto it is a change to what each of them builds and
   is not done here; `complaintLine()` is likewise this file's and `promptNote()` stays.
 
-  **What was held fixed is every byte.** Every chunk each of `textPrompt()`, `password()`,
+  **What was held fixed is every byte under the framework sheet, and a sheet that reads the
+  tree's shape sees the change.** The hidden elements were children, so `:last-child`,
+  `:nth-child()`, `+`, `> box` and `gap` all counted them: a theme with
+  `.sigil-prompt { gap: 1 }` drew two blank rows under a text prompt for two boxes that were
+  empty, and one with `.sigil-prompt-line > :last-child` styled a caret nothing meant it to.
+  Probed over seven such sheets on seven prompts: the frames differ, and always towards
+  what the rule says. A sheet that styles the answer or the error by class is byte for byte
+  what it was, and the prompts that still use `promptAnswerSlot()` and `promptNote()` keep
+  the old tree, so a rule of that shape reads two trees until they move. Pinned by one
+  case in `prompt-lazy.test.ts`. Every chunk each of `textPrompt()`, `password()`,
   `confirm()`, `select()`, `multiselect()` and `multiline()` wrote, with what it resolved to,
   from the base build and from this one: three message lengths (one long enough to wrap
   and one with wide and accented characters in it), five terminal sizes from

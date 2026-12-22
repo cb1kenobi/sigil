@@ -130,6 +130,24 @@ describe('the answer a prompt settles into', () => {
   });
 });
 
+describe('a sheet that reads the shape of the tree', () => {
+  it('should not be given a blank row for each place an answer might go', async () => {
+    const ui = screenSetup({ columns: 40, rows: 8 });
+    const answer = textPrompt({
+      message: 'Name?',
+      sheets: ['.sigil-prompt { gap: 1 }'],
+      terminal: ui.terminal,
+    });
+    await tick();
+    // the answer's box and the complaint's were two children the gap counted, which made the
+    // canvas three rows and reserved them with line feeds before the first frame
+    expect(ui.output).not.toContain('\n');
+    expect(ui.log).toStrictEqual(['? Name?']);
+    ui.stdin.send(CTRL_C);
+    await answer.catch(() => undefined);
+  });
+});
+
 describe('the line a prompt complains on', () => {
   it('should be built for the first complaint, shown while it holds and hidden once it is gone', async () => {
     const ui = screenSetup({ columns: 40, rows: 6 });
