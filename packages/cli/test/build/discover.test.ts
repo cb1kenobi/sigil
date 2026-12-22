@@ -465,7 +465,7 @@ export default {
           withoutPlacement(diagnostics, ['async', 'number'])
             // a spread may carry `commands` too, which is asked in its own test (SIG-726),
             // and `passthrough` in its own (SIG-1003)
-            .filter((d) => !/"(?:commands|passthrough)"/.test(d.message))
+            .filter((d) => !/"(?:commands|feature|passthrough)"/.test(d.message))
             .map((d) => [d.severity, d.message])
         ).toStrictEqual([
           ['warning', before('async', 'desc', 'the built app will list it by name alone')],
@@ -537,7 +537,7 @@ export default {
           withoutPlacement(diagnostics, ['quiet'])
             // a spread may carry `commands` too, which is asked in its own test (SIG-726),
             // and `passthrough` in its own (SIG-1003)
-            .filter((d) => !/"(?:commands|passthrough)"/.test(d.message))
+            .filter((d) => !/"(?:commands|feature|passthrough)"/.test(d.message))
             .map((d) => [d.severity, d.message])
         ).toStrictEqual([
           ['error', runtime.refused],
@@ -691,7 +691,7 @@ export default {
           withoutPlacement(diagnostics, ['spread'])
             // a spread may carry `commands` too, which is asked in its own test (SIG-726),
             // and `passthrough` in its own (SIG-1003)
-            .filter((d) => !/"(?:commands|passthrough)"/.test(d.message))
+            .filter((d) => !/"(?:commands|feature|passthrough)"/.test(d.message))
             .map((d) => [d.severity, d.message])
         ).toStrictEqual([
           [
@@ -919,6 +919,77 @@ export default {
           ],
         ]);
       });
+    });
+
+    it('baked the feature a placeholder declared, and refused or warned of one it could not read (SIG-1366)', async () => {
+      // a gate is read where the command is registered, before its module could be
+      // loaded, so a built app has no other source for a placeholder's. Read as
+      // `default` is: a literal that is not a string is the author's mistake, which the
+      // runtime refuses at every start, and a computed one is this pass's limit
+      const source = `const flag = process.argv.length > 0 ? 'x' : 'y';
+export default {
+  baseDir: import.meta.dirname,
+  name: 'gated',
+  features: { beta: {} },
+  commands: {
+    on: { feature: 'beta', path: './commands/a.js' },
+    none: { path: './commands/a.js' },
+    unset: { feature: undefined, path: './commands/a.js' },
+    twice: { feature: 'alpha', feature: 'beta', path: './commands/a.js' },
+    wrong: { feature: 7, path: './commands/a.js' },
+    computed: { feature: flag, path: './commands/a.js' },
+  },
+};\n`;
+
+      await withSchema(source, (dir) => {
+        const { commands, diagnostics } = readAppCommands(discoverApp(dir));
+        const list = commands?.kind === 'inline' ? commands.commands : [];
+
+        expect(
+          Object.fromEntries(list.map((command) => [command.name, command.feature]))
+        ).toStrictEqual({
+          on: 'beta',
+          none: undefined,
+          unset: undefined,
+          twice: 'beta',
+          wrong: undefined,
+          computed: undefined,
+        });
+        expect(
+          diagnostics
+            .filter((d) => d.message.includes('feature'))
+            .map((d) => [d.severity, d.message])
+        ).toStrictEqual([
+          ['error', 'Expected feature in "wrong" command to be a string'],
+          [
+            'warning',
+            'the "computed" command\'s "feature" is computed rather than a string literal, so it cannot be read at build time; the built app will list it whether or not the feature is on, until its module loads, and it is gated after that only if the module declares the feature as well',
+          ],
+        ]);
+      });
+    });
+
+    it('should say when a schema declares features and the environment has no name for them (SIG-1366)', async () => {
+      const named = (extra: string) =>
+        `export default { baseDir: import.meta.dirname, ${extra} features: { beta: {} }, commands: { a: { path: './commands/a.js' } } };\n`;
+      const warned = (source: string) =>
+        withSchema(source, (dir) =>
+          readAppCommands(discoverApp(dir)).diagnostics.filter((d) =>
+            d.message.includes('SIGIL_FEATURES')
+          )
+        );
+
+      expect(await warned(named(''))).toHaveLength(1);
+      expect(await warned(named("name: 'tool',"))).toHaveLength(0);
+      expect(await warned(named("settings: { featuresEnv: 'TOOL_ON' },"))).toHaveLength(0);
+      expect(await warned(named("settings: { crashes: 'message' },"))).toHaveLength(1);
+      // what a spread may carry is not known to be missing
+      expect(await warned(named('...base,'))).toHaveLength(0);
+      expect(
+        await warned(
+          `export default { baseDir: import.meta.dirname, commands: { a: { path: './commands/a.js' } } };\n`
+        )
+      ).toHaveLength(0);
     });
 
     it('should not tell an inline command about a module it does not have', async () => {
@@ -1706,8 +1777,8 @@ export default {
         expect(
           withoutPlacement(diagnostics, ['purge', 'stage', 'carried'])
             // `desc` and `hidden` say what they always said about a spread, and
-            // `commands` is asked in its own test (SIG-726), `passthrough` in its (SIG-1003)
-            .filter((d) => !/"(?:commands|desc|hidden|passthrough)"/.test(d.message))
+            // `commands` is asked in its own test (SIG-726), `passthrough` in its (SIG-1003), `feature` in its (SIG-1366)
+            .filter((d) => !/"(?:commands|desc|feature|hidden|passthrough)"/.test(d.message))
             .map((d) => [d.severity, d.message])
         ).toStrictEqual([
           // each refused where the runtime refuses, and nowhere else

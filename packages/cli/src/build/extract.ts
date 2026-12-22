@@ -150,6 +150,13 @@ export interface RoutedBy {
    */
   readonly default?: boolean;
   /**
+   * The `feature` the placeholder, or the `commands.json` entry, declares as a string
+   * literal. The module repeating that name says nothing wrong; a module naming a
+   * different one is gated by both once it loads, while help lists the command by this
+   * one alone, so that is warned about too (SIG-1366).
+   */
+  readonly gated?: string;
+  /**
    * Whether the module is a directory's `index`, so that the advice names the
    * directory. Pointing a key at the `index` file makes it one command with no
    * subcommands, which loses everything else in the directory.
@@ -567,6 +574,36 @@ function unroutable(
       fallback.start,
       `"default" has no effect here: this module is read only after argv has matched "${shownRoute}", ` +
         `so it cannot make the command the default; ${advice}`
+    );
+  }
+
+  // a gate the module declares applies once it loads and not before, so help and a
+  // completion menu list the command in between; what keeps it out of them is the
+  // placeholder's or the entry's, which is read before anything is loaded. Said for a
+  // literal that is not the one already declared, and for one this cannot read
+  const gate = declared('feature');
+  const written = gate && literalString(gate.value);
+  const shown = written === undefined ? '...' : escapeControls(written);
+  if (gate && routedBy.gated !== undefined && written !== routedBy.gated) {
+    // a second gate rather than a missing one: help and completion list the command
+    // whenever the route's feature is on, and once its module loads the command is
+    // refused unless this one is on too -- listed, then `Unexpected argument`
+    const route = escapeControls(routedBy.gated);
+    const which = written === undefined ? 'a "feature" this cannot read' : `"feature" "${shown}"`;
+    warn(
+      gate.start,
+      `${which} differs from the "${route}" that "${shownRoute}" is routed with: help and completion list the command whenever "${route}" is on, and once this module loads it is refused unless this one is on too; gate the command by one feature, ${
+        manifest ? 'in its commands.json entry' : 'on the schema key that routes it'
+      }, and drop this one`
+    );
+  } else if (gate && routedBy.gated === undefined) {
+    warn(
+      gate.start,
+      `"feature" gates this command only once its module is loaded: this module is read only after argv has matched "${shownRoute}", so help and completion list it whether or not the feature is on; ${
+        manifest
+          ? declareIn(manifest, `{ "feature": ${JSON.stringify(shown)} }`)
+          : `declare it on the schema key that routes this module instead, such as \`commands: { '${shownRoute}': { feature: '${shown}', path: '${target}' } }\``
+      }`
     );
   }
 

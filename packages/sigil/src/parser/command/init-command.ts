@@ -932,6 +932,7 @@ function routeDeclaration(route: Route): Command {
     alias: route.alias && [...route.alias],
     default: route.default,
     desc: route.desc,
+    feature: route.feature,
     hidden: route.hidden,
     name: route.name,
   };

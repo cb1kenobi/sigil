@@ -10,7 +10,7 @@
  */
 
 import type { Answer, FromChild, ToChild } from './server.js';
-import { main, type ParseState } from '@ttylabs/sigil';
+import { listFeatures, main, type ParseState } from '@ttylabs/sigil';
 import type { RemoteAnswer, RemoteQuestion } from '@ttylabs/sigil/components/prompt';
 import { observeProgress } from '@ttylabs/sigil/output';
 
@@ -110,9 +110,15 @@ export async function answerCall(state: ParseState): Promise<void> {
   }
 
   let answer: Answer;
+  // read here, in this process's own run, and not by the nested one when it asks
+  const decided = Object.fromEntries(listFeatures().map((it) => [it.name, it.value]));
   try {
     const ran = await main({
       argv: [...call.path],
+      // what this process resolved, so the call is matched against the tools the server
+      // listed: the nested run reads the same environment, but the config and the function
+      // the app handed the run that started this process are not its to be handed
+      decideFeatures: () => decided,
       input: call.arguments,
       schema: state.schema,
       settings: { errorHandler: false },

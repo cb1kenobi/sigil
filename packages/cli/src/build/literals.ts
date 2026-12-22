@@ -497,14 +497,15 @@ function relocated<T>(node: T, at: { end: number; start: number }): T {
 }
 
 /**
- * The eight keys a placeholder is read for, which a built app carries: what help
- * lists, what routes, which module it holds and whether it claims the rest of
- * argv.
+ * The nine keys a placeholder is read for, which a built app carries: what help
+ * lists, what routes, which module it holds, whether it claims the rest of argv
+ * and which feature gates it.
  */
 export const PLACEHOLDER_KEYS: ReadonlySet<string> = new Set([
   'alias',
   'default',
   'desc',
+  'feature',
   'hidden',
   'load',
   'name',

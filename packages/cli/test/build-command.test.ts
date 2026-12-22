@@ -1008,6 +1008,86 @@ describe('sigil build', () => {
     expect(built('erase')).toStrictEqual(source('erase'));
   }, 60_000);
 
+  it('a command behind a feature is baked with its gate, so a built app hides it as the source app does (SIG-1366)', async () => {
+    // the runtime reads a gate where a command is registered, before its module is
+    // loaded -- so a built app whose tree dropped the placeholder's or the
+    // `commands.json` entry's `feature` listed the command, and ran it, with the
+    // feature off. The list variable is the schema's name, upper-cased
+    const spawn = (file: string, argv: string[], variable: string, features: string) => {
+      const { status, stderr, stdout } = spawnSync(process.execPath, [file, ...argv], {
+        cwd: tmpdir(),
+        encoding: 'utf-8',
+        env: { ...process.env, [variable]: features },
+      });
+      return { status, stderr, stdout };
+    };
+
+    for (const { argvs, name, variable } of [
+      {
+        argvs: [['--help'], ['ship'], ['plain'], ['late'], ['mixed']],
+        name: 'placeholder-feature',
+        variable: 'FEATAPP_FEATURES',
+      },
+      {
+        argvs: [['--help'], ['secret'], ['open'], ['mixed']],
+        name: 'routes-feature',
+        variable: 'FEATROUTES_FEATURES',
+      },
+    ]) {
+      const app = join(fixtures, 'discover', name);
+      const { err } = await sigil('build', app, '--out', out, '--no-sourcemap');
+
+      expect(err, name).not.toContain('error:');
+      expect(process.exitCode).toBeFalsy();
+      // a gate written only inside a module applies once it loads, and the build says so
+      expect(err.includes('"feature" gates this command only once its module is loaded')).toBe(
+        name === 'placeholder-feature'
+      );
+      // and so does a module naming a different feature from the one its route names,
+      // which help lists by the route's alone: the placeholder's for one fixture, the
+      // commands.json entry's for the other, so both are read for the name and not
+      // only for whether there is one
+      expect(err).toContain(
+        `"feature" "gamma" differs from the "beta" that "mixed" is routed with: help and completion list the command whenever "beta" is on, and once this module loads it is refused unless this one is on too; gate the command by one feature, ${
+          name === 'placeholder-feature'
+            ? 'on the schema key that routes it'
+            : 'in its commands.json entry'
+        }, and drop this one`
+      );
+
+      for (const features of ['', 'beta', '-beta', 'beta,gamma']) {
+        for (const argv of argvs) {
+          expect(
+            spawn(join(out, `${name}.mjs`), argv, variable, features),
+            `${name} ${argv.join(' ')} with "${features}"`
+          ).toStrictEqual(spawn(join(app, 'dev.ts'), argv, variable, features));
+        }
+      }
+    }
+
+    // and the source app is what says what that is
+    const source =
+      (name: string, variable: string) =>
+      (argv: string[], features = '') =>
+        spawn(join(fixtures, 'discover', name, 'dev.ts'), argv, variable, features);
+    const placeholder = source('placeholder-feature', 'FEATAPP_FEATURES');
+    expect(placeholder(['ship']).stderr).toContain('Unexpected argument "ship"');
+    expect(placeholder(['ship'], 'beta').stdout).toBe('ship ran\n');
+    expect(placeholder(['late']).stderr).toContain('Unexpected argument "late"');
+    expect(placeholder(['late'], 'beta').stdout).toBe('late ran\n');
+    expect(placeholder(['--help']).stdout).not.toMatch(/ship|beta/);
+    expect(placeholder(['plain']).stdout).toBe('plain ran\n');
+    // listed by the placeholder's feature, refused by the module's
+    expect(placeholder(['--help'], 'beta').stdout).toContain('mixed');
+    expect(placeholder(['mixed'], 'beta').stderr).toContain('Unexpected argument "mixed"');
+    expect(placeholder(['mixed'], 'beta,gamma').stdout).toBe('mixed ran\n');
+    const routed = source('routes-feature', 'FEATROUTES_FEATURES');
+    expect(routed(['secret']).stderr).toContain('Unexpected argument "secret"');
+    expect(routed(['secret'], 'beta').stdout).toBe('secret ran\n');
+    expect(routed(['--help']).stdout).not.toMatch(/secret|beta/);
+    expect(routed(['--help']).stdout).toContain('open');
+  }, 60_000);
+
   it("a placeholder's passthrough was dropped, so the built app parsed the rest of argv as its own (SIG-1003)", async () => {
     // the parser asks the loaded command, and a module that says nothing gets the
     // placeholder's -- which a built app has no other source for. From source

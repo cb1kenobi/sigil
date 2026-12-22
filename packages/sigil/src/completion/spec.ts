@@ -51,7 +51,7 @@
  * other command; it has no schema to read, so it offers nothing below its name.
  */
 
-import { loadCommand } from '../parser/command/load-command.js';
+import { GatedOffError, loadCommand } from '../parser/command/load-command.js';
 import { Internal, type InternalCommand, type Schema } from '../types.js';
 import { byCodeUnit } from '../util/by-code-unit.js';
 import { escapeControls } from '../util/escape-controls.js';
@@ -442,7 +442,16 @@ export async function completionSpec(target: CompletionTarget): Promise<Completi
         continue;
       }
 
-      const loaded = await loadCommand(child, cmd);
+      let loaded: InternalCommand;
+      try {
+        loaded = await loadCommand(child, cmd);
+      } catch (error) {
+        // a module that declared a feature that is off: the command is not there
+        if (error instanceof GatedOffError) {
+          continue;
+        }
+        throw error;
+      }
 
       if (loaded.hidden) {
         continue;

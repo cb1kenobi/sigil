@@ -39,6 +39,8 @@
  */
 
 import debug from '../debug/index.js';
+import { environmentFeatures, holdsAll } from '../features/defaults.js';
+import { currentFeatures, runInFeatures } from '../features/slot.js';
 import { commandSlotIsOptional } from '../help/command-slot.js';
 import { __ } from '../i18n/index.js';
 import { writeOut } from '../output.js';
@@ -253,11 +255,21 @@ export async function openCommandLine(opts: CommandLineOptions): Promise<Command
   const { importModule, schema } = opts;
   const pause = opts.pause ?? PAUSE_MS;
   const { timeout } = opts;
+  // what a tree is gated by is settled once, here: the run this is opened under, or the declared
+  // defaults and the list variable where there is none, which is what a line then reads. A command is loaded when a word asks for it, long after the
+  // call that opened this has left its own slot, and a load with no store in force would
+  // admit every declaration there is
+  // and the run's only where it is this schema's: a host that declares other features answers
+  // none of these, and a gate it cannot answer is refused rather than guessed
+  const held = currentFeatures();
+  const features = holdsAll(held, schema) ?? environmentFeatures(schema);
   const imports = <T>(body: () => Promise<T>): Promise<T> =>
-    withModuleImports(() => {
-      useModuleImporter(importModule);
-      return body();
-    });
+    runInFeatures(features, () =>
+      withModuleImports(() => {
+        useModuleImporter(importModule);
+        return body();
+      })
+    );
 
   const root = await imports(async () => {
     const cmd = await initRootCommand(schema);

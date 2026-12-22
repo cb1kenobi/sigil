@@ -101,6 +101,12 @@ export interface RouteEntry {
   readonly default?: boolean;
   /** What help shows before the module loads. */
   readonly desc?: string;
+  /**
+   * The feature the command belongs to. Here and not in the module, because the parent lists
+   * a routed command by name before its module is read: a gate only the module declared
+   * would leak the name of a command that is off.
+   */
+  readonly feature?: string;
   /** Whether help leaves it out. */
   readonly hidden?: boolean;
 }
@@ -123,7 +129,13 @@ export interface RouteManifest {
 }
 
 /** The properties an entry may carry, so the set is one list. */
-const ENTRY_PROPERTIES: ReadonlySet<string> = new Set(['alias', 'default', 'desc', 'hidden']);
+const ENTRY_PROPERTIES: ReadonlySet<string> = new Set([
+  'alias',
+  'default',
+  'desc',
+  'feature',
+  'hidden',
+]);
 
 /** What kind of thing a route is, which is what says how to load it. */
 export type RouteKind = 'directory' | 'module' | 'package';
@@ -144,6 +156,8 @@ export interface Route {
    * that read is free and cannot go stale.
    */
   readonly desc?: string;
+  /** The feature it belongs to, from the directory's `commands.json`. */
+  readonly feature?: string;
   /** Whether it is hidden, from the directory's `commands.json`. */
   readonly hidden?: boolean;
   /** Which of the three things this route is. */
@@ -587,7 +601,13 @@ export function readRouteManifest(dir: string, entries: Dirent[]): RouteManifest
       );
     }
 
-    const { alias, default: isDefault, desc, hidden } = declared as Record<string, unknown>;
+    const {
+      alias,
+      default: isDefault,
+      desc,
+      feature,
+      hidden,
+    } = declared as Record<string, unknown>;
 
     for (const property of Object.keys(declared)) {
       if (!ENTRY_PROPERTIES.has(property)) {
@@ -600,6 +620,14 @@ export function readRouteManifest(dir: string, entries: Dirent[]): RouteManifest
         TypeError,
         'SIGIL_COMMANDS_MANIFEST_INVALID',
         `Expected desc for "${escapeControls(name)}" in ${escapeControls(file)} to be a string`
+      );
+    }
+
+    if (feature !== undefined && (typeof feature !== 'string' || !feature)) {
+      throw diagnostic(
+        TypeError,
+        'SIGIL_COMMANDS_MANIFEST_INVALID',
+        `Expected feature for "${escapeControls(name)}" in ${escapeControls(file)} to be the name of a feature`
       );
     }
 
@@ -667,6 +695,7 @@ export function readRouteManifest(dir: string, entries: Dirent[]): RouteManifest
       ...(aliases === undefined ? {} : { alias: [...(aliases as string[])] }),
       ...(isDefault === undefined ? {} : { default: isDefault }),
       ...(desc === undefined ? {} : { desc }),
+      ...(feature === undefined ? {} : { feature }),
       ...(hidden === undefined ? {} : { hidden }),
     });
   }
@@ -698,6 +727,7 @@ function describeRoute(route: Route, entry: RouteEntry | undefined): Route {
     ...(entry.alias === undefined ? {} : { alias: entry.alias }),
     ...(entry.default === undefined ? {} : { default: entry.default }),
     ...(desc === undefined ? {} : { desc }),
+    ...(entry.feature === undefined ? {} : { feature: entry.feature }),
     ...(entry.hidden === undefined ? {} : { hidden: entry.hidden }),
   };
 }

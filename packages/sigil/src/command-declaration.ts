@@ -8,6 +8,7 @@ import type {
   DescThunk,
   HelpRenderer,
   ExtensionDeclaration,
+  FeatureName,
   OptionDeclarations,
   AnyCommand,
 } from './types.js';
@@ -70,6 +71,14 @@ export interface CommandDeclaration<
   destructive?: boolean;
   /** What the command is for, as help prints it. See {@link DescThunk}. */
   desc?: string | DescThunk;
+  /**
+   * The feature this command belongs to. With the feature off the command does not exist:
+   * it is an unknown command, and nothing an end user can reach lists it. A gated parent
+   * gates its whole subtree. For a command in a routed directory, write it in the
+   * directory's `commands.json` or on a hand-declared placeholder, because the parent
+   * lists routed commands by name before their modules load. See {@link Schema.features}.
+   */
+  feature?: FeatureName;
   examples?: CommandExample | CommandExample[];
   /**
    * Other programs to mount under this command, each one a subcommand under

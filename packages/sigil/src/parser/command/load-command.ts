@@ -1,18 +1,34 @@
 import debug from '../../debug/index.js';
 import { mountChains } from '../../extensions/chain.js';
 import { ExtensionError } from '../../extensions/error.js';
+import { gatedOff } from '../../features/slot.js';
+import { __ } from '../../i18n/index.js';
 import { Command, Internal, InternalCommand } from '../../types.js';
 import { isCLIError } from '../../util/cli-error.js';
 import { diagnostic, splitDiagnostic } from '../../util/diagnostic.js';
 import { errorMessage } from '../../util/error-message.js';
 import { escapeControls } from '../../util/escape-controls.js';
 import { isSystemError } from '../../util/system-error.js';
+import { UsageError } from '../../util/usage-error.js';
 import { importModule, isAsyncModuleError } from './import-module.js';
 import { initCommand, loadCommandDir } from './init-command.js';
 import { existsSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 const { log } = debug('sigil:parser:load-command');
+
+/**
+ * What loading a command raises when its module turns out to declare a feature that is off.
+ *
+ * A usage error, in the words of a token nothing took, which is what a parse reports. A walk
+ * that is not parsing -- a completion script, a reference -- catches it and leaves the
+ * command out, which is what a command that is not there is.
+ */
+export class GatedOffError extends UsageError {
+  constructor(message: string) {
+    super(message, 'unexpected-argument');
+  }
+}
 
 /**
  * What a failed import or loader said, with the module's path made inert
@@ -416,6 +432,18 @@ async function loadInChain(
         );
       }
       throw e;
+    }
+
+    // a gate only the module declared is read here, when the module is: the placeholder was
+    // registered, so the command was matched, and what is left is to answer as a command
+    // that is not there would. The same words as a token nothing took, and nothing in them
+    // says why. A routed command's gate belongs in its `commands.json`, where the parent
+    // reads it before this, and `sigil check` says so
+    if (loaded.feature !== undefined) {
+      const shown = escapeControls(cmd.name);
+      if (gatedOff(loaded.feature, () => `the "${shown}" command`)) {
+        throw new GatedOffError(__`Unexpected argument "${shown}"`);
+      }
     }
 
     // what mounted it is not something its module can say, and is what a surface walk,

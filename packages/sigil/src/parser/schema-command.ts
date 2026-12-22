@@ -170,10 +170,12 @@ export async function registerSchemaCommand(root: InternalCommand, schema: Schem
       // named the way help names it, because `Schema.name` is optional and the
       // surface refuses a program with none: help's usage line and `program`
       // here are one answer
-      const surface = await commandSurface({
-        ...state.schema,
-        name: programName(state.schema.name),
-      });
+      // `current`: what an agent reads is what this run's user could type, so a command
+      // whose feature is off is not in it, and one that is on is
+      const surface = await commandSurface(
+        { ...state.schema, name: programName(state.schema.name) },
+        { gates: 'current' }
+      );
       const under = surfacePath(surface, words, topicSeparator(state.schema));
 
       writeOut(inputSchemasJson(surface, { under }));

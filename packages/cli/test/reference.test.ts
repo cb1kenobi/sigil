@@ -1783,3 +1783,63 @@ describe('annotations on a page (SIG-718)', () => {
     expect(annotated).toBe(plain);
   });
 });
+
+describe('a feature in a reference (SIG-1366)', () => {
+  const gated: Schema = {
+    features: { liveflag: { default: true }, betaflag: {} },
+    commands: {
+      stable: { desc: 'Always there', run() {} },
+      newer: { desc: 'Only when beta is on', feature: 'betaflag', run() {} },
+      shown: {
+        desc: 'On by default',
+        feature: 'liveflag',
+        options: { '--extra': { desc: 'An extra', feature: 'betaflag' } },
+        run() {},
+      },
+    },
+  };
+
+  it('should resolve from the declared defaults and print no feature name on a page', async () => {
+    const pages = referencePages(await surface(gated));
+    const files = pages.map((page) => page.file);
+
+    expect(files).toContain('stable.md');
+    expect(files).toContain('shown.md');
+    expect(files).not.toContain('newer.md');
+    // a feature that is on shows as it would without a gate, and the page does not
+    // depend on whose machine wrote it, so nothing names one
+    expect(pageFor(pages, 'shown.md')).toContain('On by default');
+    expect(pageFor(pages, 'shown.md')).not.toContain('--extra');
+    for (const page of pages) {
+      expect(page.body).not.toMatch(/liveflag|betaflag/u);
+    }
+  });
+
+  it('should keep every declaration, with its gate, in the snapshot', async () => {
+    const all = await commandSurface({ name: 'mycli', ...gated }, { gates: 'all' });
+    const it = snapshotOf(all) as {
+      commands: { feature?: string; options: { feature?: string }[]; path: string[] }[];
+    };
+    const byPath = (name: string) => it.commands.find((cmd) => cmd.path.join(' ') === name);
+
+    expect(byPath('newer')).toMatchObject({ feature: 'betaflag' });
+    expect(byPath('shown')).toMatchObject({ feature: 'liveflag' });
+    expect(byPath('shown')?.options.map((opt) => opt.feature)).toContain('betaflag');
+    expect(byPath('stable')).not.toHaveProperty('feature');
+
+    // and gating a command is a change the snapshot sees
+    const ungated = await commandSurface(
+      { name: 'mycli', commands: { newer: { desc: 'Only when beta is on', run() {} } } },
+      { gates: 'all' }
+    );
+    const gatedOne = await commandSurface(
+      {
+        name: 'mycli',
+        features: { betaflag: {} },
+        commands: { newer: { desc: 'Only when beta is on', feature: 'betaflag', run() {} } },
+      },
+      { gates: 'all' }
+    );
+    expect(snapshotJson(gatedOne)).not.toBe(snapshotJson(ungated));
+  });
+});
