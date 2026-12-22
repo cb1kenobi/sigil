@@ -1387,18 +1387,27 @@ async function parseArgv(state: ParseState): Promise<void> {
  * Whether a spelling is one a feature turned off, in a context that would have read it and
  * with no active option in the chain that claims it.
  *
+ * Nor is it asked of the spelling alone: `--dryRun` and `--dry_run` write the destination
+ * `--dry-run` did, so an option that was turned off is refused by the destination it had,
+ * unless an active option owns that destination.
+ *
  * @param spelling - The token, as typed.
+ * @param dest - The destination it would write.
  * @param contexts - The chain, innermost first.
  * @returns Whether it is refused.
  */
-function isDisabledSpelling(spelling: string, contexts: readonly InternalCommand[]): boolean {
+function isDisabledSpelling(
+  spelling: string,
+  dest: string,
+  contexts: readonly InternalCommand[]
+): boolean {
   let disabled = false;
   for (const ctx of contexts) {
     const { options } = ctx[Internal];
-    if (options.find(spelling) !== undefined) {
+    if (options.find(spelling) !== undefined || options.find(dest) !== undefined) {
       return false;
     }
-    disabled ||= options.disabled(spelling);
+    disabled ||= options.disabled(spelling, dest);
   }
   return disabled;
 }
@@ -1442,7 +1451,7 @@ function parseUnknownOptions(state: ParseState): void {
       // an option a feature turned off is not declared, and is not an undeclared option
       // either: it is the one spelling `allowUnknownOptions` does not pass through, and it is
       // refused as plainly as with the pass-through off -- with nothing to say a feature exists
-      if (!allowed || isDisabledSpelling(m[0], state.contexts)) {
+      if (!allowed || isDisabledSpelling(m[0], camelCase(m[1] ?? m[2]), state.contexts)) {
         throw new UsageError(
           unknownOption(subject, state.contexts, state.settings),
           'unknown-option'

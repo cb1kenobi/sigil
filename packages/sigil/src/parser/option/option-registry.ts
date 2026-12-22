@@ -1,5 +1,6 @@
 import { gatedOff } from '../../features/slot.js';
 import { Internal, InternalOption, Option } from '../../types.js';
+import { camelCase } from '../../util/camel-case.js';
 import { diagnostic } from '../../util/diagnostic.js';
 import { escapeControls } from '../../util/escape-controls.js';
 import { assertOwnCopy } from '../../util/foreign-internal.js';
@@ -36,6 +37,8 @@ export class OptionRegistry extends Map<string, InternalOption> {
    * walks the options meets one.
    */
   #disabled = new Set<string>();
+  /** The destinations of those options, which another spelling of the same word reaches. */
+  #disabledDests = new Set<string>();
   #lookup: Record<string, string> = Object.create(null);
   /** The options `addSync()` was asked to build without locking, until `lockPending()`. */
   #unlocked: InternalOption[] | undefined;
@@ -86,6 +89,7 @@ export class OptionRegistry extends Map<string, InternalOption> {
       for (const spelling of [...opt[Internal].long, ...opt[Internal].short]) {
         this.#disabled.add(spelling);
       }
+      this.#disabledDests.add(camelCase(name));
       return;
     }
 
@@ -215,10 +219,12 @@ export class OptionRegistry extends Map<string, InternalOption> {
    *
    * @internal
    * @param spelling - A token as typed, dashes included.
+   * @param dest - The destination that token would write, so that `--dryRun` and
+   *   `--dry_run` are the option `--dry-run` was rather than a way round it.
    * @returns Whether it was one.
    */
-  disabled(spelling: string): boolean {
-    return this.#disabled.has(spelling);
+  disabled(spelling: string, dest?: string): boolean {
+    return this.#disabled.has(spelling) || (dest !== undefined && this.#disabledDests.has(dest));
   }
 
   find(name?: string): InternalOption | undefined {

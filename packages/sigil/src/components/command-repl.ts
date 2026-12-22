@@ -31,6 +31,7 @@ import type { Completion, LinePlace, Pending, Usage } from '../completion/comman
 import { splitWords } from '../completion/words.js';
 import { box, type Element, paragraph, text as textNode, type TextRun } from '../element/index.js';
 import { errorExitCode } from '../error-handler.js';
+import { currentFeatures } from '../features/slot.js';
 import { loadCatalog } from '../i18n/index.js';
 import { State } from '../signals/index.js';
 import { terminal as defaultTerminal } from '../terminal/index.js';
@@ -392,6 +393,9 @@ export async function commandLine(opts: CommandLineOptions): Promise<CommandLine
           () =>
             main({
               argv: splitWords(line).words.map((word) => word.value),
+              // what the app this runs in decided, for a line that is a `main()` of its own and is
+              // handed none of the app's config or function -- the answer the completer follows
+              ...decided(),
               importModule,
               locale,
               schema: hosted(withValueCapture(replSchema, ran)),
@@ -638,6 +642,22 @@ function withValueCapture(schema: Schema, ran: { format?: string; value?: unknow
     }
   };
   return { ...schema, hooks: { ...schema.hooks, afterRun } };
+}
+
+/**
+ * What the app the REPL runs in has decided about its features, as an option for the `main()`
+ * a line is: that run reads the environment itself, and the app's config and function are not
+ * its to be handed.
+ *
+ * @returns `decideFeatures`, or nothing where no run's features are in force.
+ */
+function decided(): { decideFeatures?: () => Record<string, boolean> } {
+  const held = currentFeatures();
+  if (!held) {
+    return {};
+  }
+  const answers = Object.fromEntries(held.list().map((it) => [it.name, it.value]));
+  return { decideFeatures: () => answers };
 }
 
 /**

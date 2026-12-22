@@ -1,9 +1,13 @@
 import { openCommandLine } from '../../src/completion/command-line.js';
+import { currentFeatures, installFeatures, withFeatures } from '../../src/features/slot.js';
+import { FeatureStore } from '../../src/features/store.js';
 import { getFeature, listFeatures, setFeature } from '../../src/index.js';
+import { commandSurface } from '../../src/reference/surface.js';
 import { createRoot, useFeature } from '../../src/renderer/index.js';
 import { Computed } from '../../src/signals/index.js';
 import { runCommand } from '../../src/testing/command.js';
 import type { AppOptions, Schema } from '../../src/types.js';
+import { sigilPackage } from '../extensions/fixtures.js';
 import { tempDir } from '../temp.js';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -284,9 +288,11 @@ describe('the sources of a feature', () => {
   });
 
   it('should match a name exactly', async () => {
-    const out = await ran(['deploy2'], 'new-deploy');
+    for (const list of ['new-deploy', 'newdeploy', 'NEWDEPLOY']) {
+      const out = await ran(['deploy2'], list);
 
-    expect(out.err).toContain('Unexpected argument "deploy2"');
+      expect(out.err, list).toContain('Unexpected argument "deploy2"');
+    }
   });
 
   it('should read SIGIL_FEATURES for a schema with no name', async () => {
@@ -301,11 +307,14 @@ describe('the sources of a feature', () => {
 
   it('should read the variable settings.featuresEnv names, and none for false', async () => {
     vi.stubEnv('ACME_FLAGS', 'newDeploy');
-    vi.stubEnv('DEMO_FEATURES', 'newDeploy');
+    // the schema's own variable says it too, so that a `featuresEnv` ignored would still pass
+    // the second half and not this one
+    vi.stubEnv('DEMO_FEATURES', '');
     const named = await runCommand({
       argv: ['deploy2'],
       schema: gated({ settings: { featuresEnv: 'ACME_FLAGS' } }),
     });
+    vi.stubEnv('DEMO_FEATURES', 'newDeploy');
     const none = await runCommand({
       argv: ['deploy2'],
       schema: gated({ settings: { featuresEnv: false } }),
@@ -620,5 +629,228 @@ describe('useFeature()', () => {
     });
 
     expect(seen).toEqual([false]);
+  });
+});
+
+describe('an option behind a feature, spelled another way', () => {
+  /** `dryRun` is the destination of `--dry-run`, and `--verbose` is a second option's own. */
+  const schema = (): Schema =>
+    ({
+      commands: {
+        go: {
+          options: {
+            '--dry-run': { feature: 'f' },
+            '--quiet': { feature: 'f', name: 'verbose' },
+            '-v, --verbose': { desc: 'Active, with the destination a gated option shares' },
+          },
+          run: ({ argv }) => ({ ...argv }),
+        },
+        plain: {
+          options: { '--dry-run': { feature: 'f' }, '--quiet': { feature: 'f', name: 'loud' } },
+          run: ({ argv }) => ({ ...argv }),
+        },
+      },
+      features: { f: {} },
+      name: 'demo',
+    }) as Schema;
+
+  it('should refuse the camel and snake cases of a spelling it refuses, and its destination', async () => {
+    vi.stubEnv('DEMO_FEATURES', '');
+    for (const spelling of ['--dryRun', '--dry_run']) {
+      const out = await runCommand({ argv: ['plain', spelling], schema: schema() });
+
+      expect(out.code, spelling).toBe(2);
+      expect(out.err, spelling).toContain('Unknown option');
+    }
+    const loud = await runCommand({ argv: ['plain', '--loud'], schema: schema() });
+
+    expect(loud.code).toBe(2);
+  });
+
+  it('should still read a spelling an active option owns, though a gated one shares the destination', async () => {
+    vi.stubEnv('DEMO_FEATURES', '');
+    const out = await runCommand({ argv: ['go', '--verbose'], schema: schema() });
+
+    expect(out.result).toMatchObject({ ok: true, value: { verbose: true } });
+  });
+});
+
+describe('an extension that declares features', () => {
+  it('should mount, and neither refuse nor name a feature the host does not declare', async () => {
+    const dir = sigilPackage('features', {
+      module:
+        "export default { features: { ext: {} }, commands: { hello: { feature: 'ext', run: () => 'hi' }, other: { run: () => 'o' } } };\n",
+    });
+    const schema = { extensions: { deploy: dir }, name: 'demo' } as Schema;
+    const out = await runCommand({ argv: ['deploy', 'other'], schema });
+    const help = await runCommand({ argv: ['deploy', '--help'], schema });
+
+    expect(out.err).not.toMatch(/SIGIL_FEATURE|feature/iu);
+    expect(out.result).toEqual({ ok: true, value: 'o' });
+    expect(help.err + help.out).not.toMatch(/SIGIL_FEATURE|\bext\b.*feature/iu);
+  });
+
+  it('should not be governed by a host feature of the same name', async () => {
+    vi.stubEnv('DEMO_FEATURES', '');
+    const dir = sigilPackage('features-same', {
+      module: "export default { commands: { hello: { feature: 'f', run: () => 'hi' } } };\n",
+    });
+    const out = await runCommand({
+      argv: ['deploy', 'hello'],
+      schema: { extensions: { deploy: dir }, features: { f: {} }, name: 'demo' } as Schema,
+    });
+
+    expect(out.result).toEqual({ ok: true, value: 'hi' });
+  });
+});
+
+describe('a command line read outside a call', () => {
+  /** The words a completion popup offers for a line. */
+  async function offered(schema: Schema, line: string): Promise<string[]> {
+    const reader = await openCommandLine({ pause: 0, schema });
+    const done = await reader.complete(line, line.length, new AbortController().signal);
+    return (done?.items ?? []).map((one) => one.label);
+  }
+
+  it('should leave out what the declared defaults leave off, with no call behind it', async () => {
+    const seen = await offered(gated(), '');
+
+    expect(seen).toContain('deploy');
+    expect(seen).not.toContain('deploy2');
+  });
+
+  it('should offer a command a feature turned on at declaration', async () => {
+    const schema = gated({ features: { newDeploy: { default: true } } });
+
+    expect(await offered(schema, '')).toContain('deploy2');
+  });
+
+  it('should hold a host that turned a feature on to it', async () => {
+    let seen: string[] = [];
+    vi.stubEnv('DEMO_FEATURES', 'newDeploy');
+    await runCommand({
+      argv: ['probe'],
+      schema: {
+        ...gated(),
+        commands: {
+          ...(gated().commands as Record<string, never>),
+          probe: {
+            async run({ schema }) {
+              seen = await offered(schema, '');
+            },
+          },
+        },
+      } as Schema,
+    });
+
+    expect(seen).toContain('deploy2');
+  });
+});
+
+describe('a surface read outside a call', () => {
+  it('should answer the defaults for gates: current, rather than every declaration', async () => {
+    const surface = await commandSurface(gated(), { gates: 'current' });
+    const names = JSON.stringify(surface);
+
+    expect(names).toContain('deploy');
+    expect(names).not.toContain('deploy2');
+  });
+});
+
+describe('two calls that overlap', () => {
+  /** A call that holds a store of its own until told to let go. */
+  function held(declared: Record<string, boolean>) {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((done) => {
+      release = done;
+    });
+    let installed: () => void = () => {};
+    const ready = new Promise<void>((done) => {
+      installed = done;
+    });
+    const store = new FeatureStore(
+      new Map(Object.entries(declared).map(([name, value]) => [name, { default: value }]))
+    );
+    const call = withFeatures(async () => {
+      installFeatures(store);
+      installed();
+      await gate;
+    });
+    return { call, ready, release, store };
+  }
+
+  it('should leave the later call current when the earlier one ends first', async () => {
+    const a = held({ a: true });
+    await a.ready;
+    const b = held({ b: true });
+    await b.ready;
+    a.release();
+    await a.call;
+
+    expect(currentFeatures()).toBe(b.store);
+
+    b.release();
+    await b.call;
+
+    expect(currentFeatures()).toBeUndefined();
+  });
+
+  it('should leave the earlier call current when the later one ends first', async () => {
+    const a = held({ a: true });
+    await a.ready;
+    const b = held({ b: true });
+    await b.ready;
+    b.release();
+    await b.call;
+
+    expect(currentFeatures()).toBe(a.store);
+
+    a.release();
+    await a.call;
+
+    expect(currentFeatures()).toBeUndefined();
+    expect(listFeatures()).toEqual([]);
+  });
+});
+
+describe('a config value that is not a boolean', () => {
+  it('should be a message for the person running the program, not a crash', async () => {
+    const out = await runCommand({
+      argv: ['go'],
+      config: { get: (path: string) => (path === 'features.f' ? 'yes' : undefined) },
+      schema: {
+        commands: { go: { run: () => 'ok' } },
+        features: { f: {} },
+        name: 'demo',
+      } as Schema,
+    });
+
+    expect(out.code).toBe(1);
+    expect(out.err).not.toMatch(/\n\s+at /u);
+  });
+});
+
+describe('a module gate that is not the placeholder’s', () => {
+  it('should hold when the placeholder names another feature', async () => {
+    const dir = tempDir('sigil-features-');
+    mkdirSync(join(dir, 'commands'));
+    writeFileSync(
+      join(dir, 'commands', 'x.js'),
+      "export default { feature: 'b', run: () => 'x' };\n"
+    );
+    writeFileSync(join(dir, 'commands', 'commands.json'), JSON.stringify({ x: { feature: 'a' } }));
+    const schema = {
+      baseDir: dir,
+      commands: './commands',
+      features: { a: { default: true }, b: {} },
+      name: 'demo',
+    } as Schema;
+    vi.stubEnv('DEMO_FEATURES', '');
+    const off = await runCommand({ argv: ['x'], schema });
+    vi.stubEnv('DEMO_FEATURES', 'b');
+    const on = await runCommand({ argv: ['x'], schema });
+
+    expect(off.err).toContain('Unexpected argument "x"');
+    expect(on.result).toEqual({ ok: true, value: 'x' });
   });
 });

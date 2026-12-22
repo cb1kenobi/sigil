@@ -70,9 +70,8 @@
  */
 
 import { choiceTokens, listedTokens, segmentFor, tokensFor } from '../completion/spec.js';
-import { declaredFeatures } from '../features/resolve.js';
-import { installFeatures, withFeatures } from '../features/slot.js';
-import { FeatureStore } from '../features/store.js';
+import { defaultFeatures } from '../features/defaults.js';
+import { hasFeatureStore, installFeatures, withFeatures } from '../features/slot.js';
 import { initCommand } from '../parser/command/init-command.js';
 import { GatedOffError, loadCommand } from '../parser/command/load-command.js';
 import type { OptionRegistry } from '../parser/option/option-registry.js';
@@ -607,13 +606,15 @@ export async function commandSurface(
 
   // what an agent is offered is what this run's user could type, so a call already under
   // `main()` reads the features it resolved
-  if (options.gates === 'current') {
+  // and one that is not under a `main()` has no run to read, so it is the defaults, which is what a
+  // page is, rather than every declaration there is
+  if (options.gates === 'current' && hasFeatureStore()) {
     return surfaceOf(schema, options, false);
   }
 
   return withFeatures(async () => {
-    if (!gates && schema?.features !== undefined) {
-      installFeatures(new FeatureStore(declaredFeatures(schema)));
+    if (!gates) {
+      installFeatures(defaultFeatures(schema));
     }
     return surfaceOf(schema, options, gates);
   });

@@ -1,3 +1,4 @@
+import { CLIError } from '../util/cli-error.js';
 import { escapeControls } from '../util/escape-controls.js';
 import type { DeclaredFeature, FeatureReader } from './slot.js';
 import type { FeatureConfig, FeatureInfo, FeatureSource } from './types.js';
@@ -178,7 +179,7 @@ export class FeatureStore implements FeatureReader {
     }
     if (typeof value !== 'boolean') {
       // the person's own config, so a message for them rather than a developer error
-      throw new TypeError(
+      throw new CLIError(
         `Expected features.${escapeControls(name)} in the config to be true or false`
       );
     }

@@ -1,4 +1,5 @@
 import debug from '../debug/index.js';
+import { mountChains } from '../extensions/chain.js';
 import { diagnostic } from '../util/diagnostic.js';
 import { escapeControls } from '../util/escape-controls.js';
 import type { FeatureInfo, FeatureName } from './types.js';
@@ -73,8 +74,12 @@ interface Slot {
 }
 
 const slots = new AsyncLocalStorage<Slot>();
-/** The latest store installed and not yet released, for a reader that lost its slot. */
-let latest: FeatureReader | undefined;
+/**
+ * Every store installed and not yet released, oldest first, for a reader that lost its slot:
+ * the newest is the app that is running. A list rather than one variable, because calls end in
+ * any order and a store that left has to come out of it wherever it stands.
+ */
+const live: FeatureReader[] = [];
 
 /**
  * Runs one `main()` call in a slot of its own, and lets go of its store when it ends.
@@ -84,13 +89,15 @@ let latest: FeatureReader | undefined;
  */
 export async function withFeatures<T>(body: () => Promise<T>): Promise<T> {
   const slot: Slot = {};
-  const before = latest;
   try {
     return await slots.run(slot, body);
   } finally {
-    slot.store?.dispose();
-    if (latest === slot.store) {
-      latest = before;
+    if (slot.store) {
+      slot.store.dispose();
+      const at = live.lastIndexOf(slot.store);
+      if (at >= 0) {
+        live.splice(at, 1);
+      }
     }
   }
 }
@@ -107,15 +114,38 @@ export function inFeatureSlot(): boolean {
  */
 export function installFeatures(store: FeatureReader): void {
   const slot = slots.getStore();
-  if (slot) {
-    slot.store = store;
+  if (!slot) {
+    return;
   }
-  latest = store;
+  // one store per call: a second install replaces the first, which leaves the list
+  const was = slot.store === undefined ? -1 : live.lastIndexOf(slot.store);
+  if (was >= 0) {
+    live.splice(was, 1);
+  }
+  slot.store = store;
+  live.push(store);
+}
+
+/** Whether the call this runs in has a store, which is whether anything it builds is gated. */
+export function hasFeatureStore(): boolean {
+  return slots.getStore()?.store !== undefined;
+}
+
+/**
+ * Runs a body with a store in force, for what builds a tree outside any call's own slot --
+ * a command line a REPL reads against, which loads a command when a word asks for it.
+ *
+ * @param store - What gates the declarations the body builds.
+ * @param body - The work.
+ * @returns What it returns.
+ */
+export function runInFeatures<T>(store: FeatureReader, body: () => T): T {
+  return slots.run({ store }, body);
 }
 
 /** The store of the call this runs in, or of the latest that is still running. */
 export function currentFeatures(): FeatureReader | undefined {
-  return slots.getStore()?.store ?? latest;
+  return slots.getStore()?.store ?? live.at(-1);
 }
 
 /**
@@ -141,6 +171,13 @@ export function gatedOff(feature: unknown, where: () => string): boolean {
       'SIGIL_FEATURE_INVALID',
       `Expected the feature of ${where()} to be the name of a declared feature, not ${escapeControls(feature)}`
     );
+  }
+
+  // a mounted extension declares features of its own, which the host's schema does not and
+  // cannot be made to: its gates are not applied and not refused, since a working app must not
+  // become unmountable, and its `features` are not read
+  if (mountChains.getStore() !== undefined) {
+    return false;
   }
 
   const store = slots.getStore()?.store;

@@ -4553,6 +4553,34 @@ every declaration.
   that declares `features` with no `name` and no `settings.featuresEnv` (the variable would
   be `SIGIL_FEATURES`, which every app reads), and about a `feature` it cannot read as a
   string literal.
+- **A refused option is refused by its destination too.** `--dryRun` and `--dry_run` write the
+  destination `--dry-run` did, so the registry keeps `camelCase(name)` of each option it
+  declined beside the spellings, and `isDisabledSpelling()` refuses either -- unless an
+  active option in the chain owns the spelling or the destination (`-v, --verbose` beside a
+  gated `--quiet` that shares `verbose`), in which case the active declaration wins.
+- **A mounted extension's gates are not applied, and its `features` are not read.**
+  `gatedOff()` answers `false` inside a mounted extension's build (`mountChains`): the
+  extension's schema declares features the host's does not, so refusing would make a working
+  app unmountable and would print a feature name to the end user, and a host feature of the
+  same name must not silently govern it. Failing open is the documented answer; per-extension
+  stores are a follow-up.
+- **What is built with no `main()` call is gated by the declared defaults, and by the host's
+  answers when there is a host.** `openCommandLine()` takes the host's store when it declares
+  every name the schema does and `defaultFeatures(schema)` otherwise, and runs its imports in
+  that store so a command loaded later is gated too. `commandSurface(.., { gates: 'current' })`
+  falls back to the defaults outside a call, and the REPL forwards what the host decided to
+  each line's own `main()` through `decideFeatures`. Completion scripts generated outside any
+  `main()` still see everything (the toolchain's reading), which is a follow-up.
+- **`currentFeatures()` is the call's own store, else the newest one still live.** Calls end in
+  any order, so the fallback is a list a store leaves wherever it stands rather than one
+  variable restored on exit.
+- **A config value that is not a boolean is a `CLIError`.** It is a message about a file the
+  person running the program may have written, so it is printed without a stack, and exits 1.
+- **A module-only gate differs from a placeholder gate in two places an end user can see.**
+  The command is listed until the module loads, and "Did you mean" and `help <command>` can
+  answer differently for it (the module is read to answer). Put the gate on the placeholder or
+  in `commands.json` where either matters. The module's gate is checked even when the
+  placeholder names a different feature.
 - **Not done, and why.** The type of a `feature:` is `FeatureName`, which is `string` until
   an app augments the empty `FeatureNames` interface, so a typo is the runtime's
   `SIGIL_FEATURE_UNKNOWN` and not the compiler's; inferring the names from the sibling

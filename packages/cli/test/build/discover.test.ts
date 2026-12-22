@@ -963,7 +963,7 @@ export default {
           ['error', 'Expected feature in "wrong" command to be a string'],
           [
             'warning',
-            'the "computed" command\'s "feature" is computed rather than a string literal, so it cannot be read at build time; the built app will list it whether or not the feature is on, until its module loads',
+            'the "computed" command\'s "feature" is computed rather than a string literal, so it cannot be read at build time; the built app will list it whether or not the feature is on, until its module loads, and it is gated after that only if the module declares the feature as well',
           ],
         ]);
       });

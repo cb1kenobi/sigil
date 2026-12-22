@@ -439,7 +439,7 @@ async function loadInChain(
     // that is not there would. The same words as a token nothing took, and nothing in them
     // says why. A routed command's gate belongs in its `commands.json`, where the parent
     // reads it before this, and `sigil check` says so
-    if (cmd.feature === undefined && loaded.feature !== undefined) {
+    if (loaded.feature !== undefined) {
       const shown = escapeControls(cmd.name);
       if (gatedOff(loaded.feature, () => `the "${shown}" command`)) {
         throw new GatedOffError(__`Unexpected argument "${shown}"`);

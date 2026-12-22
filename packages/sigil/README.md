@@ -1228,7 +1228,8 @@ feature, and a feature that is on shows exactly as it would with no gate.
    there is no `name`, which every sigil app reads, so name the app.
    `settings: { featuresEnv: 'DEPLOYER_ON' }` chooses another, and `false` reads none.
 2. the config handed to `main({ config })`, at `features.newShip` -- a `Config`, or
-   anything with a synchronous `get(path)`. A value that is not a boolean throws.
+   anything with a synchronous `get(path)`. A value that is not a boolean is a `CLIError`: a
+   message for the person who wrote the file, with no stack.
 3. the app's own function, `main({ decideFeatures })`, called once before argv is read
    and awaited if it is async: an account, a remote flag service, a file. It returns an
    object of booleans, and it is not called when the first two have already decided
@@ -1267,6 +1268,11 @@ registered when the schema is, so it is for a test and for the code that reads
 | `FeatureSource`      | `'environment'`, `'set'`, `'config'`, `'decided'` or `'default'`                                                                 |
 | `FeatureConfig`      | what `main({ config })` takes: a `Config`, or anything with a synchronous `get(path)`                                            |
 | `FeatureDecider`     | `main({ decideFeatures })`: `(declared) => { [name]: boolean }`, or a promise of one                                             |
+
+A schema an extension mounts is outside all of this: its `features` are not read, and a
+`feature` inside it is neither applied nor refused. A command line a REPL or a completion
+popup reads against is gated by the host's answers, or by the declared defaults where there
+is no host.
 
 A command module that says `feature` only inside itself is gated once it loads, and
 until then a routed command is listed, so name the gate where it is read before

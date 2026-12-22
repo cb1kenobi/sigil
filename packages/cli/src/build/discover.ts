@@ -1542,7 +1542,7 @@ function placeholderRouting(
   // `features` does not declare is the runtime's error and is not asked here
   const gate = unknown(
     'feature',
-    'the built app will list the command, and anything it declares, whether or not the feature is on, until its module loads'
+    'the built app will list the command, and anything it declares, whether or not the feature is on, until its module loads, and it is gated after that only if the module declares the feature as well'
   );
   if (gate) {
     const read = value(gate);
@@ -1560,7 +1560,7 @@ function placeholderRouting(
     } else {
       diagnostics.push({
         ...locate(parsed, (read ?? gate).start),
-        message: `the "${name}" command's "feature" is computed rather than a string literal, so it cannot be read at build time; the built app will list it whether or not the feature is on, until its module loads`,
+        message: `the "${name}" command's "feature" is computed rather than a string literal, so it cannot be read at build time; the built app will list it whether or not the feature is on, until its module loads, and it is gated after that only if the module declares the feature as well`,
         severity: refusal ? 'error' : 'warning',
       });
     }
