@@ -383,8 +383,6 @@ describe('keyHelp', () => {
       const term = createTestTerminal({ columns, rows: 4 });
       const app = runApp(
         () => {
-          // always there under `runApp()` over a terminal, and typed as possibly
-          // missing for the app that has none
           const input = useApp().input;
           input.bind('up', () => {}, { description: 'move', priority: 5 });
           input.bind('down', () => {}, { description: 'move', priority: 5 });

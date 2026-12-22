@@ -55,7 +55,8 @@ has one home and these are the four a screen is made from: `app` runs it,
 `element` builds the tree, `renderer` is what a component does while it runs, and
 `signals` holds the state. This is the block to start from. The [skill](../skills/sigil/SKILL.md) carries the same
 text, and the apps `sigil new --tui` writes take their names from it. Keep the names a
-file uses and delete the rest:
+file uses and delete the rest. (An app written in the `ui` tag also takes `ui` from
+`@ttylabs/sigil/template`.)
 
 ```ts
 // the import block

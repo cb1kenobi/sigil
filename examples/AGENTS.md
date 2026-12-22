@@ -3440,12 +3440,12 @@ throwing `Error` for everything and leaving the class to the one place it matter
   today. It is there because the message is for them and because a copy of the code that lets one
   escape then prints right. The file manager's `Refused` stays a plain `Error` subclass: it is
   only ever thrown inside `act()` and is how a warning is told from an error there.
-- **A plain `Error`, on purpose.** Every `The <app> needs keys: run it with runApp() on a
-  terminal`: `useApp().input` is `undefined` only when `runApp()` refused to start, and it
-  refuses **before** the component is called, with a `CLIError` of its own. So the guard is
-  unreachable under `runApp()`; what reaches it is a component run some other way -- one given an `AppContext` with
-  no `input`, as a test or an embedder can -- which is the program being wrong, and a stack is the
-  thing for that. The dashboard's `DataTable() returned an element it has no control for` is an
+- **A plain `Error`, on purpose.** There used to be a `The <app> needs keys: run it with
+  runApp() on a terminal` guard in every example, over `useApp().input`, and SIG-1270 took them
+  out: `runApp()` refuses to start before the component is called, with a `CLIError` of its own,
+  and `useApp()` is typed to say so, so a body has a router and the guard was dead code that the
+  type no longer asked for. What is left that throws a plain `Error` is the two `measure` scripts,
+  which read `app.input` off the handle `runApp()` _returns_ and so still check it. The dashboard's `DataTable() returned an element it has no control for` is an
   invariant. The two `measure` scripts (`log-browser/scripts/measure.ts`,
   `system-monitor/stress/measure.js`) are run by hand by the person changing the app.
 - **Pinned by `a file that cannot be read` in `log-browser/test/entry.test.ts`**, which spawns

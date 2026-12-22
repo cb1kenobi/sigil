@@ -112,8 +112,12 @@ describe('the import block', () => {
 
   it('should be what the example the guide quotes takes its names from', () => {
     const strays: string[] = [];
-    for (const file of ['src/root.tsx', 'src/root.ui.ts']) {
+    for (const file of ['src/index.ts', 'src/root.tsx', 'src/root.ui.ts', 'src/ui.ts']) {
       const source = readFileSync(join(root, 'examples/hello', file), 'utf-8');
+      // and it has to take something from the four, or this has read nothing
+      expect(imports(source).some(({ specifier }) => BLOCK_SPECIFIERS.includes(specifier))).toBe(
+        true
+      );
       strays.push(...unlisted(source).map((stray) => `${file} ${stray}`));
     }
     expect(strays).toEqual([]);

@@ -1573,8 +1573,9 @@ it.
   terminal on both ends. That app never calls its component, so a body -- which is the
   only place `useApp()` can be called -- always has one. `useApp()` therefore returns
   `App & { readonly input: InputRouter }`, a type-only narrowing with one cast behind
-  it, where the one provider of `AppContext` is the line in `runApp()` that comes after
-  the refusal has returned. What `runApp()` returns keeps `InputRouter | undefined`,
+  it, where the one provider of `AppContext` in the repository is the line in `runApp()` that
+  comes after the refusal has returned (`AppContext` is public, and an embedder that provides
+  it with an `App` of its own has made its own promise about `input`). What `runApp()` returns keeps `InputRouter | undefined`,
   because that is where a refusal shows, and `AppContext` itself stays `App | undefined`
   for the component that works with or without an app. `app.input?.` still compiles
   on the narrowed handle, so nothing broke; the examples, demos and docs that used it
@@ -1588,7 +1589,9 @@ it.
   from each. A barrel would be a second home for all of them, so the cost is paid in
   documentation: the block is written once, in `docs/full-screen-apps.md`. The skill must
   carry the same text, and what `sigil new --tui` writes and `examples/hello` import must
-  come from those four subpaths and only name what the block lists there
+  take only the names the block lists, from the subpath it lists them under, wherever they
+  take one from those four (a scaffold also imports `/components/panel`, `/template` and the
+  like, which the block does not cover)
   (`packages/cli/test/import-block.test.ts`, which reads the block out of the guide rather
   than carrying a copy of it). A scaffold imports only the names it uses, since an unused
   import is a lint error, so it is held to the block's names rather than to its text.

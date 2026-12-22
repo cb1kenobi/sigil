@@ -588,8 +588,9 @@ export function useApp(): App & { readonly input: InputRouter } {
       'useApp() was called outside runApp(): read it in a component body under one'
     );
   }
-  // the one provider is `runApp()`, which provides `app` after the refusal has returned
-  // -- so an `app` that is here is one whose `input` was built
+  // the one provider in this repository is `runApp()`, which provides `app` after the
+  // refusal has returned, so an `app` that is here is one whose `input` was built. An
+  // embedder that provides `AppContext` with an app of its own is on its own for that
   return app as App & { readonly input: InputRouter };
 }
 

@@ -51,17 +51,14 @@ export function App() {
   const name = TextField({ onSubmit: save, value: form.fields.name.value });
   const email = TextField({ onSubmit: save, value: form.fields.email.value });
   // an error shows once somebody has left the field, not while they are still typing
-  const input = app.input;
-  if (input !== undefined) {
-    touchOnLeave(
-      input.focus.current,
-      form,
-      new Map([
-        [name, 'name'],
-        [email, 'email'],
-      ])
-    );
-  }
+  touchOnLeave(
+    app.input.focus.current,
+    form,
+    new Map([
+      [name, 'name'],
+      [email, 'email'],
+    ])
+  );
 
   onMount(() => app.input.focus.focus(name));
 ```
