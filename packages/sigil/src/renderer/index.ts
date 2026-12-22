@@ -37,7 +37,7 @@ import { type CanvasBackend, createInlineCanvas, type Selection } from '../canva
 import { paintSelection, selectionRuns, selectionText } from '../canvas/selection.js';
 import { createTree, type Element, paint, type Tree } from '../element/index.js';
 import { settleResized, settleStyles } from '../element/paint.js';
-import { overlaps } from '../element/scroll.js';
+import { overlaps, revealAfterLayout, takeReveal } from '../element/scroll.js';
 import { selectableAt } from '../element/selection.js';
 import { errorHandler as defaultErrorHandler } from '../error-handler.js';
 import type { Capabilities, DetectOptions } from '../input/capabilities.js';
@@ -1125,6 +1125,10 @@ export function render(component: () => Element, opts: RenderOptions = {}): Rend
     //    state really did change and the selector really would match, and the
     //    frame was simply never asked
     const marks = drainMarks();
+    // what a `scrollIntoView()` since the last frame left for the layout (SIG-1376). Taken
+    // here, with the marks it came with, so that it is paid by the frame its own paint
+    // mark asked for and by no later one
+    const reveal = takeReveal(tree);
     const update = settleStyles(root, restyler);
 
     // 2a. the animation, which sits between the cascade and the screen: the
@@ -1221,6 +1225,32 @@ export function render(component: () => Element, opts: RenderOptions = {}): Rend
       // (SIG-771): nothing known when the whole frame is asked for, a rule of its own
       layoutInto(full ? undefined : layoutChanges(marks, update.layout, animated.layout));
 
+      // the same three steps the frame already took, in the same order and through the same
+      // two functions: hand the marks over, settle the styles, show the animator what moved
+      // and present what it answers, then lay out what that reached. What the second settle's
+      // `Update` carries that the first's could not is the rows a handler just built, which
+      // is the whole of why `animate()` is given it. A function because two things lay out a
+      // second time -- the resize handlers and a reveal -- and they must not come to disagree
+      // about what that is
+      const settleAgain = (): void => {
+        const again = drainMarks();
+        const settled = settleStyles(root, restyler);
+        const second = animate(settled.paint);
+        layoutInto(layoutChanges(again, settled.layout, second.layout));
+      };
+
+      // what `scrollIntoView()` read off the layout before this one (SIG-1376). A handler
+      // that changes the content of a scroll box and moves the focus in one go asked about
+      // boxes the change had not yet moved, so the view was left on the row's old
+      // position; it is looked at again against the boxes just written, which is the
+      // whole of why the request was kept. Before the handlers below because a scroll it
+      // makes is one they hear -- a windowed list re-windows for it exactly as it does for
+      // a wheel notch -- and laid out again only where it moved something, which is the
+      // rare frame, since an element already on screen asks for nothing
+      if (reveal && revealAfterLayout(reveal)) {
+        settleAgain();
+      }
+
       // and again for anything the layout gave a size it did not know about, where
       // that changed the tree. The offset is not the only input to a windowed list's
       // window -- the viewport's *height* is the other, and nothing knows that
@@ -1238,17 +1268,7 @@ export function render(component: () => Element, opts: RenderOptions = {}): Rend
       // the style they already had and the content box's extent describes the
       // window that has gone. Draining is also what forgets the rows the new
       // window displaced in this frame rather than the next
-      settleResized(resized, () => {
-        const again = drainMarks();
-        // the same three steps the frame already took, in the same order and
-        // through the same two functions: hand the marks over, settle the styles,
-        // show the animator what moved and present what it answers. What the second
-        // settle's `Update` carries that the first's could not is the rows a handler
-        // just built, which is the whole of why `animate()` is given it
-        const settled = settleStyles(root, restyler);
-        const second = animate(settled.paint);
-        layoutInto(layoutChanges(again, settled.layout, second.layout));
-      });
+      settleResized(resized, settleAgain);
       shiftedUnderSelection();
     }
     if (needPaint) {

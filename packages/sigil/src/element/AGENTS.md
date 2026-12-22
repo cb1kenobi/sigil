@@ -994,3 +994,65 @@ nothing a layout would read has moved.
   the repository does -- now gets a `TypeError` where it used to write to a set that was
   discarded. `isEmpty()` names all eight sets, and `text-measure.test.ts` marks each kind
   alone so that dropping one fails.
+
+### A scroll into view is asked again after the layout (SIG-1376)
+
+**Was it real?** Yes, and it needs no listener. `scrollIntoView()` reads the target's box
+from the last arrange, so a handler that changes what a scroll box holds and moves the focus
+in the same call asks about a box the change has not yet moved. SIG-1371's second review round
+saw an offset that did not follow the focus out of an `onScroll` handler and guessed this; the
+guess was right about the mechanism and the reach is wider than that probe. The smallest
+reproduction is a four-row `ScrollBox` over a one-row spacer and twenty focusable rows, with a
+key handler on the first row that sets the spacer's `height` to 10 and focuses row 15, read
+after a frame (`test/element/scroll-reveal.test.ts`, through `runApp()` and
+`createTestTerminal()`):
+
+|                                 | `scroll.y` | row 15's box               | on screen                  |
+| ------------------------------- | ---------- | -------------------------- | -------------------------- |
+| before the fix, after the key   | 13         | `y: 16` (the old layout's) |                            |
+| before the fix, after the frame | 13         | `y: 12`                    | **no**, the view is `0..4` |
+| after the fix, after the frame  | 22         | `y: 3`                     | yes                        |
+
+13 is `16 + 1 - 4`, the offset that was right for a layout the same handler had already
+made wrong. The same read sees **no box at all** for a row the handler built and focused in
+one go, and returned `false` without scrolling, which is the other half of the ticket's "two
+focus moves inside one frame across a reflow" and is a test of its own.
+
+**What was decided.** The call keeps the scroll it made, because a caller reads the offset
+straight after it and an `onScroll` handler has always heard it in the middle of the move --
+`focus-ring.test.ts` and `input.test.ts` hold both, and the ring is SIG-1374's file. It also
+leaves a request on the element's tree, and the frame looks again once it has arranged:
+
+- **`scrollIntoView()` records it, not the ring**, so an app calling it by hand gets the same
+  guarantee and `focus-ring.ts` is untouched. One request per tree, the latest, in a
+  `WeakMap` in `scroll.ts` -- not a sixth set on `Marks`, which is public and read by the
+  README, and not a hook on the element, because `onLayout` is a single function that a
+  tooltip already owns. The request asks for a frame with a paint mark, which is what makes
+  it a request for **one** frame.
+- **The frame takes it with the marks and pays it only if it lays out.** `takeReveal()` is
+  next to `drainMarks()` at the top of the frame; after `layoutInto()`, `revealAfterLayout()`
+  runs the same walk against the boxes just written, and a scroll it makes goes through the
+  frame's second settle (`settleAgain()`, which the resize handlers already used), so a
+  windowed list re-windows for it as it does for a wheel notch and the handlers hear it before
+  the paint. A frame that lays nothing out drops the request: its boxes were current when
+  the call read them. A request that outlived its frame would scroll back to a focus the
+  user stopped looking at, the next time anything reflowed.
+- **A later scroll wins.** The request carries the offset of every clipping ancestor as the
+  call left it, and is dropped if any has changed since: a wheel notch, a `PageDown`, or a
+  handler's own `scrollTo()` after the focus is the author's last word, and re-scrolling to
+  the focus would read as a lost key to a fast typist. This is also why nothing hooks
+  `Element.scrollTo()`, the hot path of the wheel.
+- **Where it is a no-op, which is nearly everywhere:** an element already on screen asks for
+  no scroll, so a frame that was right the first time lays out once and a `scrollIntoView()`
+  that was right is not heard twice (`should scroll once for a move the layout was already
+  right about`).
+
+**The limits, said once.** A scroll of one of the target's ancestors that lands between the
+call and the frame and **ends at the same offset** is indistinguishable from none, which is
+harmless: the request then does what it was always going to. A `carried` scroll that an
+effect makes in the same frame -- a pager dropping its oldest rows -- drops the request, which
+is the behaviour from before the request existed. `renderToString()` has no tree and no
+focus, and does not ask. The debug overlay's follow calls `scrollIntoView()` from
+`onFrame()`, which runs before the frame takes its requests, so what it asks is paid by the
+frame it was made in; it keeps its own wait for a row with a box, which it still needs for a
+pane that was hidden.
