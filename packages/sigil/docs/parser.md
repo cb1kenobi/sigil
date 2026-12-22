@@ -617,7 +617,7 @@ commands in it **without loading any module**:
 
 A key is a route's name: a file name without its extension, a subdirectory's
 name, or the name a package's `package.json` gives it. An entry takes `desc`,
-`hidden`, `alias` (a string or a list of strings) and `default`, and they mean
+`hidden`, `alias` (a string or a list of strings), `default` and `feature`, and they mean
 what they mean on a placeholder declared by hand:
 
 - `desc` is what help shows until the module loads, and the module's own `desc`
@@ -631,6 +631,8 @@ what they mean on a placeholder declared by hand:
   the alias, the route and the file, and refuses the whole file.
 - `default: true` runs the command when argv names none of its siblings, and it
   still routes and lists under its own name. Two entries both `default` throw.
+- `feature` gates the command by a feature the schema declares, before its module
+  loads, so it is absent until the feature is on; see [Features](features.md#a-routed-command).
 
 A directory command is described in its parent's `commands.json`, under its own
 name, and what is inside it in its own. Each level's file is read when that level
@@ -638,7 +640,7 @@ is walked, and costs one file read.
 
 The walk still decides what exists. A route with no entry is a command listed by
 name alone, and an entry naming no route is ignored — as is a property that is
-none of the four — so `sigil check` and `sigil build` warn about both. The file
+none of the five — so `sigil check` and `sigil build` warn about both. The file
 may be called `commands.jsonc` instead, and either name is read as JSONC; a
 directory holding both throws. So does a file that does not parse, a property
 of the wrong type or an alias a route's name could not be, naming the file, from source and from `sigil build` alike.

@@ -2,7 +2,7 @@
 
 A feature is a boolean the app declares, and a command, an option or an argument that names it is **absent** until it is on. Until then it is out of help, out of completion, out of "did you mean" and out of `schema`, and typing it is an error. It is how a half-built command ships in a build and stays off for everyone until somebody turns it on.
 
-This page covers declaring a feature and gating a declaration by it, what decides whether it is on, reading one in code, and settling one at build time. `demos/parser/15-features.js` runs all of it.
+This page covers declaring a feature and gating a declaration by it, what decides whether it is on, reading one in code, and settling one at build time. `demos/parser/15-features.js` runs the gates and the list variable.
 
 ## Declare a feature and gate by it
 
@@ -30,7 +30,7 @@ export default {
 - A feature is on or off and nothing else.
 - Naming one that is not declared is a mistake, and the schema refuses it with [`SIGIL_FEATURE_UNKNOWN`](errors.md#sigil_feature_unknown).
 
-Where a feature is not on, the declaration is not registered. `deployer ship` is `Unexpected argument "ship"`. `--turbo` is `Unknown option` even with `allowUnknownOptions` on: it was never an undeclared option, and an app that passed it through would be answering a question the end user cannot see the answer to.
+Where a feature is not on, the declaration is not registered. With `newShip` off, `deployer ship` is `Unexpected argument "ship"`. An option gated by a feature that is off, on a command that is there, is `Unknown option` even with `allowUnknownOptions` on: it was never an undeclared option, and an app that passed it through would be answering a question the end user cannot see the answer to.
 
 Nothing an end user can read names a feature, and a feature that is on shows exactly as it would with no gate.
 
@@ -51,7 +51,7 @@ A command module that says `feature` only inside itself is gated once it loads, 
 Highest first:
 
 1. **The environment's list**, `DEPLOYER_FEATURES=newShip,-dryRuns`. `name` turns one on, `-name` turns it off, and a name nothing declares is ignored. Nothing else about features is read from the environment.
-   - The variable is the schema's `name` upper-cased, with anything that is not a letter, digit or `_` turned into `_`, then `_FEATURES`.
+   - The variable is the schema's `name` upper-cased, with anything that is not an ASCII letter, a digit or `_` turned into `_`, so `my-deployer` reads `MY_DEPLOYER_FEATURES`, then `_FEATURES`.
    - Where there is no `name` it is `SIGIL_FEATURES`, which every sigil app reads, so name the app.
    - `settings: { featuresEnv: 'DEPLOYER_ON' }` chooses another variable, and `false` reads none.
 2. **The config** handed to `main({ config })`, at `features.newShip`. That is a `Config`, or anything with a synchronous `get(path)`. A value that is not a boolean is a `CLIError`: a message for the person who wrote the file, with no stack.
@@ -70,15 +70,13 @@ import { useFeature } from '@ttylabs/sigil/renderer';
 
 getFeature('newShip'); // false, and false for a name nothing declares
 setFeature('newShip', true); // for this run, over everything above
-listFeatures(); // [{ name, desc, default, value, source }], for the app's own `features` command
+listFeatures(); // [{ name, desc, default, value, source }], for a debug screen or a log line
 useFeature('newShip').get(); // a read-only signal, which follows the config
 ```
 
 `setFeature()` changes the answer, not what was already built. Commands and options are registered when the schema is, so `setFeature()` is for a test and for the code that reads `getFeature()`. A feature has to be declared to be set, or the call fails with the same `SIGIL_FEATURE_UNKNOWN`.
 
-## The types
-
-All of these come from `@ttylabs/sigil`:
+## The types, from `@ttylabs/sigil`
 
 | Type                 | What it is                                                                                                                       |
 | -------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
@@ -113,8 +111,6 @@ A feature the environment can turn on is a runtime feature. `sigil build` and `s
 - A name the schema does not declare fails the build, and `sigil check` reports it.
 
 This is **not** yet "no trace". The schema module is bundled whole, so the `features` block, a `feature: 'name'` written in a module and an inline handler are still in the built app.
-
-[`features` in the `sigil.json` guide](sigil-json.md#features) has the full account.
 
 ## Where next
 

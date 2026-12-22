@@ -1201,14 +1201,17 @@ export default {
   name: 'deployer',
   features: { newShip: { desc: 'The v2 pipeline' } },
   commands: {
-    ship: { feature: 'newShip', run: () => console.log('v2 is', getFeature('newShip')) },
+    ship: { feature: 'newShip', run() {} },
+    build: { run: () => console.log(getFeature('newShip') ? 'v2 build' : 'v1 build') },
   },
 };
 ```
 
-What decides one, highest first: the environment (`DEPLOYER_FEATURES=newShip`), the config
-at `features.newShip`, `main({ decideFeatures })`, then the declared `default`. `sigil build` and `sigil package`
-can settle one for the life of a build, from `"features"` in `sigil.json` or `--features`.
+What decides one, highest first: the environment (`DEPLOYER_FEATURES=newShip`, named after
+the app; `settings.featuresEnv` picks another variable or `false` for none), the config at
+`features.newShip`, `main({ decideFeatures })`, then the declared `default`. `sigil build`
+and `sigil package` can settle one for the life of a build, from `"features"` in `sigil.json`
+or `--features`.
 [Features](docs/features.md) is the full account: gating, what decides a feature,
 `getFeature()`, `setFeature()`, `listFeatures()` and `useFeature()`, the types, and settling.
 
