@@ -936,7 +936,7 @@ structural `FocusSource` rather than a type `/form` imports, which is how the in
 stack stays out of that entry.
 
 - **Called at the commit, with the focus that really moved.** In the `then` step of
-  `moveFocus()`, after `current.set()` and the scroll into view and before any
+  `moveFocus()`, after `current.set()` and before the scroll into view and before any
   `onFocusChange` is told, so a listener reads `current` and finds the new element and
   writes an ordinary state. The previous element is read off `current` before the
   write and **not** off `focus()`'s own `previous`, which is the element a move this
@@ -951,10 +951,14 @@ stack stays out of that entry.
   asked at the commit, because `focus()`'s own early return compares against the
   element the open move is writing towards. A handler of `onFocusChange` that moves the focus on makes a move of its own
   and is announced in order.
-- **Every listener is called, and what they threw is raised after.** The scroll into
-  view and `lastIndex` are done first, so that a listener's own bug cannot skip them
-  and a listener that moves the focus leaves the ring's position on what it moved to.
-  What was thrown is raised the way `moveFocus()` raises everything else, once the
+- **Every listener is called, and what they threw is raised after.** `lastIndex` is set
+  before the listeners are called and the scroll into view runs after them, in a
+  `finally` and only if no move began meanwhile: a listener's own bug cannot skip the
+  scroll, a listener that moves the focus leaves the ring's position and the scroll on
+  what it moved to, and an `onScroll` handler that moves the focus is announced after
+  the move it was scrolled for rather than before it, with `current` still agreeing
+  with the call. What a listener threw and what the scroll threw are raised
+  together, one bare and more as an `AggregateError`, so neither hides the other. What was thrown is raised the way `moveFocus()` raises everything else, once the
   move is whole.
 - **A listener that moves the focus is a limit, not a feature.** Its move commits and
   is announced at once, so a listener registered after it hears the nested move before

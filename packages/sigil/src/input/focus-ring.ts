@@ -55,7 +55,7 @@ export class FocusSignal extends State<Element | undefined> {
    * Calls a function at every move of the focus, until the returned function is called.
    *
    * Called inside the ring's own write, after `current` names the new element and before
-   * the scroll into view, and before any `onFocusChange` handler is told -- so what it reads
+   * the scroll into view and any `onFocusChange` handler is told -- so what it reads
    * agrees with the signal, and what it writes is an ordinary write. A move that was
    * superseded by one begun inside it is not announced: the move that finished the job is,
    * from the element that really had the focus.
@@ -369,27 +369,37 @@ export function createFocusRing(context: FocusContext): FocusState {
             // which never held the focus, where the one that did is the one that was left
             const was = current.get();
             current.set(element);
-            // announced last, in a `finally`: a listener may move the focus, and its move
-            // commits whole -- `lastIndex` and the scroll included -- so what is written
-            // after it would be the old element's over the new one's
+            if (element) {
+              lastIndex = ringPosition(focusables(root, context.hiddenBySheet), element, root);
+            }
+            const failed: unknown[] = [];
             try {
-              if (element) {
-                lastIndex = ringPosition(focusables(root, context.hiddenBySheet), element, root);
-                // and it is brought on screen, unconditionally. The ring already
-                // skips a `display: none` subtree because there is nothing on screen
-                // there to move the focus to; a row below the fold is that case with
-                // the opposite answer -- it is on screen, somewhere the user cannot
-                // see -- so the fix is to scroll rather than to skip. Left out, Tab
-                // into a long list moves a highlight nobody can find, which reads as
-                // an app that stopped responding
-                scrollIntoView(element);
-              }
-            } finally {
               // a superseded move can end where the focus already was, which is not a move
               if (was !== element) {
                 current.announce(was, element);
               }
+            } catch (err) {
+              failed.push(err);
             }
+            // and it is brought on screen, unconditionally. The ring already
+            // skips a `display: none` subtree because there is nothing on screen
+            // there to move the focus to; a row below the fold is that case with
+            // the opposite answer -- it is on screen, somewhere the user cannot
+            // see -- so the fix is to scroll rather than to skip. Left out, Tab
+            // into a long list moves a highlight nobody can find, which reads as
+            // an app that stopped responding.
+            //
+            // After the announcement and only if no move began inside it: a listener
+            // that moved the focus has scrolled to where it went, and `onScroll` runs in
+            // here, so a move made from it is announced after this one's
+            if (element && moves === move) {
+              try {
+                scrollIntoView(element);
+              } catch (err) {
+                failed.push(err);
+              }
+            }
+            raise(failed, 'Errors in a move of the focus');
           },
           // superseded by a move started inside this one's writes, which finished
           // the job -- and cleared `writingTo` in its own commit

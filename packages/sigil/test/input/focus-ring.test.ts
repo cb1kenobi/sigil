@@ -1,4 +1,11 @@
-import { box, createTree, type Element, resolveStyles, text } from '../../src/element/index.js';
+import {
+  arrange,
+  box,
+  createTree,
+  type Element,
+  resolveStyles,
+  text,
+} from '../../src/element/index.js';
 import { createFocusRing, type FocusState } from '../../src/input/focus-ring.js';
 import { describe, expect, it } from 'vitest';
 
@@ -541,6 +548,66 @@ describe('onMove', () => {
     expect(reconcile()).toBe(true);
     // the last place in the ring, clamped, which is where third sat -- and not first's
     expect(focus.current.get()).toBe(second);
+  });
+
+  it('should announce an onScroll move after the move it was scrolled for, with current agreeing', () => {
+    // the scroll into view runs the app's `onScroll` in the middle of the commit, and
+    // `focus()` is the sanctioned way to move the focus from there
+    const rows = Array.from({ length: 12 }, (_, i) => text(`r${i}`, { focusable: true }));
+    const content = box({ 'flex-direction': 'column', 'flex-shrink': 0 }, ...rows);
+    const view = box(
+      { 'flex-direction': 'column', height: 4, overflow: 'hidden', width: 10 },
+      content
+    );
+    const root = box({}, view);
+    resolveStyles(root);
+    arrange(root, { height: 4, width: 10 });
+    const { focus } = build(root);
+    focus.focus(rows[1]!);
+    const heard: string[] = [];
+    focus.current.onMove((previous, next) => {
+      heard.push(`r${rows.indexOf(previous!)}>r${rows.indexOf(next!)}`);
+    });
+    let once = true;
+    view.onScroll = () => {
+      if (once) {
+        once = false;
+        focus.focus(rows[2]!);
+      }
+    };
+    focus.focus(rows[7]!);
+    expect(heard, 'in the order the moves were made').toStrictEqual(['r1>r7', 'r7>r2']);
+    expect(focus.current.get()).toBe(rows[2]);
+  });
+
+  it('should raise what a listener threw together with what the scroll threw', () => {
+    const rows = Array.from({ length: 12 }, (_, i) => text(`r${i}`, { focusable: true }));
+    const view = box(
+      { 'flex-direction': 'column', height: 4, overflow: 'hidden', width: 10 },
+      box({ 'flex-direction': 'column', 'flex-shrink': 0 }, ...rows)
+    );
+    const root = box({}, view);
+    resolveStyles(root);
+    arrange(root, { height: 4, width: 10 });
+    const { focus } = build(root);
+    view.onScroll = () => {
+      throw new Error('scroll');
+    };
+    focus.current.onMove(() => {
+      throw new Error('listener');
+    });
+    let caught: unknown;
+    try {
+      focus.focus(rows[7]!);
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(AggregateError);
+    expect((caught as AggregateError).errors.map((err: Error) => err.message)).toStrictEqual([
+      'listener',
+      'scroll',
+    ]);
+    expect(focus.current.get(), 'the move itself was committed').toBe(rows[7]);
   });
 
   it('should be told of a repair that hands the focus on', () => {
