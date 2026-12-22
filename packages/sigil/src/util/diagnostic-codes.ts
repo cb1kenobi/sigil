@@ -24,6 +24,7 @@ export const DIAGNOSTICS = {
   SIGIL_APP_CASCADE_UNAVAILABLE:
     'App.cascade was read before the app built one, or in an app that never started.',
   SIGIL_APP_VIEW_UNAVAILABLE: 'App.view was read when no renderer exists.',
+  SIGIL_APP_WITHOUT_INPUT: 'useApp() found an app that has no input router.',
   SIGIL_ASYNC_EFFECT: 'An effect body may not be async.',
   SIGIL_BARE_EFFECT_IN_COMPONENT: 'A bare effect() or resource() was made in a component body.',
   SIGIL_COMPUTED_CYCLE: 'A computed read itself.',

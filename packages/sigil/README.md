@@ -11033,7 +11033,7 @@ command({
 
 - **The router exists while the component is being built.** The component goes
   inside a host box the router was built over, so `useApp().input` is there in
-  the body. `useApp()` throws outside an app; a component that works with or
+  the body. `useApp()` throws outside an app, and for an app handed to `AppContext` with no `input`; a component that works with or
   without one reads `useContext(AppContext)` instead. `view` is the one thing that
   is not there yet, because the body is how the renderer gets its tree -- read it
   in `onMount()`. The host is a column the size of the screen, so give your root

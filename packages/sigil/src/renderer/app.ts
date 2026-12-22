@@ -574,11 +574,13 @@ export const AppContext: Context<App | undefined> = createContext<App | undefine
  * `input` is an `InputRouter` here and `InputRouter | undefined` on the `App` that
  * `runApp()` returns (SIG-1270): a component's body runs only inside an app that
  * started, and one that refused to start (no terminal) never calls it, so there is
- * nothing to guard. The narrowing is type-only.
+ * nothing to guard. The type narrows and a check backs it (SIG-1385), for an app an
+ * embedder provided through `AppContext` without one.
  *
  * @returns The app.
  * @throws Outside `runApp()`, rather than answering `undefined` and leaving every
- *   caller to guard -- a component that can do without one reads `AppContext`.
+ *   caller to guard -- a component that can do without one reads `AppContext`. And
+ *   when the app it finds has no `input`, which `runApp()` never provides.
  */
 export function useApp(): App & { readonly input: InputRouter } {
   const app = useContext(AppContext);
@@ -590,8 +592,16 @@ export function useApp(): App & { readonly input: InputRouter } {
     );
   }
   // the one provider in this repository is `runApp()`, which provides `app` after the
-  // refusal has returned, so an `app` that is here is one whose `input` was built. An
-  // embedder that provides `AppContext` with an app of its own is on its own for that
+  // refusal has returned, so its `input` was built and this cannot fire for it. `AppContext`
+  // is public, though, and an embedder that provides an app of its own may leave `input`
+  // out: that is checked here, so the cast below is true rather than hoped for
+  if (app.input === undefined) {
+    throw diagnostic(
+      Error,
+      'SIGIL_APP_WITHOUT_INPUT',
+      'useApp() found an app with no input router: the app provided through AppContext needs an `input`, or use runApp(), which builds one'
+    );
+  }
   return app as App & { readonly input: InputRouter };
 }
 

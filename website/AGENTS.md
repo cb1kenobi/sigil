@@ -119,3 +119,68 @@ Measured: a full run over the committed tree wrote all 84 components, 132 demos 
 left no staging directory and no deletion, and changed one file, `public/demo-sessions/element/08-scroll.cast`
 -- a recording `said()` read as different from the committed one, which is SIG-1358's comparison
 and not this change's. It was restored rather than committed.
+
+**`08-scroll.cast` re-recorded differently on a run that changed nothing, and the recorder was why
+(SIG-1373).** SIG-1363's full run rewrote that one file, and `said()` was right to call it different:
+the first frame said `nothing focused` where the committed one said `focus: the scroll box itself`.
+The demo is not nondeterministic. It draws its list, and about fifty milliseconds later (measured idle,
+polling `run.output`) draws the readout once the focus ring is filled in -- `ring.set()` and
+`input.focus.next()` run after `render()` because the ring needs the root. `recordSession()` waited
+for `event 0 arrived`, which is on the first of the two, and then for the child to be quiet for
+`QUIET_MS`, 120 ms: so a machine that made the gap longer than that took the first frame (gaps of
+143, 209 and 548 ms were measured with a couple of dozen busy loops beside it). `said()` was **not**
+widened: the two frames really are different, and a comparison that read them as one would read a
+real change as unchanged. A second full run rewrote the same file at a different frame, and that was
+the second cause. Three things changed in the recorder instead.
+
+- **`starts` is the text of the first screen once it is finished**: `focus: the scroll box itself`
+  for `08-scroll.js` and `09-virtual.js`, which draw the same readout the same way. A script says what
+  to wait for rather than how long, which is the rule at the top of `demo-session.ts`; the old text was
+  what the first frame had _begun_ with. `should wait for the readout, which is on the screen they open
+  with` pins it, and checks the committed first frame carries the text.
+- **The child's cursor position question is answered within one ten-millisecond poll, by a pump that runs for
+  the whole recording.** An inline canvas asks where the cursor is and gives up after
+  `QUERY_TIMEOUT`, 250 ms; a mouse report is translated against what it learned, and a canvas that
+  gave up asks again **at the first report, which is spent on the asking**. The answer used to be made
+  by whichever `settled()` was running, after its quiet of 120 ms, so on a late run it came after the
+  canvas had stopped listening and the first wheel notch scrolled nothing: the film said `37 37 40 43`
+  where the committed one says `37 40 43 46`. Traced rather than guessed: every failing run had two
+  `ESC [ 6 n` questions in its output and every good one had one, and the answer to the first came
+  251 ms after it was asked in the failing run and 171 ms in the good one. `should be recorded after it
+  has been drawn, and not before` records a fixture that gives up after 100 ms and draws 80 ms after
+  an answer; the old answering, made after a quiet of 120, fails it every time, and so does a pump that
+  answers 400 ms late. A failure of the pump is thrown by `settled()` before and after each quiet
+  window, and by `recordSession()` once the run is over, so one in the last window still fails the
+  recording rather than leaving a question unanswered in it; one that comes after the run was stopped
+  is the teardown's and is dropped.
+- **An answer counts as a change in `settled()`**, since `press()` is done when the bytes are on the
+  pipe and not when the child has drawn what they let it draw: a window that held an answer is
+  followed by another whole one. The windows themselves are left as they were, and that is a decision
+  rather than a default (the one difference: a window that finds the screen quiet after `SETTLE_LIMIT_MS`
+  now returns where it used to throw first). A first version measured the quiet back from the last output
+  instead, which is the more exact reading, and moved `style/03-animation.cast`'s first frame from
+  `24 frames painted` to `counting frames`: the old windows start where the last one found a change
+  and wait up to twice `QUIET_MS` for a child that wrote just after they began, and the committed
+  recording was taken at where that lands. It is the sort of change a fix for one recording does to
+  another, and it was caught by a full run rewriting a file nobody had touched.
+
+Measured with `uptime` beside it, at a load of about 28 to 40 (24 to 36 busy loops on 18 cores): with the
+other two changes and no pump, 26 of 30 recordings of `08-scroll.js` differed from the committed file
+(the first wheel notch spent on a second cursor question), and with all three **0 of 30 and 0 of 25**
+did, at 2.2 s each. A full `node scripts/capture-transcripts.ts` at a load of about 29 then left `git status`
+clean, where the two before it had rewritten `08-scroll.cast` and `07-selection.cast`.
+**Under a load several times the core
+count a recording still can differ** -- at 136 the first wheel frame was early in 40 of 40, before the
+pump -- because "quiet for 120 ms" is a wall clock and nothing here says what the child has finished;
+the limit is recorded rather than chased, and `should be what the demos do now` already makes each
+recording up to three times before it calls one stale.
+
+Swept: all 16 sessions three times each at that load. `renderer/03-debug` differed once at a load
+over 100, by its stats line saying `f15` against `f13`: its `volatile` is the frame _time_ and the
+frame count moves under load too, but it did not differ at an ordinary load, and widening what `said()`
+ignores is what this entry refuses to do for the sake of a quiet run. `renderer/02-tasks` differed once
+at its first frame, where the focused row had not yet taken its colour: the same shape with nothing to
+wait for, since `waitFor()` reads text and the second frame changes a style only. It is left, and a
+minimum quiet a session can ask for is what a ticket for it would be about. `07-selection` was
+rewritten once by a full run, at the block selection after the cursor report is spent -- the same
+mechanism as the wheel notch, which the pump should have closed; no run reproduced it in thirty.

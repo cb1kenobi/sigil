@@ -16,6 +16,9 @@ const mouse = {
     `${ESC}[<${way === 'up' ? 64 : 65};${x};${y}M`,
 };
 
+/** What `08-scroll.js` and `09-virtual.js` say once their focus ring is filled in, a frame after the list is up. */
+const FOCUSED = 'focus: the scroll box itself';
+
 /**
  * The demos that need a terminal, and what is done to each in its recording (SIG-272).
  *
@@ -114,7 +117,9 @@ export const SESSIONS: readonly Session[] = [
   {
     demo: 'demos/element/08-scroll.js',
     rows: 24,
-    starts: 'event 0 arrived',
+    // not `event 0 arrived`, which is on the first frame: the demo draws the focus readout a moment later,
+    // and under load that moment is longer than a recording waits for quiet (SIG-1373)
+    starts: FOCUSED,
     steps: [
       { keys: [KEYS.down, KEYS.down, KEYS.down] },
       { keys: [KEYS.pageDown, KEYS.pageDown] },
@@ -126,7 +131,8 @@ export const SESSIONS: readonly Session[] = [
   {
     demo: 'demos/element/09-virtual.js',
     rows: 24,
-    starts: 'event 0 arrived',
+    // the readout, as `08-scroll.js`'s is
+    starts: FOCUSED,
     steps: [
       { keys: [KEYS.down, KEYS.down, KEYS.pageDown, KEYS.pageDown] },
       { raw: [mouse.wheel('down', 10, 8), mouse.wheel('down', 10, 8)] },
