@@ -63,7 +63,7 @@ export function App() {
     );
   }
 
-  onMount(() => app.input?.focus.focus(name));
+  onMount(() => app.input.focus.focus(name));
 ```
 
 Save is where the form's whole answer is used. `form.valid` is false while any field has an error or

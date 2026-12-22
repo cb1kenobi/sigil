@@ -48,6 +48,34 @@ writing one:
 
 A component reaches the running app, and its router, through `useApp()`.
 
+## The imports
+
+A full-screen app takes what it needs from four subpaths, because every export
+has one home and these are the four a screen is made from: `app` runs it,
+`element` builds the tree, `renderer` is what a component does while it runs, and
+`signals` holds the state. This is the block to start from. The [skill](../skills/sigil/SKILL.md) carries the same
+text, and the apps `sigil new --tui` writes take their names from it. Keep the names a
+file uses and delete the rest:
+
+```ts
+// the import block
+import { runApp, useApp } from '@ttylabs/sigil/app';
+import { box, type Element, text } from '@ttylabs/sigil/element';
+import {
+  createEffect,
+  createResource,
+  For,
+  Loading,
+  onCleanup,
+  onMount,
+  Show,
+} from '@ttylabs/sigil/renderer';
+import { Computed, State } from '@ttylabs/sigil/signals';
+```
+
+There is no one entry that re-exports them, so the name of a primitive still says where it
+lives.
+
 ## The stylesheet
 
 Styling is CSS over the cell grid. Lengths are whole cells, and `border` draws
@@ -107,12 +135,12 @@ export function App(): Element {
     return row;
   });
 
-  app.input?.bind('up', () => app.input?.focus.previous());
-  app.input?.bind('down', () => app.input?.focus.next());
-  app.input?.bind('q', () => app.exit());
+  app.input.bind('up', () => app.input.focus.previous());
+  app.input.bind('down', () => app.input.focus.next());
+  app.input.bind('q', () => app.exit());
 
   // after the first frame, which is when the ring has something in it
-  onMount(() => app.input?.focus.focus(rows[0]));
+  onMount(() => app.input.focus.focus(rows[0]));
 ```
 
 Five things in there are worth reading twice:
@@ -120,9 +148,10 @@ Five things in there are worth reading twice:
 - **`App` takes no props.** `useApp()` hands it the app it is running under:
   `input` is the router, and `exit()` ends the app. Call `useApp()` in the
   body, as here, and keep what it returns, because a handler that runs later
-  has no component around it to ask. `input` is typed as possibly undefined
-  only because an app that refused to start has none, and that app never calls
-  `App` at all.
+  has no component around it to ask. `input` is always there in a body: an
+  app that refused to start, with no terminal, has none, and that app never calls
+  `App` at all -- so `app.input.bind(...)` needs no `?.`. Only the `App` that
+  `runApp()` returns is typed as possibly without one.
 - **JSX makes elements, not descriptions of them.** `<box>` returns a real
   element, so `row.onKey = ...` on the next line sets a handler on the row that
   will be drawn. There is no virtual DOM. A handler can also be written where
@@ -139,7 +168,7 @@ Five things in there are worth reading twice:
 - **`focusable` puts an element in the focus ring**, which Tab and Shift-Tab
   walk in document order. A key goes to the focused element first and then up
   through its ancestors, so a row handles its own Enter.
-- **`app.input?.bind('q', ...)` is an app-wide binding.** It fires wherever
+- **`app.input.bind('q', ...)` is an app-wide binding.** It fires wherever
   the focus is. `app.exit()` ends the app with exit code `0`. Ctrl-C needs no
   binding: the runner ends the app on it, with `130`. Nor does a bare `q`, which
   the runner's `quitKey` ends it on with `0` -- as a fallback, so a text field
@@ -238,10 +267,10 @@ Shift-Enter is Enter to most terminals, because the legacy encoding sends the sa
 byte for both. Pass `keyboard: true` and `runApp()` asks the terminal whether it
 speaks the Kitty keyboard protocol -- kitty, Ghostty, WezTerm, foot, iTerm2 and
 Alacritty do -- and turns it on only if it answers, then takes it back when the
-app ends, however it ends. `app.input?.bind('shift+enter', ...)` then fires there,
+app ends, however it ends. `app.input.bind('shift+enter', ...)` then fires there,
 and Enter is Enter everywhere else, so an app that binds it should keep Enter's
 other meaning too. The same flag tells Ctrl-I from Tab. Whether the terminal granted it is
-`app.input?.keyboard`, a signal that is `false` until the terminal answers and where it
+`app.input.keyboard`, a signal that is `false` until the terminal answers and where it
 never does, which is what an app that names the key in a footer reads to say Shift-Enter in
 one terminal and Alt-Enter in another. A terminal that sends
 `CSI 13 ; 2 u` or xterm's `CSI 27 ; 2 ; 13 ~` is read either way, asked or not.

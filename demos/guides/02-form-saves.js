@@ -55,7 +55,7 @@ export function App() {
     );
   }
 
-  onMount(() => app.input?.focus.focus(name));
+  onMount(() => app.input.focus.focus(name));
 
   return ui`
     <box class="app">

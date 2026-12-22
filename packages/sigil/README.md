@@ -10871,7 +10871,7 @@ import { box, text } from '@ttylabs/sigil/element';
 
 function App() {
   const app = useApp(); // read in the body; `app.input` is already the router
-  app.input?.bind((event) => {
+  app.input.bind((event) => {
     if (event.key.name === 'enter') {
       event.stop();
       app.exit(); // 0

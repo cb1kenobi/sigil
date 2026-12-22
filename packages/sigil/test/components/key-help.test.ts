@@ -385,7 +385,7 @@ describe('keyHelp', () => {
         () => {
           // always there under `runApp()` over a terminal, and typed as possibly
           // missing for the app that has none
-          const input = useApp().input!;
+          const input = useApp().input;
           input.bind('up', () => {}, { description: 'move', priority: 5 });
           input.bind('down', () => {}, { description: 'move', priority: 5 });
           input.bind('enter', () => {}, { description: 'open', priority: 4 });

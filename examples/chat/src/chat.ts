@@ -261,12 +261,7 @@ function known(name: string): boolean {
  */
 export function useChat(): Chat {
   const app = useApp();
-  // always there under `runApp()`, which refuses to call a component at all
-  // without a terminal to read keys from
   const input = app.input;
-  if (!input) {
-    throw new Error('The chat needs keys: run it with runApp() on a terminal');
-  }
   const env = useContext(EnvironmentContext);
 
   let id = 0;
@@ -524,7 +519,7 @@ export function useChat(): Chat {
   return {
     attach(parts: Parts): void {
       scrolled = parts.transcript;
-      app.input?.focus.focus(repl.element);
+      app.input.focus.focus(repl.element);
     },
     columns,
     following,

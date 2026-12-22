@@ -3,7 +3,7 @@ import { keyHelpEntries } from '../../src/components/key-help.js';
 import { Pane, paneControl } from '../../src/components/pane.js';
 import { box, type Element, text } from '../../src/element/index.js';
 import { type Catalog, loadCatalog } from '../../src/i18n/index.js';
-import { QUERY_TIMEOUT } from '../../src/input/index.js';
+import { type InputRouter, QUERY_TIMEOUT } from '../../src/input/index.js';
 import { type App, AppContext, runApp, useApp } from '../../src/renderer/app.js';
 import { createEffect, onCleanup, onMount, useContext } from '../../src/renderer/index.js';
 import { State } from '../../src/signals/index.js';
@@ -415,7 +415,7 @@ describe('runApp()', () => {
 
   it("should merge with an app's own `q` described as quit, which is one line and not two", () => {
     const { app } = start(() => {
-      useApp().input?.bind('q', () => {}, { description: 'quit', priority: 9 });
+      useApp().input.bind('q', () => {}, { description: 'quit', priority: 9 });
       return text('x');
     });
 
@@ -486,7 +486,7 @@ describe('runApp()', () => {
     const seen: string[] = [];
     const { app, term } = start(
       () => {
-        useApp().input?.fallback('q', () => seen.push('mine'));
+        useApp().input.fallback('q', () => seen.push('mine'));
         return text('x');
       },
       { quitKey: false }
@@ -1594,7 +1594,7 @@ describe('runApp()', () => {
 
   it('should quit on Ctrl-C ahead of a binding the component made that takes every key', async () => {
     const { app, term } = start(() => {
-      useApp().input?.bind((event) => event.stop());
+      useApp().input.bind((event) => event.stop());
       return text('x');
     });
     await term.press(ctrl('c'));
@@ -2102,6 +2102,21 @@ describe('app.setTheme()', () => {
 });
 
 describe('useApp()', () => {
+  it('should type input as the router inside a body, and as possibly missing on what runApp() returns', () => {
+    // SIG-1270: this is a compile-time test, and `pnpm check` is where it fails. A body only
+    // runs in an app that started, so it has a router to read without a guard; the handle
+    // `runApp()` returns is where a refusal to start shows, and it keeps the `undefined`
+    let inside: InputRouter | undefined;
+    const { app } = start(() => {
+      const router: InputRouter = useApp().input;
+      inside = router;
+      return text('x');
+    });
+    // @ts-expect-error -- `undefined` is what a refused start leaves here
+    const outside: InputRouter = app.input;
+    expect(inside).toBe(outside);
+  });
+
   it('should throw outside runApp(), where AppContext reads undefined', () => {
     expect(() => useApp()).toThrow(/outside runApp/);
     expect(useContext(AppContext)).toBeUndefined();
