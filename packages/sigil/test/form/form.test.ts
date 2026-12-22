@@ -283,6 +283,45 @@ describe('touchOnLeave over the router focus (SIG-1371)', () => {
     expect(form.fields.a.touched.get()).toBe(false);
   });
 
+  it('should stop listening when the function it returned is called, with no owner (SIG-1375)', () => {
+    const form = createForm({ a: '' });
+    const only = box({ focusable: true });
+    const { focus } = createFocusRing({ clearSequence: () => {}, root: box({}, only) });
+    const stop = touchOnLeave(focus.current, form, new Map<Element, 'a'>([[only, 'a']]));
+    focus.focus(only);
+    stop();
+    focus.focus(undefined);
+    expect(form.fields.a.touched.get(), 'a stopped listener touches nothing').toBe(false);
+  });
+
+  it('should stop a source with only get() when the function it returned is called, with no owner (SIG-1375)', () => {
+    const form = createForm({ a: '' });
+    const only = box();
+    const source = new State<Element | undefined>(undefined);
+    const stop = touchOnLeave(source, form, new Map<Element, 'a'>([[only, 'a']]));
+    flush();
+    source.set(only);
+    flush();
+    stop();
+    source.set(undefined);
+    flush();
+    expect(form.fields.a.touched.get()).toBe(false);
+  });
+
+  it('should stop once when the owner and the caller both stop it (SIG-1375)', () => {
+    const form = createForm({ a: '' });
+    const only = box({ focusable: true });
+    const { focus } = createFocusRing({ clearSequence: () => {}, root: box({}, only) });
+    let dispose = (): void => {};
+    let stop = (): void => {};
+    createRoot((end) => {
+      dispose = end;
+      stop = touchOnLeave(focus.current, form, new Map<Element, 'a'>([[only, 'a']]));
+    });
+    dispose();
+    expect(() => stop()).not.toThrow();
+  });
+
   it('should leave a source with only get() read once per frame, which is a limit and not a promise', () => {
     const form = createForm({ a: '', b: '', c: '' });
     const [first, second, third] = [box(), box(), box()];

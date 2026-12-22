@@ -67,6 +67,7 @@ Every field left is touched, however fast the focus moves: Tab twice before a fr
 the field in the middle was left all the same, so its error shows too. That holds for
 `app.input.focus.current`, which tells `touchOnLeave()` of each move as it is made. A focus that is
 only a `get()` is read once per frame and cannot say what happened between two.
+`touchOnLeave()` is called in a component body, where the owner stops it with the component. Called with no owner it returns the function that stops it, and nothing else will.
 
 Save is where the form's whole answer is used. `form.valid` is false while any field has an error or
 a check is pending, and `form.touch()` with no argument shows every error at once, which is what an

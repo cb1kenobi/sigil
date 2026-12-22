@@ -283,7 +283,8 @@ export interface FocusSource {
  * "not an email address" after `a` -- is about a value nobody has finished
  * writing. Once shown it follows every key, so fixing it takes it away at once.
  * Watched on the router's focus rather than on the field's own `onFocusChange`,
- * which `TextField` owns and refuses in its `props`. Call it in a component body.
+ * which `TextField` owns and refuses in its `props`. Call it in a component body, where the
+ * owner stops it; anywhere else, call what it returns.
  *
  * **Every field left is touched, however many moves land in one frame.** A fast Tab-Tab, or keys
  * buffered behind a slow frame, moves the focus from one field to the next and on again before
@@ -297,25 +298,26 @@ export interface FocusSource {
  * @param current - The router's focus: `input.focus.current`.
  * @param form - The form the fields are in.
  * @param fields - Each field's control, and the key it edits.
+ * @returns What stops it. Under an owner the owner calls it as well, so a component never needs
+ *   to; with no owner it is the only thing that does, as it is for `createEffect()` (SIG-1375).
  */
 export function touchOnLeave<V extends object>(
   current: FocusSource,
   form: Form<V>,
   fields: ReadonlyMap<Element, keyof V>
-): void {
+): () => void {
   if (current.onMove !== undefined) {
-    onCleanup(
-      current.onMove((previous) => {
-        const left = previous === undefined ? undefined : fields.get(previous);
-        if (left !== undefined) {
-          form.touch(left);
-        }
-      })
-    );
-    return;
+    const stop = current.onMove((previous) => {
+      const left = previous === undefined ? undefined : fields.get(previous);
+      if (left !== undefined) {
+        form.touch(left);
+      }
+    });
+    onCleanup(stop);
+    return stop;
   }
   let last: Element | undefined;
-  createEffect(() => {
+  return createEffect(() => {
     const now = current.get();
     const left = last === undefined || last === now ? undefined : fields.get(last);
     last = now;
