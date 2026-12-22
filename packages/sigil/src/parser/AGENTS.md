@@ -4596,13 +4596,17 @@ every declaration.
     literal while there is a name to check against it (`readDeclaredFeatures()`): the answer
     that lets a typo through is the one this exists to refuse. The schema is read only when
     something is settled. A flag's name that is not an identifier is refused by the flag.
-  - **Only `sigil build` settles.** `sigil package` bundles from source with its own
-    `bundleApp()` call and passes no `features`, so a binary keeps the runtime gate for every
-    feature, and it **warns** (`featuresIgnored()`) when `sigil.json` settles some: an author
-    who settled `legacyAuth` off to be certain of it would otherwise package an app the
-    environment can turn it back on in. A warning rather than a refusal, for `compileCache`'s
-    reason: the file is one for both commands. Settling in a binary is SIG-1368's, on the CommonJS
-    path.
+  - **`sigil package` settles exactly as `sigil build` does.** It bundles the app itself with its
+    own `bundleApp()` call, which is where the define and `settleTree()` run, so it reads the file
+    and the `--features` flag through the same `readSettled()`, checks them with the same
+    `checkSettled()` (an undeclared name fails the package before anything is bundled or a runtime
+    fetched), passes `settled.values` as `features` and says the same note -- one definition, not a
+    copy. It is the ESM path and the CommonJS single-file one alike, because both are one
+    `bundleOnce()`. The first version of this ticket settled in `sigil build` alone and warned from
+    `package` (`featuresIgnored()`, gone), on the reading that `package` consumes the build's output;
+    it does not, and an author who settled `legacyAuth` off to be certain of it would have shipped it
+    in the binary. `should leave a settled-off routed module out of a CommonJS binary` and its ESM twin
+    in `package-command.test.ts` are the guard, each against a control package that keeps the marker.
   - **An extension is not settled, and says nothing.** A host applies no gate inside a mounted
     extension (SIG-1366) and the shared form leaves the runtime external, so the define replaces
     nothing there; settling still edits the tree it bakes, and that is all it does. Documented

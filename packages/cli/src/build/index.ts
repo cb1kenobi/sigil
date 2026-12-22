@@ -128,7 +128,6 @@ export {
 export {
   checkSettled,
   featuresDefine,
-  featuresIgnored,
   readSettled,
   settledNote,
   settleTree,

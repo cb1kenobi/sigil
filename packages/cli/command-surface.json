@@ -744,6 +744,19 @@
           "env": [],
           "hidden": false,
           "long": [
+            "--features"
+          ],
+          "multiple": true,
+          "required": false,
+          "short": [],
+          "takesValue": true,
+          "type": "string"
+        },
+        {
+          "choices": [],
+          "env": [],
+          "hidden": false,
+          "long": [
             "--format"
           ],
           "multiple": false,

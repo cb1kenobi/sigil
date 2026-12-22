@@ -403,8 +403,8 @@ that matches what is installed.
   nothing else (a string is refused), merged under `sigil build --features newDeploy,-legacyAuth` name by
   name with the flag winning. A settled name ignores the list variable, the config and
   `decideFeatures`, `setFeature()` refuses it, a command it gates is left out of the built app, and a
-  name the schema does not declare is an error from `build` and `check`. Only `sigil build` settles;
-  `sigil package` warns that it ignored the key. The schema module is still bundled whole, so a
+  name the schema does not declare is an error from `build`, `package` and `check`. `sigil package` settles
+  the same way, with the same `--features` flag, in every runtime it embeds. The schema module is still bundled whole, so a
   settled-off feature is not "no trace".
 - `package.runtime` is the one field with no default. `package.out` defaults
   to `release` and does not follow `build.out`.

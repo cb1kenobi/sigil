@@ -1297,7 +1297,7 @@ or for one build, over the file name by name, with `sigil build --features newSh
 (`SIGIL_FEATURE_SETTLED`). A command gated by a settled-off feature is left out of the built app
 with its subcommands, so its module is not in the bundle, and one settled on is an ordinary
 command. A name the schema does not declare fails the build, and `sigil check` says so.
-Only `sigil build` settles, not `sigil package`. This is **not** yet "no trace": the schema
+`sigil build` and `sigil package` settle the same way. This is **not** yet "no trace": the schema
 module is bundled whole, so the `features` block, a `feature: 'name'` written in a module and
 an inline handler are still in the built app. The `sigil.json` guide has the full account:
 [`features`](docs/sigil-json.md#features).

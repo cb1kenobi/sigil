@@ -244,8 +244,8 @@ export interface SigilConfig {
    * Top level, because it is a fact about the app and not a bundler knob, and an object of
    * booleans rather than a list, because that is what a name in a file is: it is read, never
    * computed, which is what settling at build time means. A name it leaves out stays a runtime
-   * feature. `sigil build --features` is merged over it name by name, the flag winning. Only
-   * `sigil build` settles: `sigil package` does not.
+   * feature. `--features` is merged over it name by name, the flag winning, on `sigil build` and
+   * on `sigil package`, which settle the same way.
    */
   readonly features?: Readonly<Record<string, boolean>>;
   /**

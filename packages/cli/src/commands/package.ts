@@ -71,7 +71,13 @@ import {
   resolve,
   type BundleResult,
   compileCacheIgnored,
-  featuresIgnored,
+  checkSettled,
+  readDeclaredFeatures,
+  readSettled,
+  schemaModule,
+  settledNote,
+  settleTree,
+  walkTree,
   type Diagnostic,
   DiagnosticError,
   type Lease,
@@ -185,6 +191,10 @@ const pkg: AnyCommand = command({
       desc: 'A package to import rather than inline, for one carrying a native binding',
       multiple: true,
     },
+    '--features [list]': {
+      desc: 'Settle features for this build, as in newDeploy,-legacyAuth; over sigil.json, name by name',
+      multiple: true,
+    },
     '--name [name]': {
       desc: 'What the binary is called. Defaults to the name in package.json',
     },
@@ -271,9 +281,20 @@ const pkg: AnyCommand = command({
       learn([compileCacheIgnored(configFile(found.app.root), 'package')]);
     }
 
-    // and the features it settles, which a binary keeps the runtime gate for (SIG-1367)
-    if (sigilConfig.features) {
-      learn([featuresIgnored(configFile(found.app.root))]);
+    // what this build settles (SIG-1367), read and checked exactly as `sigil build` does: the file,
+    // with the flag over it name by name, and an undeclared name an error
+    const settled = readSettled(sigilConfig.features, argv.features as string[] | undefined);
+    learn(
+      checkSettled(settled, () => readDeclaredFeatures(found.app), {
+        config: configFile(found.app.root),
+        schema: schemaModule(found.app.entry),
+      })
+    );
+    if (counts.fatal) {
+      if (data) {
+        return packageReport(found, notes.said, later);
+      }
+      throw failure(found, counts);
     }
 
     const out = resolveOut(
@@ -380,6 +401,7 @@ const pkg: AnyCommand = command({
         crashes: sigilConfig.crashes,
         defaultLocale: sigilConfig.locale,
         external,
+        features: settled.values,
         form: runtime === 'node' ? 'cjs' : 'esm',
         out: staging,
         // the staging directory is under `node_modules`, which the style
@@ -459,6 +481,12 @@ const pkg: AnyCommand = command({
       // `check()` reads `sigil.json` (SIG-609), and a checker named through a
       // call may not come back from it (SIG-593, SIG-676)
       notes.say(...verdict.notes.map((note) => [note]));
+      const settledSaid = settledNote(
+        settled,
+        [...walkTree(found.commands)].length -
+          [...walkTree(settleTree(found.commands, settled.values))].length
+      );
+      notes.say(...(settledSaid === undefined ? [] : [[settledSaid]]));
       // after the refusals above, so an app that is not going to be packaged
       // is not also told what its sheet would have cost
       notes.say(...emptyShakeNotes(result.styles), ...unparsedNotes(result.styles, found.app.root));

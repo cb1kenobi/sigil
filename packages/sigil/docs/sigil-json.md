@@ -85,7 +85,7 @@ It is baked into the generated entry and not read at run time. A `crashes` that 
 
 ### `features`
 
-Type: `object` of booleans. Default: none. Read by: `sigil build` and `sigil check`.
+Type: `object` of booleans. Default: none. Read by: `sigil build`, `sigil package` and `sigil check`.
 
 Features the build **settles**: `"newDeploy": false` turns the feature off for every run of what this build makes, and `true` turns it on. A feature is the `features` block of your schema and a `feature: 'name'` on a command, an option or an argument; see [Features](../README.md#features). Left to the runtime, a feature is decided by the list variable, the config and your own function, and the person running the app can switch it on. A settled one cannot be switched: it is fixed for the life of that build, which is a different promise from a runtime gate and not a faster version of one.
 
@@ -112,7 +112,7 @@ What it does **not** do yet: the schema module is bundled whole, so the `feature
 
 An app that is built to be mounted as an extension is the exception to all of it: a host applies no feature gate inside a mounted extension, and the shared form leaves the runtime to the host, so nothing the build baked into it can answer there. Settling edits that app's command tree and nothing else, so do not rely on it for an extension.
 
-A name that is not in the schema's `features` is an error from `sigil build` and from `sigil check`, because a typo would otherwise ship the feature you meant to remove. So is a `features` block the build cannot read as an object literal, while there is a name to check against it. Only `sigil build` settles: `sigil package` warns that it ignored the key, and a binary keeps the runtime gate.
+A name that is not in the schema's `features` is an error from `sigil build`, `sigil package` and `sigil check`, because a typo would otherwise ship the feature you meant to remove. So is a `features` block the build cannot read as an object literal, while there is a name to check against it. `sigil package` settles exactly as `sigil build` does, since it bundles the app itself, so a binary made from this file does not carry a command a settled-off feature gates, whichever runtime it embeds, and the same `--features` flag works there.
 
 ### `locale`
 

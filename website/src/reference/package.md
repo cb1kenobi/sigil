@@ -27,6 +27,7 @@ sigil package [options] [dir]
 | `--commands [dir]` | `string` | The app's command directory, when its entry does not say |
 | `--entry [file]` | `string` | The module declaring the app's schema, when the conventions find the wrong one |
 | `--external [pkg]` | `string` | A package to import rather than inline, for one carrying a native binding (may be repeated) |
+| `--features [list]` | `string` | Settle features for this build, as in newDeploy,-legacyAuth; over sigil.json, name by name (may be repeated) |
 | `--name [name]` | `string` | What the binary is called. Defaults to the name in package.json |
 | `--no-clean` | `bool` | Keep what is already in the output directory |
 | `--no-shake` | `bool` | Keep every utility rule, rather than only the ones the source can name |

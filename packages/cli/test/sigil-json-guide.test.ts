@@ -70,7 +70,7 @@ const READERS: Readonly<Record<string, readonly string[]>> = {
   compileCache: ['sigil build'],
   components: ['sigil add'],
   crashes: ['sigil build', 'sigil package'],
-  features: ['sigil build', 'sigil check'],
+  features: ['sigil build', 'sigil package', 'sigil check'],
   locale: ['sigil build', 'sigil package'],
   'package.out': ['sigil package'],
   'package.runtime': ['sigil package', 'sigil check'],

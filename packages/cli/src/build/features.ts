@@ -22,10 +22,11 @@
  *   trace" of a settled-off feature. The define is what keeps those correct: an option gated by a
  *   feature settled off is absent at run time because the store says so.
  *
- * ## Only `sigil build` settles
+ * ## `sigil build` and `sigil package` settle the same way
  *
- * `sigil package` reads neither the file's `features` nor the flag, and says so when the file has
- * some: a packaged binary keeps the runtime gate its features always had.
+ * Both bundle the app themselves, so both read the file and the flag through `readSettled()`,
+ * check them with `checkSettled()`, and hand the one result to `bundleApp()`. A binary made
+ * from a `sigil.json` that settles a feature off does not carry it, whatever runtime it embeds.
  */
 
 import { quote } from '../template/emit.ts';
@@ -207,24 +208,4 @@ export function settledNote(settled: SettledFeatures, left: number): string | un
   );
 
   return `Settled ${each.join(', ')}${left ? `, leaving out ${left} command${left === 1 ? '' : 's'}` : ''}.`;
-}
-
-/**
- * The warning for `sigil package` over a `sigil.json` that settles features.
- *
- * Only `sigil build` settles, so a binary made from the same file still gates each of those
- * features at run time, and an author who settled `legacyAuth` off to be certain of it would
- * otherwise package an app in which the environment can turn it back on. A warning rather than a
- * refusal, for the reason `compileCacheIgnored()` is: `sigil.json` is one file for both commands.
- *
- * @param file - The `sigil.json` that says so.
- * @returns A warning located at the file.
- */
-export function featuresIgnored(file: string): Diagnostic {
-  return {
-    file,
-    message:
-      '"features" is ignored by sigil package: a binary keeps the runtime gate for each of them, so nothing is settled in it and the environment or the config can still turn one on. Only sigil build settles features',
-    severity: 'warning',
-  };
 }
