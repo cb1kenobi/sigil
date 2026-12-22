@@ -5,7 +5,13 @@ import { box, type Element, text } from '../../src/element/index.js';
 import { type Catalog, loadCatalog } from '../../src/i18n/index.js';
 import { type InputRouter, QUERY_TIMEOUT } from '../../src/input/index.js';
 import { type App, AppContext, runApp, useApp } from '../../src/renderer/app.js';
-import { createEffect, onCleanup, onMount, useContext } from '../../src/renderer/index.js';
+import {
+  createEffect,
+  onCleanup,
+  onMount,
+  provideContext,
+  useContext,
+} from '../../src/renderer/index.js';
 import { State } from '../../src/signals/index.js';
 import { Cascade, parseStylesheet } from '../../src/style/index.js';
 import { createTestTerminal, ctrl, KEYS, tick } from '../../src/testing/index.js';
@@ -2120,5 +2126,17 @@ describe('useApp()', () => {
   it('should throw outside runApp(), where AppContext reads undefined', () => {
     expect(() => useApp()).toThrow(/outside runApp/);
     expect(useContext(AppContext)).toBeUndefined();
+  });
+
+  it('should throw SIGIL_APP_WITHOUT_INPUT when the app AppContext provides has no input', () => {
+    // SIG-1385: `runApp()` never provides one, but `AppContext` is public
+    const bare = { exit() {} } as unknown as App;
+    expect(() => provideContext(AppContext, bare, () => useApp())).toThrow(
+      /\[SIGIL_APP_WITHOUT_INPUT\].*no input router/
+    );
+    // and an app that has one is answered as it was
+    const input = {} as InputRouter;
+    const full = { exit() {}, input } as unknown as App;
+    expect(provideContext(AppContext, full, () => useApp().input)).toBe(input);
   });
 });
