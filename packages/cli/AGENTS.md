@@ -12836,8 +12836,11 @@ passed by `sigil build` only, and acted on by `bundleOnce()`.
 - **What the check costs and does not cover.** A median of 0.3 to 0.4 ms for the check itself and
   about 0.2 to 0.3 ms on a whole start (Node 24.18.0 and 26.15.1, 300 interleaved rounds, load 14 to
   31 on 18 cores). The two builtins are taken with `process.getBuiltinModule()`, so the launcher has
-  no import it did not have. A second user on the machine gets no cache, and so does a user whose
-  directory some other tool made group-writable. Not covered: a directory above `os.tmpdir()` or a
+  no import it did not have. A second user on the machine gets no cache. Nor does a user with a
+  umask of 002 whose directory npm, pnpm or an app built before this created first: Node makes it
+  0775, the launcher refuses it, and it stays so until the temporary directory is swept. Tightening
+  its mode would trust what is already in it, and a directory name of sigil's own would give up
+  Node's default location. Not covered: a directory above `os.tmpdir()` or a
   link `TMPDIR` goes through that somebody else can change, ACLs, files left in a subdirectory that
   was writable by others and has since been tightened, and a directory named by
   `NODE_COMPILE_CACHE`, which is the person's own choice and is left to Node. An app built before

@@ -73,11 +73,11 @@ import module from 'node:module';
 // Node runs whatever it finds in this directory, and a temporary directory can be shared, so
 // it is named only if nobody else could have written it
 function privateDir() {
-  const fs = process.getBuiltinModule('node:fs');
-  const tmp = process.getBuiltinModule('node:os').tmpdir();
-  const dir = tmp + '/node-compile-cache';
-  const uid = process.geteuid();
   try {
+    const fs = process.getBuiltinModule('node:fs');
+    const tmp = process.getBuiltinModule('node:os').tmpdir();
+    const dir = tmp + '/node-compile-cache';
+    const uid = process.geteuid();
     // whoever owns the directory above, or can write it without the sticky bit, can swap ours
     const above = fs.statSync(tmp);
     if ((above.uid !== uid && above.uid !== 0) || (above.mode & 0o022 && !(above.mode & 0o1000))) {
@@ -110,10 +110,10 @@ function privateDir() {
 // file of its own and not the first line of the bundle
 if (!process.geteuid || process.env.NODE_COMPILE_CACHE) {
   module.enableCompileCache?.();
-} else if (process.env.NODE_DISABLE_COMPILE_CACHE === undefined) {
+} else if (module.enableCompileCache && process.env.NODE_DISABLE_COMPILE_CACHE === undefined) {
   const dir = privateDir();
   if (dir) {
-    module.enableCompileCache?.(dir);
+    module.enableCompileCache(dir);
   }
 }
 

@@ -235,6 +235,23 @@ for (const name of ['statSync', 'lstatSync']) {
       expect(await launch(tmp)).toStrictEqual([]);
     });
 
+    it('should use no cache where the group can write that subdirectory and enter', async () => {
+      const { sub, tmp } = await filled();
+      chmodSync(parentOf(tmp), 0o755);
+      chmodSync(sub, 0o775);
+
+      expect(await launch(tmp)).toStrictEqual([]);
+    });
+
+    it("should not judge an entry that is another user's", async () => {
+      const { sub, tmp } = await filled();
+      // a link, which would turn the cache off under this user's own id
+      const theirs = basename(sub).replace(/\d+$/, (uid) => String(Number(uid) + 1));
+      symlinkSync(tmp, join(parentOf(tmp), theirs));
+
+      expect((await launch(tmp)).length).toBeGreaterThan(0);
+    });
+
     it('should use no cache where somebody else owns that subdirectory', async () => {
       const { sub, tmp } = await filled();
 
@@ -328,7 +345,9 @@ describe('the launcher', () => {
 
   it('should name a directory only where it checked one, and not read the status', () => {
     const source = generateLauncher('tool.app.mjs');
-    const calls = [...source.matchAll(/enableCompileCache\?\.\(([^)]*)\)/g)].map((it) => it[1]);
+    const calls = [...source.matchAll(/enableCompileCache(?:\?\.)?\(([^)]*)\)/g)].map(
+      (it) => it[1]
+    );
 
     // Node's own choice for Windows and for NODE_COMPILE_CACHE, and the checked directory
     expect(calls).toStrictEqual(['', 'dir']);

@@ -396,7 +396,7 @@ that matches what is installed.
 - `"compileCache": true` is off by default and for `sigil build` only: the executable becomes a
   launcher that turns on Node's compile cache and imports the bundle, which moves to
   `<name>.app.mjs` beside it. The cache is Node's own, in its default directory under the
-  system's temporary one; on Linux and macOS it is used only if nobody else could have written
+  system's temporary one; everywhere but Windows it is used only if nobody else could have written
   it, and otherwise the app runs without one. `NODE_COMPILE_CACHE` and
   `NODE_DISABLE_COMPILE_CACHE` still apply.
   `sigil package` ignores it, and says so in one warning, as a `--bin` build does. With the launcher on,
