@@ -1363,6 +1363,41 @@ describe('tasks() with subtasks', () => {
       ].join('\n')
     );
   });
+
+  it('should not write a title, a message or a path raw into a pipe (SIG-1421)', async () => {
+    const { stdout, terminal } = setup({ isTTY: false });
+    const evil = (name: string): string => `${name}\x1b]52;c;aGk=\x07\t!\n?`;
+    const shown = (name: string): string => `${name}]52;c;aGk= ! ?`;
+
+    await tasks(
+      [
+        {
+          task: ({ tasks: sub }) =>
+            sub([
+              {
+                task({ log, message }) {
+                  message(evil('message'));
+                  log().message('ok');
+                },
+                title: evil('child'),
+              },
+            ]),
+          title: evil('parent'),
+        },
+        { task: () => {}, title: 'Lint' },
+      ],
+      { concurrency: 2, terminal }
+    );
+
+    expect(stdout.output).not.to.contain('\x1b');
+    expect(stdout.output).not.to.contain('\x07');
+    expect(stdout.output).not.to.contain('\t');
+    const path = `${shown('parent')}: `;
+    expect(stdout.output).to.contain(`${shown('parent')}\n`);
+    expect(stdout.output).to.contain(`${path}${shown('child')}\n`);
+    expect(stdout.output).to.contain(`${path}${shown('message')}\n`);
+    expect(stdout.output).to.contain(`${path}${shown('child')}: ok\n`);
+  });
 });
 
 describe('tasks() with retries', () => {
