@@ -385,6 +385,7 @@ describe.skipIf(process.platform === 'win32')('the session in agent-friendly.md'
       if (name === 'app_keys') {
         // the keys' answer waits for quiet, which a loaded machine can give it before
         // the app has drawn: wait for what the page shows, then read the screen
+        const keys = answer.replace(/\r\n/g, '\n').split('\n');
         const status = shown.find((line) => line.includes('presses'))!;
         await client.text('app_wait', {
           session: args.session,
@@ -392,6 +393,14 @@ describe.skipIf(process.platform === 'win32')('the session in agent-friendly.md'
           timeout_ms: BOOT,
         });
         answer = await client.text('app_screen', { session: args.session });
+        // and what the keys themselves answered is a screen in the shape the page shows,
+        // whichever frame it caught: the box's top edge first, as many lines as the screen
+        // read after it, and a status line of the same size and state
+        const screen = answer.replace(/\r\n/g, '\n').split('\n');
+        const fields = (line: string) => [line.split(' | ')[0], line.split(' | ').at(-1)];
+        expect(keys[0], 'the app_keys answer').toBe(shown[0]);
+        expect(keys, 'the app_keys answer').toHaveLength(screen.length);
+        expect(fields(keys.at(-1)!), 'the app_keys answer').toEqual(fields(shown.at(-1)!));
       }
       if (shown.length > 0) {
         const read = answer.replace(process.execPath, 'node').replace(/\(pid \d+\)/, '(pid 4121)');
