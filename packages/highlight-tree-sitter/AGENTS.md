@@ -444,8 +444,9 @@ the seam could carry an edit, and the entries below say what was done when it co
   and a load that fails frees what the grammars before it built and the query the
   failing one had already compiled (`should free what it built when a later grammar does
   not load`, which counts the `delete()` calls).
-- **A parse is not cancellable and has no time limit, and one input was found that needs
-  a bound.** `web-tree-sitter` accepts a progress callback to abandon a parse and this
+- **A parse has no time limit, and one input was found that needs a bound.** (The queries
+  have one: "A call's queries have a deadline" below. The nested brackets measured here
+  stopped at 4,000 and were timed to the eye as fine; their query is quadratic.) `web-tree-sitter` accepts a progress callback to abandon a parse and this
   does not use one: a highlighter that gives up answers with no spans, which is a white
   screen where a lexer would have drawn something. Measured instead, on eight shapes
   of hostile value at 500, 1,000, 2,000 and 4,000 repetitions: nested brackets, unclosed
@@ -461,6 +462,58 @@ the seam could carry an edit, and the entries below say what was done when it co
   limit at `Infinity` it fails on the emphasis it was not supposed to draw. The lexers
   have a pathological list at two sizes in `highlight.test.ts`; this package has the one
   shape that was measured to need it and not a list, which is a gap.
+
+### A call's queries have a deadline (SIG-1418)
+
+**A value with thousands of unclosed brackets froze the app that highlighted it.** It
+parses to one error node with thousands of children, and a query that passes through that
+node is quadratic -- `captures()` and `matches()` alike. The window does not help: a query
+asked about 15 characters of such a tree took as long as one asked about all of it
+(2.1 s at 64,000 brackets). The parse is linear, and so is properly closed nesting.
+`highlightCode()` is not affected.
+
+- **One deadline per call, shared by every query in it**, injected ones included: 250 ms
+  for a call of the function or an `edited()` of `lines`. It is tree-sitter's
+  `progressCallback`, which stops `matches()` as it does `captures()`. What was found
+  before it is kept and the rest is plain text. A query with no time left is not started,
+  because the callback is asked only every hundred operations and one step of a quadratic
+  query is tens of milliseconds, so the deadline is overshot by about that much.
+- **Only the queries are timed.** A parse of a large healthy file takes longer than its
+  queries, and counting it would take the color off a file only for being big. At a load
+  average of about 7, 2.5 MB of TypeScript was read whole inside the deadline, and 62 KB
+  takes under 15 ms including the parse, so colors do not depend on the clock for anything
+  an app normally draws. There is no option to change it: nothing has asked for one.
+- **A deadline alone leaves a text area unusable, so a slow value is given 25 ms.** Every
+  keystroke would wait the 250 ms again. A document whose last read was cut short, or spent
+  over 100 ms in its queries, gets 25 ms for the next edit, and gets the 250 back after
+  a read that is neither. The second condition is for a value just under the deadline,
+  which would otherwise cost most of it on every key. It is kept on the function's one
+  session per language and on each `lines` session, and the function applies it only to
+  an edit that replaces and adds at most 1,024 characters: another value handed to the
+  same language is not typing, and gets the whole time.
+- **What it costs, measured through a real `TextArea()`** (Node 26.15, load average
+  18 to 20, so read the ratios):
+
+  | unclosed brackets      | appears, before / after | a keystroke, before / after |
+  | ---------------------- | ----------------------- | --------------------------- |
+  | JSON, 16,000           | 310 / 280 ms            | 170 to 270 / 42 ms          |
+  | JSON, 32,000           | 740 / 280 ms            | 650 / 59 ms                 |
+  | JavaScript, 32,000     | 660 / 280 ms            | 690 / 62 ms                 |
+  | Markdown fence, 32,000 | 650 / 285 ms            | 690 / 62 ms                 |
+
+- **A stretch of an injected language that was cut short is not remembered.** The next
+  read that reaches it asks again, so a healthy fence that lost its time to a hostile one
+  before it is not left plain for good.
+- **What is left plain can stay plain.** An edit re-reads only what it reached, so lines a
+  cut read left without color keep none until an edit reaches them or the value is written
+  again. And a result that ran out depends on the clock, so "what a whole read says, after
+  every edit" holds only for reads that finished.
+- **What it does not cover.** The parse, as below. `Tree.getChangedRanges()`, which is not
+  a query and takes no callback, is quadratic for one edit of such a tree: pasting 16,000
+  brackets near the front of 16,000 took 0.4 s there, 32,000 into 32,000 took 2.3 s, and
+  1,000 into 64,000 took 5 ms. It needs thousands of brackets pasted into thousands.
+- **The tests use a clock of their own** (`test/budget.test.ts`): `performance.now()` moves
+  by a set step each time it is read, so what runs out does not depend on the machine.
 
 ### What a new published package cost, as paid this time (SIG-380)
 

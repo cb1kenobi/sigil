@@ -168,7 +168,8 @@ On a 1,700-line TypeScript file a keystroke in the middle costs about half a
 millisecond against about six for reading it all again, and what is said is what a whole
 read says -- which the tests check after every one of hundreds of random edits -- **as
 long as the edited tree is the tree a fresh parse would give.** Tree-sitter does not
-promise that while the text has syntax errors, and in rare cases (one in about four
+promise that while the text has syntax errors (nor does a read that ran past
+[the time limit](#the-time-limit) say what a whole one would), and in rare cases (one in about four
 thousand random edits of broken code, in bash and TSX) the two trees differ and so do
 the spans, until the next edit puts them back. A highlighter cannot tell, and parsing
 afresh on every keystroke of a file that does not parse would give up the speed.
@@ -191,6 +192,16 @@ for.
 One tree is kept **per language**, so a highlighter shared by two documents of one
 language reparses a little more than one kept for each; it is still correct. A
 highlighter per document is cheap, because compiled grammars are shared (below).
+
+## The time limit
+
+Some values are very slow to query: thousands of unclosed brackets parse to one error node
+that a highlights query reads in quadratic time. So the queries of one call have 250 ms
+between them. What was found by then is colored and the rest is plain text. After a read
+that ran out, or took over 100 ms, the next keystroke in that value is given 25 ms, so a
+text area stays usable, and the whole time comes back once a read is quick again. Ordinary
+code is nowhere near the limit: 2.5 MB of TypeScript is read inside it. Lines a cut read
+left plain stay plain until an edit reaches them. A parse is not limited.
 
 ## Cleaning up
 
