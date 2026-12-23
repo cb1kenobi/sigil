@@ -352,6 +352,26 @@ record is rewritten atomically, and then the old version is removed. If it canno
 be -- on Windows, while one of its programs is running -- it is left, and swept by
 the next install of that name.
 
+A package from **npm** is installed only under the name it was asked for. The name is
+what says which installed extension this is, and a registry does not hold the
+`package.json` inside an archive to the name the archive was published under, so
+`install cool-ext` that sends a package calling itself `deploy` is refused, `--force`
+or not, and nothing is installed.
+
+A URL, a git repository, a file and a linked directory have no second name to compare
+with: the package's own name is the only one there is, so one that calls itself
+`deploy` replaces an installed `deploy` as an upgrade. When an install or a link
+writes over an extension whose record can be read, it says so, and where that one had
+come from:
+
+```
+Installed deploy 9.0.0 (sigil) from https://example.com/x.tgz (unverified)
+It replaced deploy 1.4.0, from npm deploy
+```
+
+Read that line before running an extension you installed from an address you do not
+control.
+
 ## Upgrading
 
 `mycli extensions upgrade` installs the newest version of every installed extension,
@@ -370,7 +390,8 @@ that no longer installs -- is reported and left as it was, and the rest still go
 | a URL or file installed with `--integrity` | **skipped**: the digest names exact bytes. Install it again with the new digest |
 | a linked directory                         | **skipped**: it is used where it is, so it is always its own latest             |
 
-A package that has renamed itself is a different extension and is refused; remove the
+A package that has renamed itself is a different extension and is refused. An npm one is
+refused as any package under another name is; for a URL, a file or a repository, remove the
 old one and install the new one.
 
 `--dry-run` says what would change and changes nothing: it asks each record's source which

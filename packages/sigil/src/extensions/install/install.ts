@@ -217,7 +217,7 @@ async function fetchAndInstall(
       spec: parsed.text,
       type: 'npm',
     },
-    { given: resolved.integrity, held, options: { ...options, dir } }
+    { asked: parsed.name, given: resolved.integrity, held, options: { ...options, dir } }
   );
 }
 
@@ -588,6 +588,8 @@ async function download(
 
 /** What a tarball install is given. */
 interface Context {
+  /** The npm package that was asked for, which is what the archive's `package.json` has to name. */
+  readonly asked?: string;
   /** What the bytes have to hash to, when something said. */
   readonly given: Integrity | undefined;
   /** The record being upgraded, when this is an upgrade: what the install has to still find unchanged. */
@@ -609,7 +611,7 @@ interface Context {
 async function fromTarball(
   bytes: Buffer,
   origin: Origin,
-  { given, held, options, version: pinned }: Context
+  { asked, given, held, options, version: pinned }: Context
 ): Promise<InstalledExtension | undefined> {
   const { dir } = options;
 
@@ -630,6 +632,7 @@ async function fromTarball(
 
     // what is refused about the name comes before what takes minutes
     const { kind, manifest, mount, name, version } = inspectUnpacked(staging, bytes, {
+      asked,
       held,
       // a repository that needs a build step has not got the file the kind finds missing
       hint: origin.type === 'git' ? UNBUILT : '',
@@ -683,6 +686,8 @@ async function fromTarball(
     return await withMountLock(dir, mount, async () => {
       await check(record);
 
+      // read under the lock, so it is what this write replaces and nothing else
+      const replaced = held ? undefined : replacedRecord(dir, mount);
       const mountPath = mountDir(dir, mount);
       const path = freeName(mountPath, version);
 
@@ -718,6 +723,7 @@ async function fromTarball(
         dir: recordDir(dir, mount, committed),
         mount,
         record: committed,
+        ...(replaced && { replaced }),
         ...(warnings.length > 0 && { warnings }),
       };
     });
@@ -731,19 +737,21 @@ async function fromTarball(
  * What an unpacked archive says it is, and whether an install of it would be refused: the checks an
  * install and a dry run share (SIG-1073), so that the two cannot come to disagree about one package.
  *
- * In the order an install asks them -- the manifest, the kind, the name and the mount it makes, the
+ * In the order an install asks them -- the manifest, for an npm package whether it calls itself
+ * what was asked for, the kind, the name and the mount it makes, the
  * version, and for an upgrade whether it is still the package that was installed -- and with the
  * scratch directory taken out of what any of them says. The first that refuses is the answer.
  *
  * @param staging - Where the archive was extracted.
  * @param bytes - The archive, which a package with no version is named by.
- * @param what - `held` the record being upgraded, `name` the mount it was asked for, `version` one
+ * @param what - `asked` the npm package the registry was asked for, `held` the record being upgraded, `name` the mount it was asked for, `version` one
  *   the source supplies (a git commit), and `hint` what to add to a refusal about the kind.
  */
 function inspectUnpacked(
   staging: string,
   bytes: Buffer,
   what: {
+    readonly asked?: string | undefined;
     readonly held: ExtensionRecord | undefined;
     readonly hint: string;
     readonly name: string | undefined;
@@ -752,6 +760,20 @@ function inspectUnpacked(
 ): { kind: ExtensionKind; manifest: Manifest; mount: string; name: string; version: string } {
   const { held } = what;
   const manifest = inArchive(staging, () => readManifest(staging));
+
+  // the name is what decides which installed extension this is an upgrade of, and a registry
+  // does not hold an archive's `package.json` to the name it was published under (SIG-1408)
+  if (what.asked !== undefined && manifest.name !== what.asked) {
+    const says =
+      typeof manifest.name === 'string' && manifest.name
+        ? escapeControls(manifest.name)
+        : 'nothing';
+
+    throw new CLIError(
+      `The registry was asked for ${escapeControls(what.asked)}, and the package it sent says it is ${says} in its package.json. A package is installed from npm only under its own name, or it could replace another extension. Nothing was installed.`
+    );
+  }
+
   const kind = inArchive(staging, () => kindOf(staging), what.hint);
   const name = packageName(manifest, what.name);
   const mount = assertMount(what.name ?? unscoped(name));
@@ -918,6 +940,13 @@ async function assertFree(
   );
 }
 
+/** The record a write under a mount is about to replace, when there is one that can be read. */
+function replacedRecord(dir: string, mount: string): ExtensionRecord | undefined {
+  const held = readRecord(dir, mount);
+
+  return typeof held === 'object' ? held : undefined;
+}
+
 /** Refuses to upgrade over a record that is not the one the upgrade read. */
 function assertUnchanged(dir: string, mount: string, expected: ExtensionRecord): void {
   if (JSON.stringify(readRecord(dir, mount)) !== JSON.stringify(expected)) {
@@ -970,10 +999,13 @@ async function link(
 
   return withMountLock(options.dir, mount, async () => {
     await assertFree(options.dir, mount, record, options.force);
+
+    const replaced = replacedRecord(options.dir, mount);
+
     mkdirSync(mountDir(options.dir, mount), { recursive: true });
     await writeRecord(options.dir, mount, record);
     sweepMount(options.dir, mount, record);
 
-    return { dir: path, mount, record };
+    return { dir: path, mount, record, ...(replaced && { replaced }) };
   });
 }

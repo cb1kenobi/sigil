@@ -4,7 +4,7 @@ import { runCommand } from '../../../src/testing/command.js';
 import { tgz } from '../../tar.js';
 import { tempDir } from '../../temp.js';
 import { answer, readRecords, sigilPkg, sri, withoutNpmConfig } from './helpers.js';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -102,9 +102,89 @@ describe('extensionsCommand()', () => {
     expect(readRecords(dir).deploy!.name).toBe('other');
   });
 
+  it('should say what an install replaced, and where that had come from', async () => {
+    const first = pack('deploy');
+
+    await run('install', first);
+
+    const next = pack('next', sigilPkg('deploy', '2.0.0'));
+    const ran = await run('install', next);
+
+    expect(ran.out).toBe(
+      `Installed deploy 2.0.0 (sigil) from ${next}\nIt replaced deploy 1.0.0, from ${first}\n`
+    );
+  });
+
+  it('should say it for a URL over a link, and for a link over a URL, without a query', async () => {
+    const at = join(box, 'work');
+
+    mkdirSync(join(at, 'dist'), { recursive: true });
+    writeFileSync(
+      join(at, 'package.json'),
+      JSON.stringify({ name: 'ext', sigil: { extension: './dist/e.mjs' }, version: '0.1.0' })
+    );
+    writeFileSync(join(at, 'dist', 'e.mjs'), 'export default {};\n');
+    vi.stubGlobal('fetch', async () => answer(tgz(sigilPkg('ext', '1.0.0'))));
+
+    const linked = await run('link', at);
+
+    expect(linked.out).toBe(`Linked ext 0.1.0 (sigil) from ${at} (linked)\n`);
+
+    const url = await run('install', 'https://downloads.example/ext.tgz?sig=hunter2');
+
+    expect(url.out).toBe(
+      `Installed ext 1.0.0 (sigil) from https://downloads.example/ext.tgz?… (unverified)\nIt replaced ext 0.1.0, from ${at} (linked)\n`
+    );
+
+    const relinked = await run('link', at);
+
+    expect(relinked.out).toBe(
+      `Linked ext 0.1.0 (sigil) from ${at} (linked)\nIt replaced ext 1.0.0, from https://downloads.example/ext.tgz?… (unverified)\n`
+    );
+  });
+
+  it('should redact and escape what a record that was edited says it replaced', async () => {
+    await run('install', pack('deploy'));
+
+    const file = join(dir, 'deploy', 'extension.json');
+    const held = JSON.parse(readFileSync(file, 'utf-8'));
+
+    held.name = 'other\u001b[2J';
+    held.source = { type: 'git', url: 'git+https://me:hunter2@git.example/a.git' };
+    writeFileSync(file, JSON.stringify(held));
+
+    const ran = await run('install', pack('next', sigilPkg('deploy', '2.0.0')), '--force');
+
+    expect(ran.out).toContain(
+      'It replaced other\\x1B[2J 1.0.0, from git+https://…@git.example/a.git\n'
+    );
+    expect(ran.out).not.toContain('hunter2');
+    expect(ran.out).not.toContain('\u001b');
+  });
+
+  it.each([
+    [{ type: 'url' }, '?'],
+    [{ type: 'git', url: 5 }, '?'],
+    [{ type: 'npm' }, 'npm ?'],
+    [{ path: {}, type: 'link' }, '? (linked)'],
+    [{ type: 'file' }, '?'],
+  ])('should report a replaced record whose source is %o', async (source, shown) => {
+    await run('install', pack('deploy'));
+
+    const file = join(dir, 'deploy', 'extension.json');
+
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf-8')), source }));
+
+    const listed = await run('list');
+    const ran = await run('install', pack('next', sigilPkg('deploy', '2.0.0')));
+
+    expect(listed.code).toBe(0);
+    expect(ran.out).toContain(`It replaced deploy 1.0.0, from ${shown}`);
+    expect(ran.code).toBe(0);
+  });
+
   it('should check a download against --integrity', async () => {
     const file = pack('deploy');
-    const { readFileSync } = await import('node:fs');
     const ok = await run('install', file, '--integrity', sri(readFileSync(file)));
 
     expect(ok.code).toBe(0);

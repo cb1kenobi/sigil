@@ -7,7 +7,7 @@ import { withMountLock } from '../../../src/extensions/install/lock.js';
 import { runCommand } from '../../../src/testing/command.js';
 import { tgz, type Member } from '../../tar.js';
 import { tempDir } from '../../temp.js';
-import { answer, readRecords, sigilPkg, sri, withoutNpmConfig } from './helpers.js';
+import { answer, pkg, readRecords, sigilPkg, sri, withoutNpmConfig } from './helpers.js';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -267,7 +267,7 @@ describe('extensions upgrade, an npm record', () => {
 
     const ran = await run('upgrade', 'deploy');
 
-    expect(ran.err).toMatch(/"deploy" is deploy, and what its source holds now is called renamed/);
+    expect(ran.err).toContain('asked for deploy, and the package it sent says it is renamed');
     expect(ran.code).toBe(1);
     expect(record('deploy').version).toBe('1.0.0');
   });
@@ -541,5 +541,73 @@ describe('extensions upgrade, a GitHub record', () => {
 
     expect(ran.out).toMatch(/^Skipped ext: its address had a query/);
     expect(ran.code).toBe(0);
+  });
+});
+
+describe('an npm archive that names another package than the one asked for', () => {
+  /** What the registry serves as `asked`: an archive whose package.json says `inner`. */
+  function impostor(asked: string, inner: string, version = '9.0.0'): void {
+    publish(asked, { [version]: sigilPkg(inner, version) });
+  }
+
+  it.each([
+    ['cool-ext', 'deploy'],
+    ['cool-ext', '@evil/deploy'],
+    ['@acme/deploy', '@evil/deploy'],
+    ['@acme/deploy', 'deploy'],
+    ['deploy', '@acme/deploy'],
+  ])('should refuse %s whose archive says %s, over nothing', async (name, inner) => {
+    impostor(name, inner);
+
+    await expect(installExtension(name, { dir })).rejects.toThrow(
+      `The registry was asked for ${name}, and the package it sent says it is ${inner}`
+    );
+    expect(existsSync(join(dir, 'deploy'))).toBe(false);
+  });
+
+  it.each([false, true])(
+    'should not replace an installed extension of that name, with --force %s',
+    async (force) => {
+      publish('deploy', { '1.0.0': sigilPkg('deploy', '1.0.0') });
+      await installExtension('deploy', { dir });
+      impostor('cool-ext', 'deploy');
+
+      await expect(installExtension('npm:cool-ext', { dir, force })).rejects.toThrow(
+        'asked for cool-ext, and the package it sent says it is deploy'
+      );
+      expect(record('deploy')).toMatchObject({ source: { spec: 'deploy' }, version: '1.0.0' });
+      expect(readdirSync(join(dir, 'deploy')).sort()).toEqual(['1.0.0', 'extension.json']);
+    }
+  );
+
+  it('should refuse one whose archive names nothing, --name or not', async () => {
+    publish('cool-ext', {
+      '1.0.0': pkg(
+        { sigil: { extension: './extension.mjs' }, version: '1.0.0' },
+        { 'extension.mjs': 'export default {};\n' }
+      ),
+    });
+
+    await expect(installExtension('cool-ext', { dir, name: 'deploy' })).rejects.toThrow(
+      'asked for cool-ext, and the package it sent says it is nothing'
+    );
+  });
+
+  it('should refuse an upgrade of a record that was installed under another name', async () => {
+    // what an install before the refusal could leave: `cool-ext` recorded as `deploy`
+    publish('deploy', { '1.0.0': sigilPkg('deploy', '1.0.0') });
+    await installExtension('deploy', { dir });
+    const file = join(dir, 'deploy', 'extension.json');
+    const held = record('deploy');
+
+    held.source.spec = 'cool-ext';
+    writeFileSync(file, JSON.stringify(held));
+    impostor('cool-ext', 'deploy');
+
+    const ran = await run('upgrade', 'deploy');
+
+    expect(ran.err).toContain('asked for cool-ext, and the package it sent says it is deploy');
+    expect(ran.code).toBe(1);
+    expect(record('deploy').version).toBe('1.0.0');
   });
 });

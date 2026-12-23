@@ -17,6 +17,12 @@ export interface InstalledExtension {
   /** What is on record. */
   readonly record: ExtensionRecord;
   /**
+   * The record an install or a link wrote over, when the name already held one that could be
+   * read: what was replaced, and in its `source` where that had come from. Absent for the first
+   * install under a name. An upgrade reports `from` instead.
+   */
+  readonly replaced?: ExtensionRecord;
+  /**
    * What the caller should be told that is not an error, once each: today, the
    * dependencies that declare an install script, which was not run. Absent when
    * there is nothing to say.
