@@ -162,6 +162,27 @@ describe('extensionsCommand()', () => {
     expect(ran.out).not.toContain('\u001b');
   });
 
+  it.each([
+    [{ type: 'url' }, '?'],
+    [{ type: 'git', url: 5 }, '?'],
+    [{ type: 'npm' }, 'npm ?'],
+    [{ path: {}, type: 'link' }, '? (linked)'],
+    [{ type: 'file' }, '?'],
+  ])('should report a replaced record whose source is %o', async (source, shown) => {
+    await run('install', pack('deploy'));
+
+    const file = join(dir, 'deploy', 'extension.json');
+
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf-8')), source }));
+
+    const listed = await run('list');
+    const ran = await run('install', pack('next', sigilPkg('deploy', '2.0.0')));
+
+    expect(listed.code).toBe(0);
+    expect(ran.out).toContain(`It replaced deploy 1.0.0, from ${shown}`);
+    expect(ran.code).toBe(0);
+  });
+
   it('should check a download against --integrity', async () => {
     const file = pack('deploy');
     const ok = await run('install', file, '--integrity', sri(readFileSync(file)));

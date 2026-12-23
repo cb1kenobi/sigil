@@ -413,26 +413,34 @@ function announce({ mount, record, replaced }: InstalledExtension): string {
     : line;
 }
 
-/** Where a record's package came from, as one phrase. */
+/**
+ * Where a record's package came from, as one phrase.
+ *
+ * The record may have been edited, and only the source's `type` and `registry` are checked when
+ * one is read: any other field that is not text is shown as `?`, since this is printed after an
+ * install has replaced the record and must not throw.
+ */
 function where({ source }: ExtensionRecord): string {
+  const text = (value: unknown): string => (typeof value === 'string' ? value : '?');
+
   switch (source.type) {
     case 'npm': {
       const registry = registryOf({ source });
 
       // the default is the case nobody needs told; any other is where it is from
-      return `npm ${source.spec}${registry !== undefined && !isDefault(registry) ? ` (${registry})` : ''}`;
+      return `npm ${text(source.spec)}${registry !== undefined && !isDefault(registry) ? ` (${registry})` : ''}`;
     }
     case 'url':
       // redacted again here: a record is a file somebody may have written, or
       // an older installer did, with a token in it
-      return `${redactUrl(source.url)}${source.integrity ? '' : ' (unverified)'}`;
+      return `${redactUrl(text(source.url))}${source.integrity ? '' : ' (unverified)'}`;
     case 'git':
       // redacted again, for the reason a URL is, and the ref is shown as it was typed
-      return `${redactGitUrl(source.url)}${typeof source.ref === 'string' ? `#${source.ref}` : ''}`;
+      return `${redactGitUrl(text(source.url))}${typeof source.ref === 'string' ? `#${source.ref}` : ''}`;
     case 'file':
-      return source.path;
+      return text(source.path);
     case 'link':
-      return `${source.path} (linked)`;
+      return `${text(source.path)} (linked)`;
   }
 }
 
