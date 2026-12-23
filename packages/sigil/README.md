@@ -4864,6 +4864,13 @@ but two: the command palette's list of commands and `editor()`'s question are
 drawn as usual, since one is a list of commands rather than a question and the
 other hands the terminal to another program.
 
+A line prompt writes what a drawn one would show, or less: control characters
+are taken out, and so are the invisible characters `printable()` marks, the bidi
+controls and the zero-width space among them, so a file name cannot read as
+another one.
+Joined emoji, combining accents and the joiners Persian is spelled with are
+kept, and the answer is what was typed or chosen, untouched.
+
 #### A date
 
 ```js

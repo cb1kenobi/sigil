@@ -3076,3 +3076,72 @@ describe('a line form writes no control character a prompt was handed', () => {
     });
   });
 });
+
+describe('a line form prints no bidi or zero-width character', () => {
+  /** Every character `printable()` marks that a label off disk might hold. */
+  const HIDDEN = '\u202E\u2066\u200B\u200E\uFEFF\u00AD\u2060\u3164\u{E0041}';
+  /** An accent typed on its own, a joined family and a Persian word with a ZWNJ. */
+  const KEPT = [
+    '\u0301',
+    '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}',
+    '\u0645\u06CC\u200C\u0631\u0648\u0645',
+  ];
+
+  it('should write a choice label, hint and message without them', async () => {
+    const ui = lines();
+    const answer = select({
+      accessible: true,
+      choices: [{ hint: `h${HIDDEN}`, label: `cod\u202Etxt.exe`, value: 'f' }],
+      message: `Which${HIDDEN}`,
+      terminal: ui.terminal,
+    });
+
+    await type(ui.stdin, '1', ENTER);
+
+    expect(await answer).toBe('f');
+    expect(written(ui)).toContain('1. codtxt.exe (h)');
+    expect(written(ui)).toContain('Which\r\n');
+    expect(written(ui)).toContain('Chosen: codtxt.exe');
+    for (const hidden of HIDDEN) {
+      expect(written(ui)).not.toContain(hidden);
+    }
+  });
+
+  it('should leave a U+FFFD a label holds', async () => {
+    const ui = lines();
+    const answer = select({
+      accessible: true,
+      choices: ['a\uFFFD\u202Eb'],
+      message: 'Which',
+      terminal: ui.terminal,
+    });
+
+    await type(ui.stdin, '1', ENTER);
+
+    await answer;
+    expect(written(ui)).toContain('1. a\uFFFDb');
+  });
+
+  it('should echo a combining accent, a joined emoji and a joiner as typed', async () => {
+    const ui = lines();
+    const answer = textPrompt({ accessible: true, message: 'Name', terminal: ui.terminal });
+    // one chunk a piece, so that the accent arrives apart from its letter
+    const typed = ['e', ...KEPT];
+
+    await type(ui.stdin, ...typed, ENTER);
+
+    expect(await answer).toBe(typed.join(''));
+    expect(written(ui)).toContain(typed.join(''));
+  });
+
+  it('should not echo a typed override, and still answer with it', async () => {
+    const ui = lines();
+    const answer = textPrompt({ accessible: true, message: 'Name', terminal: ui.terminal });
+
+    await type(ui.stdin, 'a', '\u202E', 'b', ENTER);
+
+    expect(await answer).toBe('a\u202Eb');
+    expect(written(ui)).toContain('ab');
+    expect(written(ui)).not.toContain('\u202E');
+  });
+});
