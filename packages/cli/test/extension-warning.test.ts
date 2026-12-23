@@ -169,12 +169,12 @@ export default {
  */
 describe('a package name with no baseDir', () => {
   /** A copy of the fixture that mounts the package `acme-auth` and sets no `baseDir`. */
-  function appWithPackage(baseDir = ''): string {
+  function appWithPackage(): string {
     const app = appWith("'acme-auth'");
     const file = join(app, 'index.js');
     writeFileSync(
       file,
-      readFileSync(file, 'utf-8').replace('  baseDir: import.meta.dirname,\n', baseDir)
+      readFileSync(file, 'utf-8').replace('  baseDir: import.meta.dirname,\n', '')
     );
     return app;
   }

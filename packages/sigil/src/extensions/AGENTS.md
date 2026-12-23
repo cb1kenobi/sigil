@@ -864,9 +864,9 @@ build in three, and none of the decisions is the obvious one.
   whether it is a sigil extension, is `inspectExtension(name, baseDir)`: the lookup is not copied
   into `resolution()`, which now answers `{ value, from? }` -- an absolute path, or the name and
   the directory to look from -- instead of a path. The rest are as for a relative path. **No
-  `baseDir` the source states is a mount left to the app, without a warning:** the runtime looks
+  `baseDir` the source states is a mount left to the app:** the runtime looks
   from the working directory, which is the person's and not the build's. That is warned about
-  (SIG-1415, below), since it is also a way for another person's package to run. A package that is not installed here, or whose manifest cannot be read,
+  (SIG-1415, above), since it is also a way for another person's package to run. A package that is not installed here, or whose manifest cannot be read,
   is the "not bundled, because it cannot be read here" warning a path gets, since an author who
   wrote a `baseDir` has said where the build should look; one that is a Node program is run
   from disk, silently. Every other spelling that is not a path the build can know -- `~/x`, a

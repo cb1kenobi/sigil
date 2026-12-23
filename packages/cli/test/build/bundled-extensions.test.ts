@@ -747,11 +747,14 @@ describe("a command's extensions (SIG-1033)", () => {
   });
 
   it('should not warn about a package name it bundles into a command module', () => {
-    const { app, settled, tree } = appWith((ext) => {
+    const { app, diagnostics, settled, tree } = appWith((ext) => {
       sigilExtension(join(ext, '..', 'node_modules'), 'greeter');
       return { 'a.mjs': "export default { extensions: { hi: 'greeter' } };" };
     });
 
+    // bundled, and not settled by failing to be read
+    expect(diagnostics).toEqual([]);
+    expect(settled.size).toBe(1);
     expect(checkRelativeExtensions(app, tree, settled)).toEqual([]);
   });
 
