@@ -34,9 +34,9 @@ const EXIT_GRACE_MS = 250;
 /**
  * How long a child that was told to end has before it is killed. Short, because
  * a client that closed the server's input signals the server itself a few
- * seconds later, and a server that is gone kills nothing.
+ * seconds later. A child whose server has gone gives itself the same.
  */
-const KILL_GRACE_MS = 1000;
+export const KILL_GRACE_MS = 1000;
 
 /** What `mcpCommand()` may be told. */
 export interface McpOptions {

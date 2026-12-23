@@ -127,10 +127,38 @@ full.
   timer is cleared on the child's `exit` and never set for a child that has exited.
   Windows has no `SIGTERM` to handle -- `kill()` ends the process whatever it is
   sent -- so the grace never runs out there. A process the command started is not
-  the child and is not killed. All of this is the server's own doing: a server that
-  is itself signalled or killed, inside the grace or at any other time, ends no
-  child. `sigil mcp` does not spawn through this: its
+  the child and is not killed. All of this is the server's own doing; a server that
+  is gone is the entry below. `sigil mcp` does not spawn through this: its
   programs have their own hangup and kill in `packages/cli/src/drive/session.ts`.
+- **A child whose server has gone ends itself (SIG-1438).** A server that is
+  signalled or killed ends nothing, so a command that never finished ran until
+  somebody found it. The IPC channel closes however the server dies, `SIGKILL`
+  included, and the server never closes it while a child runs, so a `disconnect`
+  in `child.ts` is the server gone. The child does to itself what the server does
+  for a cancelled call: `SIGTERM`, so a command's own handler and the terminal's
+  restore run, and `SIGKILL` after `KILL_GRACE_MS`. The timer is `unref`ed, so a
+  command that ends on the first is not kept for it. A channel already closed
+  when `answerCall()` runs, the server having died while the app loaded, is asked
+  about with `process.connected`: the `disconnect` may have been emitted before
+  anything listened. No signal handler in the server instead: it could not answer
+  for `SIGKILL`.
+  Once `main()` has returned the listener is taken off, since what is left is the
+  answer and the flush of what was printed, and a channel closing then must not
+  cut them short. A server that one day closed the channel on purpose with a
+  command still running would have to say so in a message first.
+  Progress and questions are sent with a callback: without one, a send on a
+  closed channel is an `error` event on `process`, which ended a command that
+  reported progress in the middle of its own cleanup.
+  **What is left.** The event is delivered by the child's own event loop, so a
+  command that never yields it is not ended, and one that handles `SIGTERM` and
+  then blocks is not killed, the timer being on the same loop. A process the
+  command started is not signalled: on POSIX it goes on. On Windows libuv puts
+  the children a Node process starts, unless `detached`, in a job that ends with
+  it, which is its doing and not this package's; the same job ends the call's
+  child when the server dies, so there the command has no cleanup at all.
+  `sigil mcp` in `@ttylabs/cli` shares none of this code and needs none: it ends
+  its sessions from its own signal handlers, and a server killed outright leaves
+  them to the hangup of their closing ptys (`packages/cli/src/drive/server.ts`).
 - **One live call per request id (SIG-1406).** A `tools/call` whose id belongs to a
   call still running is answered `-32600`, and the first goes on. The running calls
   are kept by id, so the second took the first's `AbortController` and closing stdin

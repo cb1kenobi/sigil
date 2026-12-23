@@ -21,7 +21,7 @@ import {
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, onTestFinished } from 'vitest';
 
 const mcp = join(dirname(fileURLToPath(import.meta.url)), '..');
 const app = join(mcp, 'test', 'fixtures', 'app');
@@ -98,8 +98,8 @@ class Client {
     return this.#server.exitCode !== null || this.#server.signalCode !== null;
   }
 
-  kill(): void {
-    this.#server.kill();
+  kill(signal?: NodeJS.Signals): void {
+    this.#server.kill(signal);
   }
 }
 
@@ -420,6 +420,107 @@ describe("a call's child", () => {
       child.kill();
     }
   });
+});
+
+describe('a killed server leaving its commands running (SIG-1438)', () => {
+  // `wait` ends on the signal, and `stubborn` handles it and carries on. Windows
+  // ends the child with the server whichever it is
+  it.each([
+    ['SIGTERM', 'wait'],
+    ['SIGTERM', 'stubborn'],
+    ['SIGKILL', 'wait'],
+    ['SIGKILL', 'stubborn'],
+  ] as const)('should end the call when the server is sent %s (%s)', async (signal, name) => {
+    const client = await connect();
+    const pidfile = join(tempDir('sigil-mcp-'), 'pid');
+    client.write({
+      id: 1000,
+      jsonrpc: '2.0',
+      method: 'tools/call',
+      params: { arguments: { pidfile }, name },
+    });
+    await until(() => existsSync(pidfile) && readFileSync(pidfile, 'utf8') !== '');
+    const pid = Number(readFileSync(pidfile, 'utf8'));
+
+    try {
+      client.kill(signal);
+      await until(() => !alive(pid));
+    } finally {
+      if (alive(pid)) {
+        process.kill(pid, 'SIGKILL');
+      }
+    }
+  });
+
+  it('should end a child whose server had gone before it could listen', async () => {
+    const child = fork('dev.mjs', ['mcp', '--mcp-call'], {
+      cwd: app,
+      env: { ...process.env, FIXTURE_LATE: '1' },
+      silent: true,
+    });
+    onTestFinished(() => void child.kill('SIGKILL'));
+    const exited = new Promise((resolve) => child.once('exit', resolve));
+
+    child.disconnect();
+    await exited;
+  });
+
+  // Windows has no signal to clean up on
+  it.skipIf(process.platform === 'win32')(
+    'should let a command that reports progress finish its cleanup',
+    async () => {
+      // closing this end is what the child sees of a server that died
+      const child = fork('dev.mjs', ['mcp', '--mcp-call'], { cwd: app, silent: true });
+      // a failure here is a test that times out, which runs no `finally`
+      onTestFinished(() => void child.kill('SIGKILL'));
+      const exited = new Promise<number | null>((resolve) => child.once('exit', resolve));
+      const pidfile = join(tempDir('sigil-mcp-'), 'pid');
+
+      child.send({
+        arguments: { pidfile },
+        elicit: false,
+        path: ['tidy'],
+        progress: true,
+        type: 'call',
+      });
+      await until(() => existsSync(pidfile) && readFileSync(pidfile, 'utf8') !== '');
+      child.disconnect();
+
+      expect(await exited).toBe(0);
+      expect(existsSync(`${pidfile}.done`)).toBe(true);
+    }
+  );
+
+  // a pipe is written synchronously on Windows, so the command would not return, and
+  // nothing answer, until the pipe was read
+  it.skipIf(process.platform === 'win32')(
+    'should not cut short what an answered call printed when the channel closes',
+    async () => {
+      const child = fork('dev.mjs', ['mcp', '--mcp-call'], { cwd: app, silent: true });
+      onTestFinished(() => void child.kill('SIGKILL'));
+      const exited = new Promise<[number | null, NodeJS.Signals | null]>((resolve) =>
+        child.once('exit', (code, signal) => resolve([code, signal]))
+      );
+      const answered = new Promise<void>((resolve) => child.once('message', () => resolve()));
+
+      child.send({
+        arguments: {},
+        elicit: false,
+        path: ['flood'],
+        progress: false,
+        type: 'call',
+      });
+      // nothing has read its stdout, so it is still flushing when the channel goes
+      await answered;
+      child.disconnect();
+      await new Promise((resolve) => setTimeout(resolve, 200));
+
+      let printed = 0;
+      child.stdout!.on('data', (chunk: Buffer) => (printed += chunk.length));
+      expect(await exited).toEqual([0, null]);
+      expect(printed).toBe(4_000_000);
+    }
+  );
 });
 
 describe('along a call (SIG-722)', () => {
