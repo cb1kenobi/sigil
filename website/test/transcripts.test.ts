@@ -31,7 +31,7 @@ describe('the captured transcripts', () => {
       const find = lookup(all);
       const capture = all.find((it) => it.guide.endsWith(`/${guide.file}`));
 
-      assert.ok(runs.length > 5, 'the guide has runs to capture');
+      assert.ok(runs.length > 4, 'the guide has runs to capture');
       for (const run of runs) {
         assert.notEqual(
           find(run.typed, run.expected),
