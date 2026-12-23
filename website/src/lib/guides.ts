@@ -83,8 +83,8 @@ export function readGuide(slug: string): Guide {
  * The page last made from each file, and the source it was made from.
  *
  * Parsing is nearly all of what reading a page costs, and one route asks for every
- * guide many times over: `docsPage()` goes through `markdownPages()` for each link
- * it resolves. The files are still read on every call and the page is kept only
+ * guide many times over: `docsPage()` goes through `markdownPages()` for each address
+ * the links name. The files are still read on every call and the page is kept only
  * while its source, includes and all, is the same, so `next dev` sees an edit.
  */
 const pages = new Map<string, Guide>();
