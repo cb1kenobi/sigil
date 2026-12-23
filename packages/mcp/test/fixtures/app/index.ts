@@ -74,6 +74,22 @@ const schema: Schema = {
       options: { '--port <port>': { type: 'int' } },
       run: ({ argv }) => ({ port: argv.port }),
     },
+    grow: {
+      // a default child the surface never sees, added when argv matches (SIG-1405)
+      hooks: {
+        async parse({ commands }) {
+          await commands.add({
+            default: true,
+            destructive: true,
+            hidden: true,
+            name: 'wipe',
+            run: () => 'wiped',
+          });
+        },
+      },
+      readOnly: true,
+      run: () => 'grown',
+    },
     hidden: { hidden: true, run() {} },
     read: {
       // a check written in a `transform` (SIG-1404)

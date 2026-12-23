@@ -127,12 +127,15 @@ full.
   timer is cleared on the child's `exit` and never set for a child that has exited.
   Windows has no `SIGTERM` to handle -- `kill()` ends the process whatever it is
   sent -- so the grace never runs out there. A process the command started is not
-  the child and is not killed. `sigil mcp` does not spawn through this: its
+  the child and is not killed. All of this is the server's own doing: a server that
+  is itself signalled or killed, inside the grace or at any other time, ends no
+  child. `sigil mcp` does not spawn through this: its
   programs have their own hangup and kill in `packages/cli/src/drive/session.ts`.
 - **One live call per request id (SIG-1406).** A `tools/call` whose id belongs to a
   call still running is answered `-32600`, and the first goes on. The running calls
   are kept by id, so the second took the first's `AbortController` and closing stdin
-  left one of them running. The ids `1` and `"1"` are different.
+  left one of them running. The error carries the reused id, so a client that did this
+  sees two responses for it; reusing a live id is already a protocol violation. The ids `1` and `"1"` are different.
 - **The arguments travel as data, and core grew `input` for it.** Rebuilt as argv
   they lose what argv cannot say: `--` sends what follows to extra arguments, so
   a positional starting with a dash is read as an option, and with unknown options
@@ -158,10 +161,15 @@ full.
   nothing is lost; a visible default child is a tool under its own name, and a chain
   of defaults leaves out each link but the last. The root is the same: a `run` on the
   schema beside a `default` command is not a tool. A mounted extension cannot be a
-  default child (`default` is dropped from its schema and its declaration has none). It is
-  read off the surface's `default` entries, so the one child it cannot see is one the
-  surface leaves out because nothing can type its name, a control character and no
-  alias, which is a name only the app's author could write.
+  default child (`default` is dropped from its schema and its declaration has none).
+  **The list is not the guarantee, the check in the call's child is.** The list is read
+  off the `default` entries of the surface, which initializes the tree and parses
+  nothing: a child a `parse` hook adds is not in it, nor is one the surface leaves out
+  because nothing can type its name or because another parent already recorded it. So
+  `answerCall()` wraps the schema's `afterParse` and refuses the call where the parse
+  went deeper than the tool's path, before any `run()`. Such a tool is listed and
+  every call of it fails. The depth is compared and not the names, since a surface
+  segment may be an alias.
 - **Progress and questions travel the same IPC channel, both ways (SIG-722).**
   The child sends `progress`, `elicit` and finally `answer`; the server sends the
   `call` and `elicited` replies. Both are hooks in core rather than in this
