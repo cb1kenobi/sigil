@@ -112,6 +112,12 @@ function globsOf(value: unknown, keys?: readonly string[]): string[] | undefined
   return all;
 }
 
+/** Whether a root's `package.json` has a `workspaces` of its own. */
+export function declaresWorkspaces(root: string): boolean {
+  const manifest = readObject(join(root, 'package.json'));
+  return manifest !== undefined && manifest.workspaces !== undefined;
+}
+
 /**
  * The member globs a manager reads at a workspace's root.
  *
@@ -325,15 +331,20 @@ function scalar(text: string): { value: string; quote: '' | "'" | '"' } | undefi
  * @returns What it holds, or `undefined` for a shape this does not read.
  */
 export function readWorkspaceYaml(text: string): WorkspaceYaml | undefined {
+  // a lone CR ends a line in YAML and not in the split below
+  if (/\r(?!\n)/.test(text)) {
+    return undefined;
+  }
   const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/);
   const content = lines.filter((line) => !/^\s*(#.*)?$/.test(line));
   if (content[0] === '---') {
     content.shift();
   }
-  // a second document, a directive, a merge key, or a root that is not a block mapping
+  // a second document, a directive, a merge or explicit key, or a root that is not a block
+  // mapping starting at the margin
   if (
-    content.some((line) => /^(---|\.\.\.)(\s|$)|^%|^<</.test(line)) ||
-    /^[[{-]/.test(content[0] ?? '')
+    content.some((line) => /^(---|\.\.\.)(\s|$)|^%|^<<|^\?(\s|$)/.test(line)) ||
+    (content.length > 0 && !/^[^\s[{-][^#]*?:(\s|$)/.test(content[0] as string))
   ) {
     return undefined;
   }
@@ -396,7 +407,10 @@ function yamlScalar(value: string, quote: '' | "'" | '"'): string {
   if (quote === '"') {
     return JSON.stringify(value);
   }
-  return quote === '' && /^\w[\w./@-]*$/.test(value) ? value : `'${value.replaceAll("'", "''")}'`;
+  // bare only with a `/` after a letter: `123`, `true` and `null` are not strings bare
+  return quote === '' && /^[a-z_][\w.@-]*\/[\w./@-]*$/i.test(value)
+    ? value
+    : `'${value.replaceAll("'", "''")}'`;
 }
 
 /**

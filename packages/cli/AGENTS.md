@@ -6934,8 +6934,8 @@ into `vlt.json`.
 **`pnpm-workspace.yaml` is edited by adding one line, and there is no YAML
 parser here.** `yaml` is a devDependency only, and re-printing a document risks
 its comments. The reader takes a block list, reads but does not edit a list on
-one line, and refuses anchors, aliases, tags, merge keys, two documents and
-anything indented further; what it does not edit is printed as the line to add.
+one line, and refuses anchors, aliases, tags, merge and explicit keys, two
+documents, lone carriage returns and anything indented further; what it does not edit is printed as the line to add.
 The tests check each edit against `yaml`. The edit is atomic, read back, and
 undone if the directory is still not covered. It happens after the files are
 written, so a scaffold that fails never has a workspace file to restore, and
@@ -6944,7 +6944,10 @@ everything that can be refused is refused before either.
 **Nothing is guessed without a terminal.** `--yes` takes a directory the globs
 cover, or the only place a `dir/*` or `dir/**` glob offers when run at the root
 or inside a package, and never `cli/`. Without `--yes` a run with no terminal
-does not edit the workspace file. A manager nothing names is asked about, and
+does not edit the workspace file. npm, Bun and Yarn
+are refused where `package.json` has no `workspaces`: the root is another
+manager's, and adding the list would give the repository a second one. A manager
+nothing names is asked about, and
 under `--yes` refused when several are installed. A directory a `!` glob
 excludes is refused and the glob is not removed. `--dir` and `--cwd` are taken
 at their word, inside another package included; only the offered places avoid

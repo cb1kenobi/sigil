@@ -155,10 +155,22 @@ describe('the edit of pnpm-workspace.yaml', () => {
     ['the key twice', 'packages:\n  - a\npackages:\n  - b\n'],
     ['a flow mapping', '{ packages: [a] }\n'],
     ['a tag', 'packages:\n  - !a/b\n'],
+    ['an explicit key', 'x: 1\n? packages\n: - a\n'],
+    ['a scalar for a document', 'hello\n'],
+    ['lone carriage returns', 'packages:\r  - a\r'],
+    ['an indented mapping', '  packages:\n    - a\n'],
     ['an item over two lines', 'packages:\n  - a\n    b\n'],
   ])('should leave %s alone', (_, text) => {
     expect(addToWorkspaceYaml(text, 'apps/cli')).toBeUndefined();
   });
+
+  it.each(['123', 'true', 'null', '1.5', '0x10', '1e3'])(
+    'should keep the directory `%s` a string',
+    (name) => {
+      const next = addToWorkspaceYaml('packages:\n  - a/*\n', name) as string;
+      expect(parse(next)).toEqual({ packages: ['a/*', name] });
+    }
+  );
 
   it('should read a list on one line, though it does not edit it', () => {
     expect(readWorkspaceYaml('packages: [\'a/*\', "b", c] # d\n')?.patterns).toEqual([
@@ -232,6 +244,7 @@ describe('sigil new in a pnpm workspace', { timeout: SPAWNED }, () => {
     expect(result.status).toBe(2);
     expect(result.stderr).toContain('--dir');
     expect(result.stderr).toContain('apps/tool');
+    expect(result.stderr).toContain('--no-workspace');
     expect(existsSync(join(root, 'tool'))).toBe(false);
   });
 
@@ -275,6 +288,30 @@ describe('sigil new in a pnpm workspace', { timeout: SPAWNED }, () => {
     expect(result.stdout).not.toContain('Installing');
     expect(result.stdout).toContain("  - 'apps/tool'");
     expect(read(root, 'pnpm-workspace.yaml')).toBe('packages: [packages/*]\n');
+  });
+
+  it('should not give package.json a second list for a manager that reads no other file', () => {
+    const root = pnpm({ 'package-lock.json': '{}' });
+    const result = run(root, ['tool', '--dir', 'apps/tool', ...QUIET]);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('a file npm does not read');
+    expect(manifest(root, '.')).not.toHaveProperty('workspaces');
+    expect(existsSync(join(root, 'apps'))).toBe(false);
+  });
+
+  it.each([
+    ['in it', '.'],
+    ['below it', 'work'],
+  ])("should not count a home directory's own repository, run %s", (_, from) => {
+    const home = tree({ '.git/HEAD': 'ref: refs/heads/main\n', 'work/keep': '' });
+    const result = run(join(home, from), ['solo', '--pm', 'npm', ...QUIET], {
+      HOME: home,
+      USERPROFILE: home,
+    });
+
+    expect(result.status).toBe(0);
+    expect(existsSync(join(home, from, 'solo', '.git'))).toBe(true);
   });
 
   it('should refuse a --pm that is not the workspace manager', () => {

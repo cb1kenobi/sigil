@@ -70,6 +70,7 @@ import {
   rootLinterConfig,
   simplePlaces,
   usesPnp,
+  declaresWorkspaces,
 } from '../scaffold/workspace.ts';
 import { windowsWord, word } from '../shell.ts';
 import { command, type AnyCommand, CLIError, UsageError } from '@ttylabs/sigil';
@@ -394,7 +395,7 @@ const newApp: AnyCommand = command({
       }
     }
 
-    if (argv.git !== false && !workspace && !inRepository({ root: realTarget(dirname(dir)) })) {
+    if (argv.git !== false && !workspace && !inRepository({ root: realTarget(dir) })) {
       run('git', ['init', '--quiet'], dir);
     }
     // sigil does not run Yarn, and a package that is not a member would not be installed
@@ -437,10 +438,8 @@ interface WorkspaceOf {
 
 /** A path to paste into a shell. */
 function quoted(path: string): string {
-  if (/^[\w./@:+-]+$/.test(path)) {
-    return path;
-  }
-  return process.platform === 'win32' ? windowsWord(path) : word(path);
+  const posix = word(path);
+  return posix === path || process.platform !== 'win32' ? posix : windowsWord(path);
 }
 
 /**
@@ -491,6 +490,13 @@ async function workspaceManager(
       `The workspace at ${displayPath(root)} uses Yarn Plug'n'Play, which sigil does not support. Set \`nodeLinker: node-modules\` in .yarnrc.yml, or pass --no-workspace.`
     );
   }
+  // npm, Bun and Yarn read `workspaces` in package.json and no other file, so a root that
+  // only another manager's file makes one is not to be given a second list
+  if (manager !== 'pnpm' && manager !== 'vlt' && !declaresWorkspaces(root)) {
+    throw new CLIError(
+      `The workspace at ${displayPath(root)} is declared in a file ${manager} does not read: package.json has no \`workspaces\`. Remove the lockfile or \`packageManager\` that says ${manager} if it is stale, or pass --no-workspace for a standalone project.`
+    );
+  }
   return { root, manager };
 }
 
@@ -536,7 +542,7 @@ async function askPlace(workspace: WorkspaceOf, name: string, yes: boolean): Pro
     }
     const found = places.map((dir) => fromRoot(root, dir)).join(', ');
     throw new UsageError(
-      `Where in the workspace at ${displayPath(root)} should it go? Pass --dir <path>${found ? ` (its globs have room at ${found})` : ''}.`,
+      `Where in the workspace at ${displayPath(root)} should it go? Pass --dir <path>${found ? ` (its globs have room at ${found})` : ''}, or --no-workspace for a standalone project.`,
       'missing-option'
     );
   }
