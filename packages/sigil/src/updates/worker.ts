@@ -221,8 +221,10 @@ function replace(from: string, to: string): void {
  * owner. Each would be read by a path its directory's owner can swap before the
  * write, and root would then hand them a file they can write wherever they
  * pointed the directory. The same swap between two of the write's own lookups
- * would move their file there, so root enters the directory first and names
- * both files from inside it: node has no `openat`.
+ * would move their file there, so root in a process of the write's own enters
+ * the directory first and names both files from inside it: node has no
+ * `openat`. In the app's process the working directory is the app's, and that
+ * swap is not closed.
  *
  * The directory is the caller's to create: a spawned worker cannot resolve a
  * relative import, so `mkdirOwnerSync()` is out of its reach and `check()`
@@ -230,11 +232,11 @@ function replace(from: string, to: string): void {
  *
  * @param cacheFile - Where the cache lives.
  * @param body - The response, as it came back.
+ * @param ownsProcess - Whether this process does nothing but the write, so its
+ * working directory may be moved, and is left there. Only the spawned worker.
  */
-export function cacheResponse(cacheFile: string, body: unknown): void {
-  // for root alone, so an app's own working directory is never moved under it
-  const enter = process.getuid?.() === 0;
-  const from = enter ? process.cwd() : '';
+export function cacheResponse(cacheFile: string, body: unknown, ownsProcess = false): void {
+  const enter = ownsProcess && process.getuid?.() === 0;
   const dir = enter ? '.' : dirname(cacheFile);
 
   // random and opened `wx`, so nothing can be waiting at the name, and not built
@@ -255,10 +257,6 @@ export function cacheResponse(cacheFile: string, body: unknown): void {
       unlinkSync(temp);
     } catch {}
     throw err;
-  } finally {
-    if (enter) {
-      process.chdir(from);
-    }
   }
 }
 
@@ -312,7 +310,7 @@ export async function main(env: Record<string, string | undefined>): Promise<voi
     });
 
     if (cacheFile) {
-      cacheResponse(cacheFile, body);
+      cacheResponse(cacheFile, body, true);
     }
 
     process.stdout.write(JSON.stringify(body));

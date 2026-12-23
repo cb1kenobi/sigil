@@ -496,19 +496,26 @@ the entry it belongs to.
     the cache file is gone at the next check, and a user who made the file
     itself a link loses the link; a linked cache **directory** is followed as
     before.
-  - **Root enters the cache directory and names both files from inside it.**
-    The write, the rename's two paths and the cleanup are each a lookup of
-    their own, and `rename()` resolves `from` and then `to`: the owner,
-    swapping in their own file at the temporary name and flipping the
-    directory between the two, moved it, theirs and with their text, into
-    another directory. Reproduced by round 2's probe. `process.chdir()` is
-    what node has instead of `openat`, and it is put back in a `finally`.
-    Only root does it: an ordinary run, the compiled path on the app's own
-    thread included, never has its working directory moved, so a non-root
-    process writing a directory somebody else controls keeps that race. In a
-    `worker_threads` thread `chdir()` throws, which there is a failed write.
-  - **What is still possible** for root is what a followed directory always
-    was: it can be pointed into another directory, where it creates or
+  - **A spawned worker running as root enters the cache directory and names
+    both files from inside it.** The write, the rename's two paths and the
+    cleanup are each a lookup of their own, and `rename()` resolves `from` and
+    then `to`: the owner, swapping in their own file at the temporary name and
+    flipping the directory between the two, moved it, theirs and with their
+    text, into another directory. Reproduced by round 2's probe.
+    `process.chdir()` is what node has instead of `openat`. `main()` asks for
+    it with `cacheResponse()`'s third argument, and the directory is not put
+    back, since the worker writes its answer to stdout and exits.
+  - **The compiled path never does, root or not, and keeps that race.** It
+    runs in the app's process, where the working directory belongs to every
+    part of the app and libuv resolves a relative path when its thread pool
+    runs the operation. A `chdir()` and back, synchronous as it looks, sent the
+    app's own `readFile()` calls already in flight into the cache directory,
+    which is the one somebody else controls: a planted file was read by a
+    quarter to half of them in a 15 second probe, on node and bun. That is
+    worse than the race it closed. A spawned worker without root keeps the
+    race too, since it does not enter the directory either.
+  - **What is still possible** for a root worker is what a followed directory
+    always was: it can be pointed into another directory, where it creates or
     replaces the one name a cache has, with a file of its own that nobody else
     can write.
   - **Without root a rename differs from a write in place too:** a cache in a

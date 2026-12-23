@@ -1,6 +1,9 @@
+import { check, customChecker } from '../src/updates/index.js';
+import { cacheFileName } from '../src/updates/registry.js';
 import { cacheResponse, type UpdateCache } from '../src/updates/worker.js';
 import { tempDir } from './temp.js';
 import { spawnSync } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import {
   chmodSync,
   chownSync,
@@ -14,6 +17,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
+import https from 'node:https';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -56,17 +60,20 @@ function read(file: string): UpdateCache {
 }
 
 /**
- * Writes a cache in a process of its own that believes it is root. Root changes
- * directory, which a vitest worker thread cannot.
+ * Runs the worker's `main()` in a process of its own that believes it is root,
+ * with the request answered in that process. Root changes directory, which a
+ * vitest worker thread cannot.
  *
  * @param cacheFile - Where the cache lives.
  * @param atRename - Run in the child before each rename.
- * @returns What the write threw, and where the child's working directory ended.
+ * @returns How the child ended.
  */
-function writeAsRoot(cacheFile: string, atRename = ''): { error?: string; moved: boolean } {
+function workerAsRoot(cacheFile: string, atRename = ''): { status: number | null; stderr: string } {
   const worker = new URL('../src/updates/worker.ts', import.meta.url).href;
   const script = `
+    import { EventEmitter } from 'node:events';
     import fs from 'node:fs';
+    import https from 'node:https';
     import { syncBuiltinESMExports } from 'node:module';
     const rename = fs.renameSync;
     fs.renameSync = (from, to) => {
@@ -74,25 +81,26 @@ function writeAsRoot(cacheFile: string, atRename = ''): { error?: string; moved:
       rename(from, to);
     };
     syncBuiltinESMExports();
+    https.get = (url, opts, answer) => Object.assign(new EventEmitter(), {
+      setTimeout() {},
+      end() {
+        const res = Object.assign(new EventEmitter(), { statusCode: 200 });
+        answer(res);
+        res.emit('data', Buffer.from('1'));
+        res.emit('end');
+      },
+    });
     process.getuid = () => 0;
-    const { cacheResponse } = await import(${JSON.stringify(worker)});
-    const cwd = process.cwd();
-    let error;
-    try {
-      cacheResponse(${JSON.stringify(cacheFile)}, 1);
-    } catch (err) {
-      error = err.message;
-    }
-    process.stdout.write(JSON.stringify({ error, moved: process.cwd() !== cwd }));
+    const { main } = await import(${JSON.stringify(worker)});
+    await main({ CACHE_FILE: ${JSON.stringify(cacheFile)}, CHECK_URL: 'https://example.invalid/' });
   `;
   const { NODE_OPTIONS: _ignored, ...env } = process.env;
-  const child = spawnSync(process.execPath, ['--input-type=module'], {
+  const { status, stderr } = spawnSync(process.execPath, ['--input-type=module'], {
     encoding: 'utf-8',
     env,
     input: script,
   });
-  expect(child.stderr).not.toContain('Error');
-  return JSON.parse(child.stdout) as { error?: string; moved: boolean };
+  return { status, stderr };
 }
 
 function onWindows(): void {
@@ -177,7 +185,7 @@ describe('what a rewritten update cache takes from the old one', () => {
     writeFileSync(cacheFile, '{}');
     chownSync(cacheFile, process.getuid!(), gid);
 
-    expect(writeAsRoot(cacheFile)).toEqual({ moved: false });
+    expect(workerAsRoot(cacheFile)).toMatchObject({ status: 0 });
 
     expect(statSync(cacheFile).gid).toBe(statSync(plain).gid);
   });
@@ -186,31 +194,64 @@ describe('what a rewritten update cache takes from the old one', () => {
 // `rename()` looks its two paths up one after the other, so a directory flipped
 // between them, or between the write and the rename, moved a file its owner had
 // put at the temporary name into wherever they pointed it
-describe('an update cache directory swapped while root writes it', () => {
+describe('an update cache directory swapped while a root worker writes it', () => {
   it.skipIf(!posix)('should finish in the directory it started in', () => {
     const { dir } = setup();
     const other = tempDir('sigil-upd-other-');
     const link = join(tempDir('sigil-upd-link-'), 'cache');
     symlinkSync(dir, link);
 
-    const result = writeAsRoot(
+    const result = workerAsRoot(
       join(link, 'pkg@latest'),
       `fs.unlinkSync(${JSON.stringify(link)});
       fs.symlinkSync(${JSON.stringify(other)}, ${JSON.stringify(link)});`
     );
 
-    expect(result).toEqual({ moved: false });
+    expect(result).toMatchObject({ status: 0 });
     expect(read(join(dir, 'pkg@latest')).body).toBe(1);
     expect(readdirSync(dir)).toEqual(['pkg@latest']);
     expect(readdirSync(other)).toEqual([]);
   });
+});
 
-  it.skipIf(!posix)('should put the working directory back where the write fails', () => {
-    const { cacheFile } = setup();
+// the working directory is the whole process's, and libuv resolves a relative
+// path when it runs the operation: entering the cache directory in the app sent
+// the app's own reads in flight into it, a directory somebody else controls
+describe('an update cache written by root in the app itself', () => {
+  it.skipIf(!process.getuid)('should never change the working directory', async () => {
+    const { dir } = setup();
+    vi.stubGlobal('__SIGIL_UPDATE_CHECK__', JSON.stringify({ compiled: true }));
+    vi.spyOn(https, 'get').mockImplementation(((
+      _url: string,
+      _opts: unknown,
+      answer: (res: EventEmitter) => void
+    ) =>
+      Object.assign(new EventEmitter(), {
+        end() {
+          const res = Object.assign(new EventEmitter(), { statusCode: 200 });
+          answer(res);
+          res.emit('data', Buffer.from('{"latest":"2.0.0"}'));
+          res.emit('end');
+        },
+        setTimeout() {},
+      })) as never);
+    vi.spyOn(process as { getuid(): number }, 'getuid').mockReturnValue(0);
+    const chdir = vi.spyOn(process, 'chdir').mockImplementation(() => {});
+    try {
+      await check({
+        cacheDir: dir,
+        checker: customChecker({ path: ['latest'], url: 'https://example.invalid/' }),
+        force: true,
+        packageName: 'pkg',
+        packageVersion: '1.0.0',
+        wait: true,
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
 
-    const result = writeAsRoot(cacheFile, "throw new Error('rename refused');");
-
-    expect(result).toEqual({ error: 'rename refused', moved: false });
+    expect(read(join(dir, cacheFileName('pkg', 'latest'))).body).toEqual({ latest: '2.0.0' });
+    expect(chdir).not.toHaveBeenCalled();
   });
 });
 
