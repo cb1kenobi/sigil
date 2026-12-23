@@ -114,9 +114,9 @@ export function ownPath(state: ParseState): string[] {
 }
 
 /**
- * The tools an app serves: every command `inputSchemas()` lists, which leaves
- * out one with a `default` subcommand, but the server itself and what is under
- * it, and what `exclude` names.
+ * The tools an app serves: one for each command `inputSchemas()` lists, except
+ * the server itself, what is under it, and what `exclude` names. A command with
+ * a `default` subcommand is not listed there.
  *
  * @param state - The parse state.
  * @param opts - The server's options.

@@ -377,10 +377,11 @@ tables makes `--check` report a skill nobody changed.
 
 `--json-schema` is the third artifact, and it is for a machine that **calls** the
 app rather than one that diffs it: every runnable command's input as a JSON
-Schema object (bar one with a `default` subcommand, which naming it runs), keyed by the `argv` destination, which is the shape MCP and the
+Schema object, keyed by the `argv` destination, which is the shape MCP and the
 tool definitions of every agent framework take. It is one document, to stdout or
 to the file `--out` names, and `--check` compares it like the snapshot; it has no
-`sigil.json` key yet. What it says and what it deliberately leaves out is under
+`sigil.json` key yet. A command with a `default` subcommand is left out, of the
+skill too, since naming it runs the subcommand. What it says and what it deliberately leaves out is under
 [`sigil/reference`](https://github.com/cb1kenobi/sigil/tree/main/packages/sigil#sigilreference).
 
 Two artifacts over one payload. The **markdown** is for reading: usage,

@@ -12777,7 +12777,7 @@ doc.commands[0];
 ```
 
 `inputSchemas(surface)` is every runnable command's input as a JSON Schema
-object, leaving out a command with a `default` subcommand, which is what MCP, the Anthropic and OpenAI tool definitions and the
+object, which is what MCP, the Anthropic and OpenAI tool definitions and the
 frameworks over them describe a tool with. `inputSchema(surface, command)` is
 one command's, and `inputSchemasJson(surface)` is the document as text, with
 every character `escapeControls()` would escape written as a `\u` escape so it is
