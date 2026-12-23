@@ -131,7 +131,8 @@ function spent(budget: Budget): boolean {
  * Runs a query against what is left of the budget. What it found before the time ran
  * out is answered; a query with no time left is not started, since tree-sitter asks
  * about the clock only every so often and one quadratic step can be tens of
- * milliseconds. Only the queries are timed: a parse is given no callback.
+ * milliseconds, more in a larger value. Only the queries are timed: a parse is given
+ * no callback.
  */
 function ask<T>(budget: Budget, query: (progressCallback: () => boolean) => T[]): T[] {
   if (spent(budget)) {
@@ -305,8 +306,9 @@ function spansOf(painted: Uint16Array, tokens: Tokens): HighlightSpan[] {
  * the edit reached.
  *
  * **The queries of one call have a deadline**, 250 ms, and less for an edit of a value
- * whose last read ran past it: a value with thousands of unclosed brackets is quadratic to query.
- * What was found by then is kept and the rest is plain text. A parse is not limited.
+ * whose last read ran past it: a value with thousands of unclosed brackets is
+ * quadratic to query. What was found by then is kept and the rest is plain text. A
+ * parse is not limited.
  *
  * **It carries `lines`, which a `TextArea()` reads.** The area hands it the edit it
  * made and not only the value, so nothing is worked out from two values: the edit

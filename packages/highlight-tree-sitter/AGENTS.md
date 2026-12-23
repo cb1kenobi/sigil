@@ -446,7 +446,8 @@ the seam could carry an edit, and the entries below say what was done when it co
   not load`, which counts the `delete()` calls).
 - **A parse has no time limit, and one input was found that needs a bound.** (The queries
   have one: "A call's queries have a deadline" below. The nested brackets measured here
-  stopped at 4,000 and were timed to the eye as fine; their query is quadratic.) `web-tree-sitter` accepts a progress callback to abandon a parse and this
+  stopped at 4,000, short of where their query shows as quadratic.)
+  `web-tree-sitter` accepts a progress callback to abandon a parse and this
   does not use one: a highlighter that gives up answers with no spans, which is a white
   screen where a lexer would have drawn something. Measured instead, on eight shapes
   of hostile value at 500, 1,000, 2,000 and 4,000 repetitions: nested brackets, unclosed
@@ -476,8 +477,10 @@ asked about 15 characters of such a tree took as long as one asked about all of 
   for a call of the function or an `edited()` of `lines`. It is tree-sitter's
   `progressCallback`, which stops `matches()` as it does `captures()`. What was found
   before it is kept and the rest is plain text. A query with no time left is not started,
-  because the callback is asked only every hundred operations and one step of a quadratic
-  query is tens of milliseconds, so the deadline is overshot by about that much.
+  because the callback is asked only every hundred operations. **Neither figure is a
+  bound**: the deadline is overshot by a step between two asks, which grows with the
+  value. A keystroke in 32,000 brackets on one line took up to 70 ms on a 25 ms budget, and
+  in 256,000 about 250 ms.
 - **Only the queries are timed.** A parse of a large healthy file takes longer than its
   queries, and counting it would take the color off a file only for being big. What a
   query costs here includes `web-tree-sitter` turning its answer into objects, which the
@@ -489,15 +492,17 @@ asked about 15 characters of such a tree took as long as one asked about all of 
 - **A deadline alone leaves a text area unusable, so a value that ran out is given 25 ms.**
   Every keystroke would wait the 250 ms again. A document whose last read was cut short
   gets 25 ms for the next edit, and the 250 back after a read that is not. It is kept on
-  the function's one session per language and on each `lines` session, and the function
-  applies it only to an edit that replaces and adds at most 1,024 characters: another
-  value handed to the same language is not typing, and gets the whole time.
+  the function's one session per language and on each `lines` session, and both the
+  function and `edited()` apply it only to an edit that replaces and adds at most 1,024
+  characters: another value is not typing, and gets the whole time.
 - **A read that was long and finished keeps the whole time**, so a value just under the
   deadline costs most of it on every key: at a load average of about 20, 16,000 brackets
   in Markdown were 190 ms a keystroke through `lines` and 32,000 in JavaScript 150 ms.
   The first version also shortened after a read over 100 ms, and a healthy one-line value
   of 600 KB then appeared in full color and lost half of it at the first key, found in
-  review. Slow and bounded is better than a color that depends on history.
+  review. Slow is better than a color that depends on history. The same holds for a value
+  whose time goes on turning captures into objects, which is never stopped: 256 KB of
+  `f(` on one line was 370 to 400 ms on every key, linear as it was before.
 - **What it costs, measured through a real `TextArea()`** (Node 26.15, load average
   18 to 20, so read the ratios):
 
@@ -512,10 +517,12 @@ asked about 15 characters of such a tree took as long as one asked about all of 
   read that reaches it asks again. One already remembered is still painted when there is
   no time left.
 - **What is left plain can stay plain.** An edit re-reads only what it reached, so lines a
-  cut read left without color keep none until an edit reaches them or the value is written
-  again. And a result that ran out depends on the clock, so "what a whole read says, after
-  every edit" holds only for reads that finished.
-- **What it does not cover.** The parse, as below. `Tree.getChangedRanges()`, which is not
+  cut read left without color keep none until an edit reaches them, or, through `lines`,
+  until the value is written again. The function asked about the same value hands back
+  what it kept, so a Markdown fence cut once stays as it was drawn. And a result that
+  ran out depends on the clock, so "what a whole read says, after every edit" holds
+  only for reads that finished.
+- **What it does not cover.** The parse, as above. `Tree.getChangedRanges()`, which is not
   a query and takes no callback, is quadratic for one edit of such a tree: pasting 16,000
   brackets near the front of 16,000 took 0.4 s there, 32,000 into 32,000 took 2.3 s, and
   1,000 into 64,000 took 5 ms. It needs thousands of brackets pasted into thousands.
