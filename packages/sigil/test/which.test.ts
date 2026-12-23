@@ -406,7 +406,8 @@ describe('leaving the working directory out (SIG-1407)', () => {
     const path = ['bin', '', '.'].join(DELIM);
     const opts = { cwd, path, pathExt: PATHEXT };
 
-    expect(whichSync('git', opts)).toBe(own);
+    // the default finds `bin` through its relative entry, and on Windows looks in `cwd` first
+    expect(whichSync('git', opts)).toBe(WINDOWS ? join(cwd, `git${EXT}`) : own);
     expect(whichSync('git', { ...opts, excludeCwd: true })).toBeUndefined();
     expect(whichAllSync('git', { ...opts, excludeCwd: true })).toStrictEqual([]);
     expect(await which('git', { ...opts, excludeCwd: true })).toBeUndefined();

@@ -611,6 +611,8 @@ describe('editor()', () => {
       delete process.env.EDITOR;
       delete process.env.VISUAL;
       process.env.PATH = join(root, 'nothing-here');
+      // Windows' fallback is Notepad under `SystemRoot`, not on `PATH`, and it must not open
+      vi.stubEnv('SystemRoot', join(root, 'nothing-here'));
       try {
         const { error } = await settle(
           editor({ ansi: ui.ansi, message: 'Commit message', terminal: ui.terminal })
@@ -620,6 +622,7 @@ describe('editor()', () => {
         );
         expect(rows(ui)).toEqual([]);
       } finally {
+        vi.unstubAllEnvs();
         for (const [key, value] of Object.entries(saved)) {
           if (value === undefined) {
             delete process.env[key];
@@ -680,6 +683,8 @@ describe('resolveEditor()', () => {
   });
 
   it('should have no editor where neither variable is set and PATH has no default', async () => {
+    // and, on Windows, no Notepad under `SystemRoot`
+    vi.stubEnv('SystemRoot', join(root, 'empty'));
     expect(await resolveEditor({ PATH: join(root, 'empty') })).toBeUndefined();
   });
 
