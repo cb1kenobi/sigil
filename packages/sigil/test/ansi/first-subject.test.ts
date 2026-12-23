@@ -12,17 +12,17 @@ import { describe, expect, it } from 'vitest';
  * nothing in the output said so. So this is a test of a process whose first calls are
  * exactly those, two of each so that it is the same on a node that decides at the
  * second execution, read as a ratio to a control pattern of the same set that was
- * run over plain text first, in the one process, interleaved: the defect is 3.4
+ * run over plain text first, in the one process, interleaved: the defect is 2.9
  * to 7 times, and the threshold is 2.5, which is what a ratio can tell apart on a
  * shared machine without a deadline. Rounds that are not timed come first, because
  * `red()` is JavaScript that V8 optimizes over several rounds where a control is a
  * regular expression that is compiled at once, and timing those rounds failed a
  * healthy guard at 2.5 to 2.8 (SIG-1398). The ratio is the median of each round's
- * own ratio, never one median over the other: a machine that changes speed part
- * way through (one of the machine's cores can be 3 times as fast as another) can
- * put the two medians on different sides of the change, which read a healthy
- * guard at 3 (SIG-1429). It spawns `node` over `dist/` because the state it is
- * about belongs to a process's first call, and a test file's process has had many.
+ * own ratio, never one median over the other: a process that changes speed part way
+ * through can put the two medians on different sides of the change, which read a
+ * healthy guard at 2.6 where the median round was 1.3 (SIG-1429). It spawns `node`
+ * over `dist/` because the state it is about belongs to a process's first call, and
+ * a test file's process has had many.
  *
  * Reads `dist/`, so it needs a build first, like `dist.test.ts`.
  */
@@ -103,8 +103,9 @@ const timesItsControl = ([ours, theirs]: Rounds): number => {
 
 describe('a guard whose first text was a hit', () => {
   it('should not read a machine that changed speed part way through as a slow guard', () => {
-    // red() on an M5 Pro under `taskpolicy -b`, in ns a call: the process slows down in the
-    // eighth round, between the operation and its control. One median over the other is 2.6.
+    // red() on an M5 Pro under `taskpolicy -b`, in ns a call (a failure prints ns a round of
+    // 1,280 calls): the process slows down in the eighth round, after its control had been
+    // timed and before its operation was. One median over the other is 2.6.
     const ours = [82, 66, 67, 101, 66, 75, 77, 224, 208, 209, 213, 228, 278, 234, 212];
     const theirs = [59, 80, 58, 57, 57, 58, 52, 59, 200, 169, 169, 191, 170, 176, 176];
 
@@ -120,6 +121,10 @@ describe('a guard whose first text was a hit', () => {
     const rounds = JSON.parse(out) as Record<string, Rounds>;
 
     expect(Object.keys(rounds).length).toBe(3);
+    for (const [ours, theirs] of Object.values(rounds)) {
+      // a short or empty list would give no ratio, which is not 2.5 or more
+      expect([ours.length, theirs.length]).toEqual([31, 31]);
+    }
     // the rounds are printed because a ratio alone cannot say whether the guard or the
     // machine was slow
     const slow = Object.entries(rounds)

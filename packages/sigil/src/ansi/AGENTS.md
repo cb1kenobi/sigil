@@ -422,29 +422,29 @@ every sabotage above was run again, 30 runs each, and failed all 30.
 before), `needsWork` unprimed 4.86 for `red()`, `starters` 4.24 for `strip()` and 2.90 for
 `hasIntroducer()`, and `lowC1` 3.20 for `hasIntroducer()`.
 
-**The ratio is each round's own, because a change of speed part way through split the two
-medians (SIG-1429).** With the warm-up in, CI still read 3.00, 3.04, 3.02 and 2.51 on the
-macOS runner, on `red()` and once on `hasIntroducer()`, whose control is the same two
-native calls. What reproduces it is a change of speed, not a slow guard. On an M5 Pro,
-`taskpolicy -b` (the background QoS) runs these patterns about 3 times slower, and a process
-under it can change speed inside the timed rounds. The test divided the median of the operation's
-rounds by the median of the control's, so when the change fell between the two halves of
-one round, one median came from the slow rounds and the other from the fast ones, and the
-answer was the ratio of the two speeds. One recorded window: 7 rounds near 70 and 60 ns a
-call, then 8 near 215 and 175, read 2.60 where the median round was 1.26. Under
-`taskpolicy -b` with 8 busy processes, node 26, the old test read 2.5 or more in 4 of 100
-runs (up to 6.95), and the new statistic over its 15 rounds reached 2.24, which is why there
-are more of them. The statistic is now the median of the per-round ratios, which a single change
-of speed reaches in one round only, over 31 rounds, and a failure prints every round. That
-CI's failures were this is inferred from the values and the reproduction, not observed on
-that runner, so a next one is to be read from its rounds. Healthy, 1,000 runs a cell on
-node 24.18.0 and 26.15.1, at full speed and under `taskpolicy -b`: the largest ratio was
-1.74 (the old statistic, same runs, 2.00, and as low as 0.36).
-Under 8 busy processes (600 runs, a third under `taskpolicy -b`) it was 1.36. The defect was
-reintroduced as `runs = 0`, `runs = 1` and each of the three left unprimed, 1,300 runs
-across both nodes and both speeds: every run failed where the entry above says it should
-(`runs = 1` passes on 26), the smallest defective ratio was 2.94, and the threshold stays at
-2.5.
+**The ratio is each round's own, because one median over the other can come from two
+different speeds (SIG-1429).** With the warm-up in, CI still read 3.00, 3.04, 3.02 and 2.51
+on the macOS runner, on `red()` and once on `hasIntroducer()`, whose control is the same
+two native calls. The cause on that runner is not established. What was reproduced on an M5
+Pro under `taskpolicy -b` (the background QoS): a process changes speed inside the timed
+rounds, here from about 70 to 215 ns a call, and the old test divided the median of the
+operation's rounds by the median of the control's. In one window of a 300-run set on node
+24, the change fell between the two halves of a round, the two medians came from different
+speeds, and the old statistic read 2.60 where the median round was 1.26. With 8 busy
+processes as well, on node 26, the old test read 2.5 or more in 4 of 100 runs (up to 6.95).
+Those four windows were not one clean change but many stalls, some far longer than a round.
+The median of the per-round ratios over the same 100 runs reached 2.24, which is why there
+are now 31 rounds and not 15, and a failure prints every round. At 31 rounds the old
+statistic did not reach 2.5 in any healthy run either, so the two changes are not told apart
+there. That CI's failures were either of these is an inference from the values, and a
+`red()` still being optimized after the warm-up (SIG-1398) is not ruled out, so a next one
+is to be read from its rounds. Healthy, 1,000 runs a cell on node 24.18.0 and 26.15.1, at
+full speed and under `taskpolicy -b`: the largest ratio was 1.74 (the old statistic, same
+runs, 2.00, and as low as 0.36). Under 8 busy processes (600 runs, a third under
+`taskpolicy -b`) it was 1.36. The defect was reintroduced as `runs = 0`, `runs = 1` and
+each of the three left unprimed, 1,300 runs across both nodes and both speeds: every run
+failed where the entry above says it should (`runs = 1` passes on 26), the smallest
+defective ratio was 2.94, and the threshold stays at 2.5.
 
 #### Measured and left alone, as of SIG-1377 and SIG-1378
 
