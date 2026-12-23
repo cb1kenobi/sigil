@@ -258,6 +258,15 @@ and `TextDecoder`, which is what the zero-dependency rule asks of it.
   26 does not show it only because looking the slice up in the `Map` happens to let the
   parent go there, which nothing promises, so the test can only fail on the older
   runtimes.
+- **A string's characters are read a run at a time** (SIG-1433), as text in the
+  ground state is: every character that ends or abandons an OSC is below `0x20`, so
+  `write()` takes everything up to the next one in one step. Appending a character at
+  a time made a node per character, and 8 MB of link targets took about 85 ms against
+  about 15 ms now; the tests that fill the link budget timed out on a shared macOS
+  runner. A DCS, APC, PM or SOS string is still read a character at a time, since it
+  keeps nothing. Each run is copied out of the write it came in: a slice would hold the
+  whole write for as long as a title is kept or a string is open or abandoned, and
+  characters below `0x20` inside a string are skipped, so a write can be any size.
 - **Synchronized output is the emulator's flag and the view's wait** (SIG-827).
   `modes.syncOutput` is DECSET 2026 and the emulator does nothing else with it: output
   is applied as it arrives, `text()` and `line()` read the frame as it stands, and a

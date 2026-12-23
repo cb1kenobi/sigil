@@ -27,7 +27,7 @@ import { ATTR, DEFAULT_COLOR } from '../canvas/style.js';
 import { charWidth, graphemeWidth } from '../width/index.js';
 import { KITTY_SUPPORTED } from './keys.js';
 import { Line, WIDE_TAIL } from './line.js';
-import { type CsiSequence, createParser, type Parser } from './parser.js';
+import { type CsiSequence, createParser, ownCopy, type Parser } from './parser.js';
 
 /** Which mouse events a program asked to be told about. */
 export type MouseTracking = 'any' | 'button' | 'none' | 'normal' | 'x10';
@@ -1117,9 +1117,8 @@ export class Emulator {
     ) {
       return 0;
     }
-    // a copy of its own: `uri` is a slice of the whole OSC string, which V8 and
-    // JavaScriptCore keep alive for as long as the slice is, params and all
-    const kept = Buffer.from(uri, 'utf16le').toString('utf16le');
+    // `uri` is a slice of the whole OSC string, params and all
+    const kept = ownCopy(uri);
     const index = this.#freeLinks.pop() ?? this.#links.length;
     this.#links[index] = kept;
     this.#linkIndex.set(kept, index);

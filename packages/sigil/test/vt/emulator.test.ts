@@ -886,6 +886,28 @@ describe('hyperlinks and titles', () => {
     });
   });
 
+  it('should not keep the write a title came in', () => {
+    setFlagsFromString('--expose-gc');
+    const gc = runInNewContext('gc') as () => void;
+    const used = (): number => {
+      gc();
+      gc();
+      return process.memoryUsage().heapUsed;
+    };
+    const before = used();
+    const held = Array.from({ length: 20 }, (_, i) => {
+      const vt = make();
+      // 1 MB in the same write, in a string nothing prints
+      vt.write(
+        `\x1b]0;a title long enough to be a slice ${i}\x07\x1bP${'p'.repeat(1 << 20)}\x1b\\`
+      );
+      return vt;
+    });
+
+    expect(used() - before).toBeLessThan(8_000_000);
+    expect(held[19]!.title).toBe('a title long enough to be a slice 19');
+  });
+
   it('should refuse a link target with a control character in it', () => {
     const vt = make();
     vt.write('\x1b]8;;http://x/\x7fy\x07z');
