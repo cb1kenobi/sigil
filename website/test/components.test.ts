@@ -32,6 +32,11 @@ const sigil = JSON.parse(
 /** Every value the barrel exports, as an app sees it at run time. */
 const exported = Object.keys(barrel).sort();
 
+/** Every `components/*` subpath, without its `./`. */
+const componentSubpaths = Object.keys(sigil.exports)
+  .filter((key) => key.startsWith('./components/'))
+  .map((key) => key.slice(2));
+
 /** Where each name is listed: an entry's slug, or a helper reason. */
 function listings(): Map<string, string[]> {
   const where = new Map<string, string[]>();
@@ -62,6 +67,39 @@ describe('the components list', () => {
     );
   });
 
+  it('should list every export of a component subpath, the plumbing the barrel leaves off too', async () => {
+    // SIG-1394: `isAbort()` is on no components subpath but `keys`, and not on the barrel
+    const where = listings();
+    const missing: string[] = [];
+    for (const subpath of componentSubpaths) {
+      const entry = (await import(`@ttylabs/sigil/${subpath}`)) as Record<string, unknown>;
+      missing.push(...Object.keys(entry).filter((name) => !where.has(name)));
+    }
+
+    assert.ok(componentSubpaths.length > 50, 'the subpaths this reads');
+    assert.deepEqual(missing, []);
+  });
+
+  it('should name every sigil add entry on a page', () => {
+    // SIG-1394: `spinner-frames` was on none. An entry is a page's `registry`, or a
+    // `sigil add` command in its lede.
+    const { entries } = JSON.parse(
+      readFileSync(
+        join(import.meta.dirname, '../../packages/sigil/registry/registry.json'),
+        'utf-8'
+      )
+    ) as { entries: Record<string, unknown> };
+    const unnamed = Object.keys(entries).filter(
+      (name) =>
+        !COMPONENTS.some(
+          (entry) => entry.registry === name || entry.lede?.includes(`\`sigil add ${name}\``)
+        )
+    );
+
+    assert.ok(Object.keys(entries).length > 50, 'the entries this reads');
+    assert.deepEqual(unnamed, []);
+  });
+
   it('should list each export once', () => {
     const twice = [...listings()].filter(([, places]) => places.length > 1);
 
@@ -71,17 +109,16 @@ describe('the components list', () => {
   it('should list nothing that no component subpath exports', async () => {
     // the barrel keeps to what an app calls (SIG-1266), so a page's `describe*()` and a helper
     // that is plumbing are listed here and are exported by the subpath that owns them
-    const subpaths = Object.keys(sigil.exports).filter((key) => key.startsWith('./components/'));
     const reachable = new Set(exported);
-    for (const subpath of subpaths) {
-      const entry = (await import(`@ttylabs/sigil/${subpath.slice(2)}`)) as Record<string, unknown>;
+    for (const subpath of componentSubpaths) {
+      const entry = (await import(`@ttylabs/sigil/${subpath}`)) as Record<string, unknown>;
       for (const name of Object.keys(entry)) {
         reachable.add(name);
       }
     }
     const gone = [...listings().keys()].filter((name) => !reachable.has(name));
 
-    assert.ok(subpaths.length > 50, 'the subpaths this reads');
+    assert.ok(componentSubpaths.length > 50, 'the subpaths this reads');
     assert.deepEqual(gone, []);
   });
 

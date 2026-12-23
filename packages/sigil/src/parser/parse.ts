@@ -1788,10 +1788,11 @@ export function validateArgs(state: ParseState): void {
 
   // only what this argument produced: an option can share the destination, and its
   // value answers to its own `choices` rather than to these
-  const live = liveDeclarations(state);
+  let live: ReadonlySet<InternalOption | InternalArgument> | undefined;
 
   for (const arg of internal.args) {
-    if (validates(state, arg, live)) {
+    // nothing to check without `choices`, so neither the label nor the set is made
+    if (arg.choices !== undefined && validates(state, arg, (live ??= liveDeclarations(state)))) {
       checkChoices(state, arg, __`argument <${arg.name}>`);
     }
   }
@@ -1837,7 +1838,7 @@ export async function processOptions(state: ParseState): Promise<void> {
 export function validateOptions(state: ParseState): void {
   const missingOptions: string[] = [];
   const all = state.contexts.flatMap((ctx) => [...ctx[Internal].options.values()]);
-  const live = liveDeclarations(state);
+  let live: ReadonlySet<InternalOption | InternalArgument> | undefined;
 
   // once, rather than a walk of `state.$` per declared option
   const typedOptions = new Set<InternalOption>();
@@ -1861,7 +1862,8 @@ export function validateOptions(state: ParseState): void {
     // writer -- a negated twin, a positional argument of the same name, a
     // nearer context's option of the same destination -- and each of them has
     // its own `choices`, so a value belongs to whichever one wrote it
-    if (validates(state, opt, live)) {
+    // nothing to check without `choices`, so neither the label nor the set is made
+    if (opt.choices !== undefined && validates(state, opt, (live ??= liveDeclarations(state)))) {
       checkChoices(state, opt, __`option ${label}`);
     }
   }

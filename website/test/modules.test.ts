@@ -135,6 +135,19 @@ describe('the modules list', () => {
     assert.deepEqual(bare, []);
   });
 
+  it('should write up everything components/keys exports on the input page', async () => {
+    // SIG-1394: the subpath has no page of its own, so a name added to it had nowhere to show
+    const names = Object.keys(await import('@ttylabs/sigil/components/keys'));
+    const { source } = modulePage('input')!;
+
+    assert.ok(names.length > 0);
+    assert.match(source, /@ttylabs\/sigil\/components\/keys/u);
+    assert.deepEqual(
+      names.filter((name) => !new RegExp(`\`${name}\\b`, 'u').test(source)),
+      []
+    );
+  });
+
   it('should take each README heading for one page only', () => {
     const headings = MODULES.flatMap((entry) => entry.readme);
 

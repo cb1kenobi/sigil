@@ -267,3 +267,17 @@ images, and removing the setting to change that brings the endpoint back. No tes
 dynamic page or `route.ts` that never says `dynamicParams = false` renders any name on request --
 the test holds a card to its page, not a page or a handler to being closed. A `sitemap.ts` under a
 dynamic segment is a route of its own in the same way and is not walked; there is none.
+
+## Names with no page of their own (SIG-1394)
+
+`components/keys` is no component, so it is in `NOT_MODULES` by name, and what it
+exports is written up in the README's `sigil/input` section, which the input
+module page is made of. `test/modules.test.ts` holds the page to every export of
+the subpath. `HELPERS` is not drawn anywhere: a name listed there is accounted
+for, not documented.
+
+A component page's `registry` becomes a `sigil add` command in its Markdown copy
+(`componentMarkdown()`) and not on the HTML page. `spinner-frames` sits beside
+`spinner`, which is that page's `registry`, so it is a `sigil add` command in the
+`lede`, which both forms show. `test/components.test.ts` fails on an entry that is
+neither a `registry` nor named in a lede.

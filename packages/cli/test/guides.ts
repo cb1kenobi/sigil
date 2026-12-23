@@ -59,6 +59,12 @@ export const TEST_ENV: Readonly<Record<string, string>> = { NO_COLOR: '1' };
 
 export interface Guide {
   /**
+   * The exit code of each `run` step that is not `0`, by its `$` line. A guide that
+   * declares any has every run held to its code, `0` where it is not named: the page
+   * says what a refused call exits with, and no transcript can show it.
+   */
+  readonly exits?: Readonly<Record<string, number>>;
+  /**
    * The keys of `package.json` the guide's `$ npm run check` step runs without: a page
    * that shows what `sigil check` says about a manifest that has lost a key is showing
    * the app as it would be then, and the app `sigil new` writes has every one.
@@ -80,6 +86,15 @@ export interface Guide {
 }
 
 export const GUIDES: readonly Guide[] = [
+  {
+    // its prose says a prompt nobody can answer is a usage error, which is exit 2
+    exits: {
+      'my-cli deploy --yes < /dev/null': 2,
+      'my-cli deploy --region eu --json < /dev/null': 2,
+    },
+    file: 'agent-friendly.md',
+    scaffold: 'my-cli',
+  },
   { file: 'getting-started.md', scaffold: 'my-cli' },
   { file: 'testing.md', scaffold: 'my-cli' },
   { file: 'telemetry.md', scaffold: 'my-cli' },
@@ -134,6 +149,15 @@ export function quotesLines(source: string, excerpt: string): boolean {
 
 export type Step =
   | { readonly kind: 'write'; readonly body: string; readonly path: string }
+  /** Lines the page quotes out of a file an earlier step made the toolchain write. */
+  | { readonly kind: 'quote'; readonly body: string; readonly path: string }
+  | {
+      readonly argv: readonly string[];
+      /** What `sigil reference --skill` prints, whole. */
+      readonly expected: string;
+      readonly kind: 'reference';
+      readonly typed: string;
+    }
   | {
       readonly argv: readonly string[];
       /** The transcript's lines, with each `...` kept: `mismatch()` reads what it says. */
@@ -178,7 +202,7 @@ export type Step =
 const PATH = /^\/\/ ([\w./-]+\.(?:[cm]?[jt]s))$/;
 
 /** A fence's `title="<path>"`, only where the title is nothing but a path. */
-const TITLE = /(?:^|\s)title="([\w./-]+\.json)"/;
+const TITLE = /(?:^|\s)title="([\w./-]+\.(?:json|md))"/;
 
 /** Whether a fence's language is one whose blocks can be files. */
 function isFile(info: string): boolean {
@@ -228,6 +252,9 @@ const BUILD: readonly string[] = [join(root, 'packages/cli/src/sigil.ts'), 'buil
 /** The argv that checks one, which is what its `check` script runs: `sigil check`. */
 const CHECK: readonly string[] = [join(root, 'packages/cli/src/sigil.ts'), 'check'];
 
+/** The argv that writes its agent skill, which is what `npx sigil reference --skill` runs. */
+const SKILL: readonly string[] = [join(root, 'packages/cli/src/sigil.ts'), 'reference', '--skill'];
+
 /** A leading `NAME=value` on a transcript line. */
 const ASSIGN = /^([A-Z_][A-Z0-9_]*)=(\S*)$/;
 
@@ -236,6 +263,8 @@ const ASSIGN = /^([A-Z_][A-Z0-9_]*)=(\S*)$/;
  *
  * - a `js` or `ts` block whose first line is `// <path>` is written to that
  *   path, replacing whatever an earlier block wrote there;
+ * - an `md` block with `title="<path>"` quotes whole lines of that file, each on its
+ *   own, which a step before it wrote;
  * - a `console` block is a transcript, and every `$` line in it that calls the
  *   app's bin is a run, with the lines under it as the output it must print;
  * - a `$ npm run build` line is the app's build, run over every file written so
@@ -250,6 +279,10 @@ const ASSIGN = /^([A-Z_][A-Z0-9_]*)=(\S*)$/;
  *   `Guide.checkWithout` names left out of its manifest. Its output is fixed, so it
  *   is compared whole -- and it is not a `run`, because it is not the app's bin and
  *   there is no colour of its on the site to capture;
+ * - a `$ npx sigil reference --skill` line is the toolchain writing the app's agent
+ *   skill, compared whole like a check;
+ * - a trailing `< /dev/null` on a `$` line is dropped from its argv: every step runs
+ *   with its stdin already there;
  * - a `$ node dist/<bin>.mjs` line is the bundle the build wrote, run over the app as
  *   the build left it, and its output is compared whole like a run's. A step of its
  *   own because the website's capture runs a `run` with no build behind it, and a
@@ -286,6 +319,11 @@ export function steps(guide: Guide, markdown: string): { skipped: string[]; step
       out.push({ body, kind: 'write', path: title });
       continue;
     }
+    const quoted = info === 'md' ? TITLE.exec(meta)?.[1] : undefined;
+    if (quoted !== undefined) {
+      out.push({ body, kind: 'quote', path: quoted });
+      continue;
+    }
     if (info !== 'console') {
       continue;
     }
@@ -306,6 +344,10 @@ export function steps(guide: Guide, markdown: string): { skipped: string[]; step
       while (words.length > 0 && ASSIGN.test(words[0]!)) {
         const [, name, value] = ASSIGN.exec(words.shift()!)!;
         env[name!] = value!;
+      }
+
+      if (words.at(-2) === '<' && words.at(-1) === '/dev/null') {
+        words.splice(-2);
       }
 
       if (guide.illustrations?.includes(typed)) {
@@ -333,6 +375,10 @@ export function steps(guide: Guide, markdown: string): { skipped: string[]; step
       }
       if (Object.keys(env).length === 0 && words.join(' ') === 'npm run check') {
         out.push({ argv: CHECK, expected: rest.join('\n'), kind: 'check', typed });
+        continue;
+      }
+      if (Object.keys(env).length === 0 && words.join(' ') === 'npx sigil reference --skill') {
+        out.push({ argv: SKILL, expected: rest.join('\n'), kind: 'reference', typed });
         continue;
       }
       if (words[0] === 'node' && words[1] === `dist/${guide.scaffold}.mjs`) {
