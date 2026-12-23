@@ -8020,16 +8020,21 @@ leaves above a live frame under `keep: false`). Everything else is drawn by a
 `text`, which drops control characters, so an escape sequence in a name reached
 a CI log, and whatever showed it later, only from these two.
 
-- **The rule is what the spinner draws, so it is `toDisplayLine()` and not
-  `formatLine()`.** A control character goes, a tab or a line break is a space,
-  and the rest of a sequence shows as text: a title an app colored on purpose
-  reads `[31mx[39m` in a pipe, as it already does on a spinner, a bar and a
-  task's settled line. It used to arrive colored in a pipe and nowhere else.
-  Stripping the sequence, as `formatLine()` does for cells and chart labels,
-  would have made these two lines disagree with the settled line under them.
-- **One line each.** A line break in a title or a message is a space here, so a
-  name cannot forge a line of the log. The settled line is the spinner's view and
-  still draws it as a break.
+- **Control characters are treated as the spinner treats them, so it is
+  `toDisplayLine()` and not `formatLine()`.** One goes, a tab or a line break is a
+  space, and the rest of a sequence shows as text: a title an app colored on
+  purpose reads `[31mx[39m` in a pipe, as it already does on a spinner, a bar and
+  a task's settled line. It used to arrive colored in a pipe, and on the line
+  `keep: false` leaves above a frame. Stripping the sequence, as `formatLine()`
+  does for cells and chart labels, would have made these lines disagree with the
+  settled line under them.
+- **It is not everything the canvas leaves out.** A bidi override or another
+  format character (`\p{Cf}`) draws as nothing in a cell, so a spinner never
+  emits U+202E, and these two places still do: `toDisplayLine()` removes
+  `\p{Cc}` alone.
+- **The start and message lines are one line each.** A line break in a title or a
+  message is a space on them. The settled line is the spinner's view and still
+  draws it as a break, so a name can still start a line of a log there.
 - **`write()` is not touched**: it is a line the app hands over to be written as
   it is, as a spinner's is.
 
