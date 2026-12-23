@@ -1258,13 +1258,17 @@ hold, and `Config.save()` is the one caller of all four.
   staged by the test. The writers call `handle.chown()` and `handle.chmod()`, or
   `fchownSync()` and `fchmodSync()`, before the close and the flush, so the call
   reaches the file the exclusive open made whatever is at the name by then. The
-  owner goes first, because a `chown` can clear mode bits. A refused `chown` or
+  owner goes first, since a `chown` can clear setuid and setgid bits; the mode
+  copied here holds neither, so that is a precaution. A refused `chown` or
   `chmod` still fails the save and removes the temp name, as before. `atomic-temp.test.ts`
-  records every way of setting either, by path and by descriptor.
+  records the `chmod` and `chown` calls, by path and by descriptor.
 
   **What this does not cover.** The `rename()` is by name, so the directory's
   owner can still have something of theirs moved over the config, which is a
-  directory they could already write anything in. And a config file that is
+  directory they could already write anything in. The owner and mode to keep are
+  still **read** by path, in `keepOf()`: a link swapped in just before that read
+  gives the new config the owner and permission bits of the file it names, and
+  changes nothing about that file. And a config file that is
   already a symlink is followed on purpose, as `realPathOf()` says, so under
   `sudo` the app's text can be written over the file it
   points at, which keeps its own owner and mode.

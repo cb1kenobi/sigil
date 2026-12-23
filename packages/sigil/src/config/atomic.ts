@@ -670,7 +670,8 @@ async function save(path: string, text: string): Promise<void> {
       await handle.writeFile(text, 'utf8');
       // on the handle and not on `temp`, which whoever owns the directory can
       // swap for a symlink. The mode the open asked for went through the umask
-      // and this one does not, and it follows the `chown`, which may clear bits
+      // and this one does not. It follows the `chown`, which can clear setuid
+      // and setgid bits: `keep.mode` holds neither, so the order is a precaution
       if (keep.uid !== undefined && keep.gid !== undefined) {
         await handle.chown(keep.uid, keep.gid);
       }
