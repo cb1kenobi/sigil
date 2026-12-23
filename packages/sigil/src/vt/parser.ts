@@ -310,16 +310,8 @@ export function createParser(handler: ParserHandler): Parser {
           interrupted = 'osc';
           intermediates = '';
           state = State.Escape;
-        } else if (code >= 0x20) {
-          if (!oscTooLong) {
-            if (osc.length >= MAX_OSC) {
-              oscTooLong = true;
-              osc = '';
-            } else {
-              osc += ch;
-            }
-          }
         }
+        // the string's own characters never get here: `write()` takes them a run at a time
         return;
       }
       case State.Ignored: {
@@ -365,6 +357,25 @@ export function createParser(handler: ParserHandler): Parser {
         }
         if (stop > i) {
           handler.print?.(text.slice(i, stop));
+        }
+        i = j;
+        continue;
+      }
+
+      if (state === State.Osc && code >= 0x20) {
+        // a run of a string's characters, taken in one step: every one that ends
+        // or abandons it is below 0x20, and a link's target is thousands long
+        let j = i + 1;
+        while (j < end && text.charCodeAt(j) >= 0x20) {
+          j++;
+        }
+        if (!oscTooLong) {
+          if (osc.length + (j - i) > MAX_OSC) {
+            oscTooLong = true;
+            osc = '';
+          } else {
+            osc += text.slice(i, j);
+          }
         }
         i = j;
         continue;

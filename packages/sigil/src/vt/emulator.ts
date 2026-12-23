@@ -132,6 +132,13 @@ const DEFAULT_SCROLLBACK = 1000;
 /** The longest cluster one cell holds, in UTF-16 units. */
 const MAX_CLUSTER = 32;
 
+/**
+ * The same text in a string of its own. V8 and JavaScriptCore keep a whole
+ * string alive for as long as a slice of it is, and the `utf16le` round trip
+ * keeps a lone surrogate.
+ */
+const ownCopy = (text: string): string => Buffer.from(text, 'utf16le').toString('utf16le');
+
 /** The most links one emulator remembers, which is what a cell's index can name. */
 const MAX_LINKS = 0xffff;
 
@@ -1073,7 +1080,9 @@ export class Emulator {
     switch (command) {
       case '0':
       case '2': {
-        this.#title = rest.replaceAll(UNSAFE_TITLE, '').replaceAll(BIDI, '');
+        // copied for the reason a link's target is: `rest` can be a slice of the
+        // whole string a program's write came in as
+        this.#title = ownCopy(rest.replaceAll(UNSAFE_TITLE, '').replaceAll(BIDI, ''));
         this.#emit('title', this.#title);
         break;
       }
@@ -1117,9 +1126,8 @@ export class Emulator {
     ) {
       return 0;
     }
-    // a copy of its own: `uri` is a slice of the whole OSC string, which V8 and
-    // JavaScriptCore keep alive for as long as the slice is, params and all
-    const kept = Buffer.from(uri, 'utf16le').toString('utf16le');
+    // `uri` is a slice of the whole OSC string, params and all
+    const kept = ownCopy(uri);
     const index = this.#freeLinks.pop() ?? this.#links.length;
     this.#links[index] = kept;
     this.#linkIndex.set(kept, index);
