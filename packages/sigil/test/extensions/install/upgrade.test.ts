@@ -556,7 +556,6 @@ describe('extensions upgrade, an extension installed over git:// (SIG-1409)', ()
     const file = join(dir, 'ext', 'extension.json');
 
     writeFileSync(file, JSON.stringify({ ...record('ext'), source, version }));
-    asked.length = 0;
 
     return readFileSync(file, 'utf-8');
   }
@@ -567,6 +566,8 @@ describe('extensions upgrade, an extension installed over git:// (SIG-1409)', ()
     ['a full commit', { type: 'git', url: at, ref: SHA }],
     ['a query', { type: 'git', url: `${at}?…` }],
     ['another spelling', { type: 'git', url: 'GIT+GIT://git.example/a/ext.git' }],
+    ['a space before it, edited in', { type: 'git', url: ` ${at}`, ref: SHA }],
+    ['plain http, edited in', { type: 'git', url: 'git+http://git.example/a/ext.git', ref: SHA }],
   ])('should refuse one with %s, and leave the installed copy', async (_, source) => {
     const before = await installed(source);
 

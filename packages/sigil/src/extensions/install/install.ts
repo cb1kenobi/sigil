@@ -287,6 +287,17 @@ export async function upgradeExtension(
 
   let parsed: ParsedSource;
 
+  // a git address is read as an install reads one before anything can answer for it: a record an
+  // older installer wrote may name `git://`, which a full commit or a query would otherwise
+  // report as current or skipped (SIG-1409)
+  if (source.type === 'git') {
+    parseSource(
+      String(source.url)
+        .replace(/[?#].*$/s, '')
+        .trim()
+    );
+  }
+
   switch (source.type) {
     case 'link':
       return skipped(
@@ -305,12 +316,6 @@ export async function upgradeExtension(
       if (source.type === 'file') {
         parsed = { kind: 'path', path: source.path };
         break;
-      }
-
-      // a record an older installer wrote may name `git://`, which is refused as it is for an
-      // install, before a full commit or a query can answer for it (SIG-1409)
-      if (source.type === 'git' && /^(?:git\+)?git:/i.test(source.url)) {
-        parseSource(source.url.replace(/[?#].*$/s, ''));
       }
 
       // a record keeps a query as `?…` and a fragment as `#…`, and an address with either is

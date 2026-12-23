@@ -2570,7 +2570,10 @@ fetched. `git.ts` is the fetch, `source.ts` the reading.
   `upgrade` and its dry run refuse it in the same words before a full commit or a
   redacted query could answer `current` or `skipped`. Not covered: a `git://` or
   `git+http://` **dependency** in an extension's `package.json`, which the package
-  manager reads and this does not; and a `git+file://` path on a network share.
+  manager reads and this does not; a `git+file://` path on a network share; and
+  a caller's own `GIT_ALLOW_PROTOCOL`, which git ranks above the `-c protocol.*`
+  pin, so that with a `url.<base>.insteadOf` of theirs it can still send a fetch
+  over another transport.
 - **Credentials follow SIG-1004's rule, and one thing differs.** `git+https://`
   refuses userinfo with `hasCredentials()`, and a query is used and shown as
   `?…`. An ssh address's **user** is kept, because `git@` is how every host is

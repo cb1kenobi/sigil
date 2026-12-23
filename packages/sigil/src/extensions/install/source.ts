@@ -536,8 +536,8 @@ function parseGit(text: string, context: SourceContext): ParsedSource | undefine
         context,
         'Refusing',
         escapeControls(shown()),
-        'only https and ssh are installed from, because a repository read over plain http or git:// can be rewritten on the way. Use git+https://, or git+ssh://.',
-        'only https and ssh are read, because a repository read over plain http or git:// can be rewritten on the way'
+        'only https and ssh are installed from a server, because a repository read over plain http or git:// can be rewritten on the way. Use git+https://, or git+ssh://.',
+        'only https and ssh are read from a server, because a repository read over plain http or git:// can be rewritten on the way'
       );
 
     default:
