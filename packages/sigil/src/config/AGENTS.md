@@ -1250,6 +1250,25 @@ hold, and `Config.save()` is the one caller of all four.
   rule read one level down, which is what makes the directory and the file it holds
   agree.
 
+- **Both are set on the open file, and never on its path (SIG-1414).** They were
+  `chmod()` and `chown()` of the temp name after it was closed. Whoever owns the
+  directory can replace that name with a symlink in between, and both calls
+  follow one, so `sudo mycli config set` in a user's directory could change the
+  mode and owner of any file that user named. Reproduced on macOS with the swap
+  staged by the test. The writers call `handle.chown()` and `handle.chmod()`, or
+  `fchownSync()` and `fchmodSync()`, before the close and the flush, so the call
+  reaches the file the exclusive open made whatever is at the name by then. The
+  owner goes first, because a `chown` can clear mode bits. A refused `chown` or
+  `chmod` still fails the save and removes the temp name, as before. `atomic-temp.test.ts`
+  records every way of setting either, by path and by descriptor.
+
+  **What this does not cover.** The `rename()` is by name, so the directory's
+  owner can still have something of theirs moved over the config, which is a
+  directory they could already write anything in. And a config file that is
+  already a symlink is followed on purpose, as `realPathOf()` says, so under
+  `sudo` the app's text can be written over the file it
+  points at, which keeps its own owner and mode.
+
 - **It flushes the file and not the directory.** Without an `fsync()` the rename
   can be visible after a power loss while the data behind it is not, which is the
   truncated file this exists to prevent arriving by the other road. The

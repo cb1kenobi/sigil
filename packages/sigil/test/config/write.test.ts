@@ -733,8 +733,8 @@ describe('the atomic write', () => {
     async (mode) => {
       // or a 600 config comes back 644, which hands its contents to every user
       // on the machine. Several modes rather than one, because the mode the
-      // `open` asks for goes through the **umask** and the `chmod` after the
-      // close is the one that does not: at 0o600 under the usual 022 the open
+      // `open` asks for goes through the **umask** and the `chmod` of the open
+      // file is the one that does not: at 0o600 under the usual 022 the open
       // already gets it right, so a test of that alone says nothing about the
       // chmod
       const path = file('c.jsonc', '{}');
