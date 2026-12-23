@@ -75,7 +75,7 @@ import {
 import { sleepSync } from '@ttylabs/sigil/internal/toolchain';
 import { cache, isInside } from '@ttylabs/sigil/paths';
 import { isFreshStamp } from '@ttylabs/sigil/updates';
-import { whichSync } from '@ttylabs/sigil/which';
+import { system32, whichSync } from '@ttylabs/sigil/which';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
@@ -273,7 +273,7 @@ export interface Found {
  * @returns What is installed, or `undefined`.
  */
 export function installed(runtime: Runtime): Found | undefined {
-  const at = whichSync(runtime);
+  const at = whichSync(runtime, { excludeCwd: true });
 
   if (!at) {
     return undefined;
@@ -1106,7 +1106,12 @@ async function download(
 
     writeFileSync(archive, bytes);
 
-    const tar = spawnSync('tar', ['-xf', archive, '-C', partial], {
+    // by its path, so that a `tar` in the project being packaged is not the one run
+    const program =
+      process.platform === 'win32'
+        ? system32('tar.exe')
+        : (whichSync('tar', { excludeCwd: true }) ?? '/usr/bin/tar');
+    const tar = spawnSync(program, ['-xf', archive, '-C', partial], {
       encoding: 'utf-8',
       timeout: TIMEOUT,
     });

@@ -10,7 +10,7 @@
 import type { OutputStream } from '../../terminal/index.js';
 import { CLIError } from '../../util/cli-error.js';
 import { escapeControls } from '../../util/escape-controls.js';
-import { processIsGone, which } from '../../which.js';
+import { comspec, processIsGone, system32, which } from '../../which.js';
 import { redactGitUrl, urlFragment } from './download.js';
 import { track } from './live.js';
 import type { Manifest } from './package.js';
@@ -604,7 +604,7 @@ function present(dir: string, name: string): boolean {
 /** The first package manager on `PATH`, or the reason there is none. */
 async function findManager(): Promise<Manager & { readonly path: string }> {
   for (const manager of MANAGERS) {
-    const path = await which(manager.name);
+    const path = await which(manager.name, { excludeCwd: true });
 
     if (path !== undefined) {
       return { ...manager, path };
@@ -999,15 +999,10 @@ function endTree(spawn: typeof spawnProcess, pid: number): Promise<string | unde
     };
 
     try {
-      const killer = spawn(
-        join(
-          process.env.SystemRoot ?? process.env.SYSTEMROOT ?? 'C:\\Windows',
-          'System32',
-          'taskkill.exe'
-        ),
-        ['/pid', String(pid), '/T', '/F'],
-        { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }
-      );
+      const killer = spawn(system32('taskkill.exe'), ['/pid', String(pid), '/T', '/F'], {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
+      });
       const keep = (chunk: Buffer): void => {
         const next = said + chunk.toString();
 
@@ -1061,20 +1056,6 @@ async function stillRunning(pids: readonly number[]): Promise<number[]> {
   }
 
   return left;
-}
-
-/**
- * Windows's command interpreter, by its path. Node would look for a bare `cmd.exe` on the
- * `PATH` it is given, and the child's `PATH` is the user's: in a worker thread, where
- * `process.env` is a copy that is not case-insensitive, node does not even find `ComSpec`
- * (found by the Windows jobs, whose test `PATH` holds the stubs and nothing else).
- */
-function comspec(): string {
-  return (
-    process.env.ComSpec ??
-    process.env.COMSPEC ??
-    join(process.env.SystemRoot ?? process.env.SYSTEMROOT ?? 'C:\\Windows', 'System32', 'cmd.exe')
-  );
 }
 
 /** A refusal that says what the manager printed, which is the end of it and is escaped. */

@@ -1,4 +1,5 @@
 import { __ } from '../i18n/index.js';
+import { system32 } from '../which.js';
 import { execFile } from 'node:child_process';
 
 /**
@@ -42,5 +43,5 @@ export function run(file: string, args: string[], env?: Record<string, string>):
  * first and a `powershell.exe` dropped there would run.
  */
 export function powershell(): string {
-  return `${process.env.SystemRoot ?? 'C:\\Windows'}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
+  return system32('WindowsPowerShell', 'v1.0', 'powershell.exe');
 }

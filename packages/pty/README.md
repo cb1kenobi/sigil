@@ -113,6 +113,9 @@ A command that cannot start is refused before anything runs, with the error Node
 The command is looked up on the `PATH` the child is given, or on `/usr/bin:/bin`
 when it is given none, which is where `exec` would look. On Windows a child given
 no `PATH` is looked up on the parent's, and the path found is what is started. A
+bare name is never looked for in the child's `cwd`, on any platform, and empty or
+relative `PATH` entries are skipped, so a `git` in a cloned repository is not the
+one that runs; write `./git` for a program that is there. A
 `.bat` or `.cmd` is refused there with `code` `'EINVAL'`, as Node's `spawn()`
 refuses one: Windows runs a batch file through `cmd.exe`, which would read `&`, `|`,
 `^` or `%` in an argument as more commands. So `spawn('npm', ...)` throws on Windows;

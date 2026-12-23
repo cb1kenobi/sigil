@@ -1214,7 +1214,11 @@ function signed(
  * @throws If signing was needed and failed.
  */
 function sign(file: string, identity: string): void {
-  const run = spawnSync('codesign', ['--sign', identity, '--force', file], { encoding: 'utf-8' });
+  const run = spawnSync(
+    locate('codesign', 'A macOS binary has to be signed to run at all.'),
+    ['--sign', identity, '--force', file],
+    { encoding: 'utf-8' }
+  );
 
   if (run.error) {
     throw new CLIError(
@@ -1274,7 +1278,7 @@ function assertBuildSea(node: string): void {
  * @throws If it is not on `PATH`.
  */
 function locate(name: string, why: string): string {
-  const found = whichSync(name);
+  const found = whichSync(name, { excludeCwd: true });
 
   if (!found) {
     throw new CLIError(`${name} is not installed, or is not on PATH. ${why}`);

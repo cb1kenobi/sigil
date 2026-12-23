@@ -11520,7 +11520,13 @@ the answer.
 - **The editor is `editor`, `$VISUAL`, `$EDITOR`, then `vi` -- `notepad` on
   Windows -- and only the last goes through `which()`.** The two variables are the
   user's statement of what to run and are run as written; the platform default is
-  a guess nobody made, so it is offered only if `which()` finds it, and with no
+  a guess nobody made, so it is offered only if `which()` finds it outside the
+  working directory (SIG-1407): Notepad as its quoted path under `System32`,
+  and `vi` by name unless the shell would find another file than a lookup with
+  `excludeCwd` does, where it is the quoted path. On Windows the shell is started
+  with `NoDefaultCurrentDirectoryInExePath`, so a bare `code` in `$EDITOR` is not
+  a `code.cmd` in the working directory either; the editor inherits the variable.
+  With no
   variable and no `vi` the prompt rejects naming the two variables **before
   anything is drawn** -- asking somebody to press Enter to open nothing is the
   wrong order. `vi` because POSIX requires it and it is git's default for that
@@ -11537,7 +11543,7 @@ the answer.
   whitespace and breaks the third. git's reading is the precedent: on POSIX it is
   `sh -c '<editor> "$@"' <editor> <file>`, so the file goes in as `$1` and needs no
   quoting at all, whatever the temp directory is called. On Windows it is
-  `cmd.exe` through `spawn(..., { shell: true })`, with the file double-quoted into
+  `cmd.exe` through `spawn(..., { shell: comspec() })`, with the file double-quoted into
   the line -- a Windows path cannot hold a `"` -- and the shell is not optional
   there: `code` is `code.cmd`, and node refuses to spawn a `.cmd` without one since
   CVE-2024-27980. A tmp path holding `%` would be expanded by `cmd.exe`; that is
