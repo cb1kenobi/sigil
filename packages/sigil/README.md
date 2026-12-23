@@ -6322,7 +6322,9 @@ bars.
 Piped, there are no bars and no frame: each bar writes a labelled line of its own
 every `step` percent, so six interleaved downloads can still be followed. `step`
 is read as the single bar reads it: a whole number of percent, a fraction
-rounded, and anything below 1 every percent.
+rounded, and anything below 1 every percent. A label on those lines, and on
+the line `keep: false` writes, has its control characters removed and a tab or a
+line break turned into a space, so a styled one shows its parameters.
 
 ```
 react 0%
@@ -6556,7 +6558,8 @@ await tasks([
 each task ended. A task that returns a string settles on it in place of its
 title; one that returns `skip(reason?)` settles as `ℹ title (skipped: reason)`;
 one that throws leaves `✖ title` on screen, runs nothing after it, and rethrows
-to the caller.
+to the caller. A title or a message is text, not styling: a control character in
+one is not written, so a styled one shows its parameters, piped or not.
 
 ##### Side by side, and subtasks
 

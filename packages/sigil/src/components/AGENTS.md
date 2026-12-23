@@ -8010,6 +8010,34 @@ The demo is `demos/components/43-concurrent-tasks.js`.
   for queued tasks; a declarative `skip` or a function `enabled`; and reporting
   the errors of attempts that a retry recovered from.
 
+### A title or label written past the canvas goes through `toDisplayLine()` (SIG-1421)
+
+A task title or a bar label is usually made of a file or package name, and two
+places wrote one straight to the terminal: `line()` in `tasks.ts` (the pipe form's
+start and message lines, with the titles in an interleaved line's path) and
+`plain()` in `multi-progress.ts` (the pipe form, and the line a finished bar
+leaves above a live frame under `keep: false`). Everything else is drawn by a
+`text`, which drops control characters, so an escape sequence in a name reached
+a CI log, and whatever showed it later, only from these two.
+
+- **Control characters are treated as the spinner treats them, so it is
+  `toDisplayLine()` and not `formatLine()`.** One goes, a tab or a line break is a
+  space, and the rest of a sequence shows as text: a title an app colored on
+  purpose reads `[31mx[39m` in a pipe, as it already does on a spinner, a bar and
+  a task's settled line. It used to arrive colored in a pipe, and on the line
+  `keep: false` leaves above a frame. Stripping the sequence, as `formatLine()`
+  does for cells and chart labels, would have made these lines disagree with the
+  settled line under them.
+- **It is not everything the canvas leaves out.** A bidi override or another
+  format character (`\p{Cf}`) draws as nothing in a cell, so a spinner never
+  emits U+202E, and these two places still do: `toDisplayLine()` removes
+  `\p{Cc}` alone.
+- **The start and message lines are one line each.** A line break in a title or a
+  message is a space on them. The settled line is the spinner's view and still
+  draws it as a break, so a name can still start a line of a log there.
+- **`write()` is not touched**: it is a line the app hands over to be written as
+  it is, as a spinner's is.
+
 ### A multiselect with groups: `groupMultiselect()`
 
 SIG-169. `src/components/group-multiselect.ts` is `multiselect()` over

@@ -1,4 +1,4 @@
-import { type Element, toDisplayText } from '../element/index.js';
+import { type Element, toDisplayLine, toDisplayText } from '../element/index.js';
 import { For } from '../renderer/index.js';
 import { State, untrack } from '../signals/index.js';
 import { terminal as defaultTerminal } from '../terminal/index.js';
@@ -204,7 +204,9 @@ export function createMultiProgress(opts: MultiProgressOptions = {}): MultiProgr
     // the single bar's percentage, so finished is finished whatever `step`
     // divides into and neither can come out as `NaN%`
     const shown = progressPercent(progressRatio(state), step);
-    const label = state.label.get();
+    // made of file and package names, and written past the canvas that would
+    // have cleaned it (SIG-1421)
+    const label = toDisplayLine(state.label.get());
     return label === '' ? `${shown}%` : `${label} ${shown}%`;
   }
 

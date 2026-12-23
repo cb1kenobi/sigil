@@ -434,6 +434,22 @@ describe('createMultiProgress()', () => {
     expect(ui.log).to.deep.equal(['a done 100%', `b ${LIGHT}${LIGHT}   0%`]);
   });
 
+  it('should not write a finished label raw above the frame when asked not to keep it (SIG-1421)', () => {
+    const ui = screenSetup({ rows: 10 });
+    const group = createMultiProgress({
+      ansi: ui.ansi,
+      barWidth: 2,
+      keep: false,
+      terminal: ui.terminal,
+    });
+
+    group.add({ text: 'a\x1b]52;c;aGk=\x07b\tc\nd' }).done();
+
+    expect(ui.output).not.to.contain('\x1b]52');
+    expect(ui.output).not.to.contain('\x07');
+    expect(ui.log).to.deep.equal(['a]52;c;aGk=b c d 100%']);
+  });
+
   it('should write a line that stays above the bars', () => {
     const ui = screenSetup({ rows: 10 });
     const group = createMultiProgress({ ansi: ui.ansi, barWidth: 2, terminal: ui.terminal });
@@ -615,6 +631,18 @@ describe('createMultiProgress()', () => {
       group.add({ total: 2 }).done();
 
       expect(stdout.text).to.equal('0%\n100%\n');
+    });
+
+    it('should not write a label raw into a pipe (SIG-1421)', () => {
+      const { ansi, stdout, terminal } = setup({ isTTY: false });
+      const group = createMultiProgress({ ansi, step: 100, terminal });
+
+      const bar = group.add({ text: 'a\x1b[2J\x9bb\tc\nd', total: 2 });
+      bar.done('\x1b[31mred\x1b[39m');
+      group.add({ text: '\x07', total: 2 });
+
+      // as a spinner draws it: the ESC goes and the rest of a sequence shows
+      expect(stdout.output).to.equal('a[2Jb c d 0%\n[31mred[39m 100%\n0%\n');
     });
 
     it('should write a line passed to write() as it is', () => {
