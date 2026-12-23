@@ -460,10 +460,19 @@ export function growthOf<Input = string>(
 }
 
 /**
+ * Whether a read handed back something to wait for. What is not is not awaited
+ * (SIG-1432): an `await` of a number is a promise made for every read, and on
+ * node 22, where the timeout report's `AsyncLocalStorage` puts a hook on each
+ * one, a test that reads to {@link MOST_READS} paid for millions of them.
+ */
+const thenable = (value: unknown): value is PromiseLike<unknown> =>
+  typeof (value as { then?: unknown } | null | undefined)?.then === 'function';
+
+/**
  * {@link growthOf} for a read that is asynchronous, which a prompt opening is
  * (SIG-657): `choice-window.test.ts` timed a `groupMultiselect()` call with
  * `performance.now()`, a floor of two milliseconds on each side and a best of
- * five -- the shape SIG-640 took out of the highlighter. Each read is awaited, so
+ * five -- the shape SIG-640 took out of the highlighter. Each promise is awaited, so
  * what is timed is the whole of it, the work after its first `await` as well as
  * before, and a read that has to clean up after itself does so inside the read.
  *
@@ -496,7 +505,10 @@ export async function growthOfAsync<Input = string>(
     const time = async (input: Input, reads: number): Promise<number> => {
       const stop = clock();
       for (let at = 0; at < reads; at++) {
-        await read(input);
+        const result = read(input);
+        if (thenable(result)) {
+          await result;
+        }
       }
       return stop();
     };
