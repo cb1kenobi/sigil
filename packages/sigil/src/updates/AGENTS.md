@@ -469,6 +469,69 @@ the entry it belongs to.
   directly with a fixed `now` and once through `check()` against a local
   listener that counts connections.
 
+- **The cache is written beside itself and renamed over, and nothing of the old
+  one is read (SIG-1416).** `writeFileSync()` followed a link at the cache's
+  name, so root running an app over another user's cache directory overwrote
+  whatever that user had pointed it at. `cacheResponse()` now opens a random
+  `.tmp` name in the same directory `wx` and renames it over the cache, which
+  replaces a symlink or a hard link and writes through neither. It is written
+  out in the worker rather than imported from `config/atomic.ts`, for the
+  piping rule below. The decisions:
+
+  - **Nothing of the old file is carried over: not its contents, its mode or its
+    owner.** The write used to merge the contents, to keep "whatever else was
+    in it", and a cache holds only `ts` and `body`, both replaced. Kept with
+    a rename, the merge would have copied a root-only JSON file's keys into a
+    new, readable cache. The mode and owner were kept by the first version of
+    this fix and review found what that gave away: they are read by one path
+    lookup and the temporary file is opened by another, node has no `openat`,
+    and the directory's owner can swap it in between, so root created a file
+    in a directory of their choosing and gave it to them, or made it 0666.
+    Reproduced with a flipping link. So a new cache is a new file, whoever
+    writes it.
+  - **What that costs.** After root runs the app, another user's cache is
+    root's, 0644 under the usual umask. They can still read it, and their next
+    write renames over it, the directory being theirs; under a umask that
+    hides it they read nothing, refetch and replace it. A mode set by hand on
+    the cache file is gone at the next check, and a user who made the file
+    itself a link loses the link; a linked cache **directory** is followed as
+    before.
+  - **A spawned worker running as root enters the cache directory and names
+    both files from inside it.** The write, the rename's two paths and the
+    cleanup are each a lookup of their own, and `rename()` resolves `from` and
+    then `to`: the owner, swapping in their own file at the temporary name and
+    flipping the directory between the two, moved it, theirs and with their
+    text, into another directory. Reproduced with a link flipped in a loop.
+    `process.chdir()` is what node has instead of `openat`. `main()` asks for
+    it with `cacheResponse()`'s third argument, and the directory is not put
+    back, since the worker writes its answer to stdout and exits.
+  - **The compiled path never does, root or not, and keeps that race.** It
+    runs in the app's process, where the working directory belongs to every
+    part of the app and libuv resolves a relative path when its thread pool
+    runs the operation. A `chdir()` and back, synchronous as it looks, sent the
+    app's own `readFile()` calls already in flight into the cache directory,
+    which is the one somebody else controls: a planted file was read by a
+    quarter to half of them in a 15 second probe, on node and bun. That is
+    worse than the race it closed. A spawned worker without root keeps the
+    race too, since it does not enter the directory either.
+  - **What is still possible** for a root worker is what a followed directory
+    always was: it can be pointed into another directory, where it creates or
+    replaces the one name a cache has, with a file of its own that nobody else
+    can write.
+  - **Without root a rename differs from a write in place too:** a cache in a
+    directory the writer cannot write is no longer refreshed, and a read-only
+    one is replaced (on Windows, as far as the rename allows it).
+  - **Windows retries a busy rename**, on `EACCES`, `EBUSY` and `EPERM`, for
+    310 ms in all, since a reader or a second check's rename makes one fail where
+    a write in place did not. In a compiled binary that wait is on the app's own
+    thread. Then it throws, and a failed cache write is reported as it always
+    was. Not reproduced on Windows.
+  - **A worker killed between the open and the rename leaves its temporary
+    file.** The cache is disposable and is not flushed to disk.
+  - **The parent still reads the cache through a link**, with no bound, so a
+    FIFO or an endless file planted there hangs or stalls the app. Reading destroys
+    nothing; the write is what this is about.
+
 ### What the update check can and cannot survive
 
 Three defects, one mechanism: the worker was a separate file, fed to a

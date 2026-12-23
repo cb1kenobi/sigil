@@ -31,6 +31,13 @@ export const CALL_FLAG = '--mcp-call';
  */
 const EXIT_GRACE_MS = 250;
 
+/**
+ * How long a child that was told to end has before it is killed. Short, because
+ * a client that closed the server's input signals the server itself a few
+ * seconds later, and a server that is gone kills nothing.
+ */
+const KILL_GRACE_MS = 1000;
+
 /** What `mcpCommand()` may be told. */
 export interface McpOptions {
   /**
@@ -108,7 +115,8 @@ export function ownPath(state: ParseState): string[] {
 
 /**
  * The tools an app serves: every runnable command but the server itself and
- * what is under it, and what `exclude` names.
+ * what is under it, what `exclude` names, and any command with a `default`
+ * subcommand, whose call would run that subcommand (SIG-1405).
  *
  * @param state - The parse state.
  * @param opts - The server's options.
@@ -126,11 +134,18 @@ export async function toolsOf(
   const surface = await commandSurface({ ...state.schema, name: program }, { gates: 'current' });
   const excluded = new Set((opts.exclude ?? []).map((it) => it.trim().split(/\s+/).join(' ')));
 
+  // a call sends the command's path and no more, and the parser dispatches the `default`
+  // child of the command argv stops at, hidden or excluded or not
+  const dispatching = new Set(
+    surface.commands.filter((it) => it.default).map((it) => it.path.slice(0, -1).join(' '))
+  );
+
   const tools: Tool[] = [];
   const named = new Map<string, string>();
   for (const entry of inputSchemas(surface).commands) {
     const under = own.length > 0 && own.every((segment, i) => entry.path[i] === segment);
-    if (under || excluded.has(entry.path.join(' '))) {
+    const path = entry.path.join(' ');
+    if (under || excluded.has(path) || dispatching.has(path)) {
       continue;
     }
 
@@ -241,11 +256,24 @@ function call(
     const child = spawn(command, [...before, ...own, CALL_FLAG], {
       stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
     });
-    // a cancelled call, and a client that has gone, kill the child
+    // a cancelled call, and a client that has gone, end the child: asked first, and
+    // killed if it is still there after the grace, since a command may handle
+    // `SIGTERM` and carry on. Windows has no signal to handle, so the first kill
+    // ends the child there
+    let killer: NodeJS.Timeout | undefined;
+    const end = (): void => {
+      // a child that has exited has nothing to wait for, and a timer set now
+      // would hold the server open after stdin closed
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill();
+        killer = setTimeout(() => child.kill('SIGKILL'), KILL_GRACE_MS);
+      }
+    };
+    child.once('exit', () => clearTimeout(killer));
     if (along.signal.aborted) {
-      child.kill();
+      end();
     } else {
-      along.signal.addEventListener('abort', () => child.kill(), { once: true });
+      along.signal.addEventListener('abort', end, { once: true });
     }
 
     let stdout = '';
@@ -273,6 +301,10 @@ function call(
       }
     });
     child.on('error', (err) => {
+      // no `exit` follows a child that never started
+      if (child.pid === undefined) {
+        clearTimeout(killer);
+      }
       settle({ content: [{ text: err.message, type: 'text' }], isError: true });
     });
     child.on('close', (code, signal) => {

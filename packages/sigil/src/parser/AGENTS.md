@@ -3340,7 +3340,7 @@ and a built app that answers `deploy` in `build-command.test.ts`.
   reads its variable literally, because a counter given a value is set to it,
   which is what argv does with `--no-quiet=2`. `negate: false` is not a negation:
   the `no-` is part of the name, so `NO_COLOR=1` there is `noColor: true`. And
-  `transform` still runs on argv values only, as it does for every fallback, so
+  `transform` still runs on argv and `input` values only, never on a fallback, so
   `transform: (v) => !v` on the flag makes `NO_COLOR=1` `color: false` while
   `--no-color=1` is `true`. Making the environment run `transform` is a separate
   rule about every fallback and was not taken here.
@@ -5524,7 +5524,7 @@ every declaration.
   | an argument                                                  | a string; a variadic one (`...` in the name, or `multiple`) the array, once |
 
   An environment value and a `default` never reach a transform, so neither is a path a
-  type has to cover. The ticket's array under `multiple` is true of an argument and false
+  type has to cover. A value from `input` does, in the same forms (SIG-1404, below). The ticket's array under `multiple` is true of an argument and false
   of an option, so an option under `multiple` is typed a string.
 
   **A key with a hint is `string`.** `OptionDeclarations` has two template-literal pattern
@@ -5696,3 +5696,32 @@ every declaration.
   type test, so `pnpm check` is what fails it: dropping `init` from the `Pick`
   fails it on the three lines that use it, and dropping `parse` fails the one
   that types it.
+
+- **A value from `input` runs the declaration's `transform`, as argv's does
+  (SIG-1404).** `applyInput()` judged by `checkValue()` alone, so a check written in a
+  `transform` was skipped by every MCP call, and a rewrite such as a `split()` never
+  happened there. Both paths now share `transformOption()` and `transformArgument()`, so
+  what a transform returns is treated one way. A transform is handed what argv would have
+  handed it. **A string is handed over before the type reads it**, because argv runs the
+  transform first and may turn `8,080` into an int. **Anything else is judged first**, by
+  `checkValue()`, because its text alone would let `5` pass for a `string`, and then
+  spelled: `yes`/`no` for a `yesno`, ISO text for a `Date`, JSON text for `json` or an
+  object, else `String()`. A flag is handed its boolean and a counter its number. An
+  empty variadic list runs nothing, as no positionals do. `false` on a destination that
+  a negated flag shares is that flag's, as `--no-x` is: its transform runs, and the
+  published schema's `const: false` beside a valued twin is accepted, which was refused
+  as `Invalid string` before. A caller that passes values a transform already made gets
+  them transformed twice. `env` and `default` values still reach no transform.
+
+- **An empty list from `input` is not a value where one is required (SIG-1428).**
+  `{ tag: [] }` counted a required `multiple` option or variadic argument as given,
+  so an MCP call ran a command that a terminal refuses, and `run()` got an empty
+  list where it was promised a value. `applyInput()` skips it where any declaration
+  sharing the destination is required, so the rest of the precedence applies: argv,
+  the environment, a `default`, and then the missing error. That is what leaving
+  the option out does, on the command line and in a tool call, and the published
+  schema already calls a required one with a `default` optional. Refusing it
+  outright was the other choice and would have made `[]` fail where leaving the key
+  out succeeds. An optional list keeps `[]`, which replaces the `default`.
+  `inputSchema()` says `minItems: 1` on a required list with no `default`, an
+  option's as an argument's.

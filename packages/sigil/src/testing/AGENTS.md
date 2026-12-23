@@ -1919,8 +1919,17 @@ was excused is counted" and "A wait that succeeded while the second watcher hear
   runs, one row each: run, OS, node, runner, the test (`file > name`) and the note with its
   whitespace folded to one line, newest run first. Decisions, each over what
   `--platform-silent` already does so that the two read alike:
-  - **A control character in a note is printed as `\xNN`**, since a note is a test's words and
-    may quote a child's output; `--json` escapes it as JSON does.
+  - **Everything an artifact holds is escaped before it reaches the terminal (SIG-1403)**, in
+    all four tables and in every line on stderr. An artifact is written by whatever ran in its
+    job, on any branch, so a platform, a runner, a test's name or a parse error that quotes the
+    file could retitle the reader's window or draw over the table. Each cell goes through
+    `printable()`, which folds whitespace and then calls `escapeControls()`, before it is
+    shortened or measured, so `--width` and the columns count what is printed. The helper is
+    imported from `packages/sigil/src/util/escape-controls.ts`, the source rather than
+    `dist/`, so the script still needs no build. That holds while the module imports nothing
+    with a `.js` specifier, which node's type stripping does not rewrite, and
+    `test-durations.test.ts` runs the script, so it fails if that changes. `--json` is left as
+    `JSON.stringify()` writes it, which escapes C0 and not C1 or a bidi control.
   - **Every note, not only the platform-silent ones.** A note is what the reporter keeps it as,
     a non-empty string; the reader filters nothing by phrase, which is the point of it, and
     `--test` or `--file` is how a reader narrows to one test. A job that left none has no
@@ -2792,8 +2801,8 @@ below are what Chris measured there on 2026-12-23.
   first step is counting them, with SIG-1305's summary line and SIG-1308's
   `--platform-silent`; only a count above zero is a reason to do any of this. The
   constraint on every option is the same, and it is what a self-hosted runner is: **it
-  runs this repository's pull request code as the runner user** (never a fork's, which
-  `test.yml` sends to the hosted image), so whatever the runner user can read or run, every
+  runs this repository's pull request code as the runner user** (and a fork's too, if somebody
+  approves a run that edits `.github/` and the job-started hook below is not installed), so whatever the runner user can read or run, every
   pull request's code can read or run, at any point in a job and not only in the step
   meant to. Nothing below is safe because of where the workflow calls it.
   - **Unified-log access for the runner user.** The runner user would be made an admin,
@@ -2825,3 +2834,151 @@ below are what Chris measured there on 2026-12-23.
   `launchd` jobs above; set an alert on the runner-disk output; and, if
   `--platform-silent` counts a platform-silent skip after this, install the `log show`
   daemon and add its step. None of it is needed for the workflow step to work.
+
+### A job-started hook keeps a fork off the self-hosted runners (SIG-1401)
+
+**Nothing in a workflow keeps a fork off the self-hosted runners.** A `pull_request` run uses
+the pull request's own copy of the workflows, so a fork can remove the `runs-on` guard in
+`test.yml`, or add a workflow that names the labels. That reaches every registered runner, the
+Linux machine's included, which `test.yml` does not use. The one gate in GitHub is the approval
+button, already at its strictest (`all_external_contributors`): approving a fork's run means
+running it on these machines unless its diff leaves `.github/` alone.
+
+**`scripts/runner-job-started.sh` is the hook that refuses such a job on the machine.** The
+runner runs the script named by `ACTIONS_RUNNER_HOOK_JOB_STARTED` before a job's steps. What
+GitHub documents
+([running scripts before or after a job](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/run-scripts)):
+a `.sh` script is run with `bash -e` (or `sh`) as the runner user, it gets the default variables
+and the event at `GITHUB_EVENT_PATH`, it has no timeout, and a non-zero exit fails the job.
+
+- **A non-zero exit does not stop the job, so a refusal kills `Runner.Worker`.** This is read
+  from the source of `actions/runner` (`StepsRunner.cs`) on 2026-12-23 and not from the docs,
+  which say a failing hook prevents the job from running. The hook is an ordinary step that
+  fails, and every later step is still asked its condition: one with `if: always()` or
+  `if: failure()` runs, and so does an action's `pre:` script. The workflow's author chooses
+  those, so for a hostile workflow `exit 1` alone stops nothing. The worker is the process that
+  runs the steps and it is the hook's parent, so killing it ends the job; the listener then
+  reports a crashed worker as a failed job (`JobDispatcher.cs`) and takes the next one.
+- **Only the direct parent is looked at.** The tests run the script inside a runner's own job,
+  so a walk up the ancestors would find that job's worker and kill it. It follows that the
+  script has to be what `.env` names, and a hook that was there before is run _by_ it, through
+  `RUNNER_GUARD_NEXT_HOOK`, not the other way round. When its parent is not `Runner.Worker`, a
+  job it lets through says so in a warning, which is how to check an install.
+- **It fails closed.** The kill is in an `EXIT` trap, so a failed command, or a signal before
+  it has decided, refuses as a fork does. A canceled job or a job timeout does not signal the
+  hook, whose condition is `always()`; a runner that is shutting down does. A push, a schedule and a manual run are let through, since each takes
+  write access to cause. A pull request run (and `pull_request_target`, a review, a
+  review comment) is let through only when `pull_request.head.repo.full_name` equals
+  `GITHUB_REPOSITORY`, and a `workflow_run` only when its `head_repository` does. The name is
+  compared rather than `fork` read, so a missing or null head repository is refused by the same
+  line. **Every other event is refused**, `issue_comment` and `merge_group` included: a stranger
+  can cause some, and no workflow here runs on any on a self-hosted runner. A new self-hosted
+  workflow with another trigger has to add it to the script.
+- **It takes no tool from the runner's `PATH`**, which holds directories the runner user can
+  write. It sets `PATH=/usr/bin:/bin` and reads the event with the `jq` there: macOS 15 and
+  later ship one, and on Linux it is the distribution's package. With no `jq`, pushes, schedules
+  and manual runs still pass and every pull request is refused.
+- **The workflow cannot set the hook's environment.** The runner gives a hook the `GITHUB_*`
+  and `RUNNER_*` variables and its own process's environment, and not a workflow's `env:`
+  (`JobHookProvider.cs`), so a fork cannot reach it through `BASH_ENV` or `PATH`.
+
+**Installing it, which is Chris's to do, on every runner of both machines.** Take the script
+from your own checkout of `main`, never from a runner's `_work` directory, which holds whatever
+ran last. Run these as an administrator, not as the runner user.
+
+```sh
+# macOS (on Linux: -g root, and `sudo apt-get install jq` if /usr/bin/jq is missing)
+sudo install -d -o root -g wheel -m 755 /usr/local/libexec/sigil-runner
+sudo install -o root -g wheel -m 755 scripts/runner-job-started.sh /usr/local/libexec/sigil-runner/
+ls -ld /usr/local /usr/local/libexec /usr/local/libexec/sigil-runner
+/usr/bin/jq --version
+```
+
+Every directory that `ls` lists has to be owned by root and writable by nobody else; Homebrew on
+an Intel Mac gives `/usr/local` to a user, and then the script goes somewhere that is root's.
+Then in each runner's directory, in the file `.env`:
+
+```
+ACTIONS_RUNNER_HOOK_JOB_STARTED=/usr/local/libexec/sigil-runner/runner-job-started.sh
+```
+
+Where `.env` already sets `ACTIONS_RUNNER_HOOK_JOB_STARTED` (at least one runner has a
+`job-started.sh`), replace that line with the one above and keep the old script as the next hook:
+
+```
+RUNNER_GUARD_NEXT_HOOK=/the/path/the/old/line/named/job-started.sh
+```
+
+It runs with `bash -e` and the runner's own `PATH`, only for a job that was let through, and its
+exit status is the hook's. Restart each runner while it is idle: in its directory,
+`./svc.sh stop && ./svc.sh start` (on macOS as the runner user without `sudo`, on Linux with
+it), or restart `run.sh` where it is run by hand. The path in `.env` must hold no space: the
+runner passes it to `bash` unquoted.
+
+**Checking it.**
+
+1. As the runner user, by hand. It has to print the `Job refused` line, then the `Job not
+   stopped` warning (its parent is your shell), and exit 1:
+
+   ```sh
+   cd "$(mktemp -d)"
+   echo '{"pull_request":{"head":{"repo":{"full_name":"stranger/sigil"}}}}' > event.json
+   GITHUB_EVENT_NAME=pull_request GITHUB_REPOSITORY=cb1kenobi/sigil GITHUB_EVENT_PATH=$PWD/event.json \
+     bash -e /usr/local/libexec/sigil-runner/runner-job-started.sh; echo "exit $?"
+   test -w /usr/local/libexec/sigil-runner/runner-job-started.sh && echo 'WRITABLE, fix it'
+   ```
+
+2. Run a job on each runner and open its `A job started hook` step. It has to say
+   `Job allowed: ...` and have **no** `Runner hook cannot stop a job` warning. No warning is
+   what shows the parent check matches the real worker.
+3. Once, to see a refusal on a real runner, which neither check above does: from a second
+   account, open a pull request from a fork whose only change is a workflow that runs on each
+   machine's labels and has one step, `run: echo ran` with `if: always()`. Approve it. The job
+   has to fail with `ran` never printed. Close it afterwards.
+4. After an update of the script, copy it again: nothing updates the installed copy.
+
+**What it leaves open.**
+
+- **`.env` is writable by the runner user**, and so are the runner's programs, its `.path` file,
+  its service definition, `~/.jq`, which `jq` loads, and, with Homebrew, the `bash` the runner
+  picks to run the hook. So the
+  hook stops a job before the job runs anything, and does not protect a machine where hostile
+  code has already run as the runner user: that code can take the hook out for the next job.
+  `sudo chflags schg .env` (Linux: `sudo chattr +i .env`) stops the line being edited and not the
+  rest, since the runner's directory is the user's. A machine that has run code it should not
+  have is rebuilt.
+- **A hook that does not start refuses nothing.** A wrong path, a script that was deleted or one
+  the runner user cannot read fails the step, and the `always()` steps run. Check 1 and 2 after
+  any change to the machine.
+- **A refused job may not say why on GitHub.** The worker is killed with the hook's output just
+  written, so the job can show only a crashed runner. The reason is then in the runner's
+  `_diag` logs. Neither the kill nor what GitHub shows has been run on a real runner; the tests
+  run the script under a process named `Runner.Worker`.
+- **The runner downloads and unpacks every action a job `uses:` before the hook runs.** Nothing
+  in them is executed, and a stranger's files are on the disk.
+- **A refusal whose parent check fails stops nothing** (`ps` not answering, or a runner that
+  one day puts a process between the worker and the hook). The warning on allowed jobs is the
+  only sign.
+- **This repository's own pull requests are let through**, a dependency bot's among them
+  where one reaches the machine (below).
+
+`packages/cli/test/runner-job-started.test.ts` runs the script over event files, under a fake
+worker for the kill.
+
+**A Dependabot pull request runs on the hosted image (SIG-1402).** Its branch is in this
+repository, so the fork test let it through and no approval applies: a compromised release of a
+development dependency ran on a machine that keeps its state and later runs `main`'s jobs, before
+anyone had read the change. The token is read-only and secrets are withheld, so what it gained
+was a place on the machine and not a way to publish. `runs-on` in `test.yml` now asks
+`github.event.pull_request.user.login`, the pull request's author, which stays `dependabot[bot]`
+after somebody else pushes to the branch, as `github.actor` would not. It costs three hosted
+macOS jobs for each update, at a median of 14.4 minutes. What it does not cover: a merged update
+is `main`, which runs self-hosted on the push and in every pull request after it, and these
+updates have been merged within hours of opening; a `Benchmarks`
+run somebody starts by hand on a Dependabot branch, which is that person's choice; a pull request
+somebody else opens from a Dependabot branch; and another bot that pushes branches here, which
+would need its own name. The job-started hook lets these through, being this repository's own.
+`should keep a fork and a dependency bot off the self-hosted runners` in
+`packages/cli/test/cli.test.ts` evaluates the expression over each event, and names the
+jobs whose `runs-on` says `self-hosted`, so that a new one has to answer the same question; a job
+that reached a machine by its other labels alone would not be listed.

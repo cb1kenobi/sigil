@@ -224,7 +224,7 @@ not "fix" them. The full list is
 - **A bare argument name is optional**, as is `[name]`. Only `<name>` is
   required.
 - **Precedence is argv, then `env`, then `default`.** `transform` runs on argv
-  values only, before coercion, so an `int` option's transform is handed the
+  and `main({ input })` values only (so on an MCP call too), before coercion, so an `int` option's transform is handed the
   string argv wrote. Its parameter is typed `string` on an option whose format
   has a hint, `boolean` on a flag, and `string | string[]` on an argument that
   no call can read the name of.

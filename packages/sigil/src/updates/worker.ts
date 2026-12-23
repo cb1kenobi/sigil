@@ -26,7 +26,8 @@
 // **verbatim**: what a worker works out for itself is what nothing else can
 // check, and this one is now left with no judgement to make.
 
-import { readFileSync, writeFileSync } from 'node:fs';
+import { renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 
 /**
  * What the runtime is told, which is nothing but "read a module from stdin".
@@ -184,7 +185,46 @@ export function fetchJSON(opts: FetchJSONOptions): Promise<unknown> {
 }
 
 /**
- * Writes a response into the cache file, keeping whatever else was in it.
+ * Waits before each retry of a rename Windows refused, in milliseconds: it does
+ * so while another process has the target open, or is renaming over it too.
+ * `renameWithRetrySync()` in `config/atomic.ts` is out of a piped script's reach.
+ */
+const RENAME_BACKOFF_MS: readonly number[] = [10, 20, 40, 80, 160];
+
+function replace(from: string, to: string): void {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      renameSync(from, to);
+      return;
+    } catch (err) {
+      const wait = RENAME_BACKOFF_MS[attempt];
+      const code = (err as { code?: string }).code ?? '';
+      if (
+        wait === undefined ||
+        process.platform !== 'win32' ||
+        !['EACCES', 'EBUSY', 'EPERM'].includes(code)
+      ) {
+        throw err;
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, wait);
+    }
+  }
+}
+
+/**
+ * Writes a response into the cache file.
+ *
+ * A new file is written beside it and renamed over it, so a link planted at the
+ * cache's name is replaced and never written through: root running an app over
+ * somebody else's cache directory is who that matters to (SIG-1416). Nothing of
+ * the old file is carried over, neither its contents nor its mode nor its
+ * owner. Each would be read by a path its directory's owner can swap before the
+ * write, and root would then hand them a file they can write wherever they
+ * pointed the directory. The same swap between two of the write's own lookups
+ * would move their file there, so root in a process of the write's own enters
+ * the directory first and names both files from inside it: node has no
+ * `openat`. In the app's process the working directory is the app's, and that
+ * swap is not closed.
  *
  * The directory is the caller's to create: a spawned worker cannot resolve a
  * relative import, so `mkdirOwnerSync()` is out of its reach and `check()`
@@ -192,18 +232,32 @@ export function fetchJSON(opts: FetchJSONOptions): Promise<unknown> {
  *
  * @param cacheFile - Where the cache lives.
  * @param body - The response, as it came back.
+ * @param ownsProcess - Whether this process does nothing but the write, so its
+ * working directory may be moved, and is left there. Only the spawned worker.
  */
-export function cacheResponse(cacheFile: string, body: unknown): void {
-  let cache: UpdateCache = {};
+export function cacheResponse(cacheFile: string, body: unknown, ownsProcess = false): void {
+  const enter = ownsProcess && process.getuid?.() === 0;
+  const dir = enter ? '.' : dirname(cacheFile);
+
+  // random and opened `wx`, so nothing can be waiting at the name, and not built
+  // from the cache's own name, which may be as long as a name can be
+  const { randomBytes } = process.getBuiltinModule('node:crypto');
+  const temp = join(dir, `.${randomBytes(8).toString('hex')}.tmp`);
+  const target = join(dir, basename(cacheFile));
+  const cache: UpdateCache = { ts: Date.now(), body };
+
+  if (enter) {
+    process.chdir(dirname(cacheFile));
+  }
   try {
-    const obj: unknown = JSON.parse(readFileSync(cacheFile, 'utf-8'));
-    if (obj && typeof obj === 'object') {
-      cache = obj as UpdateCache;
-    }
-  } catch {}
-  cache.ts = Date.now();
-  cache.body = body;
-  writeFileSync(cacheFile, JSON.stringify(cache));
+    writeFileSync(temp, JSON.stringify(cache), { flag: 'wx' });
+    replace(temp, target);
+  } catch (err) {
+    try {
+      unlinkSync(temp);
+    } catch {}
+    throw err;
+  }
 }
 
 /**
@@ -256,7 +310,7 @@ export async function main(env: Record<string, string | undefined>): Promise<voi
     });
 
     if (cacheFile) {
-      cacheResponse(cacheFile, body);
+      cacheResponse(cacheFile, body, true);
     }
 
     process.stdout.write(JSON.stringify(body));

@@ -435,6 +435,7 @@ describe('@ttylabs/cli', () => {
       'packages/cli/package.json',
       'packages/config-xml/package.json',
       'packages/config-yaml/package.json',
+      'packages/create-sigil/package.json',
       'packages/highlight-tree-sitter/package.json',
       'packages/mcp/package.json',
       'packages/pty/package.json',
@@ -456,7 +457,7 @@ describe('@ttylabs/cli', () => {
       // a path that stopped resolving would pass this suite by checking
       // nothing, which is the failure mode a list of paths has
       expect(examples.length).toBeGreaterThan(0);
-      expect(manifests).toHaveLength(12 + examples.length);
+      expect(manifests).toHaveLength(13 + examples.length);
       for (const { json, path } of manifests) {
         expect(json.name, `${path} has no name`).toBeDefined();
       }
@@ -523,9 +524,14 @@ describe('@ttylabs/cli', () => {
       // release of `@ttylabs/sigil` gets a second copy nested under the package
       // (SIG-1104). `workspace:^` publishes as `^<version>` and the dev link
       // keeps the workspace resolving to this checkout
-      // every published package but the runtime itself
+      // every published package but the runtime itself, and `create-sigil`: an
+      // app is not built against it, and what it depends on is the toolchain it
+      // runs (SIG-1431)
       const peered = manifests.filter(
-        ({ path }) => path.startsWith('packages/') && path !== 'packages/sigil/package.json'
+        ({ path }) =>
+          path.startsWith('packages/') &&
+          path !== 'packages/sigil/package.json' &&
+          path !== 'packages/create-sigil/package.json'
       );
       expect(peered.map(({ path }) => path)).toHaveLength(7);
 
@@ -840,6 +846,53 @@ describe('@ttylabs/cli', () => {
       ).toStrictEqual([]);
     });
 
+    it('should keep a fork and a dependency bot off the self-hosted runners', () => {
+      const jobs = workflows.flatMap(({ file, workflow }) =>
+        [...workflow.jobs.values()]
+          .filter(({ head }) => head.some((line) => /^\s+runs-on:.*self-hosted/.test(line)))
+          .map(({ name, head }) => ({ job: `${file} ${name}`, head }))
+      );
+      // `bench` is started by hand and by nothing else, which the test of the
+      // benchmarks workflow holds. A third job here has to answer for itself
+      expect(jobs.map(({ job }) => job)).toStrictEqual(['benchmarks.yml bench', 'test.yml test']);
+
+      // the expression, evaluated: what it uses of GitHub's syntax means the same
+      // in JavaScript once a missing property is null rather than an error
+      const line =
+        jobs.find(({ job }) => job === 'test.yml test')?.head.find((l) => l.includes('runs-on:')) ??
+        '';
+      const expression = /^ {4}runs-on: \$\{\{ (.+) \}\}$/.exec(line)?.[1] ?? '';
+      expect(expression).not.toBe('');
+      const evaluate = new Function(
+        'github',
+        'matrix',
+        'fromJSON',
+        `return ${expression
+          .replaceAll('matrix.self-hosted', "matrix['self-hosted']")
+          .replace(/(?<=pull_request(?:\.\w+)*)\./g, '?.')}`
+      ) as (github: unknown, matrix: unknown, fromJSON: unknown) => unknown;
+      const runsOn = (pull_request?: unknown) =>
+        evaluate(
+          { event: { pull_request }, actor: 'cb1kenobi' },
+          { os: 'macos-latest', 'self-hosted': '["self-hosted"]' },
+          JSON.parse
+        );
+      const pull = (login: string, fork: boolean) => ({
+        head: { repo: { fork } },
+        user: { login },
+      });
+
+      expect(runsOn()).toStrictEqual(['self-hosted']);
+      expect(runsOn(pull('cb1kenobi', false))).toStrictEqual(['self-hosted']);
+      expect(runsOn(pull('stranger', true))).toBe('macos-latest');
+      // a platform with no machine of its own, whose matrix entry has no labels
+      expect(
+        evaluate({ event: {} }, { os: 'ubuntu-latest', 'self-hosted': undefined }, JSON.parse)
+      ).toBe('ubuntu-latest');
+      // with somebody else as the actor, as after a push to the bot's branch
+      expect(runsOn(pull('dependabot[bot]', false))).toBe('macos-latest');
+    });
+
     it('should install pnpm somewhere of its own in a job that can run self-hosted', () => {
       // each self-hosted machine runs up to three jobs at once under one home
       // directory, and `pnpm/action-setup` installs into `~/setup-pnpm` unless
@@ -914,8 +967,9 @@ describe('@ttylabs/cli', () => {
 
     it('should run the benchmarks by hand, on the x64 Linux machine, over what the tests build', () => {
       // a number is worth quoting from a run somebody chose to make on a quiet
-      // machine, and a fork's pull request must never reach a self-hosted one,
-      // so the workflow has no trigger but the button (SIG-1351)
+      // machine, and this workflow must not take a fork's pull request to one, so
+      // it has no trigger but the button (SIG-1351). That keeps no fork off the
+      // machine, which is the runner's job-started hook (SIG-1401)
       const bench = workflows.find(({ file }) => file === 'benchmarks.yml');
       // the keys under `on:`, which run to the next line that starts a top-level key;
       // split as the reader splits, since a Windows checkout ends each line with \r\n
@@ -1266,6 +1320,7 @@ describe('@ttylabs/cli', () => {
         '@ttylabs/cli',
         '@ttylabs/config-xml',
         '@ttylabs/config-yaml',
+        '@ttylabs/create-sigil',
         '@ttylabs/highlight-tree-sitter',
         '@ttylabs/mcp',
         '@ttylabs/pty',
@@ -1533,6 +1588,7 @@ describe('@ttylabs/cli', () => {
       expect(configured.map((dir) => basename(dir)).toSorted()).toStrictEqual([
         'config-xml',
         'config-yaml',
+        'create-sigil',
         'highlight-tree-sitter',
         'mcp',
         'pty',
@@ -1592,6 +1648,7 @@ describe('@ttylabs/cli', () => {
       '@ttylabs/cli#build',
       '@ttylabs/config-xml#build',
       '@ttylabs/config-yaml#build',
+      '@ttylabs/create-sigil#build',
       '@ttylabs/highlight-tree-sitter#build',
       '@ttylabs/mcp#build',
       '@ttylabs/pty#build',
@@ -1654,6 +1711,13 @@ describe('@ttylabs/cli', () => {
       // the same shape again: `tsdown` over `tsconfig.build.json`. The grammars and
       // their queries are `tree-sitter-wasm`'s and are read at run time out of
       // `node_modules`, never by the build
+      // the same shape again, and the toolchain it runs is resolved at run time
+      '@ttylabs/create-sigil#build': [
+        'package.json',
+        'tsconfig.build.json',
+        'tsconfig.json',
+        'tsdown.config.ts',
+      ],
       '@ttylabs/highlight-tree-sitter#build': [
         'package.json',
         'tsconfig.build.json',

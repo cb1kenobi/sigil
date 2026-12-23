@@ -101,7 +101,7 @@ start with a `~`), an alias such as `name@npm:other@1`, and an unscoped name end
 
 `github:owner/repo` and a bare `owner/repo` -- which is GitHub, as it is for npm;
 write `./owner/repo` for a directory -- are downloaded as GitHub's tarball and
-need no `git`. `git+https://`, `git+ssh://`, `git://`, `git+file:///path` and the
+need no `git`. `git+https://`, `git+ssh://`, `git+file:///path` and the
 scp form `git@host:owner/repo.git` are fetched with `git`, which has to be on the
 `PATH`. Each takes a `#ref` after it: a branch, a tag or a full commit hash.
 
@@ -110,6 +110,14 @@ mycli extensions install github:acme/deploy
 mycli extensions install git+ssh://git@git.example.com/acme/deploy.git#main
 mycli extensions install git@git.example.com:acme/deploy.git#3f2a...
 ```
+
+`git://` and `git+http://` are refused, a full commit hash or not: neither encrypts or
+says who answered, so whoever is on the network chooses what is installed. Use
+`git+https://` or `git+ssh://`. An extension that an older version installed from
+`git://` keeps working, and `upgrade` of it is refused; install it again from its
+`git+https://` or `git+ssh://` address. This is about the extension's own address: a
+`git://` or `git+http://` dependency in its `package.json` is the package manager's to
+fetch.
 
 The record's `version` is the **full commit** installed, and `source` keeps the
 address and the ref you typed.

@@ -81,6 +81,9 @@
  *   --offline       read DIR as it is and run no `gh`; with no run ids, every run in it
  */
 
+// the source and not `dist/`, so that this needs no build: that module imports nothing, and node
+// strips its types on every version `engines` allows
+import { escapeControls } from '../packages/sigil/src/util/escape-controls.ts';
 import { count, hasCount } from './platform-skips.mjs';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -96,6 +99,16 @@ const MATRIX_OS = [
   ['macos', 'macOS'],
   ['windows', 'Windows'],
 ];
+
+/**
+ * Text for a terminal: whitespace folded to one space, and everything else that
+ * `escapeControls()` names written as an escape. An artifact is written by whatever ran in its
+ * job, on any branch, so every cell and every message that can quote one goes through here,
+ * before it is shortened or measured. `--json` does not: it is the data itself.
+ */
+function printable(text) {
+  return escapeControls(String(text).replace(/\s+/g, ' '));
+}
 
 /** The nearest-rank percentile of an ascending list. */
 function percentile(sorted, fraction) {
@@ -190,17 +203,19 @@ function shorten(name, width) {
 /** The text of a table: right-aligned numbers, the case last and unpadded. */
 function table(rows, width, label) {
   const head = ['OS', 'node', 'n', 'median', 'p99', 'max', 'run', 'fail', label];
-  const body = rows.map((row) => [
-    row.os,
-    row.node,
-    String(row.n),
-    ms(row.median),
-    ms(row.p99),
-    ms(row.max),
-    String(row.maxRun),
-    String(row.fail),
-    shorten(row.name, width),
-  ]);
+  const body = rows.map((row) =>
+    [
+      row.os,
+      row.node,
+      row.n,
+      ms(row.median),
+      ms(row.p99),
+      ms(row.max),
+      row.maxRun,
+      row.fail,
+      shorten(printable(row.name), width),
+    ].map(printable)
+  );
   const sizes = head.map((text, column) =>
     body.reduce((widest, line) => Math.max(widest, line[column].length), text.length)
   );
@@ -324,16 +339,18 @@ function collectSilent(artifacts, runners, filter) {
 /** The text of `collectSilent()`'s rows: a count is `-` where there is no data, which is not 0. */
 function silentTable(rows) {
   const head = ['OS', 'node', 'runner', 'jobs', 'no data', 'excused', 'checks', 'per job'];
-  const body = rows.map((row) => [
-    row.os,
-    row.node,
-    row.runner,
-    String(row.jobs),
-    String(row.noData),
-    `${row.excusedJobs}/${row.jobs - row.noData}`,
-    String(row.checks),
-    row.counts.map((value) => (value === null ? '-' : String(value))).join(' '),
-  ]);
+  const body = rows.map((row) =>
+    [
+      row.os,
+      row.node,
+      row.runner,
+      row.jobs,
+      row.noData,
+      `${row.excusedJobs}/${row.jobs - row.noData}`,
+      row.checks,
+      row.counts.map((value) => (value === null ? '-' : String(value))).join(' '),
+    ].map(printable)
+  );
   const sizes = head.map((text, column) =>
     body.reduce((widest, line) => Math.max(widest, line[column].length), text.length)
   );
@@ -402,27 +419,19 @@ function collectNotes(artifacts, runners, filter) {
   return { rows, jobs };
 }
 
-/**
- * Text for a terminal: whitespace folded to one space, and every other control character
- * written as `\xNN`, because a note is a test's own words and may quote a child's output.
- */
-function printable(text) {
-  return text
-    .replace(/\s+/g, ' ')
-    .replace(/\p{Cc}/gu, (char) => `\\x${char.charCodeAt(0).toString(16).padStart(2, '0')}`);
-}
-
 /** The text of `collectNotes()`'s rows: the note is last and unpadded, with its whitespace folded. */
 function notesTable(rows, width) {
   const head = ['run', 'OS', 'node', 'runner', 'test', 'note'];
-  const body = rows.map((row) => [
-    row.run,
-    row.os,
-    row.node,
-    row.runner,
-    shorten(printable(`${row.file} > ${row.test}`), width),
-    printable(row.note),
-  ]);
+  const body = rows.map((row) =>
+    [
+      row.run,
+      row.os,
+      row.node,
+      row.runner,
+      shorten(printable(`${row.file} > ${row.test}`), width),
+      row.note,
+    ].map(printable)
+  );
   const sizes = head.map((text, column) =>
     body.reduce((widest, line) => Math.max(widest, line[column].length), text.length)
   );
@@ -479,7 +488,7 @@ function fetchJobs(dir, run) {
     '.jobs[] | {name, attempt: .run_attempt, runner: .runner_name, hosted: ((.labels | index("self-hosted")) == null)}',
   ]);
   if (result.status !== 0) {
-    console.error(`run ${run}: its jobs could not be read: ${result.stderr.trim()}`);
+    console.error(printable(`run ${run}: its jobs could not be read: ${result.stderr.trim()}`));
     return;
   }
   const jobs = result.stdout
@@ -511,7 +520,7 @@ function fetchRun(dir, run) {
     writeFileSync(join(where, '.none'), '');
     return false;
   }
-  console.error(`run ${run}: ${result.stderr.trim()}`);
+  console.error(printable(`run ${run}: ${result.stderr.trim()}`));
   return false;
 }
 
@@ -610,7 +619,7 @@ function main() {
         }
         artifacts.push({ run, name: basename(dirname(file)), data });
       } catch (error) {
-        console.error(`${file}: ${error.message}`);
+        console.error(printable(`${file}: ${error.message}`));
       }
     }
     // only a file from before SIG-1310 needs the run's jobs to say where it ran
@@ -687,6 +696,6 @@ function main() {
 try {
   main();
 } catch (error) {
-  console.error(error.message);
+  console.error(printable(error.message));
   process.exitCode = 1;
 }

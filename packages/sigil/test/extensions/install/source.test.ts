@@ -304,7 +304,6 @@ describe('parseSource()', () => {
       ['git+https://host.example/acme/ext.git', 'https://host.example/acme/ext.git'],
       ['git+ssh://git@host.example/acme/ext.git', 'ssh://git@host.example/acme/ext.git'],
       ['git+ssh://host.example:2222/acme/ext.git', 'ssh://host.example:2222/acme/ext.git'],
-      ['git://host.example/acme/ext.git', 'git://host.example/acme/ext.git'],
       ['git+file:///srv/git/ext.git', 'file:///srv/git/ext.git'],
       ['git+file:///C:/srv/ext.git', 'file:///C:/srv/ext.git'],
     ])('should read %s as a repository git is given %s', (text, url) => {
@@ -375,7 +374,6 @@ describe('parseSource()', () => {
     it.each([
       'git+https://user:hunter2@host.example/a/b.git',
       'git+https://hunter2@host.example/a/b.git',
-      'git://hunter2@host.example/a/b.git',
       'git+ssh://user:hunter2@host.example/a/b.git',
     ])('should refuse credentials in %s and never echo them', (text) => {
       let message = '';
@@ -478,8 +476,8 @@ describe('parseSource()', () => {
       expect(parseSource('GIT+HTTPS://host.example/a/b.git')).toMatchObject({
         url: 'https://host.example/a/b.git',
       });
-      expect(parseSource('GIT://host.example/a/b.git')).toMatchObject({
-        url: 'git://host.example/a/b.git',
+      expect(parseSource('GIT+SSH://host.example/a/b.git')).toMatchObject({
+        url: 'ssh://host.example/a/b.git',
       });
     });
 
@@ -505,6 +503,20 @@ describe('parseSource()', () => {
     it('should refuse a scp address whose user is an option to ssh', () => {
       // not read as scp at all, so it is no git source and no package name either
       expect(() => parseSource('-oProxyCommand=x@host.example:a/b')).toThrow(CLIError);
+    });
+
+    it.each([
+      'git://host.example/a/b.git',
+      'GIT://host.example/a/b.git#main',
+      'git+git://host.example/a/b.git',
+      `git://host.example/a/b.git#${'a'.repeat(40)}`,
+      'git://hunter2@host.example/a/b.git?token=hunter2',
+    ])('should refuse %s, which nothing authenticates (SIG-1409)', (text) => {
+      expect(() => parseSource(text)).toThrow(
+        /^Refusing .*only https.*git\+https:\/\/, or git\+ssh/
+      );
+      expect(() => parseSource(text, { context: 'declaration' })).toThrow(/^only https/);
+      expect(() => parseSource(text)).not.toThrow(/hunter2/);
     });
 
     it('should refuse plain http, ftp and a file address with a host, saying what is read', () => {

@@ -5,7 +5,9 @@
  */
 
 import { PROTOCOL_VERSIONS, toolName } from '../src/index.js';
+import { toolsOf } from '../src/server.js';
 import { tempDir } from './temp.js';
+import type { ParseState, Schema } from '@ttylabs/sigil';
 import { type ChildProcessWithoutNullStreams, fork, spawn } from 'node:child_process';
 import {
   copyFileSync,
@@ -175,11 +177,14 @@ describe('a sigil app over MCP', () => {
       'deploy',
       'echo',
       'fail',
+      'grow',
       'linger',
       'orphan',
       'pick',
       'print',
+      'read',
       'status',
+      'stubborn',
       'tags',
       'wait',
     ]);
@@ -272,6 +277,19 @@ describe('a sigil app over MCP', () => {
     expect(fine.structuredContent).toEqual({ port: 8080 });
   });
 
+  it("should run a transform over a call's arguments, and report what it throws", async () => {
+    const client = await connect();
+
+    const refused = await callTool(client, 'read', { path: '../x' });
+    expect(refused.isError).toBe(true);
+    expect(refused.structuredContent).toEqual({
+      error: { code: 'invalid-value', message: 'The path may not contain ..', name: 'UsageError' },
+    });
+    expect((await callTool(client, 'read', { path: 'x' })).structuredContent).toEqual({
+      path: 'x',
+    });
+  });
+
   it('should answer a protocol mistake with the JSON-RPC error for it', async () => {
     const client = await connect();
 
@@ -332,9 +350,39 @@ describe('a sigil app over MCP', () => {
     }
   });
 
+  it('should not run a default child a parse hook added, through its parent (SIG-1405)', async () => {
+    const client = await connect();
+    const result = await callTool(client, 'grow');
+
+    expect(result.isError).toBe(true);
+    expect(result.content[0]!.text).toContain("did not stop at this tool's command");
+  });
+
   it('should exit when the client closes stdin', async () => {
     const client = await connect();
     expect(await client.close()).toBe(0);
+  });
+
+  it('should not be kept open by a child that ignores SIGTERM after stdin closes', async () => {
+    const client = await connect();
+    const pidfile = join(tempDir('sigil-mcp-'), 'pid');
+    client.write({
+      id: 'stubborn',
+      jsonrpc: '2.0',
+      method: 'tools/call',
+      params: { arguments: { pidfile }, name: 'stubborn' },
+    });
+    await until(() => existsSync(pidfile) && readFileSync(pidfile, 'utf8') !== '');
+    const pid = Number(readFileSync(pidfile, 'utf8'));
+
+    try {
+      expect(await client.close()).toBe(0);
+      await until(() => !alive(pid));
+    } finally {
+      if (alive(pid)) {
+        process.kill(pid, 'SIGKILL');
+      }
+    }
   });
 });
 
@@ -568,6 +616,62 @@ describe('two copies of the runtime (SIG-1116)', { timeout: TWO_COPIES_TIMEOUT }
     expect((await callTool(client, 'echo', { value: 'x' })).structuredContent).toEqual({
       value: 'x',
     });
+  });
+});
+
+describe('a command with a default subcommand (SIG-1405)', () => {
+  /** The tools a schema serves, as `mcp` run at its root would list them. */
+  const served = async (schema: Schema, exclude?: string[]): Promise<string[]> => {
+    const state = { contexts: [{ name: 'mcp' }, {}], schema } as unknown as ParseState;
+    return (await toolsOf(state, { exclude })).tools.map((tool) => tool.name).sort();
+  };
+  const run = (): void => {};
+
+  it('should not run a hidden or excluded default child through its parent tool', async () => {
+    const schema: Schema = {
+      commands: {
+        purge: {
+          commands: { all: { default: true, destructive: true, hidden: true, run } },
+          readOnly: true,
+          run,
+        },
+        sync: { commands: { force: { default: true, run } }, run },
+      },
+      name: 'fixture',
+    };
+
+    expect(await served(schema, ['sync force'])).toEqual([]);
+  });
+
+  it('should keep a visible default child as a tool under its own name, through a chain', async () => {
+    const schema: Schema = {
+      commands: {
+        db: {
+          commands: {
+            migrate: {
+              commands: { up: { default: true, run }, down: { run } },
+              default: true,
+              run,
+            },
+          },
+          run,
+        },
+      },
+      name: 'fixture',
+    };
+
+    expect(await served(schema)).toEqual(['db_migrate_down', 'db_migrate_up']);
+  });
+
+  it("should not run a default command through the root's own tool", async () => {
+    const schema: Schema = {
+      commands: { build: { default: true, run } },
+      name: 'fixture',
+      run,
+    };
+
+    expect(await served(schema)).toEqual(['build']);
+    expect(await served({ ...schema, commands: { build: { run } } })).toEqual(['build', 'fixture']);
   });
 });
 

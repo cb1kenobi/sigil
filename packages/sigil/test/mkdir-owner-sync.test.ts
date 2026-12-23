@@ -9,14 +9,26 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
  */
 const fs = vi.hoisted(() => {
   const dirs = new Map<string, { gid: number; uid: number }>();
+  const inos: string[] = [];
   const statted: string[] = [];
+  // a descriptor is the index of the path it was opened on
+  const opened: string[] = [];
+  const stats = (path: string, owner: { gid: number; uid: number }) => {
+    if (!inos.includes(path)) {
+      inos.push(path);
+    }
+    return { ...owner, dev: 1, ino: inos.indexOf(path), isDirectory: () => true };
+  };
+  const missing = (path: string) => Object.assign(new Error(`ENOENT: ${path}`), { code: 'ENOENT' });
 
   return {
-    chownSync: vi.fn(),
+    closeSync: vi.fn(),
+    constants: { O_DIRECTORY: 0, O_NOFOLLOW: 0, O_RDONLY: 0 },
     dirs,
-    lchownSync: vi.fn((path: string, uid: number, gid: number) => {
-      dirs.set(path, { gid, uid });
+    fchownSync: vi.fn((fd: number, uid: number, gid: number) => {
+      dirs.set(opened[fd]!, { gid, uid });
     }),
+    fstatSync: vi.fn((fd: number) => stats(opened[fd]!, dirs.get(opened[fd]!)!)),
     lstatSync: vi.fn((path: string) => {
       statted.push(path);
       const owner = dirs.get(path);
@@ -25,15 +37,18 @@ const fs = vi.hoisted(() => {
         // synchronous and holds the worker -- so past a bound the walk is handed
         // something that ends it, and the call count is what is asserted on
         if (statted.length > 64) {
-          return { gid: 0, isDirectory: () => true, uid: 0 };
+          return stats(path, { gid: 0, uid: 0 });
         }
-        throw Object.assign(new Error(`ENOENT: ${path}`), { code: 'ENOENT' });
+        throw missing(path);
       }
-      return { ...owner, isDirectory: () => true };
+      return stats(path, owner);
     }),
-    mkdirSync: vi.fn((path: string) => {
-      // recursive, and a directory made by root is owned by root -- which is the
-      // case the owner lookup exists to correct
+    mkdirSync: vi.fn((path: string, opts: { recursive?: boolean }) => {
+      if (!opts.recursive && dirs.has(path)) {
+        throw Object.assign(new Error(`EEXIST: ${path}`), { code: 'EEXIST' });
+      }
+      // a directory made by root is owned by root -- which is the case the owner
+      // lookup exists to correct
       for (let p = path; !dirs.has(p); p = dirname(p)) {
         dirs.set(p, { gid: 0, uid: 0 });
         if (p === dirname(p)) {
@@ -41,10 +56,14 @@ const fs = vi.hoisted(() => {
         }
       }
     }),
+    openSync: vi.fn((path: string) => opened.push(path) - 1),
     reset(): void {
       dirs.clear();
+      inos.length = 0;
+      opened.length = 0;
       statted.length = 0;
     },
+    statSync: vi.fn(),
     statted,
   };
 });
@@ -57,21 +76,24 @@ const dest = join(ancestor, 'lib', 'app', 'cache');
 
 describe('mkdirOwnerSync', () => {
   let getuid: typeof process.getuid;
+  let geteuid: typeof process.geteuid;
 
   beforeEach(() => {
     fs.reset();
-    fs.chownSync.mockClear();
-    fs.lchownSync.mockClear();
+    fs.fchownSync.mockClear();
     fs.lstatSync.mockClear();
     fs.mkdirSync.mockClear();
     getuid = process.getuid;
     // the owner lookup only runs as root, and the defect is about what root is
     // numbered, so there is nothing for this to do but say so
     process.getuid = () => 0;
+    geteuid = process.geteuid;
+    process.geteuid = () => 0;
   });
 
   afterEach(() => {
     process.getuid = getuid;
+    process.geteuid = geteuid;
   });
 
   // `uid && gid` read a caller who asked for group 0 -- `wheel`, and the group of
@@ -84,9 +106,10 @@ describe('mkdirOwnerSync', () => {
 
     mkdirOwnerSync(dest, { gid: 0, uid: 1000 });
 
-    expect(fs.lchownSync).toHaveBeenCalledWith(dest, 1000, 0);
     // what it made, and not a directory that was already there
-    expect(fs.lchownSync).toHaveBeenCalledWith(dirname(dirname(dest)), 1000, 0);
+    for (const dir of [dest, dirname(dest), dirname(dirname(dest))]) {
+      expect(fs.dirs.get(dir), dir).to.deep.equal({ gid: 0, uid: 1000 });
+    }
     expect(fs.dirs.get(ancestor)).to.deep.equal({ gid: 0, uid: 0 });
   });
 
@@ -99,7 +122,7 @@ describe('mkdirOwnerSync', () => {
 
     mkdirOwnerSync(dest, { gid: 1000, uid: 0 });
 
-    expect(fs.lchownSync).toHaveBeenCalledWith(dest, 0, 1000);
+    expect(fs.dirs.get(dest)).to.deep.equal({ gid: 1000, uid: 0 });
     expect(fs.dirs.get(ancestor)).to.deep.equal({ gid: 0, uid: 0 });
   });
 
@@ -114,8 +137,42 @@ describe('mkdirOwnerSync', () => {
 
     // what the call made is owned by root already, so there is nothing to change
     // -- what matters is that it was not handed to 501
-    expect(fs.lchownSync).not.toHaveBeenCalled();
+    expect(fs.fchownSync).not.toHaveBeenCalled();
     expect(fs.dirs.get(dest)).to.deep.equal({ gid: 0, uid: 0 });
+  });
+
+  // what a swap that was undone again would have opened: the directory is where
+  // it should be and is not one root just made
+  it('should not take a directory another user owns', () => {
+    fs.dirs.set(root, { gid: 0, uid: 0 });
+    fs.dirs.set(ancestor, { gid: 0, uid: 0 });
+    fs.fstatSync.mockReturnValueOnce({
+      dev: 1,
+      gid: 501,
+      ino: -1,
+      isDirectory: () => true,
+      uid: 501,
+    });
+
+    mkdirOwnerSync(dest, { gid: 1000, uid: 1000 });
+
+    expect(fs.fchownSync).not.toHaveBeenCalled();
+  });
+
+  // the checks sit between the open and the list of what is given away, so a
+  // descriptor tracked only by that list was lost when one of them threw
+  it('should close a descriptor it could not check', () => {
+    fs.dirs.set(root, { gid: 0, uid: 0 });
+    fs.dirs.set(ancestor, { gid: 0, uid: 0 });
+    fs.closeSync.mockClear();
+    fs.fstatSync.mockImplementationOnce(() => {
+      throw new Error('gone');
+    });
+
+    mkdirOwnerSync(dest, { gid: 1000, uid: 1000 });
+
+    expect(fs.closeSync).toHaveBeenCalledExactlyOnceWith(expect.any(Number));
+    expect(fs.fchownSync).not.toHaveBeenCalled();
   });
 
   // the walk climbed until it found a directory, and `dirname('/')` is `'/'`: on a
@@ -127,7 +184,7 @@ describe('mkdirOwnerSync', () => {
     // one `lstatSync()` for each path from `dest` up to and including the root
     expect(fs.statted).to.deep.equal([dest, dirname(dest), dirname(dirname(dest)), ancestor, root]);
     expect(fs.mkdirSync).toHaveBeenCalled();
-    expect(fs.lchownSync).not.toHaveBeenCalled();
+    expect(fs.fchownSync).not.toHaveBeenCalled();
   });
 
   // the control: the ancestor of a cache directory under `/var` is owned by root,

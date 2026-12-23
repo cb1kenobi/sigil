@@ -1194,8 +1194,12 @@ rather than reversed: what that refusal is about is a number nobody chose to rec
 whose load nobody knows, and this is neither. How it is shaped, and why:
 
 - **`workflow_dispatch` and nothing else.** A push, a pull request or a schedule would record a
-  number nobody asked for, and a pull request from a fork must never reach a self-hosted machine,
-  which runs a job on the machine itself rather than in a fresh VM. GitHub offers the button only for
+  number nobody asked for, and this file must not be a way for a fork's pull request to reach a
+  self-hosted machine, which runs a job on the machine itself rather than in a fresh VM. The trigger
+  keeps this workflow off a fork and does not keep a fork off the machine: a fork's pull request can
+  carry a workflow of its own that names the labels, so approving a fork's run means running it here
+  unless its diff leaves `.github/` alone. What refuses it is the job-started hook on each runner
+  (SIG-1401), in `packages/sigil/src/testing/AGENTS.md`. GitHub offers the button only for
   a workflow on the default branch, so a change to the file is tried after it merges. Two inputs: the
   suites, separated by spaces (empty runs every one, in `SUITE_ORDER`), and `--quick`, for seeing
   that the machine can run them before the long run.

@@ -9,9 +9,10 @@ handling, text wrapping, display width, and XDG paths.
 Start an app from the scaffold, or add the runtime and the toolchain to one you have:
 
 ```sh
-npx @ttylabs/cli new my-cli    # a new app, with both installed
-npm i @ttylabs/sigil           # the runtime, in an existing app
-npm i -D @ttylabs/cli          # the `sigil` toolchain: check, build, package
+npm create @ttylabs/sigil@latest my-cli    # a new app, with both installed
+npx @ttylabs/cli new my-cli                # the same, from the toolchain
+npm i @ttylabs/sigil                       # the runtime, in an existing app
+npm i -D @ttylabs/cli                      # the `sigil` toolchain: check, build, package
 ```
 
 ```js
@@ -192,10 +193,12 @@ keyed by destination -- the keys `argv` holds them under, which are the property
 names of the command's JSON Schema. It is what a tool call carries, and it is how
 [`@ttylabs/mcp`](https://github.com/cb1kenobi/sigil/tree/main/packages/mcp) hands an agent's arguments to a command: argv cannot say
 a positional that starts with a dash, and `input` can. Each value is judged as a
-typed one is -- `checkValue()` against the declared type, then `choices` and the
-required checks -- so one that fails is the same `invalid-value` usage error, and
+typed one is -- the declaration's `transform`, then the declared type, `choices` and
+the required checks -- so one that fails is the same `invalid-value` usage error, and
 a key nothing declares is `unknown-option`. It outranks argv, the environment and
-a `default` for its destination.
+a `default` for its destination. The exception is an empty list for a destination
+that a `multiple` option or a variadic argument requires: it is not a value, so
+argv, the environment or a `default` fills it, else it is missing.
 
 ```js
 await main({ argv: ['go'], input: { n: -5, port: 8080 }, schema });
@@ -496,7 +499,7 @@ The format string carries the name, the aliases, and whether a value is taken:
 | `complete`                        | suggests values for completion, on an option whose format carries a hint; see [Values from live data](#values-from-live-data) |
 | `multiple`                        | repeated uses collect into an array                                                                                           |
 | `required`                        | written out, wins over what `<>`/`[]` implied                                                                                 |
-| `transform`                       | `(value, state) => newValue`, run on the raw argv value before type coercion; argv only                                       |
+| `transform`                       | `(value, state) => newValue`, run on the raw value before type coercion; argv and `input` only                                |
 | `desc`                            | what help prints; a function for a translated one, see [Translating](#translating)                                            |
 | `group`                           | puts the option under its own `<group> options:` heading in help                                                              |
 | `hidden`                          | keep it out of help; it still parses                                                                                          |
@@ -13119,8 +13122,9 @@ package is. A source is tried in this order: a drive letter or UNC path, then a
 path starting `.`, `/` or `\`, or `~`, `~/` or `~\` (not `~user`, which is refused; `npm:~user --name word` installs a package of that name), a `file:` URL, or a name ending in
 `.tgz` (a **directory** is linked in place and a **file** is extracted); an
 `https://` URL, downloaded and extracted, redirects followed; a git repository
-(`github:owner/repo`, a bare `owner/repo`, `git+https://`, `git+ssh://`, `git://`,
-`git@host:owner/repo.git`, each with an optional `#ref`); and anything else
+(`github:owner/repo`, a bare `owner/repo`, `git+https://`, `git+ssh://`,
+`git@host:owner/repo.git`, each with an optional `#ref`; `git://` and `git+http://`
+are refused, since nothing authenticates what they send); and anything else
 is an npm package name with an optional `@version`, tag or range, which may
 begin `npm:`. A bare `foo` is an npm name and never a relative directory --
 `./foo` is how one is named, and a bare `owner/repo` is GitHub, so a

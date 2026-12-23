@@ -16,11 +16,14 @@ checked by its own `tsc`, and `@ttylabs/cli` accepts TypeScript 5.4 or newer.
 
 ## Create the app
 
-`@ttylabs/cli` is the toolchain, and it provides the `sigil` command:
-
 ```sh install=cli location=getting-started
-npx @ttylabs/cli new my-cli
+npm create @ttylabs/sigil@latest my-cli
 ```
+
+Nothing has to be installed first; `pnpm create`, `vlt create` and `bun create
+@ttylabs/sigil` do the same. It runs `sigil new`, from the toolchain
+`@ttylabs/cli`, so `npx @ttylabs/cli new my-cli` does the same too. With npm and
+vlt, flags go after `--`.
 
 It asks five things:
 
@@ -43,7 +46,7 @@ app inside `dir` instead of the working directory. When it finishes, it prints
 the next commands to run:
 
 ```console
-$ npx @ttylabs/cli new my-cli --yes
+$ npm create @ttylabs/sigil@latest my-cli -- --yes
 ...
 Created my-cli in /home/you/my-cli.
 
@@ -51,12 +54,12 @@ Created my-cli in /home/you/my-cli.
   npm run dev -- --help
 ```
 
-This guide shows npm. With `--yes`, and whenever only one is installed, `sigil new`
-chooses the package manager itself; with both pnpm and npm installed it prefers
-pnpm, even when you started it with `npx`, so the lines above read
-`pnpm run dev --help` there, and the commands below that use `npm run` are
-`pnpm run` too, without the `--` before the arguments. Pass `--pm npm` to see
-exactly the output shown here.
+This guide shows npm. When several are installed, `create` preselects the one that
+ran it, where that is npm, pnpm or vlt, while `npx @ttylabs/cli new` prefers
+pnpm.
+With pnpm, the lines above read `pnpm run dev --help`, and the commands below
+that use `npm run` are `pnpm run` too, without the `--` before the arguments.
+Pass `--pm npm` to see exactly the output shown here.
 
 In a monorepo the same command adds a package to the workspace instead: it uses the workspace's
 package manager, installs from the root, and leaves to the root what belongs there. See

@@ -1094,7 +1094,7 @@ describe('the script that lists the notes of older files', () => {
   it('should write a control character to the table as an escape and keep the line whole', () => {
     const body = readNotes().trim().split('\n').slice(2);
     expect(body).toHaveLength(3);
-    expect(body[0]).toMatch(/\\x1b\[31mred\\x1b\[0m and tabbed$/);
+    expect(body[0]).toMatch(/\\x1B\[31mred\\x1B\[0m and tabbed$/);
     expect(readNotes()).not.toContain(ESC);
     // JSON has its own escape for it
     expect((JSON.parse(readNotes('--json')) as { note: string }[])[0]!.note).toContain(ESC);
@@ -1103,5 +1103,155 @@ describe('the script that lists the notes of older files', () => {
   it('should cut the test column to --width', () => {
     expect(readNotes('--width', '12').split('\n')[2]).toContain('…');
     expect(readNotes('--width', '12')).not.toContain('a very long name of a test');
+  });
+});
+
+/**
+ * An artifact is written by whatever ran in its job, on any branch, and the script prints it to
+ * the terminal of whoever reads it (SIG-1403). Every field it prints is made hostile here, with
+ * escapes in the JSON, so that nothing but a name in the file system is unusual on disk, and that
+ * is U+202E, which every file system takes.
+ */
+describe('the script that reads a hostile artifact', () => {
+  let dir: string;
+  const ESC = '\u001b';
+  /** What a terminal acts on or draws as something else; a line's own end is not one. */
+  const UNSAFE = /(?!\n)[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+
+  function put(run: string, name: string, content: string): void {
+    const where = join(dir, run, name);
+    mkdirSync(where, { recursive: true });
+    writeFileSync(join(where, 'test-durations.json'), content);
+  }
+
+  function read(...args: string[]): { stdout: string; stderr: string } {
+    const result = spawnSync(process.execPath, [reader, '--offline', '--dir', dir, ...args], {
+      encoding: 'utf-8',
+    });
+    expect(result.status).toBe(0);
+    return result;
+  }
+
+  /** The table under the summary line, as its header and its rows. */
+  function lines(...args: string[]): string[] {
+    const { stdout } = read(...args);
+    expect(stdout).not.toMatch(UNSAFE);
+    return stdout.trimEnd().split('\n').slice(1);
+  }
+
+  /** Each row's last column starts under its header: the widths were measured after escaping. */
+  function expectAligned(table: string[], label: string, last: RegExp): void {
+    const [head, ...body] = table;
+    for (const line of body) {
+      expect(line.search(last), line).toBe(head!.indexOf(label));
+    }
+  }
+
+  beforeAll(() => {
+    dir = tempDir('sigil-test-durations-hostile-');
+    const run = '7001\u202e';
+    const artifact = (platform: string, node: string, extra: object): string =>
+      JSON.stringify({
+        platform,
+        node,
+        notes: true,
+        modules: [
+          {
+            project: `proj${ESC}[8m`,
+            file: 'file\rforged',
+            ms: 1,
+            tests: [[`test ${ESC}]0;PWNED\u0007\nforged\u009b2J`, 'p', 1, 0, [`note${ESC}[2J`]]],
+          },
+        ],
+        ...extra,
+      });
+    put(
+      run,
+      'test-durations-node22-Linux-a1',
+      artifact(`os${ESC}[31m`, `22${ESC}[1A`, { runner: 'runner\u2028forged' })
+    );
+    put(run, 'test-durations-node24-macOS-a1', artifact('darwin', '24.11.0', {}));
+    writeFileSync(
+      join(dir, run, '.jobs.json'),
+      JSON.stringify([
+        {
+          name: 'Test on node 24 and macos-latest',
+          attempt: 1,
+          runner: `jobs${ESC}[2K`,
+          hosted: false,
+        },
+      ])
+    );
+    put(run, 'bad\u202e-a1', `${ESC}[2J not json`);
+  });
+
+  it.each([
+    ['the durations table', [], 'case', /proj/],
+    ['the table of files', ['--files'], 'file', /proj/],
+    ['the platform-silent table', ['--platform-silent'], 'per job', /0$/],
+    ['the notes', ['--notes'], 'note', /note/],
+  ])('should write an escape and keep the columns in %s', (_, args, label, last) => {
+    const table = lines(...args);
+    expect(table).toHaveLength(3);
+    expect(table.join('\n')).toContain('os\\x1B[31m');
+    expect(table.join('\n')).toContain('22\\x1B[1A');
+    if (args[0] === '--platform-silent' || args[0] === '--notes') {
+      expect(table.join('\n')).toContain('runner forged');
+      expect(table.join('\n')).toContain('jobs\\x1B[2K');
+    } else {
+      expect(table.join('\n')).toContain('proj\\x1B[8m file forged');
+    }
+    if (args[0] === '--notes') {
+      expect(table.join('\n')).toContain('7001\\u{202E}');
+      expect(table.join('\n')).toContain('note\\x1B[2J');
+    }
+    expectAligned(table, label, last);
+  });
+
+  it('should cut a name to --width as it is printed', () => {
+    const [head, ...body] = lines('--width', '20');
+    for (const line of body) {
+      expect(line.slice(head!.indexOf('case')).length, line).toBe(20);
+    }
+  });
+
+  it('should escape the path and the parse error of a file that is not JSON', () => {
+    const { stderr } = read();
+    expect(stderr.trimEnd()).not.toMatch(UNSAFE);
+    expect(stderr).toContain('bad\\u{202E}-a1');
+    expect(stderr).toContain('\\x1B[2J');
+  });
+
+  // `gh` can quote the names of an artifact's own files; a shell script stands in for it
+  it.skipIf(process.platform === 'win32')('should escape what gh says', () => {
+    const kept = tempDir('sigil-test-durations-hostile-gh-');
+    const bin = join(kept, 'bin');
+    mkdirSync(bin);
+    writeExecutable(
+      join(bin, 'gh'),
+      ['#!/bin/sh', "printf 'open \\033[2J: file exists\\n' >&2", 'exit 1', ''].join('\n')
+    );
+    const env = { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH ?? ''}` };
+    const run = (...args: string[]): string =>
+      spawnSync(process.execPath, [reader, '--dir', join(kept, 'data'), ...args], {
+        encoding: 'utf-8',
+        env,
+      }).stderr;
+    // a download that failed, and a list of runs that could not be read
+    for (const stderr of [run('7002'), run()]) {
+      expect(stderr.trimEnd()).not.toMatch(UNSAFE);
+      expect(stderr).toContain('open \\x1B[2J: file exists');
+    }
+    // and jobs that could not be read, for a run already downloaded whose file names no runner
+    const where = join(kept, 'data', '7003', 'test-durations-node22-macOS-a1');
+    mkdirSync(where, { recursive: true });
+    writeFileSync(
+      join(where, 'test-durations.json'),
+      JSON.stringify(artifactOf('darwin', '22.19.0', []))
+    );
+    writeFileSync(join(kept, 'data', '7003', '.done'), '');
+    const stderr = run('--notes', '7003');
+    expect(stderr.trimEnd()).not.toMatch(UNSAFE);
+    expect(stderr).toContain('its jobs could not be read: open \\x1B[2J');
   });
 });

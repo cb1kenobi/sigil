@@ -22,7 +22,7 @@
  *
  * The package list is read off `packages/*` -- every manifest that is not
  * `private` -- rather than kept here, for the reason `the root build filter`
- * in `packages/cli/test/cli.test.ts` reads the workspace: an eighth package
+ * in `packages/cli/test/cli.test.ts` reads the workspace: a new package
  * joins the check or there is nothing to say it did not.
  *
  * The registry is asked through `npm view`, and an answer that is not a plain

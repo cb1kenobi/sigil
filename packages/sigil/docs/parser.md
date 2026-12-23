@@ -861,7 +861,7 @@ even when a later one is missing.
 | `multiple`  | `boolean`                | Collect into an array                                            |
 | `name`      | `string`                 | Required                                                         |
 | `required`  | `boolean`                |                                                                  |
-| `transform` | `(value, state) => any`  | Runs before coercion, on the raw input                           |
+| `transform` | `(value, state) => any`  | Runs before coercion, on the raw input, from argv or `input`     |
 | `type`      | `DataType`               | Defaults to `string`                                             |
 
 ## Options
@@ -1146,7 +1146,7 @@ say, because argv reads `--color=1` on it literally too. `negate: false` is not
 a negation either, so `NO_COLOR=1` on that flag is `noColor: true`.
 
 The inversion is all the variable shares with argv. `transform` still runs on
-argv values only, as it does for every fallback, so a `transform` on the flag
+argv and `input` values only, never on a fallback, so a `transform` on the flag
 can make `--no-color=1` and `NO_COLOR=1` disagree. An empty variable is unset,
 as it is everywhere, and a value `bool` rejects still throws. Only the variable
 is inverted: a `default` declared on the flag is already a value for `color` —
@@ -1249,7 +1249,7 @@ declared, `-vXY=z` sets `-v` and leaves the positional `-XY=z`.
 | `name`      | `string`                 | The destination's base name, in place of the format's first long name                          |
 | `negate`    | `boolean`                | Force or suppress negation                                                                     |
 | `required`  | `boolean`                | Option must be present                                                                         |
-| `transform` | `(value, state) => any`  | Runs before coercion, on the raw input                                                         |
+| `transform` | `(value, state) => any`  | Runs before coercion, on the raw input, from argv or `input`                                   |
 | `type`      | `OptionDataType`         | Defaults to `bool` for flags, else `string`                                                    |
 
 ## Data types
@@ -1348,14 +1348,19 @@ For each option and argument, the first defined source wins:
 3. `env`
 4. `default`
 
+An empty list from `input` is not a value where any declaration of that
+destination is required, since argv could not have written one. The next source
+in the list fills it, and with none the parse reports it missing. Where nothing
+requires the destination, the empty list is kept.
+
 String values from `argv`, `env`, and string `default`s are all coerced to the
 declared type. Non-string defaults are passed through untouched, so
 `default: 8080` stays a number regardless of `type`. A `multiple` option whose
 value comes from a default or the environment is wrapped in an array.
 
-A user `transform` runs before type coercion, and only on values parsed from
-`argv` — not on defaults or environment fallbacks. What it is handed is the value
-as argv wrote it, so an `int` option's transform receives the string `'8080'`:
+A user `transform` runs before type coercion, on values parsed from `argv` and
+on values from `main({ input })` — not on defaults or environment fallbacks. What it
+is handed is the value as argv wrote it, so an `int` option's transform receives the string `'8080'`:
 
 | Declaration                                    | The `value` a `transform` is handed                                 |
 | ---------------------------------------------- | ------------------------------------------------------------------- |
@@ -1365,7 +1370,24 @@ as argv wrote it, so an `int` option's transform receives the string `'8080'`:
 | an argument                                    | a string                                                            |
 | a variadic argument (`<files...>`, `multiple`) | the array of strings, once                                          |
 
-`type` and `choices` apply afterward, so neither changes it. The types say so:
+`type` and `choices` apply afterward, so neither changes it.
+
+A value from `input` reaches a transform in the same form, so a check written
+there holds for a tool call too. A string is handed over as it is. Any other
+value is first judged against the declared type and then handed over as the text
+argv would have held: `8080` as `'8080'`, a `yesno`'s boolean as `'yes'` or
+`'no'`, a `Date` as its ISO text, and a `json` value as its JSON text. A flag
+is handed its boolean and a counter its number, never `true` for a bare use. A
+`multiple` option runs it once per member, and a variadic argument once over the
+whole list, and not at all over an empty one. `false` for a destination a valued
+option shares with a negated flag is the flag's, as `--no-x` is. The transform
+runs after argv has been read, so `state.argv` already holds what argv and
+earlier keys of `input` wrote.
+
+A caller that passes `input` passes what argv would have held, not what a
+transform would have returned: an already transformed value is transformed again.
+
+The types say so:
 
 - a `transform` on an option whose format carries a hint (`'--port <n>'`, `'--name [n]'`) takes
   a `string`, in `command()`, in `options()` and in a plain schema. A parameter annotated as
@@ -1438,8 +1460,9 @@ Beside `schema` and `settings`, `main()` takes these, all optional:
 
 `input` is for a caller that holds a tool call's arguments as JSON, such as an MCP
 server, and would otherwise turn them back into argv, which cannot say a positional
-that starts with a dash. Each value is judged as a typed one is -- against the
-declared type, then `choices` and the required checks -- and a key nothing declares is
+that starts with a dash. Each value is judged as a typed one is -- its `transform`
+runs as for argv (see [Value precedence](#value-precedence)), then the declared
+type, `choices` and the required checks -- and a key nothing declares is
 an `unknown-option` usage error. It outranks argv, the environment and a `default`
 for its destination. The [README](../README.md#mainopts) has the rest.
 

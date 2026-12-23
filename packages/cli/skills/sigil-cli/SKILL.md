@@ -59,6 +59,7 @@ having written nothing; `sigil add` and `sigil package` say instead which flag
 answers it (`--yes`, `--runtime`). Pass the answer instead:
 
 ```sh
+npm create @ttylabs/sigil@latest -- my-cli --yes   # `sigil new`, with nothing installed
 sigil new my-cli --yes --no-install --no-git   # every default; the name is required with --yes
 sigil new my-cli --lang ts --layout multi --linter oxlint --pm pnpm --no-tui
 sigil add spinner --yes                        # --force as well to overwrite an existing file
@@ -68,9 +69,10 @@ sigil completion zsh                           # a named shell prints the script
 ```
 
 - `sigil new` asks for language, layout, full-screen app, template syntax,
-  linter and package manager (in a [monorepo](#sigil-new), where instead of the manager). `--yes` takes the defaults for anything not
-  passed (TypeScript, a commands directory, no full-screen app, oxlint, and
-  pnpm when it is installed). It refuses a directory that exists and is not
+  linter and package manager (in a [monorepo](#sigil-new) it asks where to put the
+  app, and not which manager). `--yes` takes the defaults for anything not
+  passed (TypeScript, a commands directory, no full-screen app, oxlint, and pnpm
+  when it is installed). It refuses a directory that exists and is not
   empty.
 - `sigil package` with no runtime from a flag or `sigil.json`, and nobody to
   ask, stops and explains the two choices. There is no default runtime on

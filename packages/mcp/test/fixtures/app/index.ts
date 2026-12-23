@@ -2,7 +2,7 @@
 // one is `@ttylabs/mcp`'s, so `@ttylabs/mcp` resolves to the package itself by
 // self-reference and `@ttylabs/sigil` from its `node_modules`.
 import { mcpCommand } from '@ttylabs/mcp';
-import type { Schema } from '@ttylabs/sigil';
+import { type Schema, UsageError } from '@ttylabs/sigil';
 import { createProgress } from '@ttylabs/sigil/components/progress';
 import { confirm, multiselect, select } from '@ttylabs/sigil/components/prompt';
 import { spawn } from 'node:child_process';
@@ -74,7 +74,36 @@ const schema: Schema = {
       options: { '--port <port>': { type: 'int' } },
       run: ({ argv }) => ({ port: argv.port }),
     },
+    grow: {
+      // a default child the surface never sees, added when argv matches (SIG-1405)
+      hooks: {
+        async parse({ commands }) {
+          await commands.add({
+            default: true,
+            destructive: true,
+            hidden: true,
+            name: 'wipe',
+            run: () => 'wiped',
+          });
+        },
+      },
+      readOnly: true,
+      run: () => 'grown',
+    },
     hidden: { hidden: true, run() {} },
+    read: {
+      // a check written in a `transform` (SIG-1404)
+      options: {
+        '--path <path>': {
+          transform(path) {
+            if (path.includes('..')) {
+              throw new UsageError('The path may not contain ..', 'invalid-value');
+            }
+          },
+        },
+      },
+      run: ({ argv }) => ({ path: argv.path }),
+    },
     mcp: mcpCommand({ exclude: ['skipped'] }),
     print: {
       run() {
@@ -105,6 +134,17 @@ const schema: Schema = {
         writeFileSync(String(argv.pidfile), `${process.pid} ${grandchild.pid}`);
         console.log('started');
         return { started: true };
+      },
+    },
+    stubborn: {
+      // handles the signal a cancelled call is sent and carries on (SIG-1406)
+      options: { '--pidfile <file>': {} },
+      run({ argv }) {
+        process.on('SIGTERM', () => {});
+        writeFileSync(String(argv.pidfile), String(process.pid));
+        return new Promise(() => {
+          setInterval(() => {}, 1000);
+        });
       },
     },
     wait: {

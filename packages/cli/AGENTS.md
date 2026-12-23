@@ -6398,9 +6398,12 @@ people's software and will move.
   cannot see rather than a machine with no package manager on it -- so it says
   `npm`, which ships with node, rather than refusing to finish a scaffold that
   is already written. pnpm is preselected because it is the one somebody went
-  and installed on purpose. `--pm` beats all of it outside a workspace (inside one
-  see "`sigil new` in a monorepo"), which is also what makes the
-  rule testable: the suite owns `PATH` and hands the command a directory of
+  and installed on purpose. **Run by `create`, the manager that ran it comes
+  first** (SIG-1431): `@ttylabs/create-sigil` passes it in, so `npm create`
+  preselects npm over pnpm. `sigil new` itself still does not read the variable.
+  A single installed manager outranks it, and `--pm` beats all of it outside a
+  workspace (inside one see "`sigil new` in a monorepo"), which is also what makes
+  the rule testable: the suite owns `PATH` and hands the command a directory of
   fakes, because asking the machine would make the answer depend on what happens
   to be installed on it -- different on every laptop and on each of CI's nine
   combinations.

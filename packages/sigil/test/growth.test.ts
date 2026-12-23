@@ -259,11 +259,13 @@ describe('growthOf()', () => {
       // nothing, which is `the clock read nothing`, and not as slow. The work is
       // repeated so that it is most of a read on both sides: one turn of the event
       // loop costs tens of microseconds on a clock that counts waiting, and a
-      // quadratic walk of 256 characters is six, which pulled the ratio under 24
+      // quadratic walk of 256 characters is six, which pulled the ratio under 24.
+      // Forty repeats and not more: a CI job on node 22 took 4 s over a hundred
+      // (SIG-1432)
       const later = (source: string): Promise<void> =>
         new Promise((resolve) => {
           setImmediate(() => {
-            for (let again = 0; again < 100; again++) {
+            for (let again = 0; again < 40; again++) {
               quadratic(source);
             }
             resolve();
@@ -350,8 +352,10 @@ describe('growthOf()', () => {
         const nothing = new RegExp(`stuck: the clock read nothing over ${MOST_READS} reads`);
         expect(() => clock.growthOf(clock.read, 'a', 'a'.repeat(8), 8, 'stuck')).toThrow(nothing);
         expect(clock.reads()).toBeGreaterThan(MOST_READS);
+        // handed to the awaited form as it is, and not in an `async` function: see
+        // `slow()` below (SIG-1432)
         await expect(
-          clock.growthOfAsync(async (input) => clock.read(input), 'a', 'a'.repeat(8), 8, 'stuck')
+          clock.growthOfAsync(clock.read, 'a', 'a'.repeat(8), 8, 'stuck')
         ).rejects.toThrow(nothing);
       }
     );
@@ -603,12 +607,30 @@ describe('growthOf()', () => {
         const ratio = clock.growthOf(clock.read, small, large, 8, 'fraction', SPAN, 24);
         expect(ratio).toBeGreaterThan(48);
         expect(ratio).toBeLessThan(96);
-        const awaited = async (input: string): Promise<number> => clock.read(input);
-        const again = await clock.growthOfAsync(awaited, small, large, 8, 'fraction', SPAN, 24);
+        const again = await clock.growthOfAsync(clock.read, small, large, 8, 'fraction', SPAN, 24);
         expect(again).toBeGreaterThan(48);
         expect(again).toBeLessThan(96);
       }
     );
+
+    // The two tests below read to the cap, so each read is paid for hundreds of
+    // thousands of times over, and on node 22 under coverage a CI job took 32 s
+    // over one and more than its 10 s limit over the other (SIG-1432). Two things
+    // keep the count down, and neither is what they assert. Every read here also
+    // waits, so the wall clock's look fills its span at once and leaves the cap to
+    // the second look, which does not count a wait and is the one that answers;
+    // and a large read waits a thousand times a small one, so the wall clock's
+    // ratio is over the limit, the second look's sampling ends at its seventh run,
+    // and a wall ratio that was kept would be outside what is expected. The read
+    // is handed to the awaited form as it is, with nothing to await: an `async`
+    // function around it is promises for every read, and on node 22 the timeout
+    // report puts async hooks on each one
+    const slow =
+      (cost: (input: string) => number) =>
+      (input: string): Cost => ({
+        cpu: cost(input),
+        wait: input === small ? WAIT : WAIT * 1000,
+      });
 
     it.skipIf(typeof process.threadCpuUsage !== 'function')(
       'should read a capped batch past a quarter of the span as its growth',
@@ -617,22 +639,14 @@ describe('growthOf()', () => {
         // where the sizing stops doubling an uncapped batch, so it is a measurement as
         // an uncapped batch of that length is. Refusing it made a read near here pass
         // or throw on the tick's phase
-        const clock = await kernel((input) => ({
-          cpu: input === small ? 0.02 : 0.02 * 64,
-          wait: 0,
-        }));
+        const clock = await kernel(slow((input) => (input === small ? 0.02 : 0.02 * 64)));
         const ratio = clock.growthOf(clock.read, small, large, 8, 'tiny', SPAN, 24);
         expect(ratio).toBeGreaterThan(48);
         expect(ratio).toBeLessThan(96);
-        const awaited = async (input: string): Promise<number> => clock.read(input);
-        const again = await clock.growthOfAsync(awaited, small, large, 8, 'tiny', SPAN, 24);
+        const again = await clock.growthOfAsync(clock.read, small, large, 8, 'tiny', SPAN, 24);
         expect(again).toBeGreaterThan(48);
         expect(again).toBeLessThan(96);
-      },
-      // the awaited half awaits every capped read. On node 22 the timeout report's
-      // AsyncLocalStorage is built on async hooks, which made this test 1.4 s where it
-      // was 0.6 s, and over 10 s on a loaded CI runner (SIG-1210)
-      60_000
+      }
     );
 
     it.skipIf(typeof process.threadCpuUsage !== 'function')(
@@ -642,19 +656,15 @@ describe('growthOf()', () => {
         // clock and under a quarter of the 10 ms span. A batch in that band used
         // to be returned -- a quadratic came back near 96, where the growth is
         // 64 -- because only a batch past a quarter of the span was refused
-        const clock = await kernel((input) => ({
-          cpu: input === small ? 0.006 : 0.006 * 64,
-          wait: 0,
-        }));
+        const clock = await kernel(slow((input) => (input === small ? 0.006 : 0.006 * 64)));
         const message = new RegExp(
           `short: a small read is too fast to fill ${TICKED_SPAN} ms in ${MOST_READS} reads`
         );
         expect(() => clock.growthOf(clock.read, small, large, 8, 'short', SPAN, 24)).toThrow(
           message
         );
-        const awaited = async (input: string): Promise<number> => clock.read(input);
         await expect(
-          clock.growthOfAsync(awaited, small, large, 8, 'short', SPAN, 24)
+          clock.growthOfAsync(clock.read, small, large, 8, 'short', SPAN, 24)
         ).rejects.toThrow(message);
       }
     );

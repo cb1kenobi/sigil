@@ -12,14 +12,17 @@ import { describe, expect, it } from 'vitest';
  * nothing in the output said so. So this is a test of a process whose first calls are
  * exactly those, two of each so that it is the same on a node that decides at the
  * second execution, read as a ratio to a control pattern of the same set that was
- * run over plain text first, in the one process, interleaved: the defect is 3.4
+ * run over plain text first, in the one process, interleaved: the defect is 2.9
  * to 7 times, and the threshold is 2.5, which is what a ratio can tell apart on a
  * shared machine without a deadline. Rounds that are not timed come first, because
  * `red()` is JavaScript that V8 optimizes over several rounds where a control is a
  * regular expression that is compiled at once, and timing those rounds failed a
- * healthy guard at 2.5 to 2.8 (SIG-1398). It spawns `node` over `dist/`
- * because the state it is about belongs to a process's first call, and a test
- * file's process has had many.
+ * healthy guard at 2.5 to 2.8 (SIG-1398). The ratio is the median of each round's
+ * own ratio, never one median over the other: a process that changes speed part way
+ * through can put the two medians on different sides of the change, which read a
+ * healthy guard at 2.6 where the median round was 1.3 (SIG-1429). It spawns `node`
+ * over `dist/` because the state it is about belongs to a process's first call, and
+ * a test file's process has had many.
  *
  * Reads `dist/`, so it needs a build first, like `dist.test.ts`.
  */
@@ -56,7 +59,6 @@ const operations = {
   'hasIntroducer() of a paragraph': [(t) => hasIntroducer(t), (t) => starters.test(t) || lowC1.test(t), plain],
 };
 
-const median = (list) => [...list].sort((a, b) => a - b)[list.length >> 1];
 const time = (fn, inputs) => {
   const start = process.hrtime.bigint();
   let sink = 0;
@@ -64,12 +66,12 @@ const time = (fn, inputs) => {
   return Number(process.hrtime.bigint() - start);
 };
 
-const ratios = {};
+const rounds = {};
 for (const [name, [op, ctl, inputs]] of Object.entries(operations)) {
   const ours = [];
   const theirs = [];
   // the rounds below zero are warm-up, and what they take is thrown away
-  for (let round = -20; round < 15; round++) {
+  for (let round = -20; round < 31; round++) {
     let a;
     let b;
     // the order alternates, so neither one is always the one that ran second
@@ -85,24 +87,53 @@ for (const [name, [op, ctl, inputs]] of Object.entries(operations)) {
       theirs.push(b);
     }
   }
-  ratios[name] = median(ours) / median(theirs);
+  rounds[name] = [ours, theirs];
 }
-console.log(JSON.stringify(ratios));
+console.log(JSON.stringify(rounds));
 `;
 
+/** What each timed round took, the operation's and the control's, in the order they ran. */
+type Rounds = [ours: number[], theirs: number[]];
+
+/** How many times its control an operation took: the middle round's own ratio. */
+const timesItsControl = ([ours, theirs]: Rounds): number => {
+  const ratios = ours.map((time, i) => time / theirs[i]!).sort((a, b) => a - b);
+  return ratios[ratios.length >> 1]!;
+};
+
 describe('a guard whose first text was a hit', () => {
+  it('should not read a machine that changed speed part way through as a slow guard', () => {
+    // red() on an M5 Pro under `taskpolicy -b`, in ns a call (a failure prints ns a round of
+    // 1,280 calls): the process slows down in the eighth round, after its control had been
+    // timed and before its operation was. One median over the other is 2.6.
+    const ours = [82, 66, 67, 101, 66, 75, 77, 224, 208, 209, 213, 228, 278, 234, 212];
+    const theirs = [59, 80, 58, 57, 57, 58, 52, 59, 200, 169, 169, 191, 170, 176, 176];
+
+    expect(timesItsControl([ours, theirs])).toBeLessThan(1.5);
+  });
+
   it('should be as fast over a paragraph as one whose first text was plain', () => {
     const entry = pathToFileURL(join(dist, 'ansi.mjs')).href;
     const out = execFileSync(process.execPath, ['--input-type=module', '-e', child(entry)], {
       encoding: 'utf8',
       env: { ...process.env, NODE_DISABLE_COMPILE_CACHE: '1' },
     });
-    const ratios = JSON.parse(out) as Record<string, number>;
+    const rounds = JSON.parse(out) as Record<string, Rounds>;
 
-    expect(Object.keys(ratios).length).toBe(3);
-    const slow = Object.entries(ratios)
-      .filter(([, ratio]) => ratio >= 2.5)
-      .map(([name, ratio]) => `${name}: ${ratio.toFixed(2)} times its control`);
+    expect(Object.keys(rounds).length).toBe(3);
+    for (const [ours, theirs] of Object.values(rounds)) {
+      // a short or empty list would give no ratio, which is not 2.5 or more
+      expect([ours.length, theirs.length]).toEqual([31, 31]);
+    }
+    // the rounds are printed because a ratio alone cannot say whether the guard or the
+    // machine was slow
+    const slow = Object.entries(rounds)
+      .filter(([, both]) => timesItsControl(both) >= 2.5)
+      .map(
+        ([name, both]) =>
+          `${name}: ${timesItsControl(both).toFixed(2)} times its control; ns a round, ours/control: ` +
+          both[0].map((time, i) => `${time}/${both[1][i]}`).join(' ')
+      );
     expect(slow).toEqual([]);
   }, 60_000);
 });
