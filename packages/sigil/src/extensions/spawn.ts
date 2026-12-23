@@ -122,7 +122,7 @@ async function invocation(
 
   // asked only here: a spawned executable never needs to know
   const { compiledHost } = await import('../updates/host.js');
-  const node = (await compiledHost()) ? whichSync('node') : process.execPath;
+  const node = (await compiledHost()) ? whichSync('node', { excludeCwd: true }) : process.execPath;
 
   if (node === undefined) {
     throw new ExtensionError(

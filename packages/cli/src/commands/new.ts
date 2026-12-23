@@ -143,7 +143,7 @@ async function askManager(argv: Record<string, unknown>, yes: boolean): Promise<
   }
 
   const found = await Promise.all(
-    MANAGERS.map(async (name) => ((await which(name)) ? name : null))
+    MANAGERS.map(async (name) => ((await which(name, { excludeCwd: true })) ? name : null))
   );
   const installed = found.filter((name): name is Manager => name !== null);
 

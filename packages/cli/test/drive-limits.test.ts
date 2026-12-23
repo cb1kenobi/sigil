@@ -355,7 +355,7 @@ describe('sigil mcp --allow', () => {
     },
     async () => {
       // an empty `PATH` entry is the working directory, which Windows searches first
-      // whatever `PATH` says: the entry is read when the server starts, and not again
+      // whatever `PATH` says: neither is looked in, for an entry or for a command (SIG-1407)
       const proj = join(sandbox, 'proj');
       mkdirSync(proj, { recursive: true });
       const client = await server(
@@ -365,10 +365,10 @@ describe('sigil mcp --allow', () => {
       );
       const planted = join(proj, process.platform === 'win32' ? 'node.exe' : 'node');
       writeExecutable(planted, '#!/bin/sh\necho planted\n');
-      const message = await refused(client, { args: [where], command: 'node' });
-      expect(message).toContain('not one of the commands');
-      // the file is found as `PATHEXT` spells it, which is not how it was written
-      expect(message.toLowerCase()).toContain(planted.toLowerCase());
+      const answer = await client.call('app_start', { args: [where], command: 'node' });
+      expect(answer.isError, answer.content[0]?.text).toBeUndefined();
+      const [info] = sessionsOf(await client.call('app_list')) as { command: string }[];
+      expect(dirname(info!.command)).toBe(dirname(process.execPath));
       client.close();
       await client.exited;
     }

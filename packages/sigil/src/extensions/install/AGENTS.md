@@ -2436,9 +2436,10 @@ fetched. `git.ts` is the fetch, `source.ts` the reading.
   `GIT_CONFIG_PARAMETERS` go too. `git` runs with no shell, a 180-second deadline,
   and its stdin closed, so a helper that reads it gets the end of it. A `git.cmd`
   shim, which Windows will not run without a shell, is a `CLIError` saying so.
-  `which()` searches the working directory first on Windows, as the shell does, so a
-  `git.exe` in the directory the command is run from is the one run: that is
-  `which`'s documented rule and is left to it.
+  `git`, and the package manager, are looked up with `excludeCwd` (SIG-1407), so a
+  `git.exe` or `npm.cmd` in the directory the command is run from is not the one run.
+  This entry used to leave that to `which()`'s default, on the ground that the shell
+  searches there first, which PowerShell does not.
 - **It never asks.** `GIT_TERMINAL_PROMPT=0` and `GCM_INTERACTIVE=never`, and
   `GIT_SSH_COMMAND` is `ssh -o BatchMode=yes` unless the caller set `GIT_SSH_COMMAND` or
   `GIT_SSH`, which are left alone: a wrapper may not take `-o`, and it is the

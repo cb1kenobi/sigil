@@ -3276,7 +3276,7 @@ on the kind of extension, and on which runtime `sigil package` put inside it.
 | A Node.js program   | Supported, on both runtimes, if the machine has a `node` on its `PATH`.               |
 | A sigil app         | Supported, on both runtimes: bundled with a literal path, otherwise loaded from disk. |
 
-**A Node.js program is run by the `node` that `which('node')` finds, never by
+**A Node.js program is run by the `node` that `which('node', { excludeCwd: true })` finds, never by
 `process.execPath`.** In a packaged binary `process.execPath` is the binary itself, so
 spawning it with the program's path runs the app again rather than the program:
 the path arrives as one more argument and, in the probe, the app answered `Unexpected argument` (an app with a root `run` would
@@ -5265,8 +5265,8 @@ answers with what was saved. A `validate` that rejects it shows the reason under
 the question, and Enter reopens the editor on exactly what was saved.
 
 The editor is `editor` if given, then **`$VISUAL`, then `$EDITOR`**, then `vi` --
-`notepad` on Windows -- and the platform default is offered only if `which()` finds
-it. The variables are **shell commands**, run through `sh` (`cmd.exe` on Windows)
+Notepad, by its path under `%SystemRoot%\System32`, on Windows -- and the platform
+default is offered only if it is there outside the working directory. The variables are **shell commands**, run through `sh` (`cmd.exe` on Windows)
 the way git runs them, so `code --wait`, `vim -u NONE` and a quoted path with a
 space in it all work; with none of them and no `vi`, the prompt rejects naming the
 two variables before anything is drawn.
@@ -12969,7 +12969,16 @@ other answer, `EPERM` for somebody else's process included, is `false`. A
 number the system has given out again reads as a process still running.
 
 `which()`, `whichSync()`, `whichAll()` and `whichAllSync()` each take `WhichOptions`:
-`{ cwd?, path?, pathExt? }`.
+`{ cwd?, excludeCwd?, path?, pathExt? }`.
+
+Pass `excludeCwd: true` when you are going to **run** what is found. Without it
+the answer is what `cmd.exe` would run, and on Windows that looks in the working
+directory first, so a `git.exe` in a repository the user cloned would be chosen.
+It also skips every empty or relative `PATH` entry, on every platform. A name
+that is a path, such as `./build`, still resolves against `cwd`.
+
+`system32('tar.exe')` is where a program that ships with Windows is, for running
+one without a lookup, and `comspec()` is `cmd.exe`'s path.
 
 ### `sigil/trash`
 

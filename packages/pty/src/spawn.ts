@@ -185,12 +185,14 @@ export function spawn(
     }
   }
   const windows = process.platform === 'win32';
-  const found = whichSync(command, {
+  const lookup = {
     cwd,
     // on Windows a child with no `PATH` is looked up on the parent's, which is undefined here
     path: variable(env, 'PATH') ?? (windows ? undefined : DEFAULT_PATH),
     pathExt: variable(env, 'PATHEXT'),
-  });
+  };
+  // not in the child's directory, which may be a cloned repository holding a `git`
+  const found = whichSync(command, { ...lookup, excludeCwd: true });
   if (found === undefined) {
     throw cannotStart(command, 'no such executable on the PATH');
   }
@@ -207,10 +209,12 @@ export function spawn(
   let cols = cells(options.cols, 80);
   let rows = cells(options.rows, 24);
   // on Windows the path found is what is started, so that nothing after this looks the
-  // name up again, on some other PATH or without PATHEXT
+  // name up again, on some other PATH or without PATHEXT. Elsewhere the name is, unless
+  // the second lookup `execvp()` does would find another file, through an empty or
+  // relative PATH entry
   const launch: Launch = {
     args: [...args],
-    command: windows ? found : command,
+    command: windows || whichSync(command, lookup) !== found ? found : command,
     cols,
     cwd,
     env,

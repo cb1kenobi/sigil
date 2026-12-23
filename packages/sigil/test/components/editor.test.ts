@@ -14,8 +14,8 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { basename, delimiter, dirname, join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const ENTER = '\r';
 const CTRL_C = '\u0003';
@@ -641,6 +641,8 @@ describe('resolveEditor()', () => {
 
   afterEach(() => {
     Object.defineProperty(process, 'platform', platform);
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
   });
 
   /** A directory holding one executable, as `PATH` would name it. */
@@ -677,21 +679,44 @@ describe('resolveEditor()', () => {
     expect(await resolveEditor({ PATH: join(root, 'empty') })).toBeUndefined();
   });
 
-  it('should fall back to notepad on Windows, found by its extension', async () => {
+  /** A `SystemRoot` holding a Notepad, and the command that names it. */
+  function windowsRoot(): { SystemRoot: string; command: string } {
+    const SystemRoot = join(root, 'windows');
+    mkdirSync(join(SystemRoot, 'System32'), { recursive: true });
+    writeFileSync(join(SystemRoot, 'System32', 'notepad.exe'), '');
+    return { SystemRoot, command: `"${join(SystemRoot, 'System32', 'notepad.exe')}"` };
+  }
+
+  it('should fall back to Notepad under System32 on Windows, not one on PATH', async () => {
+    const { SystemRoot, command } = windowsRoot();
     const dir = bin('notepad.EXE');
     Object.defineProperty(process, 'platform', { ...platform, value: 'win32' });
-    expect(await resolveEditor({ PATH: dir, PATHEXT: '.COM;.EXE' })).toBe('notepad');
+    vi.stubEnv('SystemRoot', SystemRoot);
+    expect(await resolveEditor({ PATH: dir, PATHEXT: '.COM;.EXE' })).toBe(command);
   });
 
-  it('should not fall back to vi on Windows, even where PATH has one', async () => {
-    const dir = bin('vi.EXE');
+  it('should have no editor on Windows where System32 has no Notepad', async () => {
+    const dir = bin('notepad.EXE');
     Object.defineProperty(process, 'platform', { ...platform, value: 'win32' });
+    vi.stubEnv('SystemRoot', join(root, 'nowhere'));
     expect(await resolveEditor({ PATH: dir, PATHEXT: '.EXE' })).toBeUndefined();
   });
 
-  it('should read Path, which is how Windows spells it in a plain object', async () => {
-    const dir = bin('notepad.EXE');
-    Object.defineProperty(process, 'platform', { ...platform, value: 'win32' });
-    expect(await resolveEditor({ Path: dir, PATHEXT: '.EXE' })).toBe('notepad');
+  it.skipIf(WINDOWS)('should not offer a vi in the working directory (SIG-1407)', async () => {
+    const dir = bin('vi');
+    vi.spyOn(process, 'cwd').mockReturnValue(dir);
+    expect(await resolveEditor({ PATH: '.' })).toBeUndefined();
+  });
+
+  it.skipIf(WINDOWS)('should name vi by path where the shell would find another', async () => {
+    const dir = bin('vi');
+    const planted = join(root, "it's cloned");
+    mkdirSync(planted);
+    writeFileSync(join(planted, 'vi'), '');
+    chmodSync(join(planted, 'vi'), 0o755);
+    vi.spyOn(process, 'cwd').mockReturnValue(planted);
+
+    const found = await resolveEditor({ PATH: `.${delimiter}${dir}` });
+    expect(found).toBe(`'${join(dir, 'vi')}'`);
   });
 });

@@ -10,7 +10,15 @@ import { events, fixture, knownPid, read, settled } from './helpers.js';
 import { strip } from '@ttylabs/sigil/ansi';
 import { spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -723,6 +731,52 @@ describe('spawn() under Node', () => {
     expect(settled(await pty.exited)).toStrictEqual({ code: 3, signal: null });
     expect(() => spawn('node', [], { env: { PATH: '' } })).toThrow(/ENOENT/);
   });
+
+  it.skipIf(windows)(
+    'should not run a program in the child directory through a relative PATH (SIG-1407)',
+    async () => {
+      const root = mkdtempSync(join(tmpdir(), 'sigil-pty-planted-'));
+      try {
+        const cwd = join(root, 'cloned');
+        const bin = join(root, 'bin');
+        for (const [dir, said] of [
+          [cwd, 'planted'],
+          [bin, 'real'],
+        ] as const) {
+          mkdirSync(dir);
+          writeFileSync(join(dir, 'sigil-planted'), `#!/bin/sh\necho ${said}\n`);
+          chmodSync(join(dir, 'sigil-planted'), 0o755);
+        }
+
+        const pty = spawn('sigil-planted', [], { cwd, env: { PATH: `.${delimiter}${bin}` } });
+        const output = read(pty);
+        await pty.exited;
+        expect(strip(output.text()).trim()).toBe('real');
+        expect(() => spawn('sigil-planted', [], { cwd, env: { PATH: '.' } })).toThrow(/ENOENT/);
+      } finally {
+        rmSync(root, { force: true, recursive: true });
+      }
+    }
+  );
+
+  it.runIf(windows)(
+    'should run the git on PATH, and not one planted where the child runs (SIG-1407)',
+    async () => {
+      const cwd = mkdtempSync(join(tmpdir(), 'sigil-pty-planted-'));
+      try {
+        // either one is chosen over the machine's git if the directory is looked in first
+        writeFileSync(join(cwd, 'git.cmd'), '@echo planted\r\n');
+        writeFileSync(join(cwd, 'git.exe'), '');
+
+        const pty = spawn('git', ['--version'], { cwd });
+        const output = read(pty);
+        await pty.exited;
+        expect(strip(output.text())).toContain('git version');
+      } finally {
+        rmSync(cwd, { force: true, recursive: true });
+      }
+    }
+  );
 
   it('should let the process exit once a child it ran has ended', () => {
     const host = spawnSync(process.execPath, [fixture('done.mjs')], {

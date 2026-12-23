@@ -47,9 +47,9 @@ export async function resolveRoot(dir: string): Promise<string> {
  * way a shell would, against the server's own `PATH` and working directory.
  *
  * Once rather than at every start, because an entry that is looked up again means
- * whatever file wins the lookup then -- and a `PATH` with an empty or a relative
- * entry, or Windows, which searches the working directory first, would let a file
- * written into the server's directory become `--allow node`.
+ * whatever file wins the lookup then. Neither lookup looks in the working directory,
+ * through Windows' first look or an empty or relative `PATH` entry, so a file
+ * written into the server's directory does not become `--allow node` (SIG-1407).
  *
  * @param entries - What was typed.
  * @returns The absolute paths, in the order given, each once.
@@ -58,7 +58,7 @@ export async function resolveRoot(dir: string): Promise<string> {
  */
 export function resolveAllow(entries: readonly string[]): string[] {
   const resolved = entries.map((entry) => {
-    const found = entry === '' ? undefined : whichSync(entry);
+    const found = entry === '' ? undefined : whichSync(entry, { excludeCwd: true });
     if (found === undefined) {
       throw new Error(`--allow ${JSON.stringify(entry)} is not a program that can be found`);
     }
@@ -162,9 +162,11 @@ function same(entry: string, found: string): boolean {
  * @throws Where the command is not there, or is not on the list.
  */
 function allowed(entries: readonly string[], command: string, cwd: string): string {
-  const found = whichSync(command, { cwd });
+  const found = whichSync(command, { cwd, excludeCwd: true });
   if (found === undefined) {
-    throw new Error(`Cannot find ${JSON.stringify(command)}, in ${cwd} or on the server's PATH`);
+    throw new Error(
+      `Cannot find ${JSON.stringify(command)} on the server's PATH, or as a path from ${cwd}`
+    );
   }
   const entry = entries.find((one) => same(one, found));
   if (entry === undefined) {

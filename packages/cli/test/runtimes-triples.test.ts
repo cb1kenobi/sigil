@@ -1,3 +1,4 @@
+import { writeExecutable } from '../../sigil/test/executable.ts';
 import { LINUX as TARGET, VERSION, bunOrigin, nodeOrigin } from './runtimes-fixture.js';
 import { tempDir } from './temp.js';
 import { existsSync, mkdirSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
@@ -87,6 +88,7 @@ describe('an emptied bun-targets triple directory (SIG-1183)', () => {
 
   afterEach(() => {
     Object.defineProperty(process, 'platform', origPlatform);
+    vi.unstubAllEnvs();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
@@ -214,6 +216,13 @@ describe('an emptied bun-targets triple directory (SIG-1183)', () => {
     /** Makes the platform Windows, and records how long each wait was asked for. */
     function onWindows(): number[] {
       Object.defineProperty(process, 'platform', { ...origPlatform, value: 'win32' });
+      // Windows extracts with the `tar.exe` under `System32`, which only Windows has
+      if (origPlatform.value !== 'win32') {
+        const root = join(box, 'windows');
+        mkdirSync(join(root, 'System32'), { recursive: true });
+        writeExecutable(join(root, 'System32', 'tar.exe'), '#!/bin/sh\nexec tar "$@"\n');
+        vi.stubEnv('SystemRoot', root);
+      }
       const waits: number[] = [];
       vi.spyOn(Atomics, 'wait').mockImplementation((_a, _i, _v, ms) => {
         waits.push(ms as number);

@@ -1,7 +1,7 @@
-import { candidates, which, whichAll, whichAllSync, whichSync } from '../src/which.js';
+import { candidates, system32, which, whichAll, whichAllSync, whichSync } from '../src/which.js';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 /**
@@ -376,5 +376,95 @@ describe('the candidates', () => {
       join(resolve('/a'), 'tool'),
       join(resolve('/b'), 'tool'),
     ]);
+  });
+});
+
+describe('leaving the working directory out (SIG-1407)', () => {
+  /** A program planted in the working directory, and one a `PATH` entry holds. */
+  function planted(): { cwd: string; bin: string; own: string } {
+    exe(`git${EXT}`);
+    const own = exe('bin', `git${EXT}`);
+    return { cwd: dir, bin: join(dir, 'bin'), own };
+  }
+
+  it('should not look in the working directory on Windows', () => {
+    asWindows();
+    exe('git.EXE');
+    const own = exe('bin', 'git.EXE');
+    const opts = { cwd: dir, path: join(dir, 'bin'), pathExt: '.EXE' };
+
+    expect(whichSync('git', opts)).toBe(join(dir, 'git.EXE'));
+    expect(whichSync('git', { ...opts, excludeCwd: true })).toBe(own);
+    expect(
+      whichSync('git', { ...opts, path: join(dir, 'none'), excludeCwd: true })
+    ).toBeUndefined();
+  });
+
+  it('should skip an empty or relative PATH entry, which means the same place', async () => {
+    const { cwd, bin, own } = planted();
+    // `bin` spelled relative, then empty, then `.`: each is a place under `cwd`
+    const path = ['bin', '', '.'].join(DELIM);
+    const opts = { cwd, path, pathExt: PATHEXT };
+
+    expect(whichSync('git', opts)).toBe(own);
+    expect(whichSync('git', { ...opts, excludeCwd: true })).toBeUndefined();
+    expect(whichAllSync('git', { ...opts, excludeCwd: true })).toStrictEqual([]);
+    expect(await which('git', { ...opts, excludeCwd: true })).toBeUndefined();
+    expect(await whichAll('git', { ...opts, excludeCwd: true })).toStrictEqual([]);
+    expect(whichSync('git', { ...opts, path: `${path}${DELIM}${bin}`, excludeCwd: true })).toBe(
+      own
+    );
+  });
+
+  it('should still resolve a name that is a path', () => {
+    const { cwd } = planted();
+    const name = `./git${EXT}`;
+
+    expect(whichSync(name, { cwd, excludeCwd: true, pathExt: PATHEXT })).toBe(
+      join(cwd, `git${EXT}`)
+    );
+  });
+
+  it.runIf(WINDOWS)('should not choose a git planted where the command is run from', () => {
+    for (const name of ['git.cmd', 'git.exe']) {
+      writeFileSync(join(dir, name), '');
+    }
+
+    // the machine's own `PATH`, which is what makes this the lookup an install does
+    expect(dirname(whichSync('git', { cwd: dir })!)).toBe(dir);
+    const found = whichSync('git', { cwd: dir, excludeCwd: true });
+    expect(found).toBeDefined();
+    expect(dirname(found!)).not.toBe(dir);
+  });
+});
+
+describe('a program under System32', () => {
+  const saved = process.env.SystemRoot;
+
+  afterEach(() => {
+    if (saved === undefined) {
+      delete process.env.SystemRoot;
+    } else {
+      process.env.SystemRoot = saved;
+    }
+  });
+
+  it('should be under SystemRoot', () => {
+    process.env.SystemRoot = dir;
+
+    expect(system32('tar.exe')).toBe(join(dir, 'System32', 'tar.exe'));
+  });
+
+  it('should not become a relative path where SystemRoot is empty', () => {
+    process.env.SystemRoot = '';
+    const lower = process.env.SYSTEMROOT;
+    delete process.env.SYSTEMROOT;
+    try {
+      expect(system32('tar.exe')).toBe(join('C:\\Windows', 'System32', 'tar.exe'));
+    } finally {
+      if (lower !== undefined) {
+        process.env.SYSTEMROOT = lower;
+      }
+    }
   });
 });

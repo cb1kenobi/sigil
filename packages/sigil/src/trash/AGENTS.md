@@ -91,7 +91,7 @@ for good. `PostDeleteItem` hands back the item in the bin, which is the path
 `trash()` resolves with.
 
 - **Reached through Windows PowerShell and a few lines of C#.** `powershell.exe`
-  at its fixed path under `%SystemRoot%`, not a `PATH` lookup: Windows searches
+  at its fixed path under `%SystemRoot%`, from `system32()`, not a `PATH` lookup: Windows searches
   the working directory first, and a `powershell.exe` dropped there would run.
   `-STA`, because the shell's COM objects want a single-threaded apartment. The
   script goes as `-EncodedCommand` and the path as an environment variable, so

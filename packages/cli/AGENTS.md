@@ -12283,7 +12283,9 @@ is the whole of it; `Sessions.start()` applies it, so no path to a spawn skips i
   and what a refusal lists: looked up again at every start, an entry means whatever file wins
   the lookup then, and a `PATH` with an empty or relative entry -- or Windows, which searches
   the working directory first -- let a file written into the server's directory become
-  `--allow node` (found by the review, and tested with a planted `node`). An entry that
+  `--allow node` (found by the review, and tested with a planted `node`). Since SIG-1407
+  neither lookup looks in the working directory or in an empty or relative `PATH` entry,
+  for an entry or for a command. An entry that
   resolves to nothing stops the server, as a `--cwd` that is not there does, since it would
   otherwise refuse every start and say nothing; the cost is that a program built after the
   server started needs the server restarted. So `--allow node` allows `node` and
