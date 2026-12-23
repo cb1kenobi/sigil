@@ -1027,7 +1027,7 @@ describe('sigil build', () => {
 
     for (const { argvs, name, variable } of [
       {
-        argvs: [['--help'], ['ship'], ['plain'], ['late'], ['mixed']],
+        argvs: [['--help'], ['ship'], ['plain'], ['late'], ['mixed'], ['db'], ['db', '--help']],
         name: 'placeholder-feature',
         variable: 'FEATAPP_FEATURES',
       },
@@ -1080,6 +1080,9 @@ describe('sigil build', () => {
     expect(placeholder(['late'], 'beta').stdout).toBe('late ran\n');
     expect(placeholder(['--help']).stdout).not.toMatch(/ship|beta/);
     expect(placeholder(['plain']).stdout).toBe('plain ran\n');
+    // a `default` its module gates is given up, and the parent runs
+    expect(placeholder(['db']).stdout).toBe('db ran\n');
+    expect(placeholder(['db'], 'beta').stdout).toBe('late ran\n');
     // listed by the placeholder's feature, refused by the module's
     expect(placeholder(['--help'], 'beta').stdout).toContain('mixed');
     expect(placeholder(['mixed'], 'beta').stderr).toContain('Unexpected argument "mixed"');
