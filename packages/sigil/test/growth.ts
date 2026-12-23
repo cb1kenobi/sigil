@@ -472,9 +472,10 @@ const thenable = (value: unknown): value is PromiseLike<unknown> =>
  * {@link growthOf} for a read that is asynchronous, which a prompt opening is
  * (SIG-657): `choice-window.test.ts` timed a `groupMultiselect()` call with
  * `performance.now()`, a floor of two milliseconds on each side and a best of
- * five -- the shape SIG-640 took out of the highlighter. Each promise is awaited, so
- * what is timed is the whole of it, the work after its first `await` as well as
- * before, and a read that has to clean up after itself does so inside the read.
+ * five -- the shape SIG-640 took out of the highlighter. Each promise a read returns
+ * is awaited, so what is timed is the whole of it, the work after its first `await` as
+ * well as before, and a read that has to clean up after itself does so inside the read.
+ * Work a read queues and returns no promise for is not timed.
  *
  * It is the same measurement with the same clock, span and best of seven, taking
  * turns. What differs is what a wait is: on the CPU clock a read that is parked

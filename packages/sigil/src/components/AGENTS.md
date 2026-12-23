@@ -15333,22 +15333,26 @@ there is the bars, which are drawn on every line.
   a quarter of the span as its growth` and `should refuse a capped batch of only a
   tick or two`, on the fake tick clock the rest of that file uses.
 
-- **A read that hands back nothing to wait for is not awaited, and the tests that
-  read to the cap wait on the wall clock (SIG-1432).** `should refuse a capped
-  batch of only a tick or two` timed out at 10 s twice on a node 22 Windows job,
-  and `should read a capped batch past a quarter of the span as its growth` took
-  32 s under a limit of 60. The durations CI keeps said node 22 on all three
-  platforms, at three to ten times what 24 and 26 took, and not Windows. Each made
-  millions of simulated reads, half of them awaited, and on node 22 the timeout
-  report's `AsyncLocalStorage` puts an async hook on every promise, under
-  coverage besides. Three changes. `growthOfAsync()` awaits a read's result only
-  where it is thenable, so a read that is a promise is measured as it was. The
-  fake reads of those two tests also wait, a large one a thousand times a small
-  one, so the wall clock's look reads almost nothing, the second look alone reads
-  to the cap, and it stops at its seventh run; a wall ratio that was kept would be
-  a thousand, outside what they expect. And the awaited half is handed the read as
-  it is. On node 22.24.0 under coverage, on an idle-enough laptop, the two went
-  from 2.8 s and 0.9 s to about 0.13 s each. The 60 s limit is gone.
+- **A read that hands back nothing to wait for is not awaited, and the tests
+  that read to the cap wait on the wall clock (SIG-1432).** `should refuse a
+  capped batch of only a tick or two` timed out at 10 s on node 22 jobs, Windows
+  and Linux, and `should read a capped batch past a quarter of the span as its
+  growth` took 32 s under a limit of 60. The durations CI keeps said node 22 on
+  all three platforms, at three to ten times what 24 and 26 took, and not
+  Windows. Each made millions of simulated reads, half of them awaited, and on
+  node 22 the timeout report's `AsyncLocalStorage` puts an async hook on every
+  promise, under coverage besides. What changed for those two: `growthOfAsync()`
+  awaits a read's result only where it is thenable, so a read that is a promise
+  is measured as it was. The fake reads of those two tests also wait, a large
+  one a thousand times a small one, so the wall clock's look reads almost
+  nothing, the second look alone reads to the cap, and it stops at its seventh
+  run; a wall ratio that was kept would be a thousand, outside what they expect.
+  And the awaited half is handed the read as it is. On node 22.24.0 under
+  coverage, on an idle-enough laptop, the two went from 2.8 s and 0.9 s to about
+  0.13 s each. The 60 s limit is gone. The awaited `fraction` and `clock read
+  nothing` checks are handed their reads the same way, and `should wait for a
+  read that finishes after the call returns` repeats its work 40 times rather
+  than 100, having taken 4 s on those jobs.
 
 - **The ticket's other lazy figure, 0.54 s for 128 KB, was the parser, and is
   left.** `parseMarkdown()` of 64,000 lazy lines took 8 ms unquoted and 493 ms
