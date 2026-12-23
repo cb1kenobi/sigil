@@ -47,7 +47,8 @@ declares as `ExtensionRecord` and reads with `installedExtensions()`. Nothing is
      is read over the same channel as the download.
   3. A name ending in `.tgz` that has no scheme and is not a scoped package name (`@scope/name`, nothing more) -- a file.
   4. A git source (SIG-996, below): `github:u/r`, `git+https://`, `git+ssh://`,
-     `git+file://`, `git://` and `git@host:path`, each with an optional `#ref`. Any
+     `git+file://` and `git@host:path`, each with an optional `#ref`. `git://` and
+     `git+http://` are refused (SIG-1409, below). Any
      other scheme (`ssh://`, `ftp://`) is refused, naming what is read. `npm:` is
      not a scheme in that sense and is read below (SIG-1006).
   5. A bare `owner/repo`, which is GitHub as npm reads it, after the `.tgz` rule so
@@ -2359,7 +2360,7 @@ rather than against what they are documented to do.
 ### A git source: a tarball from GitHub, or an archive from `git` (SIG-996)
 
 `github:owner/repo[#ref]`, a bare `owner/repo[#ref]`, `git+https://`, `git+ssh://`,
-`git+file://`, `git://` and the scp form `git@host:owner/repo.git`, each with an
+`git+file://` and the scp form `git@host:owner/repo.git`, each with an
 optional `#ref`. Both halves end as the bytes of a tar archive and the full commit
 they are of, and go through the pipeline every other source does -- the tar reader,
 the manifest checks, the store -- so nothing about a clone is special once it is
@@ -2561,8 +2562,17 @@ fetched. `git.ts` is the fetch, `source.ts` the reading.
   the message says so. There is no `(unverified)` and no stderr warning for it
   either: a ref that is a branch is a moving target on purpose, and one that is a
   hash is pinned.
-- **Credentials follow SIG-1004's rule, and one thing differs.** `git+https://` and
-  `git://` refuse userinfo with `hasCredentials()`, and a query is used and shown as
+- **`git://` is refused as `git+http://` is, by the same `case` (SIG-1409).** It
+  has no encryption and does not authenticate the server, so somebody on the
+  network can send another repository, and only a source pinned to a full commit
+  would notice. A pinned one is refused too: one rule rather than one that depends
+  on what follows the `#`. A record an older installer wrote still mounts, and
+  `upgrade` and its dry run refuse it in the same words before a full commit or a
+  redacted query could answer `current` or `skipped`. Not covered: a `git://` or
+  `git+http://` **dependency** in an extension's `package.json`, which the package
+  manager reads and this does not; and a `git+file://` path on a network share.
+- **Credentials follow SIG-1004's rule, and one thing differs.** `git+https://`
+  refuses userinfo with `hasCredentials()`, and a query is used and shown as
   `?…`. An ssh address's **user** is kept, because `git@` is how every host is
   reached and `…@` over it would hide which one -- that is `redactGitUrl()` in
   `download.ts`, beside `redactUrl()` -- but a **password** in one is refused. What

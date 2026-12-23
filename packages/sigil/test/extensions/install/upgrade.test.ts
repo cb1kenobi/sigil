@@ -544,6 +544,48 @@ describe('extensions upgrade, a GitHub record', () => {
   });
 });
 
+describe('extensions upgrade, an extension installed over git:// (SIG-1409)', () => {
+  const at = 'git://git.example/a/ext.git';
+  const SHA = 'a'.repeat(40);
+
+  /** What an install before the refusal left: a linked record's files, under a git source. */
+  async function installed(source: Record<string, string>, version = SHA): Promise<string> {
+    publish('ext', { '1.0.0': sigilPkg('ext', '1.0.0') });
+    await installExtension('ext', { dir });
+
+    const file = join(dir, 'ext', 'extension.json');
+
+    writeFileSync(file, JSON.stringify({ ...record('ext'), source, version }));
+    asked.length = 0;
+
+    return readFileSync(file, 'utf-8');
+  }
+
+  it.each([
+    ['a branch', { type: 'git', url: at, ref: 'main' }],
+    ['no ref', { type: 'git', url: at }],
+    ['a full commit', { type: 'git', url: at, ref: SHA }],
+    ['a query', { type: 'git', url: `${at}?…` }],
+    ['another spelling', { type: 'git', url: 'GIT+GIT://git.example/a/ext.git' }],
+  ])('should refuse one with %s, and leave the installed copy', async (_, source) => {
+    const before = await installed(source);
+
+    for (const argv of [
+      ['upgrade', 'ext'],
+      ['upgrade', 'ext', '--dry-run'],
+    ]) {
+      const ran = await run(...argv);
+
+      expect(ran.err).toContain('Refusing ');
+      expect(ran.err).toContain('git+https://, or git+ssh://');
+      expect(ran.code).toBe(1);
+    }
+
+    expect(readFileSync(join(dir, 'ext', 'extension.json'), 'utf-8')).toBe(before);
+    expect(existsSync(join(dir, 'ext', '1.0.0', 'dist', 'extension.mjs'))).toBe(true);
+  });
+});
+
 describe('an npm archive that names another package than the one asked for', () => {
   /** What the registry serves as `asked`: an archive whose package.json says `inner`. */
   function impostor(asked: string, inner: string, version = '9.0.0'): void {

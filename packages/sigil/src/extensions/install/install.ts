@@ -307,6 +307,12 @@ export async function upgradeExtension(
         break;
       }
 
+      // a record an older installer wrote may name `git://`, which is refused as it is for an
+      // install, before a full commit or a query can answer for it (SIG-1409)
+      if (source.type === 'git' && /^(?:git\+)?git:/i.test(source.url)) {
+        parseSource(source.url.replace(/[?#].*$/s, ''));
+      }
+
       // a record keeps a query as `?…` and a fragment as `#…`, and an address with either is
       // not the one that was fetched. The only place the whole of it is is where it was typed
       if (/[?#\u2026]/.test(source.url) || (source.type === 'url' && hasCredentials(source.url))) {
