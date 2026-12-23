@@ -197,11 +197,12 @@ highlighter per document is cheap, because compiled grammars are shared (below).
 
 Some values are very slow to query: thousands of unclosed brackets parse to one error node
 that a highlights query reads in quadratic time. So the queries of one call have 250 ms
-between them. What was found by then is colored and the rest is plain text. After a read
-that ran out, or took over 100 ms, the next keystroke in that value is given 25 ms, so a
-text area stays usable, and the whole time comes back once a read is quick again. Ordinary
-code is nowhere near the limit: 2.5 MB of TypeScript is read inside it. Lines a cut read
-left plain stay plain until an edit reaches them. A parse is not limited.
+between them. What was found by then is colored and the rest is left plain. After a read
+that ran out, the next keystroke in that value is given 25 ms, so a text area stays
+usable, and the whole time comes back after a read that finishes. Ordinary code is
+nowhere near the limit, which is reached somewhere past a megabyte of TypeScript,
+sooner on a slower machine or in denser code. Lines a cut read left plain stay plain
+until an edit reaches them. A parse is not limited.
 
 ## Cleaning up
 

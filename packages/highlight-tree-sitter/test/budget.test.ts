@@ -178,18 +178,55 @@ describe('the time a call may take', () => {
     expect(pasted).toBeGreaterThan(1);
   });
 
-  it('should give less time to a keystroke in a value whose last read was slow', () => {
+  it('should give less time to an edit of a text area whose last read ran out', () => {
     const queries = counting();
     const rows = ['```json', '[1]', '```'];
     const state = highlight.lines.start('md');
-    // three queries of 40 each: nothing is cut short, and it is over 100
-    tick = 40;
+    tick = 1000;
+    highlight.lines.edited?.(state, 0, 1, rows.length, rows);
+    queries();
+    tick = 30;
+
+    highlight.lines.edited?.(state, 1, 1, 1, ['```json', '[2]', '```']);
+
+    expect(queries()).toBe(1);
+  });
+
+  it('should give a keystroke the whole time after a read that was long and finished', () => {
+    const queries = counting();
+    const rows = ['```json', '[1]', '```'];
+    const state = highlight.lines.start('md');
+    // three queries of 80 each: long, and inside the deadline
+    tick = 80;
     highlight.lines.edited?.(state, 0, 1, rows.length, rows);
     expect(queries()).toBe(3);
     tick = 30;
 
     highlight.lines.edited?.(state, 1, 1, 1, ['```json', '[2]', '```']);
-    expect(queries()).toBe(1);
+
+    expect(queries()).toBeGreaterThan(1);
+  });
+
+  it('should still color a stretch it had already read, after one it had no time for', () => {
+    const short = '```json\n[7]\n```\n';
+    highlight(short, 'md');
+    const rows = `\`\`\`json\n[8]\n\`\`\`\n\n${short}`.split('\n');
+    const state = highlight.lines.start('md');
+    // the document and its injections take it all, so neither fence is asked about
+    tick = 200;
+    highlight.lines.edited?.(state, 0, 1, rows.length, rows);
+
+    let at = state as unknown;
+    const colored: string[] = [];
+    for (const row of rows) {
+      const read = highlight.lines.line(row, at, undefined);
+      at = read.state;
+      colored.push(
+        ...said(row, read.spans).flatMap(([text, token]) => (token === 'number' ? [text] : []))
+      );
+    }
+
+    expect(colored).toStrictEqual(['7']);
   });
 
   it('should give a value that is quick again the whole time', () => {

@@ -479,31 +479,38 @@ asked about 15 characters of such a tree took as long as one asked about all of 
   because the callback is asked only every hundred operations and one step of a quadratic
   query is tens of milliseconds, so the deadline is overshot by about that much.
 - **Only the queries are timed.** A parse of a large healthy file takes longer than its
-  queries, and counting it would take the color off a file only for being big. At a load
-  average of about 7, 2.5 MB of TypeScript was read whole inside the deadline, and 62 KB
-  takes under 15 ms including the parse, so colors do not depend on the clock for anything
-  an app normally draws. There is no option to change it: nothing has asked for one.
-- **A deadline alone leaves a text area unusable, so a slow value is given 25 ms.** Every
-  keystroke would wait the 250 ms again. A document whose last read was cut short, or spent
-  over 100 ms in its queries, gets 25 ms for the next edit, and gets the 250 back after
-  a read that is neither. The second condition is for a value just under the deadline,
-  which would otherwise cost most of it on every key. It is kept on the function's one
-  session per language and on each `lines` session, and the function applies it only to
-  an edit that replaces and adds at most 1,024 characters: another value handed to the
-  same language is not typing, and gets the whole time.
+  queries, and counting it would take the color off a file only for being big. What a
+  query costs here includes `web-tree-sitter` turning its answer into objects, which the
+  callback cannot stop. At a load average of about 10 to 15, 62 KB of TypeScript took
+  under 15 ms including the parse, 2.5 MB of this repository's source finished inside the
+  deadline, and 2.5 MB of denser code was cut about halfway. So colors do not depend on
+  the clock for anything an app normally draws, and do past about a megabyte. There is no
+  option to change it: nothing has asked for one.
+- **A deadline alone leaves a text area unusable, so a value that ran out is given 25 ms.**
+  Every keystroke would wait the 250 ms again. A document whose last read was cut short
+  gets 25 ms for the next edit, and the 250 back after a read that is not. It is kept on
+  the function's one session per language and on each `lines` session, and the function
+  applies it only to an edit that replaces and adds at most 1,024 characters: another
+  value handed to the same language is not typing, and gets the whole time.
+- **A read that was long and finished keeps the whole time**, so a value just under the
+  deadline costs most of it on every key: at a load average of about 20, 16,000 brackets
+  in Markdown were 190 ms a keystroke through `lines` and 32,000 in JavaScript 150 ms.
+  The first version also shortened after a read over 100 ms, and a healthy one-line value
+  of 600 KB then appeared in full color and lost half of it at the first key, found in
+  review. Slow and bounded is better than a color that depends on history.
 - **What it costs, measured through a real `TextArea()`** (Node 26.15, load average
   18 to 20, so read the ratios):
 
   | unclosed brackets      | appears, before / after | a keystroke, before / after |
   | ---------------------- | ----------------------- | --------------------------- |
-  | JSON, 16,000           | 310 / 280 ms            | 170 to 270 / 42 ms          |
-  | JSON, 32,000           | 740 / 280 ms            | 650 / 59 ms                 |
-  | JavaScript, 32,000     | 660 / 280 ms            | 690 / 62 ms                 |
-  | Markdown fence, 32,000 | 650 / 285 ms            | 690 / 62 ms                 |
+  | JSON, 16,000           | 310 / 280 ms            | 170 to 270 / 38 ms          |
+  | JSON, 32,000           | 740 / 280 ms            | 650 / 55 ms                 |
+  | JavaScript, 32,000     | 660 / 280 ms            | 690 / 56 ms                 |
+  | Markdown fence, 32,000 | 650 / 285 ms            | 690 / 58 ms                 |
 
 - **A stretch of an injected language that was cut short is not remembered.** The next
-  read that reaches it asks again, so a healthy fence that lost its time to a hostile one
-  before it is not left plain for good.
+  read that reaches it asks again. One already remembered is still painted when there is
+  no time left.
 - **What is left plain can stay plain.** An edit re-reads only what it reached, so lines a
   cut read left without color keep none until an edit reaches them or the value is written
   again. And a result that ran out depends on the clock, so "what a whole read says, after

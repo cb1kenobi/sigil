@@ -85,7 +85,7 @@ interface Loaded {
   parser: Parser;
   query: Query;
   /** The one document this language parsed last, which the next call edits. */
-  session: { slow: boolean; text: string; tree: Tree } | undefined;
+  session: { cut: boolean; text: string; tree: Tree } | undefined;
   /** The answer for `session.text`, which a repeated call is handed back. */
   spans: readonly HighlightSpan[] | undefined;
 }
@@ -99,16 +99,11 @@ interface Loaded {
 const BUDGET = 250;
 
 /**
- * The queries of one edit taking longer than this say the document is too slow to
- * type in, whether or not they finished.
+ * What the queries get for an edit of a document whose last read ran out, so that a
+ * value nobody can finish is not waited for on every keystroke. A read that was long
+ * and finished does not count: its document keeps all of `BUDGET`, and its color.
  */
-const SLOW = 100;
-
-/**
- * What the queries get for an edit of a document that was slow, so that a value
- * nobody can finish is not waited for on every keystroke.
- */
-const BUDGET_WHEN_SLOW = 25;
+const BUDGET_AFTER_CUT = 25;
 
 /** The most an edit replaces, or adds, and still be typing rather than another value. */
 const SMALL_EDIT = 1024;
@@ -117,17 +112,10 @@ const SMALL_EDIT = 1024;
 interface Budget {
   cut: boolean;
   left: number;
-  total: number;
 }
 
-function budgetFor(slow: boolean): Budget {
-  const total = slow ? BUDGET_WHEN_SLOW : BUDGET;
-  return { cut: false, left: total, total };
-}
-
-/** Whether a call leaves its document one that the next edit is given less time for. */
-function wasSlow(budget: Budget): boolean {
-  return budget.cut || budget.total - budget.left > SLOW;
+function budgetFor(afterCut: boolean): Budget {
+  return { cut: false, left: afterCut ? BUDGET_AFTER_CUT : BUDGET };
 }
 
 /** Whether nothing is left, which is also the record that something went unread. */
@@ -143,7 +131,7 @@ function spent(budget: Budget): boolean {
  * Runs a query against what is left of the budget. What it found before the time ran
  * out is answered; a query with no time left is not started, since tree-sitter asks
  * about the clock only every so often and one quadratic step can be tens of
- * milliseconds. Only the queries are timed: a parse is not cancellable here.
+ * milliseconds. Only the queries are timed: a parse is given no callback.
  */
 function ask<T>(budget: Budget, query: (progressCallback: () => boolean) => T[]): T[] {
   if (spent(budget)) {
@@ -151,12 +139,14 @@ function ask<T>(budget: Budget, query: (progressCallback: () => boolean) => T[])
   }
   const start = performance.now();
   const end = start + budget.left;
+  let stopped = false;
   const found = query(() => {
-    const over = performance.now() >= end;
-    budget.cut ||= over;
-    return over;
+    stopped = performance.now() >= end;
+    return stopped;
   });
-  budget.left -= performance.now() - start;
+  budget.cut ||= stopped;
+  // a query that was stopped leaves nothing, whatever the subtraction rounds to
+  budget.left = stopped ? 0 : budget.left - (performance.now() - start);
   return found;
 }
 
@@ -315,7 +305,7 @@ function spansOf(painted: Uint16Array, tokens: Tokens): HighlightSpan[] {
  * the edit reached.
  *
  * **The queries of one call have a deadline**, 250 ms, and less for an edit of a value
- * that was just slow: a value with thousands of unclosed brackets is quadratic to query.
+ * whose last read ran past it: a value with thousands of unclosed brackets is quadratic to query.
  * What was found by then is kept and the rest is plain text. A parse is not limited.
  *
  * **It carries `lines`, which a `TextArea()` reads.** The area hands it the edit it
@@ -466,9 +456,10 @@ export async function treeSitterHighlighter(
         const key = JSON.stringify([depth, target.name, body]);
         let inner = previousInjected.get(key) ?? injected.get(key);
         if (inner === undefined) {
-          // nothing would color it, so it is not parsed either
+          // nothing would color it, so it is not parsed either. A later stretch
+          // may still be one already read, which costs nothing
           if (spent(budget)) {
-            return;
+            continue;
           }
           const tree = parseOnce(target, body);
           if (tree === null) {
@@ -696,7 +687,7 @@ export async function treeSitterHighlighter(
     }
 
     // a short budget is for typing: a value that replaced most of the last one gets it all
-    const budget = budgetFor(session?.slow === true && edit !== undefined && small(edit));
+    const budget = budgetFor(session?.cut === true && edit !== undefined && small(edit));
     let spans: readonly HighlightSpan[];
     if (session !== undefined && edit !== undefined && entry.spans !== undefined) {
       spans = reread(entry, session.tree, tree, code, edit, budget);
@@ -704,7 +695,7 @@ export async function treeSitterHighlighter(
       spans = spansOf(readWindow(entry, tree.rootNode, code, 0, code.length, true, budget), tokens);
     }
     session?.tree.delete();
-    entry.session = { slow: wasSlow(budget), text: code, tree };
+    entry.session = { cut: budget.cut, text: code, tree };
     entry.spans = spans;
     return spans;
   };
@@ -720,8 +711,8 @@ export async function treeSitterHighlighter(
     /** One number per line of the value, which is how a state names its line when lines come and go. */
     ids: number[] = [0];
     next = 1;
-    /** Whether the last edit was slow, which shortens the next one's queries. */
-    slow = false;
+    /** Whether the last edit's queries ran out of time, which shortens the next one's. */
+    cut = false;
     /** Counts the edits, so a state can say it was made by the latest. */
     serial = 0;
     text = '';
@@ -850,7 +841,7 @@ export async function treeSitterHighlighter(
       to: at + chunk.length,
       toRow: begin + count - 1,
     };
-    const budget = budgetFor(session.slow && edit !== undefined && small(edit));
+    const budget = budgetFor(session.cut && edit !== undefined && small(edit));
     let window: Reach;
     if (previous !== undefined && edit !== undefined) {
       window = reach(entry, previous, tree, code, edit, budget, least);
@@ -868,7 +859,7 @@ export async function treeSitterHighlighter(
       window.from === 0 && window.to === code.length,
       budget
     );
-    session.slow = wasSlow(budget);
+    session.cut = budget.cut;
     session.window = {
       fromRow: window.fromRow,
       rows: cutLines(code, window.from, window.toRow - window.fromRow + 1, (a, b) =>
