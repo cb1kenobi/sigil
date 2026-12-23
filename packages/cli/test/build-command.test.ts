@@ -1027,7 +1027,16 @@ describe('sigil build', () => {
 
     for (const { argvs, name, variable } of [
       {
-        argvs: [['--help'], ['ship'], ['plain'], ['late'], ['mixed'], ['db'], ['db', '--help']],
+        argvs: [
+          ['--help'],
+          ['ship'],
+          ['plain'],
+          ['late'],
+          ['mixed'],
+          ['db'],
+          ['db', '--help'],
+          ['help', 'db'],
+        ],
         name: 'placeholder-feature',
         variable: 'FEATAPP_FEATURES',
       },

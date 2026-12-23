@@ -124,7 +124,8 @@ export async function detectHelp(
  * Takes a `default` child its own module gates out of the command `help` is about to
  * describe (SIG-1441). `--help` gets this from dispatching the default; the `help`
  * command dispatches none, so it would list the child and print a `[command]` that
- * nothing answers. Only an app with features pays the load.
+ * nothing answers. Only an app with features pays the load, and not inside a mounted
+ * extension, whose gates are not applied: there is nothing there to find.
  *
  * @param state - The parse state.
  * @param parent - The command being described.
@@ -132,7 +133,7 @@ export async function detectHelp(
 async function giveUpGatedDefault(state: ParseState, parent: InternalCommand): Promise<void> {
   const registry = parent[Internal].commands;
   const cmd = registry.default;
-  if (state.schema.features === undefined || !cmd) {
+  if (state.schema.features === undefined || parent[Internal].mountChain || !cmd) {
     return;
   }
 

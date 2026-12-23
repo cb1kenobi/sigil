@@ -447,7 +447,7 @@ export async function completionSpec(target: CompletionTarget): Promise<Completi
         loaded = await loadCommand(child, cmd);
       } catch (error) {
         // a module that declared a feature that is off: the command is not there
-        if (error instanceof GatedOffError) {
+        if (error instanceof GatedOffError && error.command === child) {
           continue;
         }
         throw error;

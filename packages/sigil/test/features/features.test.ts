@@ -849,6 +849,44 @@ describe('a default command its own module gates (SIG-1441)', () => {
     expect(out.err).not.toContain('Unexpected argument');
   });
 
+  it('should show what a default that is on says of itself in the help command', async () => {
+    const out = await outcome(
+      {
+        commands: {
+          up: {
+            default: true,
+            load: async () => ({ default: { desc: 'Bring it up', feature: 'beta' } }),
+          },
+        },
+        features: { beta: { default: true } },
+        name: 'demo',
+      } as Schema,
+      ['help']
+    );
+
+    expect(out.help).toContain('Bring it up');
+  });
+
+  it('should load no default for the help command of an app with no features', async () => {
+    const load = vi.fn(async () => ({ default: {} }));
+    await outcome({ commands: { up: { default: true, load } }, name: 'demo' } as Schema, ['help']);
+
+    expect(load).not.toHaveBeenCalled();
+  });
+
+  it('should load no default inside a mounted extension for the help command', async () => {
+    const dir = sigilPackage('features-default', {
+      module:
+        "export default { commands: { hello: { default: true, load: () => { throw new Error('broken'); } } } };\n",
+    });
+    const out = await outcome(
+      { extensions: { deploy: dir }, features: { beta: {} }, name: 'demo' } as Schema,
+      ['help', 'deploy']
+    );
+
+    expect(out.code).toBe(0);
+  });
+
   /**
    * A schema whose `subcommandLoaded` hook runs into another command's gate while the
    * default `up`, which is not gated, is loading.
@@ -898,6 +936,18 @@ describe('a default command its own module gates (SIG-1441)', () => {
 
     expect(out.out).toContain('"db"');
     expect(out.out).not.toContain('"up"');
+  });
+
+  it('should not leave a command out of the schema document for another one’s gate', async () => {
+    const out = await outcome(foreignGate(), ['schema']);
+
+    expect(out.code).toBe(2);
+  });
+
+  it('should not leave a command out of a completion script for another one’s gate', async () => {
+    const out = await outcome(foreignGate(), ['completion', 'bash']);
+
+    expect(out.code).toBe(2);
   });
 
   it.each(forms)('should not be offered by a command line, from a %s', async (how) => {
