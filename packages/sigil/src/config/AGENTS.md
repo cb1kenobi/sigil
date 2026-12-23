@@ -1283,9 +1283,9 @@ hold, and `Config.save()` is the one caller of all four.
   `fchown()`. Node has no `openat()`, so the open can still be led through a
   link, and what it opened is given away only if the directory the walk started
   from and every level between still lead to the same ones by device and inode,
-  and if it is owned by root. Once that fails, the rest are still made and stay root's. A
-  level `mkdir()` found already there is not this call's to give away, so a link
-  or a directory somebody else made is left alone.
+  and if it is owned by root. Once that fails, the rest are still made and stay
+  root's. A level `mkdir()` found already there is not this call's to give away,
+  so a link or a directory somebody else made is left alone.
 
   **What this does not cover.** The check is by path too, so somebody who moves
   a directory above away after the `mkdir()` and puts it back before the check,
@@ -1296,9 +1296,10 @@ hold, and `Config.save()` is the one caller of all four.
   theirs to that name before the open and be given it, with no rename back. A
   directory made through a link that replaced a level this call had made stays,
   empty and root's. The first of these holds for a link too: one pointed
-  somewhere else and back again between the `mkdir()` and the check reads as
-  unmoved. Closing the first would take `openat()`, which is `/proc/self/fd` on Linux only, or
-  `process.chdir()` or `seteuid()`, which change the whole process.
+  somewhere else before the `mkdir()`, and back again once the open has gone
+  through it, reads as unmoved. Closing the first would take `openat()`, which is
+  `/proc/self/fd` on Linux only, or `process.chdir()` or `seteuid()`, which
+  change the whole process.
 
 - **The inherited owner is the one of where a link leads (SIG-1437).** A link
   that was there when `mkdir()` found it, whether before the call or since the
@@ -1307,10 +1308,10 @@ hold, and `Config.save()` is the one caller of all four.
   such a link to the directory the link is in: somebody who planted one into a
   directory they could not write was given what root made there. They are read
   now with `stat()` at each level found already there, so from the nearest
-  directory above the new one that this call did not make, which is the one it
-  is physically in. A link to the user's own folder behaves
-  as it did, and one into a root-owned directory leaves the new one root's. An
-  owner the caller named is applied as before, wherever the link leads, and
+  directory above the new one that this call did not make, links followed: the
+  one that what this call made is physically under. A link to the user's own
+  folder behaves as it did, and one into a root-owned directory leaves the new
+  one root's. An owner the caller named is applied as before, wherever the link leads, and
   nothing at or above the directory the walk found is ever given away.
   `physicalPath()` in `atomic.ts` is not used for this: `stat()` already follows
   the link, and `atomic.ts` imports this module.

@@ -26,11 +26,11 @@ export function mkdirOwnerSync(dest: string, opts: MkdirOwnerOptions = {}): void
 
   if (applyOwner) {
     // the deepest directory that already exists is the last one this call did not
-    // make, so it is both where an owner is read from when the caller named none
-    // and where what is given away has to stop. It was only looked for in the
-    // first case; the second was given the file system root instead, which is no
-    // ceiling at all -- that pass climbed until it met a directory already owned
-    // by the target, so `mkdirOwnerSync('/var/lib/app/cache', { uid, gid })` run
+    // make, so it is where what is given away has to stop, and where an owner is
+    // read from when the caller named none and nothing below it turns out to be
+    // there already. It was once only looked for to read an owner; a named one was
+    // given the file system root instead, which is no ceiling at all -- that pass
+    // climbed until it met a directory already owned by the target, so `mkdirOwnerSync('/var/lib/app/cache', { uid, gid })` run
     // as root handed `/var` away along with what it had just made
     //
     // `0` is root's uid and gid, and it is falsy: `uid && gid` read a caller

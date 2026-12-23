@@ -250,10 +250,8 @@ describe.skipIf(process.platform === 'win32' || other === undefined)(
 
       mkdirOwnerSync(join(home, 'config', 'app', 'cache'));
 
-      // macOS gives a new directory its parent's group and Linux the maker's
-      const made = process.platform === 'darwin' ? gid : own;
-      expect(gidOf(elsewhere, 'app')).to.equal(made);
-      expect(gidOf(elsewhere, 'app', 'cache')).to.equal(made);
+      expect(gidOf(elsewhere, 'app')).to.equal(gid);
+      expect(gidOf(elsewhere, 'app', 'cache')).to.equal(gid);
     });
 
     // the same for a link that was planted after the walk up to an owner
@@ -271,7 +269,7 @@ describe.skipIf(process.platform === 'win32' || other === undefined)(
       mkdirOwnerSync(join(home, 'config', 'app'));
 
       expect(planted).to.equal(true);
-      expect(gidOf(elsewhere, 'app')).to.equal(process.platform === 'darwin' ? gid : own);
+      expect(gidOf(elsewhere, 'app')).to.equal(gid);
     });
 
     // the link is as it was and what it leads to is not
