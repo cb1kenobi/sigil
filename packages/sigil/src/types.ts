@@ -1077,7 +1077,9 @@ export type ExtensionKind = 'executable' | 'node' | 'sigil';
  *
  * A value starting with `.`, `/`, `\` or `~`, a drive letter, a UNC path, a `file:` URL or a
  * name ending in `.tgz` is a path, relative to `baseDir`; one that is a package name is looked for in `node_modules`
- * from `baseDir` up, so an extension that is a dependency is named and not located.
+ * from `baseDir` up, so an extension that is a dependency is named and not located. Set `baseDir`
+ * when you name one: without it the search starts in the directory the app is run in, so an app run
+ * inside a cloned repository runs the repository's package of that name.
  *
  * The object's `path` holds either: `{ path: '@acme/cli-auth' }` is a package name in a field
  * with an older name, and there is no second property for it. A value is read exactly as written,

@@ -113,6 +113,8 @@ written down and starts with `./` or `../` (or is `.` or `..`), as a string or a
 src/index.ts:12:5: warning: the "shout" extension is the relative path "./extensions/shout.mjs", which is resolved when the app runs ...
 ```
 
+They also warn about a [package name](#a-package-name) where no `baseDir` is set.
+
 A path the app computes is never reported -- `resolve(...)`, a variable, a template with a
 substitution -- since writing one is saying you meant it. Neither is a bare word such as
 `extensions/shout.mjs`, which is not a path and not a package name, and is refused when the
@@ -152,6 +154,16 @@ export default {
   },
 };
 ```
+
+**Keep the `baseDir`.** Without one the name is looked for from the directory the app is
+**run** in, so an app run inside a cloned repository runs whatever package of that name the
+repository holds, and pressing Tab there imports it if the completion script was made
+somewhere the name resolved. `sigil check`, `sigil build` and `sigil package` warn about a
+package name with no `baseDir`, on the schema or on a command's own `extensions`, unless the
+build bundles that entry. A command in a module of its own is looked for from the module's
+directory when run from source, but a built module has no directory: set `baseDir:
+import.meta.dirname` on the module's export too. A `baseDir` the app computes is taken as
+meant, and so is one that names the working directory.
 
 What is a path is what `extensions install` says is one, because the two read one value one
 way: a drive letter or a UNC path, anything starting with `.`, `/`, `\` or `~`, a `file:` URL,
@@ -366,6 +378,7 @@ import { installedExtensions } from '@ttylabs/sigil/extensions';
 
 export default {
   name: 'my-cli',
+  baseDir: import.meta.dirname,
   extensions: {
     ...installedExtensions(dir),
     deploy: './extensions/deploy',

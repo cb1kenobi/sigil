@@ -71,6 +71,7 @@ import { runtimeVersion } from './runtime.ts';
 import {
   isFullyQualified,
   isRelativeExtensionPath,
+  packageAdvice,
   readCommandExtensions,
   readSchemaExtensions,
   settledKey,
@@ -225,6 +226,11 @@ function bundledIn(
       continue;
     }
 
+    // a command module's directory finds a package here and in no built app, so what is said
+    // about one that cannot be read says that too
+    const warning =
+      where.from !== undefined && map.noBaseDir ? `. Also, ${packageAdvice(map)}` : '';
+
     let program;
     try {
       program = inspectExtension(where.value, where.from);
@@ -234,7 +240,7 @@ function bundledIn(
         at(
           entry,
           map.file,
-          `the "${escapeControls(entry.key)}" extension is not bundled, because it cannot be read here: ${escapeControls(cause instanceof Error ? cause.message : String(cause))}. It is mounted from \`${escapeControls(declared)}\` when the app runs, and skipped if it is not there`
+          `the "${escapeControls(entry.key)}" extension is not bundled, because it cannot be read here: ${escapeControls(cause instanceof Error ? cause.message : String(cause))}. It is mounted from \`${escapeControls(declared)}\` when the app runs, and skipped if it is not there${warning}`
         )
       );
       continue;

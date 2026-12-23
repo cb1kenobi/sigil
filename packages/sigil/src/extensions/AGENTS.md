@@ -246,7 +246,7 @@ becomes a directory or a file, for `readExtension()` and `inspectExtension()` al
   refuses to read as a path, and the way out is the same two characters in both cases.
 - **Not done, and left for what asks.** A `sigil build` that bundles a literal sigil
   extension is SIG-1012. A warning from `check` and `build` for a relative path is SIG-1015's,
-  and is deliberately silent on a bare word, which is now a package name and can be right.
+  and for a package name with no `baseDir` SIG-1415's (below).
 
 ### `NODE_PATH` and Yarn Plug'n'Play are read, because `require()` reads them (SIG-1023)
 
@@ -742,10 +742,9 @@ with `./` or `../` (or `.\` and `..\`), or is exactly `.` or `..`. That is the o
 rule is written (`isRelativeExtensionPath()`), and it is deliberately narrower than what the
 loader resolves relative today.
 
-- **A bare word is left alone.** `'extensions/shout.mjs'` is a relative path under the loader's
-  current rule and a package name under SIG-999's, which is being written in parallel. A warning
-  that has to be right under both says nothing about the spelling they disagree on, and a
-  warning that told an author to fix a package name would be one nobody could act on.
+- **A bare word is not a relative path.** `'extensions/shout.mjs'` is refused when the app runs,
+  and nothing is said about it here. A bare word that **is** a package name is warned about when
+  there is no `baseDir` (SIG-1415, below).
 - **Never on a computed value.** A call, a name, a template with a substitution, a member -- and
   an entry that a later spread may have replaced, which is what `{ shout: './x',
   ...installedExtensions(dir) }` is -- are reported as computed and not warned about: writing one
@@ -801,6 +800,41 @@ loader resolves relative today.
   of `inspect()` (two), dropping the "named anywhere else" guard (one), reading a spread-replaced
   entry as literal (one), and calling a bare word relative (eleven).
 
+### A package name with no `baseDir` is warned about (SIG-1415)
+
+With `extensions: { auth: 'acme-auth' }` and no `baseDir`, the name is looked for in
+`node_modules` from the directory the app is **run** in, so an app run inside a cloned repository
+runs that repository's `acme-auth`. `sigil check`, `sigil build` and `sigil package` said
+nothing about it, on the ground that the advice for a relative path did not apply. It does:
+`baseDir: import.meta.dirname` fixes it.
+
+- **A warning, and nothing changes at run time.** A tool that mounts the packages of the project it
+  is run in is right to do this, so the lookup is not refused.
+- **It is `checkRelativeExtensions()`, with a second kind of entry**, once per declaration, on the
+  schema and on a command module's map. Which values are names is the runtime's
+  `extensionPackageName()`.
+- **Only where no `baseDir` is seen to be set**: none written, or `undefined` or another falsy
+  literal (`SchemaExtensions.noBaseDir`). A computed one, one a spread may set, `'.'` and
+  `process.cwd()` are somebody's choice and are silent. So is a schema or a map the reader cannot
+  read at all.
+- **A command module is asked for the `baseDir` of its default export**, for its inline commands
+  too, which are given the module's directory or that and never their own. From source a module
+  loaded from a file looks beside itself and its `baseDir` is not read; **built, it is a chunk
+  with no file, and looks from the directory the app is run in** unless the export sets one
+  (measured with a package in a `node_modules` of the run directory, which ran).
+- **A bundled entry is not warned about**, since the module is inside the app. Only a command
+  module's can be bundled with no `baseDir`. A Node program or an executable in one is never
+  bundled and is warned about, and so is one the build cannot read, in the one diagnostic it
+  already gets, which says both. A schema's package name is never bundled without a `baseDir`.
+- **Not covered.** A command written inline in the schema's `commands` is not read (SIG-1033, below):
+  a built app drops its `extensions` and `sigil build` says so, and from source a package name
+  there is still looked for from the working directory, with no warning from this. A `load` that is
+  not a literal `import()` is not read. Nor is what an extension itself mounts, when the host is
+  built: its own `sigil check` is what warns it, and bundled into a host it has no module
+  directory to look from.
+- **Pinned by** the SIG-1415 cases in `packages/cli`'s `test/build/schema-extensions.test.ts`,
+  `test/build/bundled-extensions.test.ts` and `test/extension-warning.test.ts`.
+
 ### A sigil extension with a literal path is bundled into the app (SIG-1012)
 
 A path that is written down is known when the app is built, so `sigil build` reads the
@@ -831,9 +865,8 @@ build in three, and none of the decisions is the obvious one.
   into `resolution()`, which now answers `{ value, from? }` -- an absolute path, or the name and
   the directory to look from -- instead of a path. The rest are as for a relative path. **No
   `baseDir` the source states is a mount left to the app, without a warning:** the runtime looks
-  from the working directory, which is the person's and not the build's, and nothing in the
-  advice for a relative path applies (a package name is the same from source and built, which is
-  why it never warned). A package that is not installed here, or whose manifest cannot be read,
+  from the working directory, which is the person's and not the build's. That is warned about
+  (SIG-1415, below), since it is also a way for another person's package to run. A package that is not installed here, or whose manifest cannot be read,
   is the "not bundled, because it cannot be read here" warning a path gets, since an author who
   wrote a `baseDir` has said where the build should look; one that is a Node program is run
   from disk, silently. Every other spelling that is not a path the build can know -- `~/x`, a
