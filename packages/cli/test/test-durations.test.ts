@@ -1282,7 +1282,7 @@ describe('the script that reads a malformed artifact', () => {
 
   const one = ['modules', 0];
   const row = ['modules', 0, 'tests', 0];
-  /** An object that `String()` and a property lookup both throw on. */
+  /** An object that turning into a string throws on. */
   const unprintable = { toString: 1, valueOf: 1 };
   const BAD: [string, string][] = [
     ['null', 'null'],
@@ -1355,7 +1355,7 @@ describe('the script that reads a malformed artifact', () => {
     const dir = tempDir('sigil-test-durations-jobs-');
     put(dir, '8002', 'test-durations-node22-Linux-a1', JSON.stringify(old));
     // a name every plain object inherits is not an OS this script knows
-    put(dir, '8002', 'test-durations-node24-constructor-a1', broken(['platform'], 'constructor'));
+    put(dir, '8002', 'test-durations-node22-constructor-a1', broken(['platform'], 'constructor'));
     const entry = { name: 'Test on node 22 and ubuntu-latest', attempt: 1, runner: 'box' };
     writeFileSync(
       join(dir, '8002', '.jobs.json'),
