@@ -125,10 +125,6 @@ describe('updates', () => {
     });
   });
 
-  // `wait: false` is the default, and it called `worker.disconnect()` on a child
-  // spawned with three pipes and no IPC channel -- where `disconnect` is not
-  // defined -- so an ordinary fire-and-forget update check threw instead of
-  // returning
   describe('notifyInterval', () => {
     it('should not be an option, since nothing would read it', () => {
       // the type check is the assertion: the directive is an error if the property is declared
@@ -138,6 +134,10 @@ describe('updates', () => {
     });
   });
 
+  // `wait: false` is the default, and it called `worker.disconnect()` on a child
+  // spawned with three pipes and no IPC channel -- where `disconnect` is not
+  // defined -- so an ordinary fire-and-forget update check threw instead of
+  // returning
   describe('Fire and forget', () => {
     it('should return without waiting on the worker', async () => {
       const registry = await serveRegistry({ latest: '9.9.9' });
