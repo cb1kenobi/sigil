@@ -80,6 +80,16 @@ export function readGuide(slug: string): Guide {
 }
 
 /**
+ * The page last made from each file, and the source it was made from.
+ *
+ * Parsing is nearly all of what reading a page costs, and one route asks for every
+ * guide many times over: `docsPage()` goes through `markdownPages()` for each link
+ * it resolves. The files are still read on every call and the page is kept only
+ * while its source, includes and all, is the same, so `next dev` sees an edit.
+ */
+const pages = new Map<string, Guide>();
+
+/**
  * A page of markdown under `/docs/`, from its file: a guide, or About.
  *
  * @param slug - The route segment.
@@ -92,9 +102,13 @@ function readPage(slug: string, file: string, repoPath: string): Guide {
     readFileSync(file, 'utf-8').replaceAll('\r\n', '\n'),
     dirname(file)
   );
-  const { headings, lede, title } = outline(source);
+  const last = pages.get(file);
+  if (last?.source === source) {
+    return last;
+  }
 
-  return {
+  const { headings, lede, title } = outline(source);
+  const page: Guide = {
     description: lede ? describe(lede) : GUIDE_SUMMARY,
     file,
     repoPath,
@@ -103,6 +117,9 @@ function readPage(slug: string, file: string, repoPath: string): Guide {
     source,
     title: title ?? slug,
   };
+  pages.set(file, page);
+
+  return page;
 }
 
 /**
