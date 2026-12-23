@@ -253,7 +253,7 @@ export async function parse(opts: ParseOptions = {}): Promise<ParseState> {
     await processArgs(state);
     // after argv's values and before the environment's and the defaults', which
     // is where a typed value sits in that order: an input is one
-    applyInput(state, opts.input);
+    await applyInput(state, opts.input);
     await processOptions(state);
 
     // after every value exists and before any of them is judged, which is where
@@ -956,6 +956,171 @@ function declarationLabel(it: InternalOption | InternalArgument): string {
 }
 
 /**
+ * Reads a string as the declared type, which is what happens to anything argv
+ * wrote and to any string a `transform` returned. Anything else is already typed.
+ *
+ * @param value - The value.
+ * @param type - The declared data type.
+ * @returns The typed value.
+ * @throws A `UsageError` for a string the type cannot represent.
+ */
+function coerce(value: unknown, type: Parameters<typeof transformValue>[1]): unknown {
+  return typeof value === 'string' ? fromArgv(() => transformValue(value, type)) : value;
+}
+
+/**
+ * Runs one use of an option through its `transform`, for argv and for
+ * `input` alike, so that what a transform returns is treated one way.
+ *
+ * @param state - The parse state.
+ * @param option - The option.
+ * @param given - What the transform is handed: the text argv wrote, a flag's
+ * boolean, or a counter's number.
+ * @param unchanged - The value where there is no transform or it returns
+ * `undefined`.
+ * @returns The value of this use.
+ */
+async function transformOption(
+  state: ParseState,
+  option: InternalOption,
+  given: unknown,
+  unchanged: () => unknown
+): Promise<unknown> {
+  if (typeof option.transform === 'function') {
+    const result = await option.transform(given, state);
+    if (result !== undefined) {
+      return coerce(result, option.type);
+    }
+  }
+  return unchanged();
+}
+
+/**
+ * The argument's half of `transformOption()`: a transform is run once, over a
+ * variadic argument's whole list, and only there does an array it returns
+ * stay a list.
+ *
+ * @param state - The parse state.
+ * @param arg - The argument.
+ * @param given - The text, or a variadic argument's list of it.
+ * @param unchanged - The values where there is no transform or it returns
+ * `undefined`.
+ * @returns The values, in a new array: what a `transform` returned is the caller's.
+ */
+async function transformArgument(
+  state: ParseState,
+  arg: InternalArgument,
+  given: string | string[],
+  unchanged: () => unknown[]
+): Promise<unknown[]> {
+  if (typeof arg.transform === 'function') {
+    const result = await arg.transform(given, state);
+    if (result !== undefined) {
+      const results: unknown[] = arg.multiple && Array.isArray(result) ? result : [result];
+      return results.map((it) => coerce(it, arg.type));
+    }
+  }
+  return unchanged();
+}
+
+/**
+ * Judges an `input` value by `checkValue()`, the typed form.
+ *
+ * @param value - The value.
+ * @param type - The declared data type.
+ * @returns The typed value.
+ * @throws A `UsageError` for a value the type cannot hold.
+ */
+function judge(value: unknown, type: Parameters<typeof checkValue>[1]): unknown {
+  return fromArgv(() => checkValue(value, type));
+}
+
+/**
+ * The text argv would have held for an `input` value, which is what a
+ * `transform` is written to be handed.
+ *
+ * A string is that text already, and it is not judged first: argv runs the
+ * transform before the type reads the text, so a transform may make a string the
+ * type would refuse into one it takes. Anything else is judged first, because
+ * its text alone would let `5` pass for a string.
+ *
+ * @param value - The value.
+ * @param type - The declared data type.
+ * @returns The text.
+ * @throws A `UsageError` for a value that is not a string and the type cannot hold.
+ */
+function spell(value: unknown, type: Parameters<typeof checkValue>[1]): string {
+  if (typeof value === 'string') {
+    return value;
+  }
+  judge(value, type);
+  if (type === 'yesno') {
+    return value ? 'yes' : 'no';
+  }
+  if (type !== 'json' && value instanceof Date) {
+    return value.toISOString();
+  }
+  // a cycle or a `BigInt`, which only a program can pass, is a refused value and
+  // not a crash
+  return type === 'json' || typeof value === 'object'
+    ? (fromArgv(() => JSON.stringify(value)) ?? String(value))
+    : String(value);
+}
+
+/**
+ * One use of an option, given as data.
+ *
+ * @param state - The parse state.
+ * @param option - The option.
+ * @param value - The value.
+ * @returns The value of this use, typed.
+ */
+async function inputOption(
+  state: ParseState,
+  option: InternalOption,
+  value: unknown
+): Promise<unknown> {
+  const { type } = option;
+  if (typeof option.transform !== 'function') {
+    return judge(value, type);
+  }
+
+  // a flag is coerced before its transform on argv, so its transform is handed
+  // the boolean, or the counter's number
+  if (option[Internal].isFlag) {
+    const typed = judge(value, type);
+    const result = await transformOption(state, option, typed, () => typed);
+    // argv counts one use for a counter whose value is not a number
+    return type === 'count' && typeof result !== 'number' ? 1 : result;
+  }
+
+  return transformOption(state, option, spell(value, type), () => judge(value, type));
+}
+
+/**
+ * An argument given as data.
+ *
+ * @param state - The parse state.
+ * @param arg - The argument.
+ * @param values - Its members: one, unless it is variadic.
+ * @returns The members, typed.
+ */
+async function inputArgument(
+  state: ParseState,
+  arg: InternalArgument,
+  values: unknown[]
+): Promise<unknown[]> {
+  const { multiple, type } = arg;
+  const unchanged = () => values.map((it) => judge(it, type));
+  // argv never runs a transform over no positionals
+  if (typeof arg.transform !== 'function' || values.length === 0) {
+    return unchanged();
+  }
+  const texts = values.map((it) => spell(it, type));
+  return transformArgument(state, arg, multiple ? texts : texts[0]!, unchanged);
+}
+
+/**
  * Puts values given as data on their destinations, as though argv had written
  * them (SIG-721).
  *
@@ -963,9 +1128,12 @@ function declarationLabel(it: InternalOption | InternalArgument): string {
  * JSON Schema from `inputSchemas()` names its properties. It is found among the
  * running command's arguments and every option of the chain, nearest first, the
  * order argv resolves in; where an option and its negated twin share one, the
- * positive spelling decides the type. The value is judged by `checkValue()` --
- * the typed form, as a config file's is -- inside `fromArgv()`, so one it cannot
- * take is the `invalid-value` usage error a typed one would be, and it is
+ * positive spelling takes it, except that `false` is the negated twin's, as
+ * `--no-x` is. The value is judged by `checkValue()` -- the typed form, as a
+ * config file's is -- inside `fromArgv()`, so one it cannot take is the
+ * `invalid-value` usage error a typed one would be. A declared `transform` runs
+ * on it, once per member of a `multiple` option and over a variadic argument's
+ * whole list, handed what argv would have handed it (SIG-1404). The value is
  * recorded as that declaration's, so its `choices` judge it and a required
  * option or argument is satisfied by it.
  *
@@ -973,7 +1141,10 @@ function declarationLabel(it: InternalOption | InternalArgument): string {
  * @param input - The values, keyed by destination.
  * @throws A `UsageError` for a key nothing declares or a value its type rejects.
  */
-function applyInput(state: ParseState, input: Record<string, unknown> | undefined): void {
+async function applyInput(
+  state: ParseState,
+  input: Record<string, unknown> | undefined
+): Promise<void> {
   if (!input) {
     return;
   }
@@ -991,20 +1162,29 @@ function applyInput(state: ParseState, input: Record<string, unknown> | undefine
           opt[Internal].dest === dest && !opt[Internal].parserOwned && !opt[Internal].selectsFormat
       )
     );
-    const it: InternalOption | InternalArgument | undefined =
-      arg ?? sharing.find((opt) => !opt.negate) ?? sharing[0];
+    // argv writes `false` through the negated twin, so its transform and not the
+    // valued option's is the one that runs, and the value is its own to validate
+    const negated =
+      value === false ? sharing.find((opt) => opt.negate && opt[Internal].isFlag) : undefined;
+    const option = negated ?? sharing.find((opt) => !opt.negate) ?? sharing[0];
+    const it: InternalOption | InternalArgument | undefined = arg ?? option;
 
     if (!it) {
       throw new UsageError(__`Unknown option "${escapeControls(dest)}"`, 'unknown-option');
     }
 
-    const { multiple, type } = it;
-    const listed = multiple && type !== 'count';
-    state.argv[dest] = fromArgv(() =>
-      listed
-        ? (Array.isArray(value) ? value : [value]).map((member) => checkValue(member, type))
-        : checkValue(value, type)
-    );
+    const listed = it.multiple && it.type !== 'count';
+    const values: unknown[] = listed && Array.isArray(value) ? value : [value];
+    let results: unknown[];
+    if (arg) {
+      results = await inputArgument(state, arg, values);
+    } else {
+      results = [];
+      for (const member of values) {
+        results.push(await inputOption(state, option!, member));
+      }
+    }
+    state.argv[dest] = listed ? results : results[0];
     produced(state, dest, it);
   }
 }
@@ -1347,17 +1527,7 @@ async function parseArgv(state: ParseState): Promise<void> {
           }
         }
 
-        if (typeof option.transform === 'function') {
-          const result = await option.transform(value, state);
-          if (result !== undefined) {
-            value = result;
-          }
-        }
-
-        if (typeof value === 'string') {
-          const typed = value;
-          value = fromArgv(() => transformValue(typed, type));
-        }
+        value = await transformOption(state, option, value, () => coerce(value, type));
 
         emit({
           inputs,
@@ -1622,19 +1792,11 @@ export async function processArgs(state: ParseState): Promise<void> {
           state.$.length = w;
         }
 
-        if (typeof arg.transform === 'function') {
-          const result = await arg.transform(
-            (multiple ? inputs : inputs[0]) as string | string[],
-            state
-          );
-          if (result !== undefined) {
-            inputs = multiple && Array.isArray(result) ? result : [result];
-          }
-        }
-
-        // into a new array: what a `transform` returned is the caller's
-        inputs = inputs.map((input) =>
-          typeof input === 'string' ? fromArgv(() => transformValue(input, type)) : input
+        inputs = await transformArgument(
+          state,
+          arg,
+          (multiple ? inputs : inputs[0]) as string | string[],
+          () => inputs.map((input) => coerce(input, type))
         );
 
         state.argv[dest] = multiple || !Array.isArray(inputs) ? inputs : inputs[0];

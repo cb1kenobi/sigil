@@ -179,6 +179,7 @@ describe('a sigil app over MCP', () => {
       'orphan',
       'pick',
       'print',
+      'read',
       'status',
       'tags',
       'wait',
@@ -270,6 +271,19 @@ describe('a sigil app over MCP', () => {
 
     const fine = await callTool(client, 'fail', { port: 8080 });
     expect(fine.structuredContent).toEqual({ port: 8080 });
+  });
+
+  it("should run a transform over a call's arguments, and report what it throws", async () => {
+    const client = await connect();
+
+    const refused = await callTool(client, 'read', { path: '../x' });
+    expect(refused.isError).toBe(true);
+    expect(refused.structuredContent).toEqual({
+      error: { code: 'invalid-value', message: 'The path may not contain ..', name: 'UsageError' },
+    });
+    expect((await callTool(client, 'read', { path: 'x' })).structuredContent).toEqual({
+      path: 'x',
+    });
   });
 
   it('should answer a protocol mistake with the JSON-RPC error for it', async () => {
