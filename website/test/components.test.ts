@@ -68,7 +68,7 @@ describe('the components list', () => {
   });
 
   it('should list every export of a component subpath, the plumbing the barrel leaves off too', async () => {
-    // SIG-1394: `isAbort()` is on `./components/keys` alone, and nothing asked about it
+    // SIG-1394: `isAbort()` is on no components subpath but `keys`, and not on the barrel
     const where = listings();
     const missing: string[] = [];
     for (const subpath of componentSubpaths) {

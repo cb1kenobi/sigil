@@ -250,7 +250,8 @@ module page is made of. `test/modules.test.ts` holds the page to every export of
 the subpath. `HELPERS` is not drawn anywhere: a name listed there is accounted
 for, not documented.
 
-A `sigil add` entry is reached from a component's page as its `registry`, or,
-where that page's `registry` is already another entry (`spinner-frames` beside
-`spinner`), as a `sigil add` command written in its `lede`.
-`test/components.test.ts` fails on an entry that is neither.
+A component page's `registry` becomes a `sigil add` command in its Markdown copy
+(`componentMarkdown()`) and not on the HTML page. `spinner-frames` sits beside
+`spinner`, which is that page's `registry`, so it is a `sigil add` command in the
+`lede`, which both forms show. `test/components.test.ts` fails on an entry that is
+neither a `registry` nor named in a lede.
