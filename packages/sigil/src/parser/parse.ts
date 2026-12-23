@@ -1060,8 +1060,10 @@ function spell(value: unknown, type: Parameters<typeof checkValue>[1]): string {
   if (type !== 'json' && value instanceof Date) {
     return value.toISOString();
   }
+  // a cycle or a `BigInt`, which only a program can pass, is a refused value and
+  // not a crash
   return type === 'json' || typeof value === 'object'
-    ? (JSON.stringify(value) ?? String(value))
+    ? (fromArgv(() => JSON.stringify(value)) ?? String(value))
     : String(value);
 }
 

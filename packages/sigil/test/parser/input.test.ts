@@ -334,6 +334,13 @@ describe('input runs a transform as argv does', () => {
     expect(result).toMatchObject({ code: 'invalid-value', name: 'UsageError', seen: [] });
   });
 
+  it('should refuse a value with no JSON text rather than crash', async () => {
+    const data: Record<string, unknown> = {};
+    data.self = data;
+    const result = await outcome(option('--data <j>', { type: 'json' }), { input: { data } });
+    expect(result).toMatchObject({ code: 'invalid-value', name: 'UsageError', seen: [] });
+  });
+
   it('should not run a transform over a variadic argument given no members', async () => {
     // argv never does: with no positional there is nothing to hand it
     const result = await outcome(argument('[n...]', {}, noParent), { input: { n: [] } });
