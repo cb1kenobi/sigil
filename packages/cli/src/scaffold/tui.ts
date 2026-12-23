@@ -24,7 +24,7 @@
  * right for one.
  */
 
-import type { Language, Layout, Linter, Manager } from './index.ts';
+import type { AnyManager, Language, Layout, Linter } from './index.ts';
 
 /** The template syntax the component is written in. */
 export type Syntax = 'jsx' | 'ui';
@@ -145,7 +145,7 @@ export interface TuiApp {
   /** The linter it was set up with, which the other-syntax command carries over. */
   readonly linter: Linter;
   /** The package manager it was set up with, likewise. */
-  readonly manager: Manager;
+  readonly manager: AnyManager;
   /** The app's name. */
   readonly name: string;
   /** The syntax it was written in. */
