@@ -41,12 +41,11 @@ function segmentConfig(file: string): SegmentConfig {
       continue;
     }
 
-    for (const specifier of node.specifiers) {
-      if (
-        specifier.exported.type === 'Identifier' &&
-        specifier.exported.name === 'generateStaticParams'
-      ) {
-        config.generatesParams = true;
+    for (const { exported } of node.specifiers) {
+      if (exported.type === 'Identifier') {
+        // read as "says nothing", a page closed this way would pass an open card
+        assert.notEqual(exported.name, 'dynamicParams', `${file}: write dynamicParams out`);
+        config.generatesParams ||= exported.name === 'generateStaticParams';
       }
     }
 
@@ -56,7 +55,11 @@ function segmentConfig(file: string): SegmentConfig {
     } else if (declaration?.type === 'VariableDeclaration') {
       for (const { id, init } of declaration.declarations) {
         if (id.type === 'Identifier' && id.name === 'dynamicParams') {
-          config.closed = init?.type === 'Literal' && init.value === false;
+          assert.ok(
+            init?.type === 'Literal' && typeof init.value === 'boolean',
+            `${file}: write dynamicParams as true or false`
+          );
+          config.closed = !init.value;
         }
       }
     }
@@ -106,7 +109,7 @@ function audit(app: string): { cards: string[]; problems: string[] } {
 
     for (const entry of entries) {
       if (entry.isDirectory()) {
-        walk(join(dir, entry.name), dynamic || entry.name.startsWith('['), closedHere);
+        walk(join(dir, entry.name), dynamic || entry.name.includes('['), closedHere);
       }
     }
   };
@@ -120,9 +123,9 @@ describe('metadata images of dynamic routes', () => {
   after(() => rmSync(scratch, { recursive: true, force: true }));
 
   let trees = 0;
-  function tree(files: Record<string, string>): string {
+  function tree(files: Record<string, string>, segment = '[name]'): string {
     const app = join(scratch, String(trees++));
-    const route = join(app, '[name]');
+    const route = join(app, segment);
     mkdirSync(route, { recursive: true });
     for (const [name, source] of Object.entries(files)) {
       writeFileSync(join(route, name), source);
@@ -172,6 +175,23 @@ describe('metadata images of dynamic routes', () => {
 
   it('should hold a card to a setting its page takes from a layout', () => {
     const app = tree({ 'layout.tsx': closed, 'page.tsx': '', 'opengraph-image.tsx': params });
+
+    assert.equal(audit(app).problems.length, 1);
+  });
+
+  it('should refuse a setting it cannot read, rather than read it as open', () => {
+    for (const page of [
+      "export { dynamicParams } from './config';\n",
+      'export const dynamicParams = false as const;\n',
+    ]) {
+      const app = tree({ 'page.tsx': page, 'opengraph-image.tsx': params });
+
+      assert.throws(() => audit(app), /dynamicParams/);
+    }
+  });
+
+  it('should see an intercepted dynamic segment', () => {
+    const app = tree({ 'page.tsx': closed, 'opengraph-image.tsx': params }, '(.)[name]');
 
     assert.equal(audit(app).problems.length, 1);
   });

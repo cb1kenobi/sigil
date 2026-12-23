@@ -255,7 +255,8 @@ takes from the page.
 segment that does not agree with its page (or with a layout above it that closes the page), is
 closed with no `generateStaticParams`, or has no page beside it. A committed image
 (`opengraph-image.png`) under a closed page fails too, since it has no way to say anything. It reads
-the literal declaration, so a setting reached by re-export is not counted.
+the written-out `true` or `false` only, and fails on a `dynamicParams` it cannot read (a re-export,
+`false as const`), because a page read as saying nothing would pass an open card.
 
 `images: { unoptimized: true }` in `next.config.ts` turns off `/_next/image`, which nothing used
 and which resized and cached on request. A change that brings in `next/image` gets unoptimized
@@ -263,5 +264,6 @@ images, and removing the setting to change that brings the endpoint back. No tes
 
 **What this does not cover:** the known pages and cards are still copied into
 `.next/server/route-cache` as they are first asked for, which the number of pages bounds, and a
-dynamic page that never says `dynamicParams = false` renders any name on request -- the test holds
-a card to its page, not a page to being closed.
+dynamic page or `route.ts` that never says `dynamicParams = false` renders any name on request --
+the test holds a card to its page, not a page or a handler to being closed. A `sitemap.ts` under a
+dynamic segment is a route of its own in the same way and is not walked; there is none.
