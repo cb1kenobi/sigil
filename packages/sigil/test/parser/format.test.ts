@@ -1472,6 +1472,66 @@ describe('a serialized error', () => {
   });
 });
 
+describe('--json writing C1 control and bidi characters raw', () => {
+  /** `DEL`, C1 and the twelve bidi controls, as code points. */
+  const escaped = [
+    0x7f, 0x80, 0x85, 0x9b, 0x9f, 0x61c, 0x200e, 0x200f, 0x202a, 0x202b, 0x202c, 0x202d, 0x202e,
+    0x2066, 0x2067, 0x2068, 0x2069,
+  ];
+  /** What stays raw: a joined emoji, a variation selector, and the line separators. */
+  const kept = String.fromCodePoint(
+    0x1f468,
+    0x200d,
+    0x1f469,
+    0x2764,
+    0xfe0f,
+    0x200b,
+    0xad,
+    0xfeff,
+    0xa0,
+    0x2028,
+    0x2029
+  );
+  const raw = String.fromCodePoint(...escaped);
+  const spelled = escaped.map((code) => `\\u${code.toString(16).padStart(4, '0')}`).join('');
+
+  it('should escape them in keys and values, and parse to the same value', async () => {
+    const data = { [raw]: [raw, kept], nested: { [kept]: `a\\${raw}\n` } };
+    const schema: Schema = {
+      commands: { list: { format: true, run: () => data } },
+      name: 'mycli',
+    };
+
+    const { out } = await run(['list', '--json'], schema);
+
+    expect(JSON.parse(out)).toEqual(data);
+    expect(out).toContain(`"${spelled}": [`);
+    expect(out).toContain(`"${kept}": "a\\\\${spelled}\\n"`);
+    for (const code of escaped) {
+      expect(out).not.toContain(String.fromCodePoint(code));
+    }
+  });
+
+  it('should escape them in a serialized error too', async () => {
+    const schema: Schema = {
+      commands: {
+        list: {
+          format: true,
+          run: () => {
+            throw new CLIError(`no such file: ${raw}${kept}`);
+          },
+        },
+      },
+      name: 'mycli',
+    };
+
+    const { err } = await run(['list', '--json'], schema);
+
+    expect(err).toContain(`no such file: ${spelled}${kept}`);
+    expect(JSON.parse(err).error.message).toBe(`no such file: ${raw}${kept}`);
+  });
+});
+
 describe('the quiet implication', () => {
   /**
    * The whole reason this waited on the quiet axis: a spinner interleaved with

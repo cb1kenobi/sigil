@@ -49,6 +49,19 @@ detection, and the serialized error is `renderError()`'s third form.
   which is also the better answer: a serializer that did I/O could fail half way
   through writing an answer it had already begun.
 
+- **The built-in `json` escapes what acts or reorders, and nothing else**
+  (SIG-1411). `JSON.stringify` leaves `DEL`, C1 and the bidi controls
+  (`\p{Bidi_Control}`: U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to
+  U+2069) raw, so `escapeReorderingJson()` writes them as `\u` escapes over the
+  finished document, keys included, and the parsed value is the same. Chris's
+  call is that joiners, variation selectors and the other invisible characters
+  stay raw, so a joined emoji prints unchanged, which is why it is not
+  `escapeUnsafeJson()`: that one is for a printed schema and escapes all of
+  them. **U+2028 and U+2029 stay raw** for the same rule: they are neither
+  control characters nor bidi controls, and JSON and JavaScript both accept them
+  in a string. An app's own serializer, a `json` of its own included, is not
+  touched.
+
 - **`json` ships and nothing else does.** `JSON.stringify` is free, so the
   zero-dependency constraint is untouched, and `yaml`, `xml`, `csv` and `tsv` are
   the app's to register -- the same division the config stores draw. An entry
