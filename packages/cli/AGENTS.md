@@ -3204,8 +3204,9 @@ makes it testable with a fixture directory and no bundler at all.
   `build --no-clean` would take -- the one way it is stricter, deliberately: a
   file that needs a flag on every build is one whose `check` should say so), a
   module in the graph that `inspect()` never read, which `clean()` refuses
-  once the bundle exists, and `package`'s refusal of `build.external` and its
-  own `package.out`. `build.external` is **not** reported as a warning or an
+  once the bundle exists, and `package`'s refusal of `build.external`.
+  A `package.out` the file names is asked the same question as `build.out`
+  (SIG-1399). `build.external` is **not** reported as a warning or an
   error: `build` accepts it and only `package` refuses it, so either would fail
   an app that never packages, and `check` has no tier between the two that
   says "fine to build, not to package". The echoed values in those messages are
@@ -5243,6 +5244,39 @@ other is refused with numbers.
   helper's own call, and `update-check.test.ts`'s two, since it copies
   `package.json` and `src` alone into variants under the fixture's own `out/`. The fixture walk in `cli.test.ts` is the same race on `readdirSync`
   and was fixed there earlier by skipping `node_modules`.
+
+- **A directory `sigil.json` named is emptied only inside the app, and a typed
+  one anywhere (SIG-1399).** `build.out` and `package.out` may be absolute or
+  climb, so a cloned repository could make a plain `sigil build` or `sigil
+  package` delete any directory its reader can write -- `"out": "../Documents"`
+  -- with no `node_modules` installed and before a line of the repository had
+  run; `"out": "link/sub"` did it through a link in the app, and `sigil check`
+  passed both. An outside `--out` was allowed because a sibling is an ordinary
+  place to build into, which holds for a flag somebody typed and not for a value
+  read from a file. So when the file chose the directory and cleaning is on,
+  `assertCleanable()` also requires it to be inside the app (`guard.fromFile`),
+  and the message says to pass `--out`. It is one function for `build`,
+  `package` and `check`, and it is asked after the two older refusals, so the
+  app, its parents and a directory of source keep their own messages.
+
+  **What is asked about is what `rmSync()` would remove, by real path**: every
+  link on the way followed (`landsAt()`) and one at the end not, because
+  removing that unlinks it. So a `dist` that is itself a link still works
+  wherever it points, while `link/sub` is judged where `link` leads and a link
+  _outside_ the app pointing into it is refused. The app's root is compared by
+  real path too, so an app reached through a link is inside itself, and by
+  spelling as well, for the path the file system cannot resolve (under a file, a
+  link loop), where there is nothing to remove either. `clean()` removes the
+  path the check returned rather than resolving the name a second time, and
+  asks again just before it does.
+
+  What it costs: `"out": "../dist"` in `sigil.json` no longer builds without
+  `--out`. What it does not cover: `--no-clean` still writes the file's bundle
+  or binaries wherever it says, over files of the same names; `--out dist` is
+  indistinguishable from no flag (the rule in the flag table of the guide), so
+  it does not override a file that points outside and is refused; and
+  `reference.out`, `reference.snapshot` and `components` are writes rather
+  than removals and are not held to it. Pinned in `test/out-inside-app.test.ts`.
 
 - **`sigil build` empties its output directory, and refuses the one that would
   hurt.** A build that leaves the last one behind publishes the union of every
@@ -10283,9 +10317,10 @@ about what a valid app is would be the worse half of the feature.
   `package` needed them, and the move paid for itself immediately: `package`
   shipped a private copy of `clean()` for an afternoon that refused an `--out`
   **outside** the app, because `relative()` starting with `..` reads as "outside"
-  and was treated as "above". Only the second is dangerous, and a sibling
-  directory is an ordinary place to build into. `build`'s rule -- refuse an
-  `--out` that is the app root or an ancestor of it -- is now the only rule.
+  and was treated as "above". For a typed `--out` only the second is dangerous,
+  and a sibling directory is an ordinary place to build into. `build`'s rules
+  are now the only rules, including the one for a directory `sigil.json` named,
+  which may not be outside the app (SIG-1399).
 
 - **The binaries go to `release/` and the bundle does not go with them, because
   sharing `dist/` meant the two commands destroyed each other's output.**
