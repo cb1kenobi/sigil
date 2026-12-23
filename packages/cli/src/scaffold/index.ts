@@ -837,7 +837,7 @@ function linterConfig(
  * itself.
  *
  * @param opts - What was chosen: the app's name, which is also its bin, and the
- *   manager and pnpm version its commands are spelled with.
+ *   manager and its version, which its commands are spelled with.
  * @returns The workflow.
  */
 function releaseWorkflow(opts: ScaffoldOptions): string {

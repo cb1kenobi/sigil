@@ -375,7 +375,7 @@ const newApp: AnyCommand = command({
       bin,
       member: workspace !== undefined,
       nestedBiome: workspace !== undefined && rootHasBiome(workspace.root),
-      // only a standalone pnpm app reads it, so the others do not pay for a process
+      // only a standalone pnpm or vlt app reads it, so the others do not pay for a process
       managerVersion:
         (pm === 'pnpm' || pm === 'vlt') && !workspace ? installedVersion(pm) : undefined,
       syntax,

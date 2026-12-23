@@ -897,7 +897,7 @@ describe('the release workflow', () => {
     });
   });
 
-  describe('which pnpm the workflow installs (SIG-418)', () => {
+  describe('which pnpm or vlt the workflow installs (SIG-418, SIG-1412)', () => {
     it('should install the exact pnpm it was given, and say so in package.json', () => {
       const given = { managerVersion: '9.15.4' };
       expect(files(given).get('.github/workflows/release.yml')).toContain(
@@ -915,6 +915,7 @@ describe('the release workflow', () => {
       const given = { manager: 'npm' as const, managerVersion: '9.15.4' };
       expect(json('package.json', given)).not.toHaveProperty('packageManager');
       expect(files(given).get('.github/workflows/release.yml')).not.toContain('9.15.4');
+      expect(files(given).get('.github/workflows/release.yml')).not.toContain('--global');
     });
 
     it('should install the exact vlt it was given, and write no packageManager (SIG-1412)', () => {
@@ -930,7 +931,7 @@ describe('the release workflow', () => {
     });
 
     it.each(['12', '^12.1.0', 'latest', '12.1', 'pnpm@12.1.0', '12.1.0+sha512.abc', ''])(
-      'should refuse %j, which pnpm would not switch to',
+      'should refuse %j, which is not one exact version',
       (managerVersion) => {
         expect(isExactVersion(managerVersion)).toBe(false);
         for (const manager of ['pnpm', 'vlt'] as const) {
