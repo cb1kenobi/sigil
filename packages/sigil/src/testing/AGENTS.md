@@ -1098,6 +1098,23 @@ prompt, and a full-screen app.
   `@ttylabs/sigil/components/<file>` the recommended import, and `guides.test.ts`
   refuses a guide block that imports from the barrel, as the website already
   does for the component pages' examples.
+- **`agent-friendly.md` is replayed, and needed four things the other guides did not
+  (SIG-1393).** It is the guide a program is most likely to read. A trailing
+  `< /dev/null` is dropped from a step's argv, since every step's stdin is already
+  there. `Guide.exits` holds each run to the exit code the prose claims, which no
+  transcript shows. `$ npx sigil reference --skill` is a `reference` step, run from
+  source and compared whole (its summary opens with a blank line, so the page shows
+  one). An `md` block with `title="<path>"` has to quote whole lines of the file that
+  step wrote, each on its own rather than as one run, since the page picks rows of a
+  table. The page was reordered rather than given a hidden fixture: its `schema`
+  transcript is of `deploy`, so `deploy.ts` has to come before it, for a reader too.
+  Its `sigil mcp` session is a `text` block and not a shell transcript, so
+  `guides.test.ts` sends the calls to a real server over `examples/hello` and matches
+  what the page shows under each, reading the pid as the page's. It waits for the
+  status line and reads the screen rather than trusting `app_keys`' settle on a loaded
+  machine, and it is skipped on Windows, where ConPTY says where the cursor was last.
+  The `sh` blocks (`npm install`, `claude mcp add`) need a network or another
+  program and print nothing.
 - **It sits third in `GUIDE_SLUGS`, after Getting started and Building a
   full-screen app and before the parser reference.** Its recipes test both
   kinds of app those two build, and both end in a "Test it" section that points
