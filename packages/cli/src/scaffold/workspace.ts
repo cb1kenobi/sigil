@@ -570,6 +570,14 @@ export function rootLinterConfig(root: string): string | undefined {
 }
 
 /**
+ * Whether a workspace's root has a Biome configuration, beside any other linter's, since Biome
+ * refuses a second one below it that does not say `"root": false`.
+ */
+export function rootHasBiome(root: string): boolean {
+  return ['biome.json', 'biome.jsonc'].some((name) => existsSync(join(root, name)));
+}
+
+/**
  * Whether a Yarn workspace is installed with Plug'n'Play, which the toolchain does not read.
  *
  * Yarn 2 and later use it unless `.yarnrc.yml` says otherwise; Yarn 1 has none.

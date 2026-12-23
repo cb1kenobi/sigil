@@ -6949,7 +6949,8 @@ are refused where `package.json` has no `workspaces`: the root is another
 manager's, and adding the list would give the repository a second one. A manager
 nothing names is asked about, and
 under `--yes` refused when several are installed. A directory a `!` glob
-excludes is refused and the glob is not removed. `--dir` and `--cwd` are taken
+excludes is refused as soon as it is known, before the other questions, and at
+the prompt when it is typed there; the glob is not removed. `--dir` and `--cwd` are taken
 at their word, inside another package included; only the offered places avoid
 that. `--pm` accepts `bun` and `yarn` only to name what a workspace uses.
 
@@ -6963,7 +6964,8 @@ the manifest's `name` and the titles of `README.md` and `AGENTS.md`. The reserve
 **What a member is not given.** No repository, no `packageManager`, no
 `.github/`, which GitHub reads only at the root, and no linter setup when the
 root has a linter's or a formatter's config, unless `--linter` was typed. A
-typed `biome` under a root `biome.json` gets `"root": false`.
+typed `biome` under a root `biome.json` or `biome.jsonc` gets `"root": false`,
+whatever other linter's config is beside it.
 
 **The install is one, at the root.** Yarn is never run, so its commands are
 unmeasured, and Plug'n'Play is refused. A package that did not become a member

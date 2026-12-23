@@ -208,8 +208,14 @@ describe('sigil new in a pnpm workspace', { timeout: SPAWNED }, () => {
     expect(result.stdout).toContain('pnpm run dev --help');
   });
 
-  it('should take a linter that was asked for, over the one the root has', () => {
-    const root = pnpm({ 'biome.json': '{}' });
+  it.each([
+    ['biome.json'],
+    ['biome.jsonc'],
+    // the root's first linter is not Biome, and Biome refuses the second file all the same
+    ['eslint.config.js', 'biome.json'],
+    ['.prettierrc', 'biome.jsonc'],
+  ])('should take a linter that was asked for, over the root with %s %s', (...configs) => {
+    const root = pnpm(Object.fromEntries(configs.map((name) => [name, '{}'])));
     const result = run(root, ['tool', '--dir', 'packages/tool', '--linter', 'biome', ...QUIET]);
 
     expect(result.status).toBe(0);
@@ -273,10 +279,13 @@ describe('sigil new in a pnpm workspace', { timeout: SPAWNED }, () => {
   it('should refuse a directory the workspace leaves out, before writing', () => {
     const yaml = "packages:\n  - packages/*\n  - '!packages/tool'\n";
     const root = pnpm({ 'pnpm-workspace.yaml': yaml });
-    const result = run(root, ['tool', '--dir', 'packages/tool', ...QUIET]);
+    // no `--yes`, so a question asked first would fail for want of a terminal
+    const result = run(root, ['tool', '--dir', 'packages/tool', '--no-install']);
 
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain('!packages/tool');
+    expect(result.stderr).toContain(
+      'packages/tool is left out of the workspace by "!packages/tool"'
+    );
     expect(existsSync(join(root, 'packages', 'tool'))).toBe(false);
   });
 
@@ -506,6 +515,21 @@ describe('the questions in a workspace', { timeout: SPAWNED }, () => {
     expect(out).not.toContain('Which linter');
     expect(code).toBe(0);
     expect(manifest(root, 'apps/cli').bin).toEqual({ acme: './dist/acme.mjs' });
+  });
+
+  it('should refuse a typed directory the workspace leaves out, at the prompt', async () => {
+    const root = pnpm({
+      '.oxlintrc.json': '{}',
+      'pnpm-workspace.yaml': "packages:\n  - packages/*\n  - '!packages/tool'\n",
+    });
+    // `cli/` is the first choice and `another path` the second; Ctrl-U clears the refused one
+    const keys = ['\u001b[B', '\r', 'packages/tool', '\r', '\u0015', 'packages/other', '\r'];
+    const { code, out } = await prompted(root, ['tool', ...ASKED], keys);
+
+    expect(out).toContain('packages/tool is left out of the workspace');
+    expect(code).toBe(0);
+    expect(existsSync(join(root, 'packages', 'tool'))).toBe(false);
+    expect(manifest(root, 'packages/other').name).toBe('tool');
   });
 
   it('should leave the file alone and print the line when the edit is declined', async () => {

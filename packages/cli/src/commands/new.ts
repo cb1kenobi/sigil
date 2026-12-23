@@ -64,9 +64,11 @@ import {
   fromRoot,
   membership,
   type Members,
+  type Membership,
   membersOf,
   packageAbove,
   realTarget,
+  rootHasBiome,
   rootLinterConfig,
   simplePlaces,
   usesPnp,
@@ -340,6 +342,12 @@ const newApp: AnyCommand = command({
     if (taken) {
       throw new CLIError(taken);
     }
+    // here and not with the edit below, so that nothing is answered for a directory that
+    // cannot be used
+    const left = workspace && exclusionProblem(workspace, dir);
+    if (left) {
+      throw new CLIError(`${left}. Choose another directory with --dir, or pass --no-workspace.`);
+    }
 
     const bin = await askBin(argv, yes, name, workspace?.root);
     const language = await askLanguage(argv, yes);
@@ -365,7 +373,7 @@ const newApp: AnyCommand = command({
       name,
       bin,
       member: workspace !== undefined,
-      nestedBiome: workspace !== undefined && /^biome\.jsonc?$/.test(inherited ?? ''),
+      nestedBiome: workspace !== undefined && rootHasBiome(workspace.root),
       // only a standalone pnpm app reads it, so the others do not pay for a process
       pnpmVersion: pm === 'pnpm' && !workspace ? installedPnpmVersion() : undefined,
       syntax,
@@ -424,7 +432,7 @@ const newApp: AnyCommand = command({
         // it is not wrapped, since the terminal does that and a hard break at
         // 88 columns is wrong at every other width
         (tui && syntax === 'jsx'
-          ? `\nThe app is in JSX, so \`dev\` builds it before it runs. The Sigil UI template is the build-free alternative: \`${otherSyntaxCommand({ language, layout, linter, manager: pm, name: bin, syntax, tui })}\`\n`
+          ? `\nThe app is in JSX, so \`dev\` builds it before it runs. The Sigil UI template is the build-free alternative: \`${otherSyntaxCommand({ language, layout, linter, manager: pm, name, syntax, tui })}\`\n`
           : '')
     );
   },
@@ -567,13 +575,14 @@ async function askPlace(workspace: WorkspaceOf, name: string, yes: boolean): Pro
 
   const typed = await textPrompt({
     message: 'Which directory, from the workspace root?',
-    validate: (value) => placeProblem(root, value.trim()),
+    validate: (value) => placeProblem(workspace, value.trim()),
   });
   return resolve(root, typed.trim());
 }
 
 /** What is wrong with a directory typed at the prompt. */
-function placeProblem(root: string, typed: string): string | undefined {
+function placeProblem(workspace: WorkspaceOf, typed: string): string | undefined {
+  const { root } = workspace;
   const dir = resolve(root, typed);
   const path = fromRoot(root, dir);
   if (typed === '' || path === '' || path === '..' || path.startsWith('../') || isAbsolute(path)) {
@@ -581,7 +590,7 @@ function placeProblem(root: string, typed: string): string | undefined {
   }
   const holder = packageAbove(root, dirname(dir));
   return holder === undefined
-    ? (dirProblem(dir) ?? parentProblem(dirname(dir)))
+    ? (dirProblem(dir) ?? parentProblem(dirname(dir)) ?? exclusionProblem(workspace, dir))
     : `${fromRoot(root, holder)} is a package, so the new one cannot go inside it`;
 }
 
@@ -634,7 +643,7 @@ function rootName(root: string | undefined): string | undefined {
 
 /** How the new package comes to be a member, settled before anything is written. */
 interface Plan {
-  readonly state: 'absent' | 'member' | 'unknown';
+  readonly state: Membership;
   /** The directory, from the root. */
   readonly path: string;
   readonly members: Members;
@@ -644,29 +653,34 @@ interface Plan {
   readonly add: boolean;
 }
 
+/** Whether the workspace covers a directory, and the file that says so. */
+function membershipOf({ root, manager }: WorkspaceOf, dir: string) {
+  const path = fromRoot(root, realTarget(dir));
+  const members = membersOf(root, manager);
+  const nested = packageAbove(root, dirname(join(root, path))) !== undefined;
+  return { path, members, ...membership(members.patterns, path, manager, nested) };
+}
+
+/** What is wrong with a directory that a `!` glob takes out of the workspace. */
+function exclusionProblem(workspace: WorkspaceOf, dir: string): string | undefined {
+  const { glob, members, path, state } = membershipOf(workspace, dir);
+  return state === 'excluded'
+    ? `${path} is left out of the workspace by "${glob}" in ${members.file}`
+    : undefined;
+}
+
 /**
  * Settles the workspace file: nothing to do, an edit that was agreed to, or a line to print.
  *
  * @param workspace - The workspace.
- * @param dir - The new package's directory.
+ * @param dir - The new package's directory, which no glob excludes.
  * @param yes - Whether the edit is agreed to already.
  * @returns The plan.
  */
 async function planMembership(workspace: WorkspaceOf, dir: string, yes: boolean): Promise<Plan> {
-  const { root, manager } = workspace;
-  const path = fromRoot(root, realTarget(dir));
-  const members = membersOf(root, manager);
-  const nested = packageAbove(root, dirname(join(root, path))) !== undefined;
-  const { state, glob } = membership(members.patterns, path, manager, nested);
-
-  if (state === 'excluded') {
-    throw new CLIError(
-      `${path} is left out of the workspace by "${glob}" in ${members.file}. Choose another directory with --dir, or pass --no-workspace.`
-    );
-  }
-
-  const plan = { path, members, state, ...(glob !== undefined && { glob }) };
-  if (state !== 'absent' || !canAddMember(root, members, path)) {
+  const plan = membershipOf(workspace, dir);
+  const { members, path } = plan;
+  if (plan.state !== 'absent' || !canAddMember(workspace.root, members, path)) {
     return { ...plan, add: false };
   }
   if (yes) {
