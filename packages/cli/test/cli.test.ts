@@ -852,7 +852,9 @@ describe('@ttylabs/cli', () => {
 
       // the expression, evaluated: what it uses of GitHub's syntax means the same
       // in JavaScript once a missing property is null rather than an error
-      const line = jobs[1].head.find((l) => l.includes('runs-on:')) ?? '';
+      const line =
+        jobs.find(({ job }) => job === 'test.yml test')?.head.find((l) => l.includes('runs-on:')) ??
+        '';
       const expression = /^ {4}runs-on: \$\{\{ (.+) \}\}$/.exec(line)?.[1] ?? '';
       expect(expression).not.toBe('');
       const evaluate = new Function(
@@ -877,6 +879,10 @@ describe('@ttylabs/cli', () => {
       expect(runsOn()).toStrictEqual(['self-hosted']);
       expect(runsOn(pull('cb1kenobi', false))).toStrictEqual(['self-hosted']);
       expect(runsOn(pull('stranger', true))).toBe('macos-latest');
+      // a platform with no machine of its own, whose matrix entry has no labels
+      expect(
+        evaluate({ event: {} }, { os: 'ubuntu-latest', 'self-hosted': undefined }, JSON.parse)
+      ).toBe('ubuntu-latest');
       // with somebody else as the actor, as after a push to the bot's branch
       expect(runsOn(pull('dependabot[bot]', false))).toBe('macos-latest');
     });

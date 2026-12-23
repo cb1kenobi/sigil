@@ -2964,10 +2964,12 @@ was a place on the machine and not a way to publish. `runs-on` in `test.yml` now
 `github.event.pull_request.user.login`, the pull request's author, which stays `dependabot[bot]`
 after somebody else pushes to the branch, as `github.actor` would not. It costs three hosted
 macOS jobs for each update, at a median of 14.4 minutes. What it does not cover: a merged update
-is `main`, which runs self-hosted on the push and in every pull request after it; a `Benchmarks`
+is `main`, which runs self-hosted on the push and in every pull request after it, and these
+updates have been merged within hours of opening; a `Benchmarks`
 run somebody starts by hand on a Dependabot branch, which is that person's choice; a pull request
 somebody else opens from a Dependabot branch; and another bot that pushes branches here, which
 would need its own name. The job-started hook lets these through, being this repository's own.
 `should keep a fork and a dependency bot off the self-hosted runners` in
 `packages/cli/test/cli.test.ts` evaluates the expression over each event, and names the
-self-hosted jobs, so that a new one has to answer the same question.
+jobs whose `runs-on` says `self-hosted`, so that a new one has to answer the same question; a job
+that reached a machine by its other labels alone would not be listed.
