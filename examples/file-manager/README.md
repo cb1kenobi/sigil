@@ -89,7 +89,7 @@ another key cannot give back.
 | Anything else     | A note: an empty file, a socket or a device, a link to nothing                   |
 
 Only the top of a file is read: 64 KB, and the first 1,000 lines of that. A PNG
-over 8 MB is not decoded. A socket, a FIFO or a device is never opened, since
+over 8 MB, or of more than 2^25 pixels, is not decoded. A socket, a FIFO or a device is never opened, since
 reading a FIFO waits for a writer that may never come. Every control character
 in a name or a file is drawn as `�` rather than left out, so a name with an
 escape in it does not look like a different name.

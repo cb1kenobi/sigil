@@ -13,6 +13,7 @@ import { image, imageView } from '../../src/components/image.js';
 import { arrange, box, type Element, paint, resolveStyles, text } from '../../src/element/index.js';
 import { decodePng, encodePng, type RgbaImage } from '../../src/png/index.js';
 import { Cascade, parseStylesheet, Restyler } from '../../src/style/index.js';
+import { IEND, ihdr, png } from '../png/helpers.js';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
@@ -169,6 +170,19 @@ describe('imageView()', () => {
     expect({ height, width }).toEqual({ height: 4, width: 16 });
     grid(box({ 'align-items': 'flex-start' }, element), 60, 20);
     expect(element.box).toMatchObject({ height: 4, width: 16 });
+  });
+
+  it('should take a maxPixels for the PNG it decodes, to lower the limit or raise it', () => {
+    const small = encodePng(picture(2, 2, () => RED));
+    expect(() => imageView(small, { maxPixels: 3 })).toThrow('that maxPixels allows');
+    expect(() => image(small, { colorLevel: 0, maxPixels: 3 })).toThrow('that maxPixels allows');
+    expect(imageView(small, { maxPixels: 4 })).toMatchObject({ width: 2 });
+    // over the default, with no image data: getting as far as missing it is
+    // what says the limit was lifted
+    const large = png(ihdr(8193, 8192), IEND);
+    expect(() => imageView(large)).toThrow('that maxPixels allows');
+    expect(() => imageView(large, { maxPixels: Infinity })).toThrow('there is no IDAT chunk');
+    expect(() => image(large, { maxPixels: Infinity })).toThrow('there is no IDAT chunk');
   });
 
   it('should refuse a size that is not a whole number of cells', () => {

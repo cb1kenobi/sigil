@@ -156,7 +156,7 @@ export const SIGIL_KEYS: readonly string[] = [
   'OK',
   'Options:',
   'Order: {0}',
-  'PNG too large: {0}x{1} pixels is more than the {2} allowed',
+  'PNG too large: {0}x{1} pixels is more than the {2} that maxPixels allows',
   'PNG too large: {0}x{1} pixels is more than this runtime can hold',
   'PowerShell answered {0}',
   'PowerShell is in Constrained Language Mode, which cannot run the script that moves an item to the Recycle Bin',

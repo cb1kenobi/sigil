@@ -97,8 +97,8 @@ screenshot writes. SIG-114.
   size of the image. Measured: 64 MiB of zeros in a 1x1 image is refused in
   well under the test's one-second bound. But IHDR is attacker-controlled too,
   and a 65536 by 65536 header asks for 16 GiB of RGBA in 33 bytes -- so
-  `maxPixels`, default 2^28 (a 16384-square image, 1 GiB of RGBA), is checked
-  against IHDR before anything is inflated or allocated. A default rather than
+  `maxPixels`, default 2^26 (an 8192-square image), is checked against IHDR
+  before anything is inflated or allocated. A default rather than
   `Infinity`, because the caller most likely to need it is the one decoding a
   file somebody else supplied, and that caller is the least likely to know to
   ask. Raise it per call, or pass `Infinity` to lift it on purpose. `null` and
@@ -107,6 +107,29 @@ screenshot writes. SIG-114.
   coerced, because the check is a comparison and `n > NaN` is false: a `NaN`
   cap read from an unset config value used to lift the cap rather than fail,
   which review round 1 found.
+
+- **The default is 2^26, and it is a figure about memory (SIG-1423).** It was
+  2^28, where a file of a few hundred kilobytes took gigabytes. Decoding holds
+  the inflated rows and the RGBA at once: 8 bytes a pixel for 8-bit RGBA and 12
+  for 16-bit. Peak RSS of a node 26 child on arm64 macOS, over zeros, from about
+  55 MiB at start: 4096x4096 was 191 and 255 MiB, 8192x4096 319 and 447 MiB,
+  8192x8192 574 MiB and 831 MiB (8 and 16 bit). At 2^28, extrapolated and
+  not run, that is about 2 GiB and 3 GiB. 2^26 takes an 8K screenshot
+  (33,177,600 pixels) and a 48 MP photo, and not a 100 MP one, which passes
+  `maxPixels`. `image()` and `imageView()` pass it on, and the file manager
+  example sets 2^25.
+
+- **`inflateSync()` is given one buffer the size of the image data.** At its
+  default 16 KiB it collects chunks and concatenates them, holding the rows
+  twice: the figures above were 12 and 20 bytes a pixel before. `chunkSize` is
+  one byte over the size, so a stream that runs long still passes
+  `maxOutputLength` and is refused. The buffer is allocated before the data is
+  read, at a size `maxPixels` has already allowed.
+
+- **`@ttylabs/screenshot` still writes up to 2^28.** It draws the app's own
+  frame, so it is not reading somebody else's file, and lowering its cap would
+  refuse screenshots it takes now. One over 2^26 needs `maxPixels` to be read
+  back, which its README says. A 500 by 200 cell grid at `scale: 2` is under it.
 
 - **A chunk type that is not four letters is named in hex.** The type is four
   bytes of the file, and the error is printed to a terminal: a type of
