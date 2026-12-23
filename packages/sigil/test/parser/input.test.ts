@@ -334,6 +334,27 @@ describe('input runs a transform as argv does', () => {
     expect(result).toMatchObject({ code: 'invalid-value', name: 'UsageError', seen: [] });
   });
 
+  it.each(['5', '{"a":1}', '"q"', 'hello'])(
+    'should read the string %s for a json option as JSON text, whatever its transform',
+    async (data) => {
+      // a string is JSON text with no transform too, so a transform that returns text must not
+      // turn it into a string value
+      const plain = await outcome(
+        () => ({ name: 'mycli', options: { '--data <j>': { type: 'json' } } }),
+        { input: { data } }
+      );
+      const typed = await outcome(option('--data <j>', { type: 'json' }), {
+        argv: ['--data', data],
+      });
+      expect(typed).toEqual({ ...(plain as object), seen: [data] });
+      for (const change of [() => undefined, (v: string) => v.trim()]) {
+        const declare = option('--data <j>', { type: 'json' }, change);
+        expect(await outcome(declare, { input: { data } })).toEqual(typed);
+      }
+      expect('message' in (typed as object)).toBe(data === 'hello');
+    }
+  );
+
   it('should refuse a value with no JSON text rather than crash', async () => {
     const data: Record<string, unknown> = {};
     data.self = data;
