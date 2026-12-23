@@ -767,6 +767,10 @@ the paragraph, a fixed 1.5 to 4 ns -- and is the reading to weigh, since CI runs
 A string 5,000 characters long pays 1 to 3%, so the cost is a fixed 2 ns and not a
 fraction. That is what this change is: a fixed 2 to 4 ns on every long one-byte string,
 for a 2.4 to 7 times gain on every long two-byte one.
+**Decided:** the ticket's bar was "nothing one-byte more than 5% slower", and this misses it on
+node 24 (4 to 12% on the 920-character paragraph, a fixed ~2 ns or more) and is borderline on x64
+and node 26. It was taken as it is, on Chris's decision on 2026-12-22, for 2.4x to 4.5x on long
+two-byte text; the gate stays at 256.
 
 **`strip()` does not take it, and the same adapters say why.** Seven `indexOf()`
 calls for a two-byte string, asked after the same dispatch (the adapter
