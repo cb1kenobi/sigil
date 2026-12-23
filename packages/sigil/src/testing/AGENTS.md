@@ -2696,8 +2696,28 @@ written below about what grows is a list of places to look, not a measurement.
     reclaimable: local snapshots and purgeable space are counted as used. A volume that
     looks full to `df` and is not is a question for `tmutil listlocalsnapshots /` and not for
     this script.
-- **Where to look for what grows, on the machine.** None of these has been measured.
-  The first thing to do is run `du -sh` over each, per runner, and put the figures here.
+- **What filled it was the suite's own folders in `$TMPDIR`, left by runs that were
+  cancelled (SIG-1315).** Free space at the end of a job went 90.8, 79.9, 69.6 and 46.9
+  GiB over the four days from 2026-12-19, about 14 GiB a day. Measured as the runner user
+  on 2026-12-23: `$TMPDIR` held **33.4 GiB**, 12.6 of it in 5,144 `sigil-ext-deps-*`
+  folders and most of the rest in the output of `sigil package` tests, and 7,964
+  `sigil*` folders holding 21.0 GiB had not changed for a day. The suite removes what it
+  makes in an `afterAll`, which a killed run never reaches, and `test.yml` cancels a run
+  whenever its pull request is pushed to again: 230 of the 532 runs since 2026-12-19.
+  Reproduced on one file: `dependencies.test.ts` run to its end left 0 folders, and the
+  same file interrupted part-way left the 40 it had made.
+  - **So a self-hosted job's `TMPDIR` is `$RUNNER_TEMP/tmp`**, set by the step after
+    the checkout. That directory is one runner's own and the runner empties it for each
+    job, so what a cancelled run left goes when that runner starts its next one, and no
+    job deletes what another of the three is using. The path is about as long as the
+    `/private/var/folders/...` one it replaces, which is what a Unix socket's path limit
+    asks about. A hosted runner is a fresh VM and is left alone.
+  - The daily cleanup below is then for what was there before this, and for a folder made
+    outside a job.
+- **Where to look for what grows, on the machine.** Measured on 2026-12-23 with each
+  figure per runner: `_work/sigil` 1.0 to 1.3 GiB, `_work/_temp` 1.95, `_work/_tool`
+  0.59, `_diag` 0.42 to 0.47; and `~/Library/Caches/sigil` 0.21 for all three. None of
+  them was what grew.
   - `<runner>/_work/<repo>/<repo>`: the workspace. `actions/checkout` runs `git clean
     -ffdx`, which removes `node_modules`, `dist` and `.turbo` between jobs, so it should
     not grow; the `.git` directory does.
@@ -2707,9 +2727,9 @@ written below about what grows is a list of places to look, not a measurement.
     per matrix entry, and every action's checkout. They are cached on purpose and grow
     with each bump of an action or of `bun-version`.
   - `<runner>/_diag`: the runner's and each job's own logs.
-  - The pnpm store, `~/Library/pnpm/store`, which the three runners share and which keeps
-    every version of every dependency any job has installed. This is the likeliest to
-    grow without bound, and the one to measure first.
+  - The pnpm store, which is under `_work/_temp` with the `setup-pnpm` that owns it and
+    so is emptied with it. This said `~/Library/pnpm/store`, shared by the three and the
+    likeliest to grow; there is none there.
   - `~/Library/Caches/sigil` and `~/.bun/install/cache`, `~/.npm/_cacache`: the runtime
     cache of `sigil package`, bun's, and npm's. Written by the tests that build or install.
   - `$TMPDIR` under `/var/folders/*/*/T`: what the suite makes and removes
@@ -2779,7 +2799,7 @@ written below about what grows is a list of places to look, not a measurement.
     == 'self-hosted'`, would copy that file's window into the summary; it is not in the
     workflow, because nothing has failed since the disk was fixed.
 - **What has to be done on the machine, and by whom: Chris.** In order: measure the places
-  above with `du -sh` and add the figures to this entry; schedule the daily and weekly
+  above (done on 2026-12-23, SIG-1315); schedule the daily and weekly
   `launchd` jobs above; set an alert on the runner-disk output; and, if
   `--platform-silent` counts a platform-silent skip after this, install the `log show`
   daemon and add its step. None of it is needed for the workflow step to work.

@@ -191,5 +191,17 @@ describe('the runner disk report', () => {
         /^\s+run: node scripts\/runner-disk\.mjs "\$GITHUB_WORKSPACE" "\$RUNNER_TEMP"\s*$/m
       );
     });
+
+    it('should give a self-hosted job a temporary directory the runner empties, before anything uses one (SIG-1315)', () => {
+      const steps = job?.steps ?? [];
+      const at = steps.findIndex((s) => s.name === 'Use a temporary directory the runner empties');
+      const lines = steps[at]?.lines.join('\n') ?? '';
+
+      expect(lines).toMatch(/^\s+if: runner\.environment == 'self-hosted'\s*$/m);
+      expect(lines).toMatch(/^\s+mkdir -p "\$RUNNER_TEMP\/tmp"\s*$/m);
+      expect(lines).toMatch(/^\s+echo "TMPDIR=\$RUNNER_TEMP\/tmp" >> "\$GITHUB_ENV"\s*$/m);
+      // only the checkout, which the step does not need and which writes nothing there, is before it
+      expect(steps.slice(0, at).map((s) => s.name)).toStrictEqual(['Checkout repository']);
+    });
   });
 });
