@@ -672,4 +672,10 @@ export default {
 `inspectExtension()` throws an `ExtensionError` when there is nothing to mount. A mount does
 not: it skips the extension and records why, which is what `skippedExtensions()` reads.
 An `ExtensionError` is a `CLIError`, so its message is written for the person at the
-terminal and is printed alone.
+terminal and is printed alone; its `code` is `extension-unusable`.
+
+Two more exports are the rules a mount reads a value by, for a tool that has to agree with it.
+`extensionPackageName(value)` answers the package name when a declared value is one, by the
+rule [A package name](#a-package-name) describes, and `undefined` for a path, a URL or a name
+with a version in it. `programKind(path)` answers `'node'` or `'executable'` for a file, and
+`undefined` for a `.cmd` or `.bat`.

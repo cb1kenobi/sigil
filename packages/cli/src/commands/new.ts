@@ -18,9 +18,10 @@
  * either, and has no flag: every app is scaffolded mountable, and deleting the
  * `sigil.extension` key from its `package.json` is the opt-out (SIG-994).
  *
- * It does *not* ask about the package manager -- `npm_config_user_agent` says
- * which one invoked it, so asking would be asking a question whose answer is
- * already on the table. Nor about git, which it just does.
+ * The package manager is asked about only when more than one is installed:
+ * `--pm` answers it, one found on `PATH` is used without asking, none found is
+ * npm, and `--yes` takes pnpm when it is there and npm otherwise
+ * (`askManager()`). Git is not asked about; it just does it.
  *
  */
 
@@ -232,7 +233,10 @@ const newApp: AnyCommand = command({
     '--tui-command [name]': {
       desc: 'Include a full-screen app, launched from a command of this name',
     },
-    '-y, --yes': { desc: 'Take the defaults for anything not passed', type: 'bool' },
+    '-y, --yes': {
+      desc: 'Take the defaults for anything not passed. The name has none, so it is still required',
+      type: 'bool',
+    },
   },
 
   async run({ argv }) {

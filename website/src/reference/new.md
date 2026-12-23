@@ -35,4 +35,4 @@ sigil new [options] [project-name]
 | `--no-tui` | `bool` | Do not include a full-screen app, and do not ask |
 | `--tui` | `bool` | Include a full-screen app, launched from the app itself |
 | `--tui-command [name]` | `string` | Include a full-screen app, launched from a command of this name |
-| `-y, --yes` | `bool` | Take the defaults for anything not passed |
+| `-y, --yes` | `bool` | Take the defaults for anything not passed. The name has none, so it is still required |

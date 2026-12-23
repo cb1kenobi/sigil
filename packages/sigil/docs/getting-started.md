@@ -33,12 +33,13 @@ It asks five things:
   says yes. If you do, it also asks where to launch it from and which template
   syntax to write it in; see [Building a full-screen app](full-screen-apps.md).
 - Which linter to set up: oxlint, eslint, biome, or none. `--linter` answers it.
-- Which package manager to use. It only asks this when more than one is
-  installed.
+- Which package manager to use: pnpm, vlt or npm. `--pm` answers it, and it only
+  asks when more than one is installed.
 
 After writing the files, it runs `git init` and installs the dependencies.
 `--no-git` and `--no-install` skip those steps, and `--yes` takes the defaults
-for every question you did not answer with a flag. When it finishes, it prints
+for every question you did not answer with a flag. `--cwd <dir>` creates the
+app inside `dir` instead of the working directory. When it finishes, it prints
 the next commands to run:
 
 ```console
@@ -506,6 +507,8 @@ here with this version's number filled in.
 - [`sigil.json`](sigil-json.md): every setting the toolchain reads, the compile cache among them.
 - [Native addons](native-addons.md): what `sigil build` and `sigil package` do with a
   package that loads a `.node` file.
+- [Companion packages](packages.md): XML and YAML config layers, a tree-sitter highlighter, an
+  MCP server, a pseudo-terminal and screenshots, each a package of its own.
 - [`sigil/updates`](../README.md#sigilupdates): tell users when a newer version
   is published.
 - [Shell completion](../README.md#shell-completion) and
@@ -514,5 +517,14 @@ here with this version's number filled in.
   screen.
 - [What semver covers](../README.md#what-semver-covers): which subpaths and names a
   major release protects, and what is outside it.
+- [Testing](testing.md): `runCommand()`, `runOnTerminal()` and the fake terminal, for a command, a
+  prompt and a full-screen app.
+- [Making a CLI agent-friendly](agent-friendly.md): `--json`, `schema`, exit codes and what an
+  agent needs from a command line.
+- [Features](features.md): commands, options and arguments that stay absent until turned on.
+- [Telemetry](telemetry.md): opt-in usage telemetry, with the `afterRun` and `beforeError` hooks.
+- [Letting users install extensions](installing-extensions.md): `extensionsCommand()`, so people
+  add and remove the extensions an app mounts.
+- [Errors](errors.md): the coded developer errors, what each means and how to fix it.
 - [docs/parser.md](parser.md): the full reference for how a command line is
   parsed.

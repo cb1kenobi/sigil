@@ -30,7 +30,8 @@ argument and asks about the rest; [Getting started](https://github.com/cb1kenobi
 | `sigil package`            | Builds it and compiles the result into a single binary with a runtime embedded, for users who have no Node                                                       |
 | `sigil add`                | Copies a component's source into your app, so you own it                                                                                                         |
 | `sigil completion [shell]` | Prints a completion script for bash or zsh, or installs one for the shell you are in — this one is the framework's, and every app it builds has it too           |
-| `sigil reference`          | Writes a markdown command reference, or a stable JSON snapshot of the command surface                                                                            |
+| `sigil reference`          | Writes a markdown command reference, a stable JSON snapshot of the surface, each command's input as JSON Schema, or the app's own agent skill                    |
+| `sigil schema`             | Prints each command's input as JSON Schema; the framework's, so every app it builds has it too                                                                   |
 | `sigil api <name>`         | Looks an export of the installed `@ttylabs/sigil` up, or lists what a subpath such as `./components` exports: its signature, its JSDoc and the docs that show it |
 | `sigil mcp`                | Serves an MCP server that runs a full-screen app for an agent: start it, press keys, read the screen                                                             |
 

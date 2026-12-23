@@ -11,7 +11,8 @@ the run, because a terminal is where the check is live and the repository in it 
 ## Say where to look, and what to say
 
 An app installed from npm needs `updateCheck: true` and nothing else: it asks the registry about its
-own name. A single-file binary has no default, because npm is a guess for something downloaded, so
+own name, at most once a day. When the npm package is not named for the program, pass an object with
+`packageName`. A single-file binary has no default, because npm is a guess for something downloaded, so
 it names a checker. `githubChecker()` reads a repository's latest release, and `message` is how an
 app that knows how it is updated says so, since sigil cannot tell an npm package from a Homebrew
 formula from a download:
@@ -40,7 +41,7 @@ which is how to skip a version you do not want to announce.
 
 The first run says nothing, because nothing is cached yet, and the next one does. The check is also
 silent, and **fetches nothing**, when stderr is not a terminal, when `--quiet` or a `--format` such as
-`--json` was asked for, when `CI` or `NO_UPDATE_NOTIFIER` is set, and after `--help`, `--version`, a
+`--json` was asked for, when `CI` or `NO_UPDATE_NOTIFIER` is set (to anything but an empty value, `0` or `false`), and after `--help`, `--version`, a
 parse error or a command that failed. That is what makes it safe to leave on, and it is why a test of
 the app never reaches the network:
 
@@ -61,8 +62,11 @@ twice: the first run fills the cache and the second prints the line. `DEBUG=sigi
 the check decided at each step, including why it stayed quiet.
 
 A binary whose commands finish in milliseconds sets `linger: true` so the fetch can
-finish before the process exits. `sigil package` refuses to build a binary that imports this module
-and has not said where to look, because a check pointed nowhere reports nothing.
+finish before the process exits. `sigil package` refuses to build a binary from an app that switches
+the check on, in its schema or by importing this module, and has not said where to look, because a
+check pointed nowhere reports nothing. Naming a checker in the schema, as above, is saying where to
+look; so is an `updateCheck` section in `sigil.json`, which is also what a `check()` call you make
+yourself reads. See [`updateCheck` in `sigil.json`](sigil-json.md#updatecheck).
 
 ## The APIs it uses
 

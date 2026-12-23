@@ -246,7 +246,9 @@ claude mcp add my-cli -- my-cli mcp
 Every runnable command is a tool, named after its path (`db migrate` is
 `db_migrate`). Its input schema is the one `my-cli schema` prints, and its
 annotations are the ones the command declares. The `mcp` command itself, hidden
-commands and anything named in `mcpCommand({ exclude: [...] })` are left out.
+commands, a namespace that only lists its subcommands and anything named in
+`mcpCommand({ exclude: ['db migrate'] })` are left out. `mcpCommand({ version })`
+sets the version the server reports, which is the schema's `version` otherwise.
 
 Each call runs the command in a child process of its own, so:
 
@@ -261,7 +263,9 @@ Each call runs the command in a child process of its own, so:
 A progress bar or spinner the command runs is sent as progress notifications,
 when the client asks for them. A prompt is asked of the client's user as an
 elicitation, but only when the call's arguments didn't answer it. A client that
-can't elicit gets the same "pass `--region`" error as a run without a terminal.
+can't elicit gets the same "pass `--region`" error as a run without a terminal,
+and a `password()` prompt is never elicited, since the MCP specification says a
+server must not ask a client for sensitive information that way.
 
 [demos/mcp/01-server.js](https://github.com/cb1kenobi/sigil/blob/main/demos/mcp/01-server.js) runs a server and a
 client together and prints every exchange, and the
@@ -329,6 +333,14 @@ app_keys     { "session": "s1", "keys": "enter down enter" }
   `bind()` reads, so a binding `'ctrl+x ctrl+s'` is driven by `"ctrl+x ctrl+s"`.
   What is sent is what a terminal would send for each key, given what the program
   asked for. A key that is not one is an error that lists the names.
+- **The optional arguments.** `app_start` takes an `env` object laid over the server's own
+  environment, and there is no shell: `command` is one program and `args` its arguments, so a
+  shell line is `command: "sh"` with `args: ["-c", "..."]`. `app_keys`, `app_type` and
+  `app_resize` return once the output has been quiet for `settle_ms` (100 by default, at most
+  2000, and `0` returns at once). Every tool that returns the screen as text takes `scrollback`,
+  the rows of history to include above it. `app_type` takes `paste: true` to send the text as one
+  bracketed paste where the program asked for them, and `app_stop` takes `force: true` to kill
+  at once instead of hanging up first. `app_wait` takes `timeout_ms` (5000 by default).
 - **The screen is plain cells.** Rows as drawn, trailing blanks cut, then a line
   with the size, the cursor (row then column, from 0), the title and whether the
   program is running. A full-screen app often shows its focus only as a colour, so
@@ -368,9 +380,6 @@ when the client closes its input, when the server gets `SIGTERM`, `SIGINT` or
 ignores it, with the process group of what it started. A server that is itself
 killed outright cannot do that; its terminals close with it, and the kernel hangs
 up what was on them, which ends a program that does not ignore the hangup.
-
-Not done, and a follow-up: a screenshot as a PNG, which an agent that can read
-images would use for a layout the text flattens.
 
 ## Which to use
 

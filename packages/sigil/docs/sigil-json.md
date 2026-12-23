@@ -147,9 +147,9 @@ A name that is not in the schema's `features` is an error from `sigil build`, `s
 
 Type: `string`. Default: left out. Read by: `sigil build` and `sigil package`.
 
-The locale the built app falls back on, written into the schema the build generates as `defaultLocale`. It is the **bottom** of the locale chain: `SIGIL_LOCALE`, `LC_ALL`, `LC_MESSAGES` and `LANG` all beat it, and it beats English. So it says what the app ships in, and does not override the person running it.
+The locale the built app falls back on, written into the schema the build generates as `defaultLocale`. It is the **bottom** of the locale chain: the `locale` the app passes to `main()`, `SIGIL_LOCALE`, `LC_ALL`, `LC_MESSAGES` and `LANG` all beat it, and it beats English. So it says what the app ships in, and does not override the person running it.
 
-It reaches the **built** app only, because the runtime does not read a config file at startup. An app whose unbundled runs should match writes `defaultLocale` in its schema too. The value is not checked as a locale tag, since the runtime normalizes it and a tag no catalog is keyed by reads as English.
+It reaches the **built** app only, because the runtime does not read a config file at startup. An app whose unbundled runs should match writes `defaultLocale` in its schema too, and a `defaultLocale` the schema states wins over this key in the built app as well: the build fills in only what the schema left out. The value is not checked as a locale tag, since the runtime normalizes it and a tag no catalog is keyed by reads as English.
 
 ## `build`
 
@@ -175,9 +175,9 @@ Packages to import rather than inline. Nothing inlines a `.node` file, so a pack
 
 ### `build.name`
 
-Type: `string`. Default: the `bin` the manifest publishes, or the package name without its scope. Read by: `sigil build` and `sigil package`.
+Type: `string`. Default: the `bin` the manifest publishes when it publishes exactly one, otherwise the package name without its scope (`cli` when the manifest has no name). Read by: `sigil build` and `sigil package`.
 
-What the built executable is called. It is only needed when `package.json` publishes more than one `bin`. `--name` beats it.
+What the built executable is called. It is only needed when `package.json` publishes more than one `bin`, which the build cannot choose between. `--name` beats it.
 
 ### `build.out`
 

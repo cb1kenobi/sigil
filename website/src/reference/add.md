@@ -18,7 +18,7 @@ sigil add [options] [components...]
 
 | Argument | Type | Description |
 | --- | --- | --- |
-| `[components...]` | `string...` | The components to copy in. With none, lists what the registry has |
+| `[components...]` | `string...` | The entries to copy in, named as the listing shows them, or as @scope/package/entry for another registry. With none, lists what the registry has |
 
 ## Options
 

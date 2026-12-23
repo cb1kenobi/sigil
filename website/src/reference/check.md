@@ -29,6 +29,6 @@ Read-only: it changes nothing. Idempotent: running it again with the same input 
 | `--bin [file]` | `string` | Check the app as sigil build --bin would build it, with an executable of your own |
 | `--commands [dir]` | `string` | The app's command directory, when its entry does not say |
 | `--entry [file]` | `string` | The module declaring the app's schema, when the conventions find the wrong one |
-| `--tree` | `bool` | Print the command tree as it resolved |
+| `--tree` | `bool` | Print the command tree as it resolved. Not with --json or --format |
 | `--format [name]` | `string` | Present the result in this format |
 | `--json` | `bool` | Present the result as JSON |

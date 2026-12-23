@@ -24,10 +24,11 @@
  * there is a person there.
  *
  * What that trade is, measured, is in AGENTS.md. The short version: Bun is
- * faster to start, smaller, cross-compiles to every target from one host and
- * needs no signing step, and the app then runs on Bun. Node runs the app on
- * what its `engines` already names, and costs a flat CommonJS bundle, a
- * per-platform build, and a mandatory `codesign` on macOS.
+ * faster to start, smaller and cross-compiles to every target from one host,
+ * and the app then runs on Bun. Node runs the app on what its `engines`
+ * already names, and costs a flat CommonJS bundle and a per-platform build.
+ * Either way a macOS binary is signed, ad-hoc unless `--sign` names an
+ * identity (`signsOn()` in `build/compile.ts`).
  */
 
 import { targetLibc } from '../build/addons.ts';
@@ -216,7 +217,7 @@ const pkg: AnyCommand = command({
       desc: 'Where the binaries go, relative to the app. Not where the build goes',
     },
     '--runtime [runtime]': {
-      desc: 'Which runtime the binary embeds, as bun or node, optionally bun@1.3.14',
+      desc: 'Which runtime the binary embeds, as bun or node, optionally bun@1.3.14. There is no default: it asks at a terminal and stops anywhere else, unless sigil.json names one',
     },
     '--sign [identity]': {
       desc: 'A codesigning identity for macOS. Ad-hoc by default, which is what makes it run',
