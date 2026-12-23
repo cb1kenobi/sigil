@@ -4546,6 +4546,74 @@ written into the name), and each completion rule dropped (the walk, the spec).
   `initArgs()` (the unlocked flag and the count), and `lockCommand()` not locking arguments (those two
   and the message).
 
+### The parser's own commands wait to be locked too, and a parse stops making what nothing reads (SIG-1379)
+
+- **Profiled first**, unminified, `node --cpu-prof` on the build of `main` this started from
+  (node 26, an M5 Pro). Three flags and seven options, the parser-owned `help`, `completion` and
+  `schema` off: `lockDerived()` 17.0 % of self time, collection 13.7 %, `OptionRegistry.addSync()`
+  8.1 %, `initOptionSync()` 7.3 %; inclusive, `initCommand()` 38 % and `registerParserOwned()`
+  16.8 %. Fifty commands of ten options: `initOptionSync()` 21.9 % self and `addSync()` 15.3 %,
+  `addSync()` 46.5 % inclusive, `lockDerived()` 2.7 %. An unknown command: `CLIError`'s own
+  stack capture 7.3 %, `unexpectedArgument()` 7.8 % inclusive and `lockCommandNow()` 6 %, because
+  the suggestion read the level through `values()`, which locks it.
+- **Measured by instructions retired**, which load does not move and wall time on a shared machine
+  does: `/usr/bin/time -l` over a run of one scenario, less a shorter run of the same for the
+  warm-up, three interleaved pairs, medians. The base against a copy of itself stayed within
+  0.5 %. Beside it, `main()` from both builds in one process, 150 interleaved samples of 6 ms,
+  at load 3, where the base against itself was within 5 %.
+
+  | scenario                                       | instructions | wall time |
+  | ---------------------------------------------- | ------------ | --------- |
+  | flags                                          | 0.90         | 0.95      |
+  | typed                                          | 0.91         | 0.96      |
+  | subcommands                                    | 0.95         | 0.95      |
+  | inherited                                      | 0.94         | 0.96      |
+  | wide-tree                                      | 0.96         | 0.99      |
+  | variadic                                       | 0.95         | 0.95      |
+  | errors                                         | 0.87         | 1.00      |
+  | flags, `completion` and `schema` left on       | 0.81         | 0.81      |
+  | subcommands, `completion` and `schema` left on | 0.88         | 0.90      |
+
+  `errors` read 1.00 in that run and 0.90 to 0.97 in three more of it alone.
+
+- **What was taken out.** `test/parser/main-speed.test.ts` holds the deferred lock and the
+  unlocked suggestion, and for the other two only that they answer as before:
+  - **`help`, `completion` and `schema` are built with their locking deferred**, as a declared
+    child is, and `registerHelp()` keeps the command it built rather than asking the registry for
+    it, which would lock it for an identity comparison. This is most of the gain, and the parse
+    suite does not see the larger half of it: it turns `completion` and `schema` off, and an app
+    that says nothing has both, which cost three flags 43 % more instructions before this.
+  - **A value with no `choices` is not asked whether it is one of them.** `validateOptions()`
+    rendered `option --x` and built the set of live declarations for every option of every parse.
+    Both wait for a declaration that has `choices`, read when it is judged, so one a hook adds is
+    still judged.
+  - **A format string is split and not also put in a `Set`.** A repeated part says the same thing
+    twice to everything that reads it. About 3 % of the instructions of the fifty-command tree.
+  - **A suggestion reads a level without locking it**, through `CommandRegistry.unlockedValues()`,
+    which is `@internal`: it takes names, aliases and `hidden` off each command and hands none on.
+- **Tried and not kept.**
+  - Awaiting `mountExtensions()` and an `init` hook only where there is one: 1 to 2 % of
+    instructions, and it takes turns of the queue out from between sibling builds, which is what
+    orders their `init` hooks.
+  - Asking `addSync()` for a negated twin only once the registry has held a negated option: 3 %
+    of the fifty-command tree and nothing elsewhere, for a flag that a `set()` past `add()` would
+    leave wrong.
+  - `addSync()` without its closure or its spread, and `foreignInternal()` without its iterator:
+    nothing.
+  - Not building `initArgv()`'s debug line when nothing reads it: about 3 % of self time on a
+    hundred values, and nothing on a short argv, for a second way to ask whether a logger is on.
+- **What is left, and what stops it.** A call still builds and checks the whole declaration, which
+  is what "a bad declaration anywhere throws on every run" costs, and builds it every time,
+  because there is no entry over a schema built once (declined, above) and nothing is cached by
+  the caller's object, which may be edited between calls. The root's options, `--help` and
+  `--quiet` among them, are locked as they are built: hooks and `run()` are handed the root, an
+  `OptionRegistry` does not lock on the way out, and a parse reads every one of them, so there is
+  no later moment. `lockDerived()` itself is the floor SIG-1337 recorded. Sharing a prebuilt
+  `--help` or `completion` between calls would hand one call's hook the next call's command. On
+  the error path the message holds the suggestion, so it is built when the error is, and the
+  stack is a property of the error. The four `AsyncLocalStorage` slots a call enters are about 3 %
+  of self time, and each is a different module's rule about what a nested call keeps.
+
 ### Features: a boolean the schema declares, and what it gates (SIG-1366)
 
 A feature is a name in `Schema.features` and a `feature: 'name'` on a command, an option or

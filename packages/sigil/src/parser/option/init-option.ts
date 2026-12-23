@@ -76,8 +76,7 @@ export function initOptionSync(
   let isFlag = true;
 
   if (opt.format !== undefined) {
-    const parts =
-      opt.format && typeof opt.format === 'string' && new Set(opt.format.split(optionSplitRE));
+    const parts = opt.format && typeof opt.format === 'string' && opt.format.split(optionSplitRE);
     if (!parts) {
       throw diagnostic(
         TypeError,
