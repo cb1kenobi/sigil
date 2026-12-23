@@ -12,7 +12,7 @@ import {
 import { splitTopic, topicSeparator } from '../util/topic.js';
 import { UsageError } from '../util/usage-error.js';
 import { initCommand } from './command/init-command.js';
-import { loadCommand } from './command/load-command.js';
+import { GatedOffError, loadCommand } from './command/load-command.js';
 import { resolveTopic } from './command/topic.js';
 import { addFreeFlag } from './option/free-flag.js';
 import { unknownCommand } from './suggest.js';
@@ -108,10 +108,9 @@ export async function detectHelp(
   // when both are present: somebody who typed `help build` named the command
   // they meant, and the `--help` after it adds nothing
   if (handles.command && state.cmd === handles.command) {
-    return {
-      contexts: await resolveCommandPath(state, path(state, handles.command)),
-      via: 'command',
-    };
+    const contexts = await resolveCommandPath(state, path(state, handles.command));
+    await giveUpGatedDefault(state, contexts[0]!);
+    return { contexts, via: 'command' };
   }
 
   if (typedOn(state, handles.option)) {
@@ -119,6 +118,35 @@ export async function detectHelp(
   }
 
   return undefined;
+}
+
+/**
+ * Takes a `default` child its own module gates out of the command `help` is about to
+ * describe (SIG-1441). `--help` gets this from dispatching the default; the `help`
+ * command dispatches none, so it would list the child and print a `[command]` that
+ * nothing answers. Only an app with features pays the load.
+ *
+ * @param state - The parse state.
+ * @param parent - The command being described.
+ */
+async function giveUpGatedDefault(state: ParseState, parent: InternalCommand): Promise<void> {
+  const registry = parent[Internal].commands;
+  const cmd = registry.default;
+  if (state.schema.features === undefined || !cmd) {
+    return;
+  }
+
+  try {
+    const loaded = await loadCommand(cmd, parent);
+    if (loaded !== cmd) {
+      registry.replace(cmd, loaded);
+    }
+  } catch (error) {
+    if (!(error instanceof GatedOffError) || error.command !== cmd) {
+      throw error;
+    }
+    registry.remove(cmd);
+  }
 }
 
 /**

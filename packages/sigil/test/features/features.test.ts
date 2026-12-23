@@ -712,6 +712,7 @@ describe('a default command its own module gates (SIG-1441)', () => {
     ['db', 'x'],
     ['db', '--fast', 'x'],
     ['db', '--help'],
+    ['help', 'db'],
     ['db', 'x', 'y'],
     ['db', 'bogus', 'y'],
   ];
@@ -763,6 +764,21 @@ describe('a default command its own module gates (SIG-1441)', () => {
     expect(listed.code).toBe(0);
     expect(listed.help).toContain('demo');
     expect(listed.help).not.toMatch(/^ +up\b/mu);
+  });
+
+  it('should be left out of the root help command, and listed once on', async () => {
+    const schema: Schema = {
+      commands: { up: { default: true, path: join(moduleDir(), 'up.mjs') } },
+      features: { beta: {} },
+      name: 'demo',
+    };
+    const off = await outcome(schema, ['help']);
+    const on = await outcome(schema, ['help'], 'beta');
+
+    expect(off.help).not.toMatch(/^ +up\b/mu);
+    expect(off.help).toContain('demo [options] <command>');
+    expect(on.help).toMatch(/^ +up\b/mu);
+    expect(on.help).toContain('demo [options] [command]');
   });
 
   it('should leave the default above it to run, at the end of a chain', async () => {
@@ -833,29 +849,47 @@ describe('a default command its own module gates (SIG-1441)', () => {
     expect(out.err).not.toContain('Unexpected argument');
   });
 
-  it('should not take a gate another command raised for its own', async () => {
+  /**
+   * A schema whose `subcommandLoaded` hook runs into another command's gate while the
+   * default `up`, which is not gated, is loading.
+   */
+  function foreignGate(): Schema {
     const inner: Schema = {
       commands: { self: { load: async () => ({ default: { feature: 'beta' } }) } },
       features: { beta: {} },
       name: 'demo',
     };
-    const out = await outcome(
-      {
-        commands: { up: { default: true, load: async () => ({ default: { run: () => 'up' } }) } },
-        features: { beta: {} },
-        hooks: {
-          subcommandLoaded: async () => {
+    return {
+      commands: { up: { default: true, load: async () => ({ default: { run: () => 'up' } }) } },
+      features: { beta: {} },
+      hooks: {
+        subcommandLoaded: async ({ cmd }) => {
+          if (cmd.name === 'up') {
             await main({ argv: ['self'], schema: inner, settings: { errorHandler: false } });
-          },
+          }
         },
-        name: 'demo',
-        run: () => 'root',
-      } as Schema,
-      []
-    );
+      },
+      name: 'demo',
+      run: () => 'root',
+    };
+  }
 
-    expect(out.code).toBe(2);
-    expect(out.err).toContain('Unexpected argument "self"');
+  it.each([[[]], [['help']]])(
+    'should not take a gate another command raised for its own, given %j',
+    async (argv: string[]) => {
+      const out = await outcome(foreignGate(), argv);
+
+      expect(out.code).toBe(2);
+      expect(out.err).toContain('Unexpected argument "self"');
+    }
+  );
+
+  it('should keep a command in a command line when another one’s gate stopped its load', async () => {
+    vi.stubEnv('DEMO_FEATURES', '');
+    const reader = await openCommandLine({ pause: 0, schema: foreignGate() });
+    const done = await reader.complete('', 0, new AbortController().signal);
+
+    expect((done?.items ?? []).map((one) => one.label)).toContain('up');
   });
 
   it.each(forms)('should be left out of the schema document, from a %s', async (how) => {

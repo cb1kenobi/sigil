@@ -4717,7 +4717,11 @@ every declaration.
   that calls `main()`) is not taken for the default's. The `adopted` map is left alone: the
   walk ends there. A spelling the placeholder had taken from a sibling is not handed back; argv
   has been read by then. The REPL's completer removes a command the same way once its load says
-  it is gated, default or not. Named outright it is still `Unexpected argument`.
+  it is gated, default or not. Named outright it is still `Unexpected argument`. The `help`
+  command dispatches no default, so where the schema declares features it loads the default of
+  the command it describes and gives it up the same way; `help` then fails over a default
+  module that will not load, as `--help` does. A gated child that is not the default is still
+  listed until it loads, by either.
 - **`sigil build` keeps gated declarations and records their gates, unless it was told to
   settle one.** The tree it bakes carries `feature` for a placeholder or an entry (the ninth
   key of `PLACEHOLDER_KEYS`); the app decides at run time which are on. `sigil check` also

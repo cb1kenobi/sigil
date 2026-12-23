@@ -317,7 +317,7 @@ export async function openCommandLine(opts: CommandLineOptions): Promise<Command
           // the run reports it, with the run's words; a popup has nowhere to
           broken.add(child);
           // a module behind a feature that is off is a command that is not there
-          if (error instanceof GatedOffError) {
+          if (error instanceof GatedOffError && error.command === child) {
             parent[Internal].commands.remove(child);
           }
           log(`Could not load "${child.name}" to complete it: ${errorMessage(error)}`);
