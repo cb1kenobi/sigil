@@ -4576,7 +4576,8 @@ written into the name), and each completion rule dropped (the walk, the spec).
 
   `errors` read 1.00 in that run and 0.90 to 0.97 in three more of it alone.
 
-- **What was taken out**, each held by `test/parser/main-speed.test.ts`:
+- **What was taken out.** `test/parser/main-speed.test.ts` holds the deferred lock and the
+  unlocked suggestion, and for the other two only that they answer as before:
   - **`help`, `completion` and `schema` are built with their locking deferred**, as a declared
     child is, and `registerHelp()` keeps the command it built rather than asking the registry for
     it, which would lock it for an identity comparison. This is most of the gain, and the parse
