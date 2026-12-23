@@ -196,7 +196,9 @@ a positional that starts with a dash, and `input` can. Each value is judged as a
 typed one is -- the declaration's `transform`, then the declared type, `choices` and
 the required checks -- so one that fails is the same `invalid-value` usage error, and
 a key nothing declares is `unknown-option`. It outranks argv, the environment and
-a `default` for its destination.
+a `default` for its destination. The exception is an empty list for a destination
+that a `multiple` option or a variadic argument requires: it is not a value, so
+argv, the environment or a `default` fills it, else it is missing.
 
 ```js
 await main({ argv: ['go'], input: { n: -5, port: 8080 }, schema });

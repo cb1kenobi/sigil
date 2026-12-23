@@ -5712,3 +5712,16 @@ every declaration.
   published schema's `const: false` beside a valued twin is accepted, which was refused
   as `Invalid string` before. A caller that passes values a transform already made gets
   them transformed twice. `env` and `default` values still reach no transform.
+
+- **An empty list from `input` is not a value where one is required (SIG-1428).**
+  `{ tag: [] }` counted a required `multiple` option or variadic argument as given,
+  so an MCP call ran a command that a terminal refuses, and `run()` got an empty
+  list where it was promised a value. `applyInput()` skips it where any declaration
+  sharing the destination is required, so the rest of the precedence applies: argv,
+  the environment, a `default`, and then the missing error. That is what leaving
+  the option out does, on the command line and in a tool call, and the published
+  schema already calls a required one with a `default` optional. Refusing it
+  outright was the other choice and would have made `[]` fail where leaving the key
+  out succeeds. An optional list keeps `[]`, which replaces the `default`.
+  `inputSchema()` says `minItems: 1` on a required list with no `default`, an
+  option's as an argument's.

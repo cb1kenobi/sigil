@@ -1135,7 +1135,8 @@ async function inputArgument(
  * on it, once per member of a `multiple` option and over a variadic argument's
  * whole list, handed what argv would have handed it (SIG-1404). The value is
  * recorded as that declaration's, so its `choices` judge it and a required
- * option or argument is satisfied by it.
+ * option or argument is satisfied by it -- except an empty list on a destination
+ * something requires, which is not given (SIG-1428).
  *
  * @param state - The parse state.
  * @param input - The values, keyed by destination.
@@ -1175,6 +1176,11 @@ async function applyInput(
 
     const listed = it.multiple && it.type !== 'count';
     const values: unknown[] = listed && Array.isArray(value) ? value : [value];
+    // no values is no value: argv cannot leave a required list empty, so what
+    // argv, the environment or a `default` has stands, else it is missing
+    if (values.length === 0 && (arg?.required || sharing.some((opt) => opt.required))) {
+      continue;
+    }
     let results: unknown[];
     if (arg) {
       results = await inputArgument(state, arg, values);
