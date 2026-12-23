@@ -22,8 +22,7 @@ import { whichSync } from '../which.js';
 import type { Emulator } from './emulator.js';
 import { type ChildProcess, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, join, parse } from 'node:path';
 
 /**
  * A function that turns each bare line feed in a stream into a carriage return and a line feed.
@@ -259,6 +258,14 @@ function programFor(
 }
 
 /**
+ * A directory there is none of, under a root: a `TMPDIR` that is a file or is too long would
+ * make `spawn()` throw.
+ */
+function missingDirectory(): string {
+  return join(parse(process.execPath).root, `sigil-none-${randomUUID()}`);
+}
+
+/**
  * Starts a program with its output going to an emulator.
  *
  * What the emulator says back -- a cursor position report, a device report -- is
@@ -309,7 +316,7 @@ export function spawnInEmulator(
   // Node fails a missing program, on every platform, and can start nothing
   const child = spawn(program ?? command, [...args], {
     ...settings,
-    cwd: program === undefined ? join(tmpdir(), `sigil-none-${randomUUID()}`) : options.cwd,
+    cwd: program === undefined ? missingDirectory() : options.cwd,
     stdio: ['pipe', 'pipe', 'pipe'],
   });
   /** The child's process group, which may have members until every pipe it held has closed. */
@@ -460,8 +467,8 @@ export function spawnInEmulator(
   return {
     exited,
     kill() {
-      // a child that was never started has no pid, and Node 22 and early 24 signal the
-      // host's own process group for one that is asked before the failure is reported
+      // a child that was never started has no pid, and Node 22, and 24 as far as 24.18,
+      // signal the host's own process group for one that is asked before the failure is reported
       if (child.pid === undefined) {
         return;
       }

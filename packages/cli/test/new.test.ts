@@ -975,7 +975,7 @@ describe('the release workflow', () => {
         output: string,
         status = 0,
         manager: 'pnpm' | 'vlt' = 'pnpm',
-        extra: Record<string, string> = {}
+        extra: Record<string, string | undefined> = {}
       ): Record<string, string> {
         const bin = join(dir, 'bin');
         mkdirSync(bin);
@@ -1059,6 +1059,16 @@ describe('the release workflow', () => {
           expect(
             scaffoldedWith('9.15.4', 0, 'pnpm', { TEMP: temp, TMP: temp }).packageManager
           ).toBe('pnpm@9.15.4');
+        }
+      );
+
+      // `shell: true` with no `ComSpec` is a bare `cmd.exe`, looked for where the app is
+      it.runIf(process.platform === 'win32')(
+        'should start the Windows shell by its path when ComSpec is unset (SIG-1425)',
+        () => {
+          const unset = { COMSPEC: undefined, ComSpec: undefined };
+
+          expect(scaffoldedWith('9.15.4', 0, 'pnpm', unset).packageManager).toBe('pnpm@9.15.4');
         }
       );
 

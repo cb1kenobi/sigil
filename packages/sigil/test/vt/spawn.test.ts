@@ -713,7 +713,7 @@ describe('spawnInEmulator', () => {
     const child = spawnInEmulator(vt, 'sigil-no-such-program-for-vt');
     track(child);
 
-    // never let through: on Node 22 and early 24 a signal for a child that has no pid
+    // never let through: on Node 22 and 24 a signal for a child that has no pid
     // goes to the process group of the one asking, which here is the test run
     const signalled = vi.spyOn(child.process, 'kill').mockReturnValue(false);
     child.write('early');
