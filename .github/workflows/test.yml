@@ -156,7 +156,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # A run that is cancelled, which a push to an open pull request does to the one
+      # A run that is canceled, which a push to an open pull request does to the one
       # before it, is killed before the `afterAll` that removes what a test file made,
       # and on a machine that is not thrown away those folders stay: 33 GiB of them in
       # the runner user's `$TMPDIR`, which filled the Mac mini at about 14 GiB a day
