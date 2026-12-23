@@ -499,10 +499,12 @@ describe('a killed server leaving its commands running (SIG-1438)', () => {
       const child = fork('dev.mjs', ['mcp', '--mcp-call'], { cwd: app, silent: true });
       onTestFinished(() => void child.kill('SIGKILL'));
       const exited = new Promise<[number | null, NodeJS.Signals | null]>((resolve) =>
-        // `close` and not `exit`, which can arrive before the pipe has been read
-        child.once('close', (code, signal) => resolve([code, signal]))
+        child.once('exit', (code, signal) => resolve([code, signal]))
       );
       const answered = new Promise<void>((resolve) => child.once('message', () => resolve()));
+      // listened for from the start: a child that was cut short has its pipe drained
+      // by Node when it exits, which ends the stream before anything here reads it
+      const ended = new Promise((resolve) => child.stdout!.once('end', resolve));
 
       child.send({
         arguments: {},
@@ -518,6 +520,9 @@ describe('a killed server leaving its commands running (SIG-1438)', () => {
 
       let printed = 0;
       child.stdout!.on('data', (chunk: Buffer) => (printed += chunk.length));
+      // `exit` can arrive before the pipe has been read, and `close` does not follow
+      // a `disconnect()` made on this side, so the stream's own end is waited for
+      await ended;
       expect(await exited).toEqual([0, null]);
       expect(printed).toBe(4_000_000);
     }
