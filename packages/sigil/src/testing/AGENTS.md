@@ -2950,7 +2950,26 @@ runner passes it to `bash` unquoted.
 - **A refusal whose parent check fails stops nothing** (`ps` not answering, or a runner that
   one day puts a process between the worker and the hook). The warning on allowed jobs is the
   only sign.
-- **This repository's own pull requests are let through**, a dependency bot's among them.
+- **This repository's own pull requests are let through**, a dependency bot's among them
+  where one reaches the machine (below).
 
 `packages/cli/test/runner-job-started.test.ts` runs the script over event files, under a fake
 worker for the kill.
+
+**A Dependabot pull request runs on the hosted image (SIG-1402).** Its branch is in this
+repository, so the fork test let it through and no approval applies: a compromised release of a
+development dependency ran on a machine that keeps its state and later runs `main`'s jobs, before
+anyone had read the change. The token is read-only and secrets are withheld, so what it gained
+was a place on the machine and not a way to publish. `runs-on` in `test.yml` now asks
+`github.event.pull_request.user.login`, the pull request's author, which stays `dependabot[bot]`
+after somebody else pushes to the branch, as `github.actor` would not. It costs three hosted
+macOS jobs for each update, at a median of 14.4 minutes. What it does not cover: a merged update
+is `main`, which runs self-hosted on the push and in every pull request after it, and these
+updates have been merged within hours of opening; a `Benchmarks`
+run somebody starts by hand on a Dependabot branch, which is that person's choice; a pull request
+somebody else opens from a Dependabot branch; and another bot that pushes branches here, which
+would need its own name. The job-started hook lets these through, being this repository's own.
+`should keep a fork and a dependency bot off the self-hosted runners` in
+`packages/cli/test/cli.test.ts` evaluates the expression over each event, and names the
+jobs whose `runs-on` says `self-hosted`, so that a new one has to answer the same question; a job
+that reached a machine by its other labels alone would not be listed.
