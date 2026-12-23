@@ -1,6 +1,8 @@
+import { spawnBashSync } from '../../sigil/test/bash.ts';
+import { writeExecutable } from '../../sigil/test/executable.ts';
 import { tempDir } from './temp.js';
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -43,8 +45,7 @@ function hookEnv(name: string, path: string, more: Record<string, string> = {}) 
 }
 
 function run(name: string, event: unknown, more?: Record<string, string>, file = script) {
-  return spawnSync('bash', ['-e', file], {
-    encoding: 'utf8',
+  return spawnBashSync('bash', ['-e', file], {
     timeout: 30_000,
     env: hookEnv(name, eventFile(event), more),
   });
@@ -134,8 +135,7 @@ describe.skipIf(process.platform === 'win32')('the job-started hook of a runner'
     });
 
     it.each(['push', 'pull_request'])('should refuse a %s whose event file is missing', (name) => {
-      const result = spawnSync('bash', ['-e', script], {
-        encoding: 'utf8',
+      const result = spawnBashSync('bash', ['-e', script], {
         env: hookEnv(name, join(tempDir('runner-hook-'), 'none.json')),
       });
 
@@ -145,8 +145,7 @@ describe.skipIf(process.platform === 'win32')('the job-started hook of a runner'
 
     it('should refuse an event file it cannot read', () => {
       // a directory, which no user can read as a file, root included
-      const result = spawnSync('bash', ['-e', script], {
-        encoding: 'utf8',
+      const result = spawnBashSync('bash', ['-e', script], {
         env: hookEnv('push', tempDir('runner-hook-')),
       });
 
@@ -171,8 +170,7 @@ describe.skipIf(process.platform === 'win32')('the job-started hook of a runner'
     it("should not take one from the runner's PATH", () => {
       const bin = tempDir('runner-hook-');
       // a `jq` somebody planted, which calls every head repository this one
-      writeFileSync(join(bin, 'jq'), `#!/bin/sh\necho ${REPOSITORY}\n`);
-      chmodSync(join(bin, 'jq'), 0o755);
+      writeExecutable(join(bin, 'jq'), `#!/bin/sh\necho ${REPOSITORY}\n`);
       const result = run('pull_request', forked, {
         PATH: `${bin}${delimiter}${process.env.PATH ?? ''}`,
       });
@@ -219,11 +217,10 @@ describe.skipIf(process.platform === 'win32')('the job-started hook of a runner'
       const reading = join(dir, 'reading');
       // a `jq` that is still reading when the hook is told to stop, and whose answer
       // would have let the job through
-      writeFileSync(
+      writeExecutable(
         join(dir, 'jq'),
         `#!/bin/sh\n: >'${reading}'\n/bin/sleep 1\necho ${REPOSITORY}\n`
       );
-      chmodSync(join(dir, 'jq'), 0o755);
       const worker = join(dir, 'Runner.Worker');
       symlinkSync('/bin/bash', worker);
       const stop = [
