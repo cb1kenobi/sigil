@@ -4,6 +4,7 @@ import {
   inputSchema,
   inputSchemas,
   inputSchemasJson,
+  type InputSchemaOptions,
   JSON_SCHEMA_DIALECT,
   type CommandSurface,
   type JsonSchema,
@@ -451,6 +452,68 @@ describe('every runnable command of an app', () => {
       await surface({ options: { '--port [p]': { default: '80', type: 'int' } }, run() {} })
     );
     expect(JSON.parse(JSON.stringify(doc))).toEqual(doc);
+  });
+});
+
+describe('a command with a default subcommand, listed with inputs calling it does not take', () => {
+  const run = (): void => {};
+
+  /** The paths the document lists. */
+  const listed = async (schema: Schema, opts?: InputSchemaOptions): Promise<string[]> =>
+    inputSchemas(await surface(schema), opts).commands.map((cmd) => cmd.path.join(' '));
+
+  it('should leave out the parent and list the child under its own name', async () => {
+    const commands = {
+      db: { commands: { up: { args: ['<target>'], default: true, run } }, run },
+    };
+    expect(await listed({ commands })).toEqual(['db up']);
+  });
+
+  it('should leave out every link of a chain of defaults but the last', async () => {
+    const schema: Schema = {
+      commands: {
+        db: {
+          commands: {
+            migrate: {
+              commands: { down: { run }, up: { default: true, run } },
+              default: true,
+              run,
+            },
+          },
+          run,
+        },
+      },
+    };
+    expect(await listed(schema)).toEqual(['db migrate down', 'db migrate up']);
+  });
+
+  it('should leave out the root run beside a default command', async () => {
+    expect(await listed({ commands: { build: { default: true, run } }, run })).toEqual(['build']);
+    expect(await listed({ commands: { build: { run } }, run })).toEqual(['', 'build']);
+  });
+
+  it('should leave out the parent of a hidden default command', async () => {
+    const commands = { db: { commands: { up: { default: true, hidden: true, run } }, run } };
+    expect(await listed({ commands })).toEqual([]);
+    expect(await listed({ commands }, { hidden: true })).toEqual(['db up']);
+  });
+
+  it('should list what naming the parent runs, hidden or not', async () => {
+    const commands = {
+      db: {
+        commands: {
+          migrate: {
+            commands: { up: { default: true, hidden: true, run } },
+            default: true,
+            hidden: true,
+            run,
+          },
+          seed: { run },
+        },
+        run,
+      },
+    };
+    expect(await listed({ commands }, { under: ['db'] })).toEqual(['db migrate up', 'db seed']);
   });
 });
 

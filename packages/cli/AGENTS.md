@@ -11111,6 +11111,21 @@ two packages is one definition in the package both depend on.
   `choiceValues`, `selectsFormat` and an argument's `default` for it. None of them
   is in the snapshot or the markdown, which pick their fields by name, so no
   committed snapshot moved.
+- **A command with a `default` subcommand has no entry (SIG-1439).** Naming it runs
+  the subcommand, hidden or not, so its own `run` and inputs cannot be reached and an
+  entry would promise a call that does something else; a root `run` beside a
+  `default` command is the same, and a chain of defaults lists only its last link.
+  Leaving it out is the whole rule: the child is listed under its own path, and
+  describing the child under the parent's path would give one command two names.
+  `@ttylabs/mcp` takes it from here (SIG-1405) and has no filter of its own.
+  `schema <parent>` counts what naming the parent runs as named, down the chain, so a
+  hidden default child is printed there rather than an empty list; no note is printed,
+  since the path in the entry says which command it is. The rule is read off the
+  `default` entries of the surface, which parses nothing, so a child added by a
+  `parse` hook, or one the walk leaves out (a name nothing can type, or a command
+  object a second parent already recorded), leaves its parent listed. `mcp` refuses
+  such a call in its child; the printed document cannot know. `inputSchema()` still
+  describes whatever one command it is handed.
 - **The chain is flattened here, where the snapshot deliberately does not.** A
   caller cannot know that a root `--config` reaches `db migrate`, so each
   command's schema holds every ancestor's options, nearest winning, and none of an

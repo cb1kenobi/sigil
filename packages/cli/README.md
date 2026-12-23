@@ -377,7 +377,7 @@ tables makes `--check` report a skill nobody changed.
 
 `--json-schema` is the third artifact, and it is for a machine that **calls** the
 app rather than one that diffs it: every runnable command's input as a JSON
-Schema object, keyed by the `argv` destination, which is the shape MCP and the
+Schema object (bar one with a `default` subcommand, which naming it runs), keyed by the `argv` destination, which is the shape MCP and the
 tool definitions of every agent framework take. It is one document, to stdout or
 to the file `--out` names, and `--check` compares it like the snapshot; it has no
 `sigil.json` key yet. What it says and what it deliberately leaves out is under
