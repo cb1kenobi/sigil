@@ -1348,6 +1348,11 @@ For each option and argument, the first defined source wins:
 3. `env`
 4. `default`
 
+An empty list from `input` for a required `multiple` option or variadic argument
+is not a value, since argv could not have written one. The next source in the
+list fills it, and with none the parse reports it missing. An optional one keeps
+the empty list.
+
 String values from `argv`, `env`, and string `default`s are all coerced to the
 declared type. Non-string defaults are passed through untouched, so
 `default: 8080` stays a number regardless of `type`. A `multiple` option whose

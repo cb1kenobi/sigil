@@ -73,7 +73,9 @@ export type AppOptions = {
    * required checks apply like to anything argv wrote, and a value that fails is the same
    * `invalid-value` usage error. It outranks argv, the environment and a
    * `default` for its destination. A key no option or argument of the command
-   * declares is an `unknown-option` usage error.
+   * declares is an `unknown-option` usage error. An empty list for a required
+   * `multiple` option or variadic argument is not a value, as argv could not have
+   * written one: the environment or a `default` fills it, else it is missing.
    */
   input?: Record<string, unknown>;
   /**

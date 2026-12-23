@@ -368,3 +368,54 @@ describe('input runs a transform as argv does', () => {
     expect(result).toEqual({ argv: { n: [] }, seen: [] });
   });
 });
+
+describe('an empty list where a value is required (SIG-1428)', () => {
+  const app = (command: Record<string, unknown>): Schema =>
+    ({ commands: { go: { run() {}, ...command } }, name: 'mycli' }) as Schema;
+  const got = async (
+    command: Record<string, unknown>,
+    from: { argv?: string[]; env?: Record<string, string>; input: Record<string, unknown> }
+  ): Promise<unknown> => {
+    const { argv = [], env = {}, input } = from;
+    try {
+      return (await parse({ argv: ['go', ...argv], env, input, schema: app(command) })).argv;
+    } catch (err) {
+      return (err as UsageError).code;
+    }
+  };
+
+  const option = (extra: object = {}) => ({
+    options: { '--tag <tag>': { multiple: true, ...extra } },
+  });
+  const argument = (extra: object = {}) => ({ args: [{ name: '<tag...>', ...extra }] });
+
+  it.each([
+    ['option', option, 'missing-option'],
+    ['variadic argument', argument, 'missing-argument'],
+  ])('should not count as a required %s given', async (_kind, declare, code) => {
+    expect(await got(declare(), { input: { tag: [] } })).toBe(code);
+    expect(await got(declare(), { input: { tag: ['a'] } })).toEqual({ tag: ['a'] });
+  });
+
+  it.each([
+    ['option', option],
+    ['variadic argument', argument],
+  ])(
+    'should leave a required %s to argv, the environment and a default',
+    async (_kind, declare) => {
+      const command = declare({ default: 'd', env: 'TAG' });
+      expect(await got(command, { input: { tag: [] } })).toEqual({ tag: ['d'] });
+      expect(await got(command, { env: { TAG: 'e' }, input: { tag: [] } })).toEqual({ tag: ['e'] });
+      const argv = declare === option ? ['--tag', 'v'] : ['v'];
+      expect(await got(command, { argv, input: { tag: [] } })).toEqual({ tag: ['v'] });
+    }
+  );
+
+  it('should keep the empty list of an optional one, over its default', async () => {
+    const tags = { options: { '--tag [tag]': { default: 'd', multiple: true } } };
+    expect(await got(tags, { input: { tag: [] } })).toEqual({ tag: [] });
+    expect(await got({ args: [{ name: '[tag...]' }] }, { input: { tag: [] } })).toEqual({
+      tag: [],
+    });
+  });
+});

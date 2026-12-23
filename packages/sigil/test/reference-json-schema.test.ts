@@ -246,6 +246,19 @@ describe('a command as JSON Schema', () => {
       expect(optional.properties?.files).toEqual({ items: { type: 'string' }, type: 'array' });
     });
 
+    it('should make a required repeatable option an array that has to hold one', async () => {
+      expect(await property('--tag <t>', { multiple: true })).toEqual({
+        items: { type: 'string' },
+        minItems: 1,
+        type: 'array',
+      });
+      // a default fills it, and an optional one may be empty
+      expect(await property('--tag <t>', { default: 'a', multiple: true })).not.toHaveProperty(
+        'minItems'
+      );
+      expect(await property('--tag [t]', { multiple: true })).not.toHaveProperty('minItems');
+    });
+
     it('should wrap a single default for a list, as the parser does', async () => {
       expect((await property('--tag [t]', { default: 'a', multiple: true })).default).toEqual([
         'a',
