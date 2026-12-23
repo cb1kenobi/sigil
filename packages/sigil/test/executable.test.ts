@@ -390,6 +390,10 @@ describe('writing an executable', () => {
       count: 1,
       why: 'a directory made unsearchable and given its mode back',
     },
+    'packages/cli/test/compile-cache-launcher.test.ts': {
+      count: 3,
+      why: 'compile cache directories given the modes the launcher is asked about',
+    },
     'packages/cli/test/copy-fixture.test.ts': {
       count: 1,
       why: 'gives a directory back the mode it took away',
