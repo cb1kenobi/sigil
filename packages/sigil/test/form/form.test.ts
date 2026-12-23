@@ -372,7 +372,7 @@ describe('touchOnLeave over the router focus (SIG-1371)', () => {
     const move = (next: Element | undefined): void => {
       const previous = focused;
       focused = next;
-      for (const listener of [...listeners]) {
+      for (const listener of listeners.slice()) {
         listener(previous, next);
       }
     };
