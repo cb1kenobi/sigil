@@ -136,6 +136,18 @@ full.
 - **Hidden commands are not tools; `exclude` leaves out others.** A per-command
   `mcp: false` was the alternative and is not taken: it would be a property the
   core declares for one package's sake.
+- **A command with a `default` subcommand is not a tool (SIG-1405).** A call is the
+  command's path and nothing after it, and the parser dispatches the `default` child
+  of the command argv stops at -- hidden, excluded or neither. So the parent's tool ran
+  the child under the parent's annotations and schema: a hidden `destructive` child
+  behind `readOnlyHint: true`. The parent's own `run` cannot be reached anyway, so
+  nothing is lost; a visible default child is a tool under its own name, and a chain
+  of defaults leaves out each link but the last. The root is the same: a `run` on the
+  schema beside a `default` command is not a tool. A mounted extension cannot be a
+  default child (`default` is dropped from its schema and its declaration has none). It is
+  read off the surface's `default` entries, so the one child it cannot see is one the
+  surface leaves out because nothing can type its name, a control character and no
+  alias, which is a name only the app's author could write.
 - **Progress and questions travel the same IPC channel, both ways (SIG-722).**
   The child sends `progress`, `elicit` and finally `answer`; the server sends the
   `call` and `elicited` replies. Both are hooks in core rather than in this

@@ -41,8 +41,9 @@ Every runnable command is a tool, named by its path joined with `_`
   `readOnly`, `destructive` and `idempotent` become `readOnlyHint`,
   `destructiveHint` and `idempotentHint`, and only what was declared is sent.
 - **Left out:** the `mcp` command itself and anything under it, a hidden
-  command, a namespace that only lists its subcommands, and anything named in
-  `exclude`:
+  command, a namespace that only lists its subcommands, anything named in
+  `exclude`, and a command with a `default` subcommand, since calling it would
+  run the subcommand:
 
 ```js
 mcpCommand({ exclude: ['db migrate'], version: '1.2.3' });
