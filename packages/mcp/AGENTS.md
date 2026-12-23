@@ -151,7 +151,10 @@ full.
   reported progress in the middle of its own cleanup.
   **What is left.** The event is delivered by the child's own event loop, so a
   command that never yields it is not ended, and one that handles `SIGTERM` and
-  then blocks is not killed, the timer being on the same loop. A process the
+  then blocks is not killed, the timer being on the same loop. A child that was
+  signalled already -- a signal to the whole process group, or a cancel whose
+  server then died inside the grace -- is sent `SIGTERM` a second time, so a
+  handler can run twice, and a `once` handler is ended by the second. A process the
   command started is not signalled: on POSIX it goes on. On Windows libuv puts
   the children a Node process starts, unless `detached`, in a job that ends with
   it, which is its doing and not this package's; the same job ends the call's

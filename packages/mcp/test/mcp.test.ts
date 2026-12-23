@@ -499,7 +499,8 @@ describe('a killed server leaving its commands running (SIG-1438)', () => {
       const child = fork('dev.mjs', ['mcp', '--mcp-call'], { cwd: app, silent: true });
       onTestFinished(() => void child.kill('SIGKILL'));
       const exited = new Promise<[number | null, NodeJS.Signals | null]>((resolve) =>
-        child.once('exit', (code, signal) => resolve([code, signal]))
+        // `close` and not `exit`, which can arrive before the pipe has been read
+        child.once('close', (code, signal) => resolve([code, signal]))
       );
       const answered = new Promise<void>((resolve) => child.once('message', () => resolve()));
 
