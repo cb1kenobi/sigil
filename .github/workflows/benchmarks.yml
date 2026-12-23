@@ -9,10 +9,14 @@ name: Benchmarks
 # running it" in `benchmarks/AGENTS.md` for why it is shaped this way.
 #
 # `workflow_dispatch` only: no push, no pull request and no schedule. A number is
-# worth quoting only from a run somebody chose to make on a quiet machine, and a
-# pull request from a fork must never reach a self-hosted machine. GitHub offers
-# the button only for a workflow on the default branch, so a change to this file is
-# tried after it merges.
+# worth quoting only from a run somebody chose to make on a quiet machine, and this
+# workflow must not be a way for a fork's pull request to reach a self-hosted one.
+# Its trigger does not keep a fork off the machine: a fork's pull request can carry
+# a workflow of its own that names the labels, so approving a fork's run means
+# running it here unless its diff leaves `.github/` alone. The job-started hook on
+# each runner (`scripts/runner-job-started.sh`) is what refuses it (SIG-1401).
+# GitHub offers the button only for a workflow on the default branch, so a change
+# to this file is tried after it merges.
 on:
   workflow_dispatch:
     inputs:

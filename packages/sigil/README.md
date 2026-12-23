@@ -193,8 +193,8 @@ keyed by destination -- the keys `argv` holds them under, which are the property
 names of the command's JSON Schema. It is what a tool call carries, and it is how
 [`@ttylabs/mcp`](https://github.com/cb1kenobi/sigil/tree/main/packages/mcp) hands an agent's arguments to a command: argv cannot say
 a positional that starts with a dash, and `input` can. Each value is judged as a
-typed one is -- `checkValue()` against the declared type, then `choices` and the
-required checks -- so one that fails is the same `invalid-value` usage error, and
+typed one is -- the declaration's `transform`, then the declared type, `choices` and
+the required checks -- so one that fails is the same `invalid-value` usage error, and
 a key nothing declares is `unknown-option`. It outranks argv, the environment and
 a `default` for its destination.
 
@@ -497,7 +497,7 @@ The format string carries the name, the aliases, and whether a value is taken:
 | `complete`                        | suggests values for completion, on an option whose format carries a hint; see [Values from live data](#values-from-live-data) |
 | `multiple`                        | repeated uses collect into an array                                                                                           |
 | `required`                        | written out, wins over what `<>`/`[]` implied                                                                                 |
-| `transform`                       | `(value, state) => newValue`, run on the raw argv value before type coercion; argv only                                       |
+| `transform`                       | `(value, state) => newValue`, run on the raw value before type coercion; argv and `input` only                                |
 | `desc`                            | what help prints; a function for a translated one, see [Translating](#translating)                                            |
 | `group`                           | puts the option under its own `<group> options:` heading in help                                                              |
 | `hidden`                          | keep it out of help; it still parses                                                                                          |

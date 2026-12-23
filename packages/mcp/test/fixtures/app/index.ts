@@ -2,7 +2,7 @@
 // one is `@ttylabs/mcp`'s, so `@ttylabs/mcp` resolves to the package itself by
 // self-reference and `@ttylabs/sigil` from its `node_modules`.
 import { mcpCommand } from '@ttylabs/mcp';
-import type { Schema } from '@ttylabs/sigil';
+import { type Schema, UsageError } from '@ttylabs/sigil';
 import { createProgress } from '@ttylabs/sigil/components/progress';
 import { confirm, multiselect, select } from '@ttylabs/sigil/components/prompt';
 import { spawn } from 'node:child_process';
@@ -75,6 +75,19 @@ const schema: Schema = {
       run: ({ argv }) => ({ port: argv.port }),
     },
     hidden: { hidden: true, run() {} },
+    read: {
+      // a check written in a `transform` (SIG-1404)
+      options: {
+        '--path <path>': {
+          transform(path) {
+            if (path.includes('..')) {
+              throw new UsageError('The path may not contain ..', 'invalid-value');
+            }
+          },
+        },
+      },
+      run: ({ argv }) => ({ path: argv.path }),
+    },
     mcp: mcpCommand({ exclude: ['skipped'] }),
     print: {
       run() {

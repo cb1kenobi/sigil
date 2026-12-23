@@ -124,15 +124,25 @@ jobs:
     # job names do not change, and `self-hosted` is the labels that replace it
     # on a platform that has a machine. GitHub's macOS runners were the slowest
     # of the matrix by far -- a median of 14.4 min a job against 5.5 min on the
-    # Mac mini with all three of its jobs running at once. A pull
-    # request from a fork never runs there: its code is a stranger's, and a
-    # self-hosted job runs directly on the machine rather than in a fresh VM, so
-    # a fork falls back to the hosted image. A push has no `pull_request`, so the
-    # fork test is empty and a push to `main` runs self-hosted too. Each machine
+    # Mac mini with all three of its jobs running at once. A fork's code is a
+    # stranger's, and a self-hosted job runs directly on the machine rather than
+    # in a fresh VM, so `runs-on` sends a fork's pull request to the hosted image.
+    # That does not keep a fork off these machines: a `pull_request` run uses the
+    # pull request's own copy of the workflows, so a fork can edit this expression
+    # or add a workflow that names the labels. Approving a fork's run means running
+    # it on these machines unless its diff leaves `.github/` alone. What a fork
+    # cannot edit is the job-started hook on each runner,
+    # `scripts/runner-job-started.sh`, where it has been installed (SIG-1401). A
+    # Dependabot pull request goes to the hosted image too: its branch is in this
+    # repository, so no fork test or approval applies, and it runs a new release
+    # of a dependency before anyone has read it (SIG-1402). The pull request's
+    # author is asked and not `github.actor`, so it holds after somebody else
+    # pushes to the branch. A push has no `pull_request`, so both tests pass and
+    # a push to `main` runs self-hosted too. Each machine
     # has three runners registered under one account, so up to three jobs run on
     # it at once and share its home directory: anything a step installs goes
     # somewhere of the job's own, never a fixed path under `~` (SIG-1139).
-    runs-on: ${{ (matrix.self-hosted && !github.event.pull_request.head.repo.fork) && fromJSON(matrix.self-hosted) || matrix.os }}
+    runs-on: ${{ (matrix.self-hosted && !github.event.pull_request.head.repo.fork && github.event.pull_request.user.login != 'dependabot[bot]') && fromJSON(matrix.self-hosted) || matrix.os }}
     # A job with no limit holds its runner for GitHub's six hours, and a macOS job
     # did for four, silent, until it was cancelled by hand (SIG-1254). The slowest
     # job in the last 40 runs took 17 minutes (a Windows one, with coverage) and the
@@ -229,7 +239,7 @@ jobs:
       # and zsh it finds. macOS has both; the Ubuntu image has bash 5 and no zsh,
       # so without this the zsh half runs on macOS alone, and the test fails on
       # Linux if it is still missing. Windows runs neither. Only GitHub's image
-      # needs it, which is where a fork's pull request runs: the self-hosted
+      # needs it, which is where `runs-on` sends a fork's pull request: the self-hosted
       # Linux machine has zsh installed, and its runner account has no `sudo`.
       - name: Install zsh
         if: runner.os == 'Linux' && runner.environment == 'github-hosted'
