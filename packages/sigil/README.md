@@ -3047,7 +3047,11 @@ Its setuid, setgid and sticky bits are not, because re-creating one on a file
 this just wrote is a privilege decision a config writer has no business making.
 Under `sudo` the file is chowned to the target's own owner, or to the containing
 directory's where the file is new — so `sudo mycli config set` does not leave a
-root-owned config in somebody's home directory.
+root-owned config in somebody's home directory. Both are set on the open file
+rather than on its path, so a link swapped in at the temporary name is not
+followed. A config file that is **itself** a symlink is followed, as it is
+without `sudo`: whoever controls that directory can have a `sudo` run write the
+config over the file the link names.
 
 The directory is created if it is not there, with the same
 parent-directory-owner rule.
