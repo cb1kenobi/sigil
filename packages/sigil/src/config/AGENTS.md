@@ -1298,11 +1298,17 @@ hold, and `Config.save()` is the one caller of all four.
   who swaps before the open, puts the directory back before it is asked about,
   and swaps again before the temp name is asked about gets through, and so does
   somebody who swaps before `keepOf()` looks at the directory, back for its look
-  at the target and away again before the open. Each is three moves in order,
-  between system calls. Closing them would take `openat()`, or
-  `process.chdir()` or `seteuid()`, which change the whole process. A directory
-  swapped before `keepOf()` and left there is the one the owner is read from, and
-  is written into as any linked directory is.
+  at the target and away again before the open. The first is three moves in
+  order, between system calls. The second is two during the save where the
+  directory swapped to has no file of the config's name, since the first swap can
+  then be made at any time before, and three where it has one. Closing them would
+  take `openat()`, which is `/proc/self/fd` on Linux only, or `process.chdir()`
+  or `seteuid()`, which change the whole process. A directory swapped before
+  `keepOf()` and left there is the one the owner is read from, and is written
+  into as any linked directory is. And a file system that does not keep a
+  directory's or a file's inode steady, or gives a new file a link count other
+  than one, would fail every save made as root: none is known, and overlayfs and
+  network mounts have not been tried as root.
 
 - **A directory made as root is given away through a descriptor (SIG-1426).**
   `mkdirOwnerSync()` made the tree and then ran `lchown()` on each new level by
