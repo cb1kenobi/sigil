@@ -13,7 +13,8 @@ There is no `sigil dev`. This is a resolver and a compiler, not a server.
 ## Install
 
 ```sh
-npx @ttylabs/cli new my-cli    # start an app
+npm create @ttylabs/sigil@latest my-cli    # start an app
+npx @ttylabs/cli new my-cli              # the same, from the toolchain
 npm i -D @ttylabs/cli          # add the toolchain to an existing one
 ```
 

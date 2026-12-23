@@ -37,9 +37,9 @@ describe('the command table', () => {
       npm: 'npm install --save @ttylabs/sigil',
     });
     assert.deepEqual(COMMANDS.cli, {
-      vlt: 'vlx @ttylabs/cli new my-cli',
-      pnpm: 'pnpm dlx @ttylabs/cli new my-cli',
-      npm: 'npx @ttylabs/cli new my-cli',
+      vlt: 'vlt create @ttylabs/sigil my-cli',
+      pnpm: 'pnpm create @ttylabs/sigil my-cli',
+      npm: 'npm create @ttylabs/sigil@latest my-cli',
     });
   });
 

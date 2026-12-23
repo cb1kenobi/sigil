@@ -435,6 +435,7 @@ describe('@ttylabs/cli', () => {
       'packages/cli/package.json',
       'packages/config-xml/package.json',
       'packages/config-yaml/package.json',
+      'packages/create-sigil/package.json',
       'packages/highlight-tree-sitter/package.json',
       'packages/mcp/package.json',
       'packages/pty/package.json',
@@ -456,7 +457,7 @@ describe('@ttylabs/cli', () => {
       // a path that stopped resolving would pass this suite by checking
       // nothing, which is the failure mode a list of paths has
       expect(examples.length).toBeGreaterThan(0);
-      expect(manifests).toHaveLength(12 + examples.length);
+      expect(manifests).toHaveLength(13 + examples.length);
       for (const { json, path } of manifests) {
         expect(json.name, `${path} has no name`).toBeDefined();
       }
@@ -523,9 +524,14 @@ describe('@ttylabs/cli', () => {
       // release of `@ttylabs/sigil` gets a second copy nested under the package
       // (SIG-1104). `workspace:^` publishes as `^<version>` and the dev link
       // keeps the workspace resolving to this checkout
-      // every published package but the runtime itself
+      // every published package but the runtime itself, and `create-sigil`: an
+      // app is not built against it, and what it depends on is the toolchain it
+      // runs (SIG-1431)
       const peered = manifests.filter(
-        ({ path }) => path.startsWith('packages/') && path !== 'packages/sigil/package.json'
+        ({ path }) =>
+          path.startsWith('packages/') &&
+          path !== 'packages/sigil/package.json' &&
+          path !== 'packages/create-sigil/package.json'
       );
       expect(peered.map(({ path }) => path)).toHaveLength(7);
 
@@ -1266,6 +1272,7 @@ describe('@ttylabs/cli', () => {
         '@ttylabs/cli',
         '@ttylabs/config-xml',
         '@ttylabs/config-yaml',
+        '@ttylabs/create-sigil',
         '@ttylabs/highlight-tree-sitter',
         '@ttylabs/mcp',
         '@ttylabs/pty',
@@ -1533,6 +1540,7 @@ describe('@ttylabs/cli', () => {
       expect(configured.map((dir) => basename(dir)).toSorted()).toStrictEqual([
         'config-xml',
         'config-yaml',
+        'create-sigil',
         'highlight-tree-sitter',
         'mcp',
         'pty',
@@ -1592,6 +1600,7 @@ describe('@ttylabs/cli', () => {
       '@ttylabs/cli#build',
       '@ttylabs/config-xml#build',
       '@ttylabs/config-yaml#build',
+      '@ttylabs/create-sigil#build',
       '@ttylabs/highlight-tree-sitter#build',
       '@ttylabs/mcp#build',
       '@ttylabs/pty#build',
@@ -1654,6 +1663,13 @@ describe('@ttylabs/cli', () => {
       // the same shape again: `tsdown` over `tsconfig.build.json`. The grammars and
       // their queries are `tree-sitter-wasm`'s and are read at run time out of
       // `node_modules`, never by the build
+      // the same shape again, and the toolchain it runs is resolved at run time
+      '@ttylabs/create-sigil#build': [
+        'package.json',
+        'tsconfig.build.json',
+        'tsconfig.json',
+        'tsdown.config.ts',
+      ],
       '@ttylabs/highlight-tree-sitter#build': [
         'package.json',
         'tsconfig.build.json',

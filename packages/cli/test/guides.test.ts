@@ -103,7 +103,7 @@ const require = createRequire(import.meta.url);
  * to `GUIDES` has to say what it expects to skip.
  */
 const SKIPPED: Readonly<Record<string, readonly string[]>> = {
-  'getting-started.md': ['npx @ttylabs/cli new my-cli --yes'],
+  'getting-started.md': ['npm create @ttylabs/sigil@latest my-cli -- --yes'],
   'testing.md': [],
   'telemetry.md': [],
   'extensions.md': ['node dist/my-cli.mjs stub hi'],

@@ -16,11 +16,14 @@ checked by its own `tsc`, and `@ttylabs/cli` accepts TypeScript 5.4 or newer.
 
 ## Create the app
 
-`@ttylabs/cli` is the toolchain, and it provides the `sigil` command:
-
 ```sh install=cli location=getting-started
-npx @ttylabs/cli new my-cli
+npm create @ttylabs/sigil@latest my-cli
 ```
+
+Nothing has to be installed first; `pnpm create`, `vlt create` and `bun create
+@ttylabs/sigil` do the same. It runs `sigil new`, from the toolchain
+`@ttylabs/cli`, so `npx @ttylabs/cli new my-cli` does the same too. With npm and
+vlt, flags go after `--`.
 
 It asks five things:
 
@@ -43,7 +46,7 @@ app inside `dir` instead of the working directory. When it finishes, it prints
 the next commands to run:
 
 ```console
-$ npx @ttylabs/cli new my-cli --yes
+$ npm create @ttylabs/sigil@latest my-cli -- --yes
 ...
 Created my-cli in /home/you/my-cli.
 
@@ -51,12 +54,11 @@ Created my-cli in /home/you/my-cli.
   npm run dev -- --help
 ```
 
-This guide shows npm. With `--yes`, and whenever only one is installed, `sigil new`
-chooses the package manager itself; with both pnpm and npm installed it prefers
-pnpm, even when you started it with `npx`, so the lines above read
-`pnpm run dev --help` there, and the commands below that use `npm run` are
-`pnpm run` too, without the `--` before the arguments. Pass `--pm npm` to see
-exactly the output shown here.
+This guide shows npm. `create` sets the app up with the package manager that ran
+it, while `npx @ttylabs/cli new` with `--yes` prefers pnpm when it is installed.
+With pnpm, the lines above read `pnpm run dev --help`, and the commands below
+that use `npm run` are `pnpm run` too, without the `--` before the arguments.
+Pass `--pm npm` to see exactly the output shown here.
 
 ## What you got
 

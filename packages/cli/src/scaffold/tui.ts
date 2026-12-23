@@ -25,6 +25,7 @@
  */
 
 import type { Language, Layout, Linter, Manager } from './index.ts';
+import { newCommand } from './invocation.ts';
 
 /** The template syntax the component is written in. */
 export type Syntax = 'jsx' | 'ui';
@@ -188,7 +189,7 @@ export function otherSyntaxCommand(app: TuiApp): string {
     '--syntax',
     app.syntax === 'jsx' ? 'ui' : 'jsx',
   ];
-  return `sigil new <name> ${flags.join(' ')}`;
+  return `${newCommand()} <name> ${flags.join(' ')}`;
 }
 
 /** The app's own sheet, over the framework's. */

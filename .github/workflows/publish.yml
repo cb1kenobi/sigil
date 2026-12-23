@@ -137,9 +137,10 @@ jobs:
       # exist. That is the hazard a single-package repo does not have, where
       # the version you can see in the release is the version that ships.
       #
-      # Every published package moves together -- all eight of them: the
+      # Every published package moves together -- all nine of them: the
       # toolchain, the config stores, the highlighter, and the mcp, pty and
-      # screenshot packages depend on the runtime at the same version, and
+      # screenshot packages depend on the runtime at the same version, as does
+      # create-sigil on the toolchain, and
       # lockstep is what one repository releasing them together can afford.
       # Versioning them independently means tagging `@ttylabs/sigil@0.1.0`
       # instead, and this check is where that decision would be written.

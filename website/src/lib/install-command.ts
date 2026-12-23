@@ -9,18 +9,16 @@ export const DEFAULT_PACKAGE_MANAGER: PackageManager = 'npm';
 /** The key a choice is remembered under, shared with nothing else on the site. */
 export const STORAGE_KEY = 'sigil:package-manager';
 
-/** What an install box installs: the framework as a dependency, or the CLI as a one-off. */
+/** What an install box installs: the framework as a dependency, or a new app, created by a one-off. */
 export type InstallPackage = 'framework' | 'cli';
 
 /**
  * Every command the site shows, by what it installs and by manager.
  *
- * The CLI row is `new my-cli` run straight from the registry rather than a
- * global install, to match Getting started, which opens with
- * `npx @ttylabs/cli new my-cli`. The vlt spellings were checked against
- * docs.vlt.io: `vlt install <pkg>` saves to `dependencies`, and `vlx` is the
- * alias for `vlt exec`, which treats a first argument that is not a local bin
- * as the package to run.
+ * The CLI row creates an app with `@ttylabs/create-sigil`, to match Getting
+ * started, which opens with `npm create @ttylabs/sigil@latest my-cli`. The vlt
+ * spellings were checked against vlt 1.10.1: `vlt install <pkg>` saves to
+ * `dependencies`, and `vlt create` runs the scope's `create-` package.
  */
 export const COMMANDS: Record<InstallPackage, Record<PackageManager, string>> = {
   framework: {
@@ -29,9 +27,9 @@ export const COMMANDS: Record<InstallPackage, Record<PackageManager, string>> = 
     npm: 'npm install --save @ttylabs/sigil',
   },
   cli: {
-    vlt: 'vlx @ttylabs/cli new my-cli',
-    pnpm: 'pnpm dlx @ttylabs/cli new my-cli',
-    npm: 'npx @ttylabs/cli new my-cli',
+    vlt: 'vlt create @ttylabs/sigil my-cli',
+    pnpm: 'pnpm create @ttylabs/sigil my-cli',
+    npm: 'npm create @ttylabs/sigil@latest my-cli',
   },
 };
 

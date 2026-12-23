@@ -594,6 +594,28 @@ importers:
         specifier: 5.1.2
         version: 5.1.2(@types/node@26.6.12)(@vitest/coverage-v8@5.1.2)(vite@8.2.2(@types/node@26.6.12)(jiti@2.7.0)(yaml@2.9.1))
 
+  packages/create-sigil:
+    dependencies:
+      '@ttylabs/cli':
+        specifier: workspace:*
+        version: link:../cli
+      '@ttylabs/sigil':
+        specifier: workspace:*
+        version: link:../sigil
+    devDependencies:
+      '@types/node':
+        specifier: 26.6.12
+        version: 26.6.12
+      rimraf:
+        specifier: 6.1.5
+        version: 6.1.5
+      tsdown:
+        specifier: 0.23.11
+        version: 0.23.11(typescript@7.1.2)
+      typescript:
+        specifier: 7.1.2
+        version: 7.1.2
+
   packages/highlight-tree-sitter:
     dependencies:
       tree-sitter-wasm:

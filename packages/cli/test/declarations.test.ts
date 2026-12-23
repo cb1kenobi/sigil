@@ -57,6 +57,7 @@ describe('the published declarations', () => {
       '@ttylabs/cli',
       '@ttylabs/config-xml',
       '@ttylabs/config-yaml',
+      '@ttylabs/create-sigil',
       '@ttylabs/highlight-tree-sitter',
       '@ttylabs/mcp',
       '@ttylabs/pty',
