@@ -207,6 +207,14 @@ Whether the build writes `.map` files beside the bundle, which are several times
 
 What `sigil package` embeds, and what it builds for. It is a section of its own because its one key with no default, the runtime, is a statement about what the app ships on rather than how it is bundled.
 
+### `package.aot`
+
+Type: `boolean`. Default: off. Read by: `sigil package` and `sigil check`.
+
+**Experimental.** Compile the app to machine code ahead of time, with Bun's `bun compile` (`bun build --compile --aot`), instead of embedding it for the JIT. Measured on one four-command app, the binary is about half the size and starts in about half the time (67 MB and 8 ms, against 139 MB and 20 ms on the JIT) and is still signed on macOS, which `--sign` still applies to. `--aot` turns it on for one run, and only this key can say it is off.
+
+It is refused, and says why, where it cannot work: with `--runtime node`, with a Bun older than 1.5.0 (an older one accepts `--aot`, ignores it and writes an ordinary JIT binary), and for **any** target that is not the machine doing the build, which is refused for the whole set before anything is built because `bun compile` cannot cross-compile. A release for several platforms builds each on its own machine, or leaves this off. Bun's flag for loading code from disk at run time is always passed, so an extension can still be mounted, which costs under 2% of the size; native addons load as they do on the JIT. A canary of Bun is taken only when it is newer than 1.5.0.
+
 ### `package.out`
 
 Type: `string`. Default: `release`. Read by: `sigil package`.
@@ -320,6 +328,7 @@ A flag says what one invocation wants and the file says what the app is always b
 | `--name`                       | `build.name`                          | Always.                                                                                                                                                                                               |
 | `--external`                   | `build.external`                      | It replaces the list; it does not add to it.                                                                                                                                                          |
 | `--no-shake`, `--no-sourcemap` | `build.shake`, `build.sourcemap`      | In the off direction only. A flag that is declared always has a value, so asking for either one on explicitly is indistinguishable from the default and cannot turn back on what the file turned off. |
+| `--aot` (`package`)            | `package.aot`                         | In the on direction only: a flag that is declared always has a value, so only the file can say it is off.                                                                                             |
 | `--runtime`, `--target`        | `package.runtime`, `package.target`   | Always.                                                                                                                                                                                               |
 | `--out` (`reference`)          | `reference.out`, `reference.snapshot` | Always. An absolute one is taken as given.                                                                                                                                                            |
 | `--dir` (`add`)                | `components`                          | Always.                                                                                                                                                                                               |

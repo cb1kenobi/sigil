@@ -15,6 +15,7 @@ import {
   parseTarget,
 } from '../src/build/compile.ts';
 import { run } from '../src/index.js';
+import { aotBun } from './aot-bun.ts';
 import { serveRuntimes, stubBun } from './bun-cross.ts';
 import { linkedFixture } from './copy-fixture.ts';
 import { exampleAddon } from './native-addon.ts';
@@ -1239,9 +1240,12 @@ const sha = (file: string) => createHash('sha256').update(readFileSync(file)).di
  * the tests does not matter and a binary never meets a file another test made.
  */
 describe.each([
-  { has: hasBuildSea, runtime: 'node' },
-  { has: hasBun, runtime: 'bun' },
-] as const)('a binary of examples/xxhash on $runtime', ({ has, runtime }) => {
+  { aot: false, has: hasBuildSea, runtime: 'node' },
+  { aot: false, has: hasBun, runtime: 'bun' },
+  // ahead of time (SIG-1389): the addon is an embedded file the loader writes out and `dlopen()`s,
+  // which is the thing that could not have been assumed to survive a compiler that writes machine code
+  { aot: true, has: aotBun !== undefined, runtime: 'bun' },
+] as const)('a binary of examples/xxhash on $runtime, aot: $aot', ({ aot, has, runtime }) => {
   const root = tempDir(`sigil-addon-${runtime}-`);
   const out = join(root, 'out');
   const binary = join(out, BINARY);
@@ -1268,7 +1272,20 @@ describe.each([
     vi.stubEnv('TMPDIR', built.tmp);
     expect(process.env.BUN_INSTALL_CACHE_DIR?.startsWith(root)).toBe(true);
 
-    const { err } = await sigil('package', example, '--out', out, '--runtime', runtime);
+    // a Bun too old for it would take `--aot` and write a JIT binary, which proves nothing
+    if (aot && !has) {
+      return;
+    }
+
+    const { err } = await sigil(
+      'package',
+      example,
+      '--out',
+      out,
+      '--runtime',
+      runtime,
+      ...(aot ? ['--aot'] : [])
+    );
 
     expect(err).not.toMatch(/^Error:/m);
     expect(existsSync(binary), err).toBe(true);

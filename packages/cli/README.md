@@ -258,6 +258,24 @@ That needs Bun 1.3.4 or newer, since an older one takes the flags and ignores th
 `sigil package` refuses to use one. A Bun binary is also compiled to bytecode, which halves its
 start; that needs Bun 1.4.1 or newer, and a Bun between the two compiles without it and says so.
 
+**An ahead-of-time build, experimental.** Bun 1.5.0 added `bun compile`, which writes
+machine code in place of a bundle the JIT runs, and `sigil package --aot` (or
+`"package": { "aot": true }` in `sigil.json`) uses it. Measured on a four-command
+app on darwin-arm64, the binary was 67 MB against 139 MB and answered `hello` in
+8 ms against 20 ms. It is off by default and refused, with the reason, where it
+cannot work:
+
+- with `--runtime node`, and with a Bun older than 1.5.0 -- an older one accepts
+  `--aot`, ignores it and writes a JIT binary, so the version is checked rather than
+  the result;
+- for any target that is not the machine doing the build, since `bun compile` cannot
+  cross-compile. The whole set is refused before the host's binary is built, so a
+  release for five platforms builds each one on its own machine, or leaves `aot` off.
+
+Code that is not in the binary can still be loaded from disk, which is what mounting an
+extension does (`--aot-allow-code-from-disk` costs under 2% of the size), and a native
+addon is carried as it is on the JIT. `--sign` applies as before.
+
 Top-level `await` anywhere in your own modules rules out `--runtime node`: a
 Node binary embeds one CommonJS script, and CommonJS cannot express a top-level
 `await`. The build says so rather than producing something broken. Bun is

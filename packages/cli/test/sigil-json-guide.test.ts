@@ -72,6 +72,7 @@ const READERS: Readonly<Record<string, readonly string[]>> = {
   crashes: ['sigil build', 'sigil package'],
   features: ['sigil build', 'sigil package', 'sigil check'],
   locale: ['sigil build', 'sigil package'],
+  'package.aot': ['sigil package', 'sigil check'],
   'package.out': ['sigil package'],
   'package.runtime': ['sigil package', 'sigil check'],
   'package.target': ['sigil package', 'sigil check'],

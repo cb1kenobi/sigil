@@ -10393,6 +10393,82 @@ about what a valid app is would be the worse half of the feature.
   running one in a directory holding both, through both forms. Sabotaged flag by flag and name
   by name: dropping any of the eight fails a named test, the real-binary pair for the first two.
 
+### An ahead-of-time build is opt-in, host-only, and refused where it cannot work (SIG-1389)
+
+`"package": { "aot": true }` in `sigil.json`, or `--aot` on `sigil package`, compiles with Bun
+1.5.0's `bun compile` (`bun build --compile --aot`), which writes machine code instead of a
+bundle the JIT runs. It is **experimental in Bun** and off by default here. Measured on
+2026-12-22 on darwin-arm64, over a four-command app from `sigil new --layout multi`, medians of
+40 interleaved runs: 67 MB, `hello` in 8.2 ms, `--help` in 9.2 ms and 20.9 MB peak, against
+139 MB, 20.3 ms, 27.5 ms and 22.6 MB for the JIT, and 144 MB, 10.1 ms, 14.9 ms for the JIT with
+`--bytecode` (SIG-1388). `examples/hello` built with it draws, counts a key and quits on a real
+pty, and `examples/xxhash` hashes through its native addon: the addon is an embedded file the
+loader writes out and loads, which is what could not have been assumed and what
+`package-addon.test.ts` now runs under `--aot` as well, so **no refusal for an app that embeds
+addons was needed**.
+
+- **Refused before anything is fetched or built, with the reason.** `assertAot()` (pure,
+  `compile.ts`) refuses `--runtime node` and any target that is not the host, for the **whole
+  set**: `bun compile --target=bun-linux-x64` on a Mac fails with `bun compile can't
+  cross-compile. It only builds for the platform it runs on`, and refusing target by target would
+  build the host's binary and then say no to the rest. `assertAotVersion()` (`runtimes.ts`)
+  refuses a Bun under `BUN_AOT_FROM` (1.5.0) and is asked twice: of a **pinned** version before
+  `resolveExec()` downloads it, and of the bundler's version once `bundlerVersion()` has read it
+  (the one read SIG-1388 made for the run, so a `bun` on `PATH` is judged by what it is). A
+  prerelease is held to a version past the floor, as `canBytecode()` holds one. `sigil check`
+  asks `assertAot()` and `assertAotVersion()` of the file (`checkConfig()`), reading a file with
+  no runtime as Bun's, without the targets (see below).
+- **The version is the only guard against an old Bun, because an old Bun does not refuse.**
+  Measured: 1.4.5 accepts `--aot`, ignores it and writes an ordinary 89 MB JIT binary, exit 0 --
+  the same shape as `--compile-executable-path` on 1.3.0 and the reason `BUN_AUTOLOAD_OFF_FROM`
+  exists. `compileWithBun()` cannot ask: `runtimes.ts` imports `compile.ts`, so it would be a
+  cycle, and `CompileOptions.aot` says the version is the caller's, as `bytecode` does. The test
+  that runs a real `--aot` build asserts the binary is **smaller** than the same app's JIT build
+  rather than that it ran, since a binary that ignored the flag runs.
+- **`--aot-allow-code-from-disk` is always passed** (`AOT_ARGS`). Without it a dynamic `import()`
+  of a file that is not in the executable fails at run time with `it isn't in this
+  executable`, and `importModule()` (which mounts extensions) and `require-module.ts`'s
+  `createRequire(process.execPath)` both draw four build warnings (`TS100064`, `TS100096`) that
+  the flag removes. It cost +1.7% size and about 0.4 ms of startup. It is not an option because
+  there is no app of ours it is safe to leave off for.
+- **No `--bytecode`, no `--obfuscate`, no `--trim`.** Bytecode is a JIT cache and `compileBun()`
+  drops it when `aot` is set (one rule there, so a direct caller is covered, and `package.ts` does
+  not say it twice); the build note that a binary was compiled without bytecode is not said for an
+  AOT build, which has none to miss. `--obfuscate` empties every function name and so every stack
+  trace, and `--trim` saved 5 MB of 67. The autoload opt-outs (SIG-1387) are on this path as on
+  every other, and `.env` and `bunfig.toml` are already off under `--aot`.
+- **`aot` takes no runtime to embed.** `bun compile` embeds the compiling bun's own runtime, and
+  `compileWithBun()` refuses an `embed` beside it. `sigil package` never gives one for the host,
+  which is the only target left. It always uses the CLI form and never `Bun.build()`.
+- **Signing is unchanged.** The output is ad-hoc signed (`adhoc`, verified with `codesign
+  --verify`), `signsOn()` re-signs every darwin binary as before, and `--sign` applies.
+- **`--aot` turns it on and only the file turns it off**, as `--no-shake` does in the other
+  direction: `--aot` beats `"aot": false`, and nothing on the command line beats `"aot": true`.
+  `--no-aot` is an unknown option, and `--aot=false` is read as the flag being absent, silently,
+  because a declared flag always has a value and its absence cannot be told from that. It is in the
+  guide's table of flags that beat a key.
+- **`sigil check` asks the half of the refusals that does not depend on the machine.** The file
+  with `"aot": true` beside `--runtime node`, or a pinned Bun under 1.5.0, is refused by `check`
+  with the sentence `package` uses. Its targets are **not** asked: they are held to the host, so
+  `check` would pass `"target": ["darwin-arm64"]` on a Mac and refuse it on a Linux CI job, and
+  no other diagnostic `check` gives depends on where it ran. `package` asks them
+  (`assertAotTargets()`) before it asks which runtime, so a set that cannot be built is refused
+  before a picker or a listing.
+- **A canary is held to a version past the floor, not refused.** An AOT build is host-only, and
+  `bundlerVersion()` accepts a prerelease for a host-only run, so `1.5.1-canary.1` is let
+  through and `1.5.0-canary.1` (older than the release) is not. `compileWithNode()` refuses
+  `aot` too, rather than writing the JIT's binary under exit 0 for a direct caller.
+- **CI runs it.** `bun-version` in `test.yml` (both places) and `publish.yml` is 1.5.0, from
+  1.4.4, so the AOT tests run there; `package-aot.test.ts` fails on CI rather than skipping when
+  there is no Bun of 1.5.0 or newer (`aot-bun.ts`), the rule `bunPty()` follows -- and on Windows
+  too, which `bunPty()` exempts, because AOT is not a pty test: it is a build. No Windows AOT build had
+  been measured when this was written (only darwin-arm64), so the Windows jobs are the first
+  measurement; if one fails for Bun and not for sigil, exempt Windows here rather than retrying.
+- **What was not decided here.** A cross-platform AOT release is Bun's to allow: when
+  `bun compile` can target another platform, `assertAotTargets()` (asked by `package` before the runtime picker, by `assertAot()`, and by
+  `compileWithBun()`) is the line to
+  relax, with a test of the arguments for a non-host target, which this Mac cannot run.
+
 ### A markdown command reference, and a surface snapshot
 
 `oclif readme` writes a whole command reference into an app's README on publish

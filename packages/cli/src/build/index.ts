@@ -77,6 +77,8 @@ export {
 export { bindingName, importBindings, reachable, unwrap, type ImportBindings } from './bindings.ts';
 export {
   ARCHES,
+  assertAot,
+  assertAotTargets,
   BUN_BYTECODE_FROM,
   assertCompilable,
   assertToolchain,
@@ -244,6 +246,7 @@ export {
   type UpdateCheckVerdict,
 } from './update-check.ts';
 export {
+  assertAotVersion,
   bunTargetRuntime,
   bunTriple,
   bunVersion,

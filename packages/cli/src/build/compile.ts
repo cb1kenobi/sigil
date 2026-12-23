@@ -478,8 +478,77 @@ export const BUN_NO_AUTOLOAD_FLAGS: readonly string[] = [
  */
 export const BUN_BYTECODE_FROM = '1.4.1';
 
+/**
+ * The first Bun with `bun compile`, the experimental ahead-of-time compiler (SIG-1389).
+ *
+ * A Bun older than this does not refuse `--aot`: 1.4.5 takes it, ignores it and writes an ordinary
+ * JIT binary, exit 0 (measured), which is why the floor is asked of the bundler's own version
+ * before anything is built rather than learned from a failure that never comes.
+ */
+export const BUN_AOT_FROM = '1.5.0';
+
+/**
+ * Refuses an AOT build that cannot be one, from what is known before anything is read.
+ *
+ * Pure, and asked for every target before the first byte is written, for `assertCompilable()`'s
+ * reason: a refusal that comes after the host's binary was built is a build that did its work and
+ * then said no. Two things are refused, and the second is a measured failure of `bun compile`
+ * rather than a policy:
+ *
+ * - **Node**: AOT is a Bun compiler, and a Node single executable has nothing of it;
+ * - **a target that is not the host**: `bun compile --target=bun-linux-x64` on a Mac fails with
+ *   `bun compile can't cross-compile. It only builds for the platform it runs on`. It is refused
+ *   for the whole set and not for the target alone, so a release of five targets does not build
+ *   the host's and then fail on the rest.
+ *
+ * The version is `assertAotVersion()`'s, since it needs a `bun` to ask.
+ *
+ * @param runtime - Which runtime would be embedded.
+ * @param targets - Everything that would be built.
+ * @throws If AOT was asked for and the runtime or a target rules it out.
+ */
+export function assertAot(runtime: Runtime, targets: readonly Target[]): void {
+  if (runtime !== 'bun') {
+    throw new CLIError(
+      `"aot" is Bun's ahead-of-time compiler and applies only to --runtime bun, not ${runtime}. Drop "aot", or use --runtime bun.`
+    );
+  }
+
+  assertAotTargets(targets);
+}
+
+/**
+ * The half of `assertAot()` that needs no runtime: every target is the host's.
+ *
+ * Its own function because `sigil package` asks it before it asks which runtime, so that a set
+ * that cannot be built is refused before a picker is drawn or a listing fetched. Not asked by
+ * `sigil check`, whose answer would then depend on which machine ran it.
+ *
+ * @param targets - Everything that would be built.
+ * @throws If a target is not the host.
+ */
+export function assertAotTargets(targets: readonly Target[]): void {
+  const elsewhere = targets.filter((target) => !isHostTarget(target));
+
+  if (elsewhere.length) {
+    throw new CLIError(
+      `"aot" builds only for the platform it runs on (bun compile cannot cross-compile), and this is ${label(hostTarget())}, so it cannot build ${elsewhere.map((target) => label(target)).join(', ')}.\n  Build each target on its own machine, or drop "aot" to cross-compile with the JIT.`
+    );
+  }
+}
+
 /** What `compile()` was asked to do. */
 export interface CompileOptions {
+  /**
+   * Compile the app to machine code with `bun compile` (`bun build --compile --aot`) rather than
+   * embed it for the JIT (SIG-1389). Experimental in Bun, and for the host target only.
+   *
+   * Refused for a target that is not the host, for `embed`, and by `assertAot()` for Node. The
+   * version of `exec` is **not** read here -- `runtimes.ts` imports this module, so asking would be
+   * a cycle -- and a Bun older than `BUN_AOT_FROM` takes `--aot`, ignores it and writes a JIT binary,
+   * so a caller that is not `sigil package` asks `assertAotVersion()` of `bunVersion()` first.
+   */
+  readonly aot?: boolean;
   /**
    * Files the binary carries beside the bundle, by the name the bundle reads each under:
    * `node:sea`'s `getRawAsset()` takes it. For Node, whose single executable has nowhere else to
@@ -495,7 +564,8 @@ export interface CompileOptions {
    * Off when unset, because it needs a bundler that takes an ES module with it, and **this
    * function does not know which Bun it was handed**: `sigil package` reads the bundler's
    * version once for the run and passes `true` from `BUN_BYTECODE_FROM`. A caller that sets it
-   * is responsible for the same, since an older Bun refuses the flag outright.
+   * is responsible for the same, since an older Bun refuses the flag outright. Ignored with
+   * `aot`, which writes machine code and has none.
    */
   readonly bytecode?: boolean;
   /** The bundle to embed -- ESM for Bun, the flat `.cjs` for Node. */
@@ -622,6 +692,20 @@ export function compileWithBun(options: CompileOptions): CompileResult {
   assertCompilable('bun', target);
   assertSignUsable(identity);
 
+  if (options.aot) {
+    assertAot('bun', [target]);
+
+    // `bun compile` embeds the bundler's own runtime, and there is no CLI flag that hands it another
+    // (`--compile-executable-path` is refused with `--no-compile-runtime` and unproven with `--aot`).
+    // `sigil package` never gives one for the host, so this is a caller that asked for two things
+    // that cannot both be true
+    if (options.embed !== undefined) {
+      throw new CLIError(
+        'An AOT build embeds the runtime of the bun that compiles it, so it cannot also be given one to embed. Drop "embed", or drop "aot".'
+      );
+    }
+  }
+
   const bun = options.exec ?? locate('bun', 'Packaging with Bun needs it to compile the binary.');
 
   // before the bracket, for `written()`'s reason: a refusal that wrote nothing
@@ -636,6 +720,23 @@ export function compileWithBun(options: CompileOptions): CompileResult {
 }
 
 /**
+ * What makes a `bun build --compile` an ahead-of-time one (SIG-1389).
+ *
+ * `--aot-allow-code-from-disk` is always there, and not an option: without it a dynamic `import()` of a
+ * file that is not in the executable throws `it isn't in this executable`, which is how an extension
+ * mounts and what `importModule()` and `require-module.ts` reach for. Measured on darwin-arm64 against
+ * a four-command app it cost +1.7% size and about 0.4 ms of startup, and it clears the four build
+ * warnings (`TS100064`, `TS100096`) those two modules draw without it.
+ *
+ * No `--bytecode`: bytecode is a JIT cache, and an AOT binary has no bytecode to cache. The two
+ * autoload opt-outs are said by every Bun path beside this (SIG-1387) and not by this list, so that
+ * what a binary does not read from the directory it runs in is one sentence rather than two paths'.
+ * `--obfuscate` is left out because it empties every function name, and `--trim` because it saved
+ * 5 MB of 67 under AOT.
+ */
+const AOT_ARGS = ['--aot', '--aot-allow-code-from-disk'];
+
+/**
  * The writing half of a Bun compile, which `written()` brackets.
  *
  * @param bun - The resolved `bun` executable.
@@ -643,7 +744,9 @@ export function compileWithBun(options: CompileOptions): CompileResult {
  * @returns What was produced.
  */
 function compileBun(bun: string, options: CompileOptions): CompileResult {
-  const { bytecode, embed, entry, out, sign: identity, target } = options;
+  const { aot, embed, entry, out, sign: identity, target } = options;
+  // an ahead-of-time binary has no bytecode to cache, and `--bytecode` is a JIT option
+  const bytecode = options.bytecode && !aot;
   const run =
     embed === undefined
       ? scratch((here) =>
@@ -668,6 +771,7 @@ function compileBun(bun: string, options: CompileOptions): CompileResult {
               // the binary runs wherever the user is, so what is there is not the app's
               // to read (SIG-1387)
               ...BUN_NO_AUTOLOAD_FLAGS,
+              ...(aot ? AOT_ARGS : []),
             ],
             { cwd: here, encoding: 'utf-8', env: offline(here) }
           )
@@ -912,6 +1016,12 @@ export function compileWithNode(options: CompileOptions): CompileResult {
 
   assertCompilable('node', target);
   assertSignUsable(identity);
+
+  // refused where it is asked for rather than ignored: `CompileOptions.aot` is Bun's, and a
+  // single executable written with exit 0 would be the JIT's under another name
+  if (options.aot) {
+    assertAot('node', [target]);
+  }
 
   // the **target's** own `--build-sea`, not the host's. Producer and consumer
   // are then the same binary, so there is no cross-version blob format to get

@@ -32,6 +32,9 @@
 
 import { targetLibc } from '../build/addons.ts';
 import {
+  assertAot,
+  assertAotTargets,
+  assertAotVersion,
   assertCompilable,
   assertToolchain,
   assertUpdateCheckDeclared,
@@ -182,6 +185,9 @@ const pkg: AnyCommand = command({
   // `--json` and `--format`, over what `run()` returns (SIG-1286)
   format: true,
   options: {
+    '--aot': {
+      desc: "(Experimental) Compile ahead of time with Bun's bun compile: host platform only, Bun 1.5.0 or newer",
+    },
     '--commands [dir]': {
       desc: "The app's command directory, when its entry does not say",
     },
@@ -276,6 +282,18 @@ const pkg: AnyCommand = command({
     }
 
     const targets = chooseTargets(argv.target as string[] | undefined, config.target);
+
+    // a flag turns it on and so does the file, and nothing on the command line turns off
+    // `"aot": true`: a flag that is declared always has a value, so its absence cannot be told from
+    // `--aot=false` (see `--no-shake`)
+    const aot = argv.aot === true || config.aot === true;
+
+    // before the runtime is asked for, for `readSettled()`'s reason: a set that cannot be built is
+    // refused before a picker is drawn or a listing fetched. It needs no runtime to know
+    if (aot) {
+      assertAotTargets(targets);
+    }
+
     const spec = await chooseRuntime(
       argv.runtime as string | undefined,
       config.runtime,
@@ -283,6 +301,17 @@ const pkg: AnyCommand = command({
       data
     );
     const runtime = spec.runtime;
+
+    // before anything is fetched, for `assertCompilable()`'s reason: a runtime or a pinned Bun that
+    // rules AOT out is known from what was typed. The targets were asked above, and are asked again
+    // here because the runtime half is the one that can only be asked now
+    if (aot) {
+      assertAot(runtime, targets);
+
+      if (spec.version !== undefined) {
+        assertAotVersion(spec.version);
+      }
+    }
 
     // said when the answer came from the **file**, and only then. A flag is the
     // caller's own immediate act and needs no echo; an answered prompt is on
@@ -362,7 +391,18 @@ const pkg: AnyCommand = command({
       }
     );
 
-    if (runtime === 'bun' && !canBytecode(bundler)) {
+    // what `bun` is, which only an unpinned one leaves open: a pinned version was asked above, and a
+    // `bun` on PATH is whatever it is. Before the bundle, which takes seconds, and before the output
+    // is emptied, so a refusal leaves the previous release as it was
+    if (aot) {
+      assertAotVersion(
+        bundler,
+        bundler === undefined ? exec.path : `${exec.path} (Bun ${bundler})`
+      );
+    }
+
+    // an ahead-of-time binary has no bytecode, so there is nothing to say it is missing
+    if (runtime === 'bun' && !aot && !canBytecode(bundler)) {
       notes.say(bytecodeNote(bundler));
     }
 
@@ -549,6 +589,7 @@ const pkg: AnyCommand = command({
       }
 
       const compiled = await compileAll(runtime, {
+        aot,
         // what each binary carries, written where the compiler reads it from
         bundler,
         carry: carrying(runtime, staging, result.bin, carried),
@@ -1357,6 +1398,7 @@ function bytecodeNote(version: string | undefined): string[] {
 async function compileAll(
   runtime: Runtime,
   options: {
+    readonly aot: boolean;
     readonly carry: ReadonlyMap<
       string,
       { readonly assets: Readonly<Record<string, string>>; readonly entry: string }
@@ -1371,7 +1413,7 @@ async function compileAll(
     readonly targets: readonly Target[];
   }
 ): Promise<Built[]> {
-  const { bundler, carry, embeds, entry, exec, identity, name, out, targets } = options;
+  const { aot, bundler, carry, embeds, entry, exec, identity, name, out, targets } = options;
   const compiled: Built[] = [];
 
   for (const target of targets) {
@@ -1386,6 +1428,7 @@ async function compileAll(
       // cache entry another build removed in between is fetched again, once (SIG-1156)
       const result = await holding(embed ? [exec, embed] : [exec], () =>
         one({
+          aot,
           assets: carry.get(label(target))?.assets ?? {},
           bytecode: canBytecode(bundler),
           embed: embed?.path,

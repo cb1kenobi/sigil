@@ -462,6 +462,14 @@ is an error on stderr with stdout empty. A format means nobody is asked, even at
 - Bun cross-compiles: one machine can build several `--target`s
   (`darwin-arm64`, `darwin-x64`, `linux-arm64`, `linux-x64`, `windows-x64`).
   Node builds only the machine it runs on, and refuses another target.
+- `--aot`, or `"package": { "aot": true }`, is **experimental**: Bun 1.5's `bun compile`
+  writes machine code instead of a bundle for the JIT (about half the size and the startup
+  of the same app, measured). Off by default. It is refused, with the reason, for
+  `--runtime node`, for a Bun older than 1.5.0 (an older one takes `--aot`, ignores it and
+  writes a JIT binary), and for **any** target that is not this machine, for the whole set
+  before anything is built: `bun compile` cannot cross-compile, so build each platform on
+  its own machine. Extensions still mount and native addons still load. `--no-aot` does not
+  exist; only the file can say it is off.
 - It refuses, rather than produce a binary that cannot work:
   - an app with `external` packages, since a binary cannot load them;
   - `--runtime node` for an app that inlines a package whose manifest names

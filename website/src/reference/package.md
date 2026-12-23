@@ -24,6 +24,7 @@ sigil package [options] [dir]
 
 | Option | Type | Description |
 | --- | --- | --- |
+| `--aot` | `bool` | (Experimental) Compile ahead of time with Bun's bun compile: host platform only, Bun 1.5.0 or newer |
 | `--commands [dir]` | `string` | The app's command directory, when its entry does not say |
 | `--entry [file]` | `string` | The module declaring the app's schema, when the conventions find the wrong one |
 | `--external [pkg]` | `string` | A package to import rather than inline, for one carrying a native binding (may be repeated) |

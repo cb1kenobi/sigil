@@ -691,6 +691,19 @@
           "env": [],
           "hidden": false,
           "long": [
+            "--aot"
+          ],
+          "multiple": false,
+          "required": false,
+          "short": [],
+          "takesValue": false,
+          "type": "bool"
+        },
+        {
+          "choices": [],
+          "env": [],
+          "hidden": false,
+          "long": [
             "--clean",
             "--no-clean"
           ],

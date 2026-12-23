@@ -24,6 +24,8 @@
 import {
   appFile,
   appKeys,
+  assertAot,
+  assertAotVersion,
   bakedUpdateCheck,
   checkExtension,
   checkCatalogs,
@@ -416,6 +418,22 @@ export function checkConfig(found: Inspection): Diagnostic[] {
       parseTarget(target);
     }
 
+    // what `package` refuses about "aot" from the file alone, by the same functions (SIG-1389). A file
+    // that names no runtime is one `package` will ask about, and AOT is Bun's, so it is read as Bun:
+    // what it cannot know is the version of a `bun` on PATH, which only a run that fetches can.
+    // And not the targets, which are refused against the machine that runs this: a file that says
+    // `"aot": true` beside `darwin-arm64` is a good file, and `check` would call it clean on a Mac
+    // and refuse it on a Linux CI job. `package` is where a target is held to its host
+    if (packaging?.aot) {
+      const spec = packaging.runtime ? parseSpec(packaging.runtime) : undefined;
+
+      assertAot(spec?.runtime ?? 'bun', []);
+
+      if (spec?.version !== undefined) {
+        assertAotVersion(spec.version);
+      }
+    }
+
     // a name the file settles that the schema does not declare (SIG-1367), which `build` and `package` refuse.
     // The flag is theirs and is not here: a file is what `check` reads
     const unsettled = checkSettled(
@@ -461,7 +479,7 @@ export function checkConfig(found: Inspection): Diagnostic[] {
  * Whether the file commits the app to `sigil package` (SIG-1364).
  *
  * The `package` section is read by that command and no other, so a runtime, a target or an
- * output directory in it is the app saying it is packaged. An empty section, or one whose
+ * output directory in it, or `"aot"`, is the app saying it is packaged. An empty section, or one whose
  * keys are all empty, says nothing: a falsy runtime is the one `package` itself asks about
  * rather than parses.
  *
@@ -469,7 +487,9 @@ export function checkConfig(found: Inspection): Diagnostic[] {
  * @returns `true` when it names a runtime, a target or an output directory.
  */
 function packagedByFile(packaging: PackageConfig | undefined): boolean {
-  return Boolean(packaging?.runtime || packaging?.target?.length || packaging?.out);
+  return Boolean(
+    packaging?.runtime || packaging?.target?.length || packaging?.out || packaging?.aot
+  );
 }
 
 /**
