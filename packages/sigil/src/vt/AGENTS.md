@@ -251,11 +251,13 @@ and `TextDecoder`, which is what the zero-dependency rule asks of it.
   history, since a history row holds its indices; with history it waits for a sweep.
   There is nothing to do on disposal: the table goes with the emulator.
 - **The table keeps a copy of a target, never the slice** (SIG-1422). The target is
-  cut out of the OSC string, and V8 before 14 (Node 22 and 24) and JavaScriptCore (Bun)
-  keep the whole string alive for as long as a slice of it is, so a 30-unit target sent
-  after 8 KiB of `params` cost 8 to 16 KB and was counted as 30. The `Buffer` round
-  trip through `utf16le` is what makes a string of its own and keeps a lone surrogate.
-  Node 26 does not show this, so its test can only fail on the older two.
+  cut out of the OSC string, and V8 and JavaScriptCore keep the whole string alive for
+  as long as a slice of it is, so a 30-unit target sent after 8 KiB of `params` cost 8
+  to 16 KB on Node 24 and on Bun and was counted as 30. The `Buffer` round trip
+  through `utf16le` is what makes a string of its own and keeps a lone surrogate. Node
+  26 does not show it only because looking the slice up in the `Map` happens to let the
+  parent go there, which nothing promises, so the test can only fail on the older
+  runtimes.
 - **Synchronized output is the emulator's flag and the view's wait** (SIG-827).
   `modes.syncOutput` is DECSET 2026 and the emulator does nothing else with it: output
   is applied as it arrives, `text()` and `line()` read the frame as it stands, and a

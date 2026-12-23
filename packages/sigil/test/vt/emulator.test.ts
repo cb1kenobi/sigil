@@ -864,8 +864,8 @@ describe('hyperlinks and titles', () => {
     });
 
     it('should not keep the parameters a short target was sent with', () => {
-      // V8 before 14 and JavaScriptCore keep the whole OSC string alive for as long
-      // as a slice of it is, so what was counted was not what was kept
+      // a slice keeps the whole OSC string alive, so what was counted was not what
+      // was kept (Node 26 hides it: its Map lookup happens to drop the parent)
       setFlagsFromString('--expose-gc');
       const gc = runInNewContext('gc') as () => void;
       const used = (): number => {
