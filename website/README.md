@@ -87,7 +87,9 @@ committed file differs, so editing the seal without running the script is a
 test failure. The social cards are `src/lib/og.tsx`; each route's
 `opengraph-image.tsx` is a call into it and exports its own `alt`: Next reads
 an `.alt.txt` only beside a static image, and a route that read one by a
-computed path would make Turbopack trace the whole project. `next/og` cannot read woff2, so `src/lib/woff2.ts` decodes
+computed path would make Turbopack trace the whole project. A card in a dynamic route says
+`export const dynamicParams = false;` when its page does (`test/metadata-images.test.ts`,
+and "A dynamic route's card says what its page says" in `AGENTS.md`). `next/og` cannot read woff2, so `src/lib/woff2.ts` decodes
 the vendored fonts for it.
 
 ## Code and terminal blocks

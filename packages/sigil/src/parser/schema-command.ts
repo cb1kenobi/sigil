@@ -147,40 +147,47 @@ export async function registerSchemaCommand(root: InternalCommand, schema: Schem
     return;
   }
 
-  const command = await initCommand({
-    args: [{ desc: __`The command to print, and what is under it`, name: '[command...]' }],
-    desc: __`Print each command's input as JSON Schema`,
-    name: 'schema',
+  // locked when something asks the registry for it, as a declared child is (SIG-1379)
+  const command = await initCommand(
+    {
+      args: [{ desc: __`The command to print, and what is under it`, name: '[command...]' }],
+      desc: __`Print each command's input as JSON Schema`,
+      name: 'schema',
 
-    async run(state: ParseState) {
-      const words = Array.isArray(state.argv.command)
-        ? (state.argv.command as unknown[]).map(String)
-        : [];
+      async run(state: ParseState) {
+        const words = Array.isArray(state.argv.command)
+          ? (state.argv.command as unknown[]).map(String)
+          : [];
 
-      // help's own walk first, so `schema db:migrate` names what
-      // `help db:migrate` names and a typo is refused with the same suggestion.
-      // What it hands back is not used: those are the *loaded* commands, and a
-      // module that renames its command loads under the new name, where the
-      // surface keys it by the name it routes by
-      if (words.length > 0) {
-        await resolveCommandPath(state, words);
-      }
+        // help's own walk first, so `schema db:migrate` names what
+        // `help db:migrate` names and a typo is refused with the same suggestion.
+        // What it hands back is not used: those are the *loaded* commands, and a
+        // module that renames its command loads under the new name, where the
+        // surface keys it by the name it routes by
+        if (words.length > 0) {
+          await resolveCommandPath(state, words);
+        }
 
-      const { commandSurface, inputSchemasJson } = await import('../reference/index.js');
-      // named the way help names it, because `Schema.name` is optional and the
-      // surface refuses a program with none: help's usage line and `program`
-      // here are one answer
-      // `current`: what an agent reads is what this run's user could type, so a command
-      // whose feature is off is not in it, and one that is on is
-      const surface = await commandSurface(
-        { ...state.schema, name: programName(state.schema.name) },
-        { gates: 'current' }
-      );
-      const under = surfacePath(surface, words, topicSeparator(state.schema));
+        const { commandSurface, inputSchemasJson } = await import('../reference/index.js');
+        // named the way help names it, because `Schema.name` is optional and the
+        // surface refuses a program with none: help's usage line and `program`
+        // here are one answer
+        // `current`: what an agent reads is what this run's user could type, so a command
+        // whose feature is off is not in it, and one that is on is
+        const surface = await commandSurface(
+          { ...state.schema, name: programName(state.schema.name) },
+          { gates: 'current' }
+        );
+        const under = surfacePath(surface, words, topicSeparator(state.schema));
 
-      writeOut(inputSchemasJson(surface, { under }));
+        writeOut(inputSchemasJson(surface, { under }));
+      },
     },
-  });
+    undefined,
+    undefined,
+    undefined,
+    true
+  );
 
   // the document is a function of the schema, so a value argv did not carry is
   // not missing from anything -- the reason `completion` carries it. See

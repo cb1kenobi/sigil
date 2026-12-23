@@ -31,7 +31,9 @@ describe('the captured transcripts', () => {
       const find = lookup(all);
       const capture = all.find((it) => it.guide.endsWith(`/${guide.file}`));
 
-      assert.ok(runs.length > 5, 'the guide has runs to capture');
+      // agent-friendly shows five, which `guides.test.ts` pins exactly
+      const floor = guide.file === 'agent-friendly.md' ? 4 : 5;
+      assert.ok(runs.length > floor, 'the guide has runs to capture');
       for (const run of runs) {
         assert.notEqual(
           find(run.typed, run.expected),

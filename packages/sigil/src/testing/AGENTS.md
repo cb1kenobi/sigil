@@ -1098,6 +1098,23 @@ prompt, and a full-screen app.
   `@ttylabs/sigil/components/<file>` the recommended import, and `guides.test.ts`
   refuses a guide block that imports from the barrel, as the website already
   does for the component pages' examples.
+- **`agent-friendly.md` is replayed, and needed four things the other guides did not
+  (SIG-1393).** It is the guide a program is most likely to read. A trailing
+  `< /dev/null` is dropped from a step's argv, since every step's stdin is already
+  there. `Guide.exits` holds each run to the exit code the prose claims, which no
+  transcript shows. `$ npx sigil reference --skill` is a `reference` step, run from
+  source and compared whole (its summary opens with a blank line, so the page shows
+  one). An `md` block with `title="<path>"` has to quote whole lines of the file that
+  step wrote, each on its own rather than as one run, since the page picks rows of a
+  table. The page was reordered rather than given a hidden fixture: its `schema`
+  transcript is of `deploy`, so `deploy.ts` has to come before it, for a reader too.
+  Its `sigil mcp` session is a `text` block and not a shell transcript, so
+  `guides.test.ts` sends the calls to a real server over `examples/hello` and matches
+  what the page shows under each, reading the pid as the page's. It waits for the
+  status line and reads the screen rather than trusting `app_keys`' settle on a loaded
+  machine, and it is skipped on Windows, where ConPTY says where the cursor was last.
+  The `sh` blocks (`npm install`, `claude mcp add`) need a network or another
+  program and print nothing.
 - **It sits third in `GUIDE_SLUGS`, after Getting started and Building a
   full-screen app and before the parser reference.** Its recipes test both
   kinds of app those two build, and both end in a "Test it" section that points
@@ -2666,8 +2683,8 @@ test.** The first `ENOSPC` in a job log was at 07:19:43Z; the disk was freed and
 machine rebooted at about 15:40Z. SIG-1306 then read the Data volume going from 105.6
 GB to 103.4 GB free over about two hours of reruns, roughly 1 GB an hour during a burst
 of 16 pull requests' macOS jobs. What follows is the part of SIG-1313 that lives in this
-repository; the rest is on the machine, and **nobody here can reach it**, so what is
-written below about what grows is a list of places to look, not a measurement.
+repository; the rest is on the machine, which an agent cannot reach, so the figures
+below are what Chris measured there on 2026-12-23.
 
 - **The step.** `Report free disk space`, the last step of the `test` job, runs
   `scripts/runner-disk.mjs` on `$GITHUB_WORKSPACE` and `$RUNNER_TEMP` with
@@ -2696,8 +2713,33 @@ written below about what grows is a list of places to look, not a measurement.
     reclaimable: local snapshots and purgeable space are counted as used. A volume that
     looks full to `df` and is not is a question for `tmutil listlocalsnapshots /` and not for
     this script.
-- **Where to look for what grows, on the machine.** None of these has been measured.
-  The first thing to do is run `du -sh` over each, per runner, and put the figures here.
+- **What filled it was the suite's own folders in `$TMPDIR`, left by runs that were
+  canceled (SIG-1315).** Free space at the end of a job went 90.8, 79.9, 69.6 and 46.9
+  GiB over the four days from 2026-12-19, about 14 GiB a day. Measured as the runner user
+  on 2026-12-23: `$TMPDIR` held **33.4 GiB**, 12.6 of it in 5,144 `sigil-ext-deps-*`
+  folders and most of the rest in the output of `sigil package` tests, and 7,964
+  `sigil*` folders holding 21.0 GiB had not changed for a day. The suite removes what it
+  makes in an `afterAll`, which a killed run never reaches, and `test.yml` cancels a run
+  whenever its pull request is pushed to again: 230 of the 532 runs since 2026-12-19.
+  Reproduced on one file: `dependencies.test.ts` run to its end left 0 folders, and the
+  same file interrupted part-way left the 40 it had made.
+  - **So the `test` job's `TMPDIR` on a self-hosted runner is `$RUNNER_TEMP/tmp`**, set
+    by the step after the checkout. That directory is one runner's own, and the runner
+    empties it before a job's first step and again at its end (`TempDirectoryManager.cs`
+    in `actions/runner`, which skips a file it cannot delete), so what a canceled run
+    left goes with it and no job deletes what another of the three is using. The path is
+    63 characters where `/var/folders/...` was 49; no test binds a Unix socket by path,
+    whose limit on macOS is 104. A hosted runner is a fresh VM and is left alone.
+  - **Not covered:** the `bench` job, which is on another machine, is started by hand and
+    is never canceled by a push; and a pinned demo, which `packages/cli/test/demos.ts`
+    runs with `TMPDIR=/tmp` so that its output is the same everywhere, and which can
+    leave a small folder there if it is killed.
+  - The daily cleanup below is then for what was in `$TMPDIR` before this, and for a
+    folder made outside a job.
+- **Where to look for what grows, on the machine.** Measured on 2026-12-23 with each
+  figure per runner: `_work/sigil` 1.0 to 1.3 GiB, `_work/_temp` 1.95, `_work/_tool`
+  0.59, `_diag` 0.42 to 0.47; and `~/Library/Caches/sigil` 0.21 for all three. None of
+  them was what grew.
   - `<runner>/_work/<repo>/<repo>`: the workspace. `actions/checkout` runs `git clean
     -ffdx`, which removes `node_modules`, `dist` and `.turbo` between jobs, so it should
     not grow; the `.git` directory does.
@@ -2707,14 +2749,14 @@ written below about what grows is a list of places to look, not a measurement.
     per matrix entry, and every action's checkout. They are cached on purpose and grow
     with each bump of an action or of `bun-version`.
   - `<runner>/_diag`: the runner's and each job's own logs.
-  - The pnpm store, `~/Library/pnpm/store`, which the three runners share and which keeps
-    every version of every dependency any job has installed. This is the likeliest to
-    grow without bound, and the one to measure first.
+  - The pnpm store, which is under `_work/_temp` with the `setup-pnpm` that owns it and
+    so is emptied with it. This said `~/Library/pnpm/store`, shared by the three and the
+    likeliest to grow; there is none there.
   - `~/Library/Caches/sigil` and `~/.bun/install/cache`, `~/.npm/_cacache`: the runtime
     cache of `sigil package`, bun's, and npm's. Written by the tests that build or install.
-  - `$TMPDIR` under `/var/folders/*/*/T`: what the suite makes and removes
-    ("The suite removes every directory it makes"), and what a run that was killed before
-    its cleanup leaves behind. SIG-1254's orphaned `node` is the kind of job that does it.
+  - `$TMPDIR` under `/var/folders/*/*/T`: until SIG-1315, what the suite makes and removes
+    ("The suite removes every directory it makes") and what a run that was killed before
+    its cleanup left behind. SIG-1254's orphaned `node` is the kind of job that does it.
 - **The cleanup to schedule, from a `launchd` job as the runner user and not from a job.**
   A job's limit is 45 minutes (`timeout-minutes`), so a folder **a job made** in which
   nothing has changed for a day is not in use by any job. Both halves of that matter, and
@@ -2779,7 +2821,7 @@ written below about what grows is a list of places to look, not a measurement.
     == 'self-hosted'`, would copy that file's window into the summary; it is not in the
     workflow, because nothing has failed since the disk was fixed.
 - **What has to be done on the machine, and by whom: Chris.** In order: measure the places
-  above with `du -sh` and add the figures to this entry; schedule the daily and weekly
+  above (done on 2026-12-23, SIG-1315); schedule the daily and weekly
   `launchd` jobs above; set an alert on the runner-disk output; and, if
   `--platform-silent` counts a platform-silent skip after this, install the `log show`
   daemon and add its step. None of it is needed for the workflow step to work.

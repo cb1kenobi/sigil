@@ -31,6 +31,12 @@ const nextConfig: NextConfig = {
   reactCompiler: true,
 
   /**
+   * Nothing here uses `next/image`, and the optimizer is otherwise a public
+   * `/_next/image` that resizes and caches on request (SIG-1413).
+   */
+  images: { unoptimized: true },
+
+  /**
    * `/docs` is not a page, it is the docs: the first guide is where it goes.
    * Temporary rather than permanent, because what is first is a decision that
    * moves (the components and About pages are on their way) and a browser

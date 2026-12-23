@@ -2,6 +2,8 @@ import { describeComponent } from '@/lib/component-data';
 import { componentEntry } from '@/lib/components';
 import { OG_CONTENT_TYPE, OG_SIZE, sectionCard } from '@/lib/og';
 export { generateStaticParams } from './page';
+// as the page: a card does not inherit this, and draws for any name without it
+export const dynamicParams = false;
 
 export const alt = 'A sigil component';
 export const size = OG_SIZE;

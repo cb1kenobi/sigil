@@ -25,6 +25,7 @@
  */
 
 import { box, type Element, text as textNode } from '../element/index.js';
+import { escapeControls } from '../error-handler-entry.js';
 import { __ } from '../i18n/index.js';
 import { terminal as defaultTerminal } from '../terminal/index.js';
 import { stringWidth } from '../width/index.js';
@@ -149,7 +150,9 @@ export function selectRow<R extends object = TableRow>(opts: SelectRowOptions<R>
   const asRows = data as readonly TableRow[];
 
   if (data.length === 0) {
-    return Promise.reject(new PromptError(`"${opts.message}" has no rows to offer`));
+    return Promise.reject(
+      new PromptError(`"${escapeControls(opts.message)}" has no rows to offer`)
+    );
   }
 
   const terminal = opts.terminal ?? defaultTerminal;

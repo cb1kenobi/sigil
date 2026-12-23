@@ -9,6 +9,7 @@
  * function (SIG-597). `prompt.ts` re-exports every name below, so none moved.
  */
 
+import { escapeControls } from '../error-handler-entry.js';
 import { PromptError } from './prompt-error.js';
 
 /**
@@ -190,7 +191,7 @@ export function tokensOf(value: string, spans: readonly HighlightSpan[]): (strin
   for (const span of spans) {
     if (typeof span.token !== 'string' || !TOKEN_NAME.test(span.token)) {
       throw new PromptError(
-        `A highlight span names a token no class can carry: ${JSON.stringify(span.token)}`
+        `A highlight span names a token no class can carry: ${escapeControls(JSON.stringify(span.token))}`
       );
     }
     const to = Math.min(value.length, span.end);

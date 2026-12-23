@@ -156,6 +156,20 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # A run that is canceled, which a push to an open pull request does to the one
+      # before it, is killed before the `afterAll` that removes what a test file made,
+      # and on a machine that is not thrown away those folders stay: 33 GiB of them in
+      # the runner user's `$TMPDIR`, which filled the Mac mini at about 14 GiB a day
+      # (SIG-1315). So the job's temporary directory is one inside `runner.temp`, which
+      # is this runner's own and which the runner empties for every job, whatever became
+      # of the one before. `os.tmpdir()` reads `TMPDIR` on macOS and Linux, and there is
+      # no self-hosted Windows machine. It is before every step that writes a file there.
+      - name: Use a temporary directory the runner empties
+        if: runner.environment == 'self-hosted'
+        run: |
+          mkdir -p "$RUNNER_TEMP/tmp"
+          echo "TMPDIR=$RUNNER_TEMP/tmp" >> "$GITHUB_ENV"
+
       # A Windows runner has a burst of about 20 to 55 seconds, around eleven
       # minutes after the VM boots: Windows' Storage Service (svchost hosting
       # StorSvc) runs at over a core and saturates the OS disk, which is where

@@ -21339,3 +21339,26 @@ pin: a seeded differential against a reference bar that asks for a frame after e
 comparing bytes on a terminal and on a pipe over six option sets, wide characters and an
 injected clock for the rate included. Every part of `sameAppearance()` has its own sabotage
 (the label, the percentage, the cells, the rate) and each fails the differential.
+
+### A prompt's refusal quotes the question escaped (SIG-1419)
+
+- **Every `PromptError` that quotes the question, or a value beside it, writes it
+  through `escapeControls()`.** An app puts a file or branch name in its question,
+  and a run with no terminal prints the refusal on stderr, so the name's escape
+  sequences reached the terminal. That is every refusal of every prompt, the
+  choice labels and keys `selectKey()` refuses, what a remote asker answered, and
+  what `validate` says about that answer. `refusePrompt()` escapes both its
+  arguments, so a reason that quotes a label is covered without the caller.
+- **Not in the `PromptError` constructor, nor in `errorHandler()`.** A `CLIError`
+  an app throws may carry color, which SIG-412 leaves alone; the framework
+  escapes what it echoes, where it echoes it. The cost is that a joined emoji in a
+  question prints as `\u{200D}` between its parts, and that a `validate` message
+  a remote answer is refused with prints its own color escaped.
+- **A source check holds the next prompt to it.** `"${opts.message}"` or
+  `"${message}"` written raw in any module of `src/components` fails
+  `should never write "${message}" into a module without escaping it` in
+  `test/components/prompt-error-escaping.test.ts`, which also drives every prompt
+  there is into each of its refusals.
+- **`editor()` still echoes the command it could not run raw.** `$EDITOR` is
+  the person's own environment, and the two messages that hold it were left
+  alone: they quote no question.

@@ -85,9 +85,70 @@ interface Loaded {
   parser: Parser;
   query: Query;
   /** The one document this language parsed last, which the next call edits. */
-  session: { text: string; tree: Tree } | undefined;
+  session: { cut: boolean; text: string; tree: Tree } | undefined;
   /** The answer for `session.text`, which a repeated call is handed back. */
   spans: readonly HighlightSpan[] | undefined;
+}
+
+/**
+ * How long the queries of one call may take, in milliseconds, all of them together. A
+ * query over an error node with thousands of children -- unclosed brackets -- is
+ * quadratic, and a window does not narrow it. Well above a healthy read, so that
+ * colors do not depend on the clock.
+ */
+const BUDGET = 250;
+
+/**
+ * What the queries get for an edit of a document whose last read ran out, so that a
+ * value nobody can finish is not waited for on every keystroke. A read that was long
+ * and finished does not count: its document keeps all of `BUDGET`, and its color.
+ */
+const BUDGET_AFTER_CUT = 25;
+
+/** The most an edit replaces, or adds, and still be typing rather than another value. */
+const SMALL_EDIT = 1024;
+
+/** What is left of one call's time for queries, and whether any of it was cut short. */
+interface Budget {
+  cut: boolean;
+  left: number;
+}
+
+function budgetFor(afterCut: boolean): Budget {
+  return { cut: false, left: afterCut ? BUDGET_AFTER_CUT : BUDGET };
+}
+
+/** Whether nothing is left, which is also the record that something went unread. */
+function spent(budget: Budget): boolean {
+  if (budget.left > 0) {
+    return false;
+  }
+  budget.cut = true;
+  return true;
+}
+
+/**
+ * Runs a query against what is left of the budget. What it found before the time ran
+ * out is answered; a query with no time left is not started, since tree-sitter asks
+ * about the clock only every so often and one quadratic step can be tens of
+ * milliseconds, more in a larger value. Only the queries are timed: a parse is given
+ * no callback.
+ */
+function ask<T>(budget: Budget, query: (progressCallback: () => boolean) => T[]): T[] {
+  if (spent(budget)) {
+    return [];
+  }
+  const start = performance.now();
+  const end = start + budget.left;
+  let stopped = false;
+  const found = query(() => {
+    stopped = performance.now() >= end;
+    return stopped;
+  });
+  budget.cut ||= stopped;
+  // a query that was stopped leaves nothing, whatever the subtraction rounds to
+  budget.left = stopped ? 0 : budget.left - (performance.now() - start);
+  return found;
 }
 
 /** The starting of the runtime, once: it is process-wide state. */
@@ -144,12 +205,28 @@ class Tokens {
  * what an earlier one did, in the order the query lists its patterns, and the
  * painted text is read back as runs.
  */
-function paint(loaded: Loaded, root: Node, tokens: Tokens, into: Uint16Array, from = 0): void {
+function paint(
+  loaded: Loaded,
+  root: Node,
+  tokens: Tokens,
+  into: Uint16Array,
+  budget: Budget,
+  from = 0
+): void {
   // `captures()` answers in document order and a later pattern has to win, so the
   // answer is put in pattern order; the sort is stable, so within a pattern it stays
   // in document order, which is what a nested pair of captures needs
-  const found = loaded.query
-    .captures(root, { endIndex: from + into.length, startIndex: from })
+  // an end of `0` is read as no end at all, so an empty window asks nothing
+  if (into.length === 0) {
+    return;
+  }
+  const found = ask(budget, (progressCallback) =>
+    loaded.query.captures(root, {
+      endIndex: from + into.length,
+      progressCallback,
+      startIndex: from,
+    })
+  )
     .filter((capture) => {
       const token = loaded.captures.get(capture.name);
       return token !== null && token !== undefined;
@@ -177,6 +254,14 @@ const NEAR_LIMIT = 4096;
 /** Whether a node is short enough to be read again whole beside an edit in it. */
 function short(node: Node): boolean {
   return node.endIndex - node.startIndex <= NEAR_LIMIT;
+}
+
+/** Whether an edit is a keystroke or a paste of one, as against another value. */
+function small(edit: Edit): boolean {
+  return (
+    edit.oldEndIndex - edit.startIndex <= SMALL_EDIT &&
+    edit.newEndIndex - edit.startIndex <= SMALL_EDIT
+  );
 }
 
 /** The spans of a painted run of text: each stretch of one token, in order. */
@@ -219,6 +304,11 @@ function spansOf(painted: Uint16Array, tokens: Tokens): HighlightSpan[] {
  * the queries are run again over the lines the edit reached and no further -- for
  * Markdown too, where what is injected is read again only for the paragraphs and fences
  * the edit reached.
+ *
+ * **The queries of one call have a deadline**, 250 ms, and less for an edit of a value
+ * whose last read ran past it: a value with thousands of unclosed brackets is
+ * quadratic to query. What was found by then is kept and the rest is plain text. A
+ * parse is not limited.
  *
  * **It carries `lines`, which a `TextArea()` reads.** The area hands it the edit it
  * made and not only the value, so nothing is worked out from two values: the edit
@@ -329,13 +419,17 @@ export async function treeSitterHighlighter(
     text: string,
     depth: number,
     painted: Uint16Array,
+    budget: Budget,
     from = 0
   ): void {
     const to = from + painted.length;
-    for (const match of (entry.injections as Query).matches(root, {
-      endIndex: to,
-      startIndex: from,
-    })) {
+    for (const match of ask(budget, (progressCallback) =>
+      (entry.injections as Query).matches(root, {
+        endIndex: to,
+        progressCallback,
+        startIndex: from,
+      })
+    )) {
       let language: string | null | undefined = match.setProperties?.['injection.language'];
       // the query's own word for a language, as against what a document's text says it is
       let fromQuery = language !== undefined && language !== null;
@@ -364,18 +458,31 @@ export async function treeSitterHighlighter(
         const key = JSON.stringify([depth, target.name, body]);
         let inner = previousInjected.get(key) ?? injected.get(key);
         if (inner === undefined) {
+          // nothing would color it, so it is not parsed either. A later stretch
+          // may still be one already read, which costs nothing
+          if (spent(budget)) {
+            continue;
+          }
           const tree = parseOnce(target, body);
           if (tree === null) {
             continue;
           }
           inner = new Uint16Array(body.length);
-          paint(target, tree.rootNode, tokens, inner);
+          const cut = budget.cut;
+          budget.cut = false;
+          paint(target, tree.rootNode, tokens, inner, budget);
           if (target.injections !== undefined && depth + 1 < 2) {
-            inject(target, tree.rootNode, body, depth + 1, inner);
+            inject(target, tree.rootNode, body, depth + 1, inner, budget);
           }
           tree.delete();
+          // a stretch that was cut short is read again next time, not remembered so
+          if (!budget.cut) {
+            injected.set(key, inner);
+          }
+          budget.cut ||= cut;
+        } else {
+          injected.set(key, inner);
         }
-        injected.set(key, inner);
         // an injected language draws over the block it sits in, and only where it
         // said something -- a gap in it is the block's own color showing through --
         // and only the part of the block that is in the window
@@ -406,12 +513,13 @@ export async function treeSitterHighlighter(
     code: string,
     from: number,
     to: number,
-    whole: boolean
+    whole: boolean,
+    budget: Budget
   ): Uint16Array {
     const painted = new Uint16Array(to - from);
-    paint(entry, root, tokens, painted, from);
+    paint(entry, root, tokens, painted, budget, from);
     if (entry.injections !== undefined) {
-      inject(entry, root, code, 0, painted, from);
+      inject(entry, root, code, 0, painted, budget, from);
       // a read of the whole text keeps what it used and lets go of the rest; a window
       // only adds, up to a limit, so that the next window finds what this one read
       if (whole || injected.size > INJECTED_KEPT) {
@@ -446,6 +554,7 @@ export async function treeSitterHighlighter(
     tree: Tree,
     code: string,
     edit: Edit,
+    budget: Budget,
     least?: Reach
   ): Reach {
     let from = edit.startIndex;
@@ -506,7 +615,10 @@ export async function treeSitterHighlighter(
     if (entry.injections !== undefined) {
       for (let pass = 0, grew = true; grew && pass < 4; pass++) {
         grew = false;
-        for (const match of entry.injections.matches(root, { endIndex: to, startIndex: from })) {
+        const injections = entry.injections;
+        for (const match of ask(budget, (progressCallback) =>
+          injections.matches(root, { endIndex: to, progressCallback, startIndex: from })
+        )) {
           for (const { node } of match.captures) {
             if (node.startIndex < from || node.endIndex > to) {
               from = Math.min(from, node.startIndex);
@@ -529,10 +641,11 @@ export async function treeSitterHighlighter(
     previous: Tree,
     tree: Tree,
     code: string,
-    edit: Edit
+    edit: Edit,
+    budget: Budget
   ): readonly HighlightSpan[] {
-    const { from, to } = reach(entry, previous, tree, code, edit);
-    const painted = readWindow(entry, tree.rootNode, code, from, to, false);
+    const { from, to } = reach(entry, previous, tree, code, edit, budget);
+    const painted = readWindow(entry, tree.rootNode, code, from, to, false, budget);
     const middle = spansOf(painted, tokens).map((span) => ({
       end: span.end + from,
       start: span.start + from,
@@ -575,14 +688,16 @@ export async function treeSitterHighlighter(
       return [];
     }
 
+    // a short budget is for typing: a value that replaced most of the last one gets it all
+    const budget = budgetFor(session?.cut === true && edit !== undefined && small(edit));
     let spans: readonly HighlightSpan[];
     if (session !== undefined && edit !== undefined && entry.spans !== undefined) {
-      spans = reread(entry, session.tree, tree, code, edit);
+      spans = reread(entry, session.tree, tree, code, edit, budget);
     } else {
-      spans = spansOf(readWindow(entry, tree.rootNode, code, 0, code.length, true), tokens);
+      spans = spansOf(readWindow(entry, tree.rootNode, code, 0, code.length, true, budget), tokens);
     }
     session?.tree.delete();
-    entry.session = { text: code, tree };
+    entry.session = { cut: budget.cut, text: code, tree };
     entry.spans = spans;
     return spans;
   };
@@ -598,6 +713,8 @@ export async function treeSitterHighlighter(
     /** One number per line of the value, which is how a state names its line when lines come and go. */
     ids: number[] = [0];
     next = 1;
+    /** Whether the last edit's queries ran out of time, which shortens the next one's. */
+    cut = false;
     /** Counts the edits, so a state can say it was made by the latest. */
     serial = 0;
     text = '';
@@ -726,9 +843,10 @@ export async function treeSitterHighlighter(
       to: at + chunk.length,
       toRow: begin + count - 1,
     };
+    const budget = budgetFor(session.cut && edit !== undefined && small(edit));
     let window: Reach;
     if (previous !== undefined && edit !== undefined) {
-      window = reach(entry, previous, tree, code, edit, least);
+      window = reach(entry, previous, tree, code, edit, budget, least);
     } else {
       window = { from: 0, fromRow: 0, to: code.length, toRow: lines.length - 1 };
     }
@@ -740,8 +858,10 @@ export async function treeSitterHighlighter(
       code,
       window.from,
       end,
-      window.from === 0 && window.to === code.length
+      window.from === 0 && window.to === code.length,
+      budget
     );
+    session.cut = budget.cut;
     session.window = {
       fromRow: window.fromRow,
       rows: cutLines(code, window.from, window.toRow - window.fromRow + 1, (a, b) =>

@@ -162,9 +162,10 @@ What `check` does **not** do, so only `build` or `package` finds it:
 
 - It does not bundle, so an import that cannot be resolved (a package that is
   not installed, say) is a `build` error and not a `check` one.
-- It does not know how the build will be run. A `build.out` that would empty
-  the app's own source (`"out": "src"`, or `"."`) is an error from `check`,
-  judged as `build` would with no flags: so a `"out": "."` that you only ever
+- It does not know how the build will be run. A `build.out` or `package.out`
+  that would empty the app's own source (`"out": "src"`, or `"."`) or a
+  directory outside the app is an error from `check`,
+  judged as `build` and `package` would with no flags: so a `"out": "."` that you only ever
   build with `--no-clean` is still reported, and an `--out` given on the command
   line is not seen. A module only the bundle reads, inside `out`, is `build`'s
   to refuse, and so is `package`'s refusal of a non-empty `build.external`.
@@ -311,6 +312,9 @@ does not run at build time. What follows from that:
   `dist/` is deleted. `--no-clean` keeps it.
 - It refuses to empty a directory that holds the app or any file the build
   reads, so `--out .` or `--out src` fail rather than deleting source.
+- `build.out` and `package.out` in `sigil.json` must be inside the app to be
+  emptied, by real path, so `"out": "../dist"` fails; only a typed `--out` may
+  name a directory outside the app. `check` reports it.
 - A failed build (a type error, say) leaves the previous `dist/` as it was.
 - Everything the app imports is inlined. A package listed in `external` (in
   `sigil.json`, or `--external`, repeatable) stays an import and must be

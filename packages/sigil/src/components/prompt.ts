@@ -123,12 +123,17 @@ export {
  * `editor()`, `list()`, `maskedText()`, `number()`, `selectKey()` and `toggle()`
  * -- each with a comment pointing at another one as the precedent.
  *
+ * Both are written through `escapeControls()`, so a `what` that quotes a value
+ * needs no escaping of its own, and color in it prints as text.
+ *
  * @param message - The prompt's question, which is how a reader finds it.
  * @param what - What is wrong with the options.
  * @returns A promise that rejects with a `PromptError`.
  */
 export function refusePrompt(message: string, what: string): Promise<never> {
-  return Promise.reject(new PromptError(`"${message}" cannot be asked: ${what}`));
+  return Promise.reject(
+    new PromptError(`"${escapeControls(message)}" cannot be asked: ${escapeControls(what)}`)
+  );
 }
 
 export interface PromptOptions extends MountOptions {
@@ -312,7 +317,7 @@ function remoteChoice<T>(
   const found = offered.find((it) => it.label === label);
   if (!found) {
     throw new PromptError(
-      `"${message}" was answered with ${JSON.stringify(label)}, which is not one of its choices`
+      `"${escapeControls(message)}" was answered with ${escapeControls(JSON.stringify(label))}, which is not one of its choices`
     );
   }
   return found.value;
@@ -368,7 +373,7 @@ function answerSource(opts: PromptOptions & AnsweredByOptions, option: string): 
   const state = opts.state;
   if (!state) {
     throw new PromptError(
-      `"${opts.message}" is answered by ${escapeControls(option)}, and has no \`state\` to read it from`
+      `"${escapeControls(opts.message)}" is answered by ${escapeControls(option)}, and has no \`state\` to read it from`
     );
   }
 
@@ -394,7 +399,7 @@ function answerSource(opts: PromptOptions & AnsweredByOptions, option: string): 
   // one: a prompt answered by an option nothing declares would ask every time,
   // and the run that has no terminal would be told to pass something argv refuses
   throw new PromptError(
-    `"${opts.message}" is answered by ${escapeControls(option)}, which the command does not declare`
+    `"${escapeControls(opts.message)}" is answered by ${escapeControls(option)}, which the command does not declare`
   );
 }
 
@@ -730,10 +735,12 @@ function countBounds(opts: {
   const max = opts.max ?? Number.POSITIVE_INFINITY;
 
   if (!Number.isInteger(min) || min < 0 || (max !== Infinity && !Number.isInteger(max))) {
-    return new PromptError(`"${opts.message}" has a min or max that is not a whole number`);
+    return new PromptError(
+      `"${escapeControls(opts.message)}" has a min or max that is not a whole number`
+    );
   }
   if (min > max) {
-    return new PromptError(`"${opts.message}" has a min greater than its max`);
+    return new PromptError(`"${escapeControls(opts.message)}" has a min greater than its max`);
   }
   return { max, min };
 }
@@ -843,7 +850,9 @@ function run<T>(opts: PromptOptions, make: () => Handlers<T>): Promise<T> {
   // because "no TTY" on its own does not say which question went unanswered
   if (!canReadKeys({ stdin, terminal })) {
     return Promise.reject(
-      new PromptError(__`Cannot prompt for "${opts.message}" because the input is not a terminal`)
+      new PromptError(
+        __`Cannot prompt for "${escapeControls(opts.message)}" because the input is not a terminal`
+      )
     );
   }
 
@@ -1450,7 +1459,9 @@ export function textPrompt(opts: TextOptions): Promise<string> {
             const answer = typeof value === 'string' ? value : '';
             const problem = await opts.validate?.(answer);
             if (problem) {
-              throw new PromptError(`"${opts.message}": ${problem}`);
+              throw new PromptError(
+                `"${escapeControls(opts.message)}": ${escapeControls(problem)}`
+              );
             }
             return answer === '' && opts.default !== undefined ? opts.default : answer;
           }
@@ -2283,7 +2294,9 @@ export function multiline(opts: MultilineOptions): Promise<string> {
   // than by quietly putting the default back
   if (submit.name === '') {
     return Promise.reject(
-      new PromptError(`"${opts.message}" has no key to submit with: \`submit.name\` is empty`)
+      new PromptError(
+        `"${escapeControls(opts.message)}" has no key to submit with: \`submit.name\` is empty`
+      )
     );
   }
   // a limit of no characters is a field nobody can type in, and a fraction or a
@@ -2294,7 +2307,7 @@ export function multiline(opts: MultilineOptions): Promise<string> {
   if (limit !== undefined && limit !== Infinity && !(Number.isInteger(limit) && limit >= 1)) {
     return Promise.reject(
       new PromptError(
-        `"${opts.message}" has a \`charLimit\` that is not a whole number of at least one: ${limit}`
+        `"${escapeControls(opts.message)}" has a \`charLimit\` that is not a whole number of at least one: ${limit}`
       )
     );
   }
@@ -2308,7 +2321,9 @@ export function multiline(opts: MultilineOptions): Promise<string> {
   const mark = opts.gutter ?? '';
   if (holdsControl(mark)) {
     return Promise.reject(
-      new PromptError(`"${opts.message}" has a \`gutter\` holding a control character`)
+      new PromptError(
+        `"${escapeControls(opts.message)}" has a \`gutter\` holding a control character`
+      )
     );
   }
 
@@ -2320,7 +2335,9 @@ export function multiline(opts: MultilineOptions): Promise<string> {
   // since, so one over it is dropped for `initial` -- the rule every prompt keeps
   if (!fits(initial)) {
     return Promise.reject(
-      new PromptError(`"${opts.message}" has an \`initial\` longer than its \`charLimit\``)
+      new PromptError(
+        `"${escapeControls(opts.message)}" has an \`initial\` longer than its \`charLimit\``
+      )
     );
   }
   const given = typeof opts.value === 'string' ? pastedBlock(opts.value) : undefined;
@@ -3071,7 +3088,7 @@ function offering<T>(
   // a list with nothing in it and a list with nothing on offer are the same
   // question to the person at the keyboard, which is why they are one message
   if (active < 0) {
-    return new PromptError(`"${opts.message}" has no choices to offer`);
+    return new PromptError(`"${escapeControls(opts.message)}" has no choices to offer`);
   }
   return { active, items };
 }
@@ -3214,7 +3231,9 @@ export function multiselect<T = string>(opts: MultiselectOptions<T>): Promise<T[
           remoteChoice(opts.message, remoteOffer, label)
         );
         if (picked.length < fewest || (opts.max !== undefined && picked.length > opts.max)) {
-          throw new PromptError(`"${opts.message}" was answered with ${picked.length} choices`);
+          throw new PromptError(
+            `"${escapeControls(opts.message)}" was answered with ${picked.length} choices`
+          );
         }
         return picked;
       }
@@ -3646,7 +3665,9 @@ function runLine<T>(
   // whether anybody is there to read one
   if (!canReadKeys({ stdin, terminal })) {
     return Promise.reject(
-      new PromptError(__`Cannot prompt for "${opts.message}" because the input is not a terminal`)
+      new PromptError(
+        __`Cannot prompt for "${escapeControls(opts.message)}" because the input is not a terminal`
+      )
     );
   }
   if (opts.signal?.aborted) {

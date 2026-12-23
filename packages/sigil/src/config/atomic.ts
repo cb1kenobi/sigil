@@ -2,9 +2,9 @@ import { escapeControls, inertError } from '../util/escape-controls.js';
 import { mkdirOwnerSync } from '../util/mkdir-owner-sync.js';
 import { sleepSync } from '../util/sleep-sync.js';
 import {
-  chmodSync,
-  chownSync,
   closeSync,
+  fchmodSync,
+  fchownSync,
   fsyncSync,
   openSync,
   readlinkSync,
@@ -14,7 +14,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { chmod, chown, open, rename, unlink, type FileHandle } from 'node:fs/promises';
+import { open, rename, unlink, type FileHandle } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, sep } from 'node:path';
 
 /**
@@ -54,6 +54,14 @@ import { basename, dirname, isAbsolute, join, sep } from 'node:path';
  * directory's where the file is new. That is `mkdirOwnerSync()`'s rule -- apply
  * the parent directory's owner under sudo -- read one level down, which is what
  * makes the directory and the file it holds agree.
+ *
+ * ## Both are set on the open file, never on its path
+ *
+ * The temp file is in a directory that may be somebody else's, which is the sudo
+ * case itself, and they can put a symlink at its name at any moment. So the
+ * owner and the mode go through the descriptor the exclusive open returned,
+ * before it is closed: `chown` and `chmod` of the path followed such a link to
+ * whatever file it named (SIG-1414).
  *
  * ## It flushes, and it does not flush the directory
  *
@@ -660,6 +668,16 @@ async function save(path: string, text: string): Promise<void> {
       // `writeFile` rather than one `write`, because a `write` may be short
       // and a config half written into the temp file is the thing this is for
       await handle.writeFile(text, 'utf8');
+      // on the handle and not on `temp`, which whoever owns the directory can
+      // swap for a symlink. The mode the open asked for went through the umask
+      // and this one does not. It follows the `chown`, which can clear setuid
+      // and setgid bits: `keep.mode` holds neither, so the order is a precaution
+      if (keep.uid !== undefined && keep.gid !== undefined) {
+        await handle.chown(keep.uid, keep.gid);
+      }
+      if (keep.mode !== undefined) {
+        await handle.chmod(keep.mode);
+      }
       try {
         await handle.sync();
       } catch (e: unknown) {
@@ -671,14 +689,6 @@ async function save(path: string, text: string): Promise<void> {
       await handle.close();
     }
 
-    // after the close rather than through the handle, because the mode the open
-    // asked for went through the umask and this is the one that did not
-    if (keep.mode !== undefined) {
-      await chmod(temp, keep.mode);
-    }
-    if (keep.uid !== undefined && keep.gid !== undefined) {
-      await chown(temp, keep.uid, keep.gid);
-    }
     await renameWithRetry(temp, real);
   } catch (e: unknown) {
     await unlink(temp).catch(() => undefined);
@@ -718,6 +728,13 @@ function saveSync(path: string, text: string): void {
   try {
     try {
       writeFileSync(fd, text);
+      // on the descriptor, for the reason `save()` gives
+      if (keep.uid !== undefined && keep.gid !== undefined) {
+        fchownSync(fd, keep.uid, keep.gid);
+      }
+      if (keep.mode !== undefined) {
+        fchmodSync(fd, keep.mode);
+      }
       try {
         fsyncSync(fd);
       } catch (e: unknown) {
@@ -729,12 +746,6 @@ function saveSync(path: string, text: string): void {
       closeSync(fd);
     }
 
-    if (keep.mode !== undefined) {
-      chmodSync(temp, keep.mode);
-    }
-    if (keep.uid !== undefined && keep.gid !== undefined) {
-      chownSync(temp, keep.uid, keep.gid);
-    }
     renameWithRetrySync(temp, real);
   } catch (e: unknown) {
     try {

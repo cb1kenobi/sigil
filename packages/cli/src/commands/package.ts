@@ -353,6 +353,9 @@ const pkg: AnyCommand = command({
     const name = binName(found, (argv.name as string | undefined) ?? build.name);
     const guard = {
       clean: argv.clean !== false,
+      // a directory only the file named has to be inside the app to be emptied
+      fromFile:
+        argv.out === DEFAULT_OUT && config.out !== undefined ? ('package.out' as const) : undefined,
       reads: buildReads(found),
       root: found.app.root,
       writes: targets.map((target) => outputName(name, target, targets)),

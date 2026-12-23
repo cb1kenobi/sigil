@@ -183,7 +183,7 @@ What the built executable is called. It is only needed when `package.json` publi
 
 Type: `string`. Default: `dist`. Read by: `sigil build`, `sigil package` and `sigil check`.
 
-Where the bundle goes, relative to the app. `sigil build` empties it before writing, so `sigil check` asks whether the directory is one a build may empty, and refuses one that it must not. `sigil package` does not write there, since its binaries go to `package.out`, though it reads this key to keep the style shake from reading an earlier build's output as source.
+Where the bundle goes, relative to the app. `sigil build` empties it before writing, so `sigil check` asks whether the directory is one a build may empty, and refuses one that it must not. A directory named here must be inside the app to be emptied, judged by where it really is, so `"../dist"`, an absolute path elsewhere, or a path through a link that leads out of the app is refused. A `dist` that is itself a link is fine, since only the link is removed. To build outside the app, pass `--out`, which may name any directory that does not hold the app or its source. `sigil package` does not write there, since its binaries go to `package.out`, though it reads this key to keep the style shake from reading an earlier build's output as source.
 
 ### `build.safelist`
 
@@ -219,7 +219,7 @@ It is refused, and says why, where it cannot work: with `--runtime node`, with a
 
 Type: `string`. Default: `release`. Read by: `sigil package`.
 
-Where the binaries go, relative to the app. It deliberately does **not** fall back to `build.out`: a binary and a bundle are different artifacts, and putting them in one directory meant each command deleted the other's output. `--out` beats it.
+Where the binaries go, relative to the app. It deliberately does **not** fall back to `build.out`: a binary and a bundle are different artifacts, and putting them in one directory meant each command deleted the other's output. Like `build.out`, it must be inside the app to be emptied, and `--out`, which beats it, may name a directory elsewhere.
 
 ### `package.runtime`
 

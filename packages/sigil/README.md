@@ -878,7 +878,10 @@ import { main } from '@ttylabs/sigil';
 
 await main({
   name: 'mycli',
+  // where a relative path, and the search for a package name, start from
+  baseDir: import.meta.dirname,
   extensions: {
+    auth: '@acme/cli-auth', // a dependency, by name
     greeter: './tools/greeter', // a directory with a package.json
     lint: { path: './scripts/lint.mjs', desc: 'Lint everything' },
     search: '/usr/local/bin/ripgrep',
@@ -898,8 +901,14 @@ run from source does not run its own entry while mounting:
 A `.cmd` or `.bat` is refused: Windows cannot start one without a shell, and a
 shell reads the arguments again. A bare word is a **package name**, looked for in
 `node_modules` (or `NODE_PATH`, or Yarn Plug'n'Play) and never on `PATH`: `extensions: { auth: '@acme/cli-auth' }` mounts an
-installed dependency (set `baseDir: import.meta.dirname`, or it is looked for from the working
-directory; with one, `sigil build` bundles a sigil extension named this way), and a program is given as a path, as `process.execPath` is.
+installed dependency, and a program is given as a path, as `process.execPath` is.
+
+**Set `baseDir: import.meta.dirname` when you name a package.** Without a `baseDir` the name is
+looked for from the directory the app is **run** in, so an app run inside a cloned repository
+runs whatever package of that name the repository holds. `sigil check`, `sigil build` and
+`sigil package` warn about it. With a `baseDir` the package is the app's own dependency, and
+`sigil build` bundles a sigil extension named this way.
+
 A value is a path when it starts with `.`, `/`, `\` or `~`, is a drive letter, a UNC
 path, a `file:` URL or a name ending in `.tgz` (but not a scoped package name, `@acme/x.tgz`), which is the rule `extensions install` reads a source by --
 `./tools/greeter` is a path and `tools/greeter` is refused.
@@ -971,6 +980,7 @@ import { installedExtensions } from '@ttylabs/sigil/extensions';
 
 await main({
   name: 'mycli',
+  baseDir: import.meta.dirname,
   extensions: { ...installedExtensions(extensionsDir), greeter: './tools/greeter' },
 });
 ```
@@ -3047,7 +3057,11 @@ Its setuid, setgid and sticky bits are not, because re-creating one on a file
 this just wrote is a privilege decision a config writer has no business making.
 Under `sudo` the file is chowned to the target's own owner, or to the containing
 directory's where the file is new — so `sudo mycli config set` does not leave a
-root-owned config in somebody's home directory.
+root-owned config in somebody's home directory. Both are set on the open file
+rather than on its path, so a link swapped in at the temporary name is not
+followed. A config file that is **itself** a symlink is followed, as it is
+without `sudo`: whoever controls that directory can have a `sudo` run write the
+config over the file the link names.
 
 The directory is created if it is not there, with the same
 parent-directory-owner rule.
@@ -9958,7 +9972,7 @@ there for a component you write yourself too:
   from the first label cell.
 - `refusePrompt(message, what)`, from `@ttylabs/sigil/components/prompt`,
   rejects with the `PromptError` a prompt gives for an option it cannot use,
-  naming the prompt by its question.
+  naming the prompt by its question, with both written through `escapeControls()`.
 - `writeLine(mounted, opts, line)`, from `@ttylabs/sigil/components/mount`, is a
   lazy component's `write()`: a line above the frame where one is mounted, and
   through the terminal where nothing is -- except under `--quiet`, asked at the
@@ -10697,6 +10711,10 @@ has `children`, `handlers`, `parent` and `spec`.
 `isAbort(key)` is whether a key means give up and go away: Ctrl-C, or Ctrl-D.
 Every prompt asks it, and an app's own key handler can ask it for the same two
 keys.
+
+It is also on `@ttylabs/sigil/components/keys`, beside `decodeKeys(chunk)`, the
+decoder under the router: it turns what a terminal wrote in raw mode into the
+`Key`s it carries, for a program that reads stdin itself.
 
 #### `InputError` and `KeySpecError`
 
