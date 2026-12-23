@@ -2209,10 +2209,29 @@ pointing it at a node that kills itself with `SIGABRT` (`was killed by SIGABRT a
   jobs had. What can signal an npm in that window is another file's worker, which the
   pool runs in parallel in the same process, calling `process.kill()` on a pid it stored,
   or the operating system. The five failures do not say which, and the report will.
-- **No retry, because there is no condition to key it on.** SIG-1236 refused one for the
+- **No retry, because there was no condition to key it on.** SIG-1236 refused one for the
   same reason: an npm that ended with nothing printed is also what an npm that mishandled
-  `--` looks like, and the test exists to check that. A retry would also take away the only
-  thing that can say what this is, since the next failure is the first one with a report.
+  `--` looks like, and the test exists to check that. A retry would also have taken away the
+  only thing that could say what this is, since the next failure was the first one with a
+  report. **The report then gave it a condition, and there is one retry now** (below).
+- **The report's answer: `SIGABRT`, early, and nothing written.** One recurrence in the 638
+  macOS jobs after the report went in (job 155740099535, `yojimbo`, node 24, 2026-12-19):
+  `npm run dev -- ops --help` `was killed by SIGABRT after 206 ms`, `status: null`, `error:
+  none`, both streams empty -- the same as the one local failure at 209 ms. A node or npm
+  that aborts on its own usually prints why before it does, so an abort with an empty stderr
+  is either a signal from outside or an abort below node's own reporting, and neither is
+  found. It is not another worker killing a stale pid, which would be `SIGKILL`.
+- **One more start for exactly that, and for nothing else.** `abortedSilently()` in
+  `new-tui.test.ts` is the key: killed by `SIGABRT`, no error from the spawn, both streams
+  the empty string, in under `SILENT_ABORT_WITHIN` (1,000 ms; the CI one was 206 and the
+  local one 209). It cannot hide the thing the test is for, because a manager that ran the script
+  without its arguments exits on its own and has a `status`, and a spawn its own bound ended
+  carries `ETIMEDOUT` and `SIGTERM`. The test starts again once, writes the first attempt's
+  report with `console.warn` so that a retried pass still leaves the fault in the job log
+  (search for `after a silent abort`), and a second failure fails with both reports. An
+  abort later than a second, or one that wrote anything, fails at once, as before. Pinned
+  by `a silent abort`, which holds the key to every neighbour it must not match. The cause
+  is still open; a third report, or a rate that climbs, is the reason to go back to it.
 - **If it comes back, read the first line of the message.** `was killed by SIGKILL`
   points at another file's worker killing a stale pid, or at the runner; `SIGABRT` or `SIGSEGV` at node
   or npm crashing; `exited 0` with empty output at npm doing nothing; `was ended after
