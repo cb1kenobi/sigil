@@ -26,17 +26,7 @@
 // **verbatim**: what a worker works out for itself is what nothing else can
 // check, and this one is now left with no judgement to make.
 
-import {
-  closeSync,
-  fchmodSync,
-  fchownSync,
-  lstatSync,
-  openSync,
-  renameSync,
-  type Stats,
-  unlinkSync,
-  writeFileSync,
-} from 'node:fs';
+import { renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 /**
@@ -227,7 +217,10 @@ function replace(from: string, to: string): void {
  * A new file is written beside it and renamed over it, so a link planted at the
  * cache's name is replaced and never written through: root running an app over
  * somebody else's cache directory is who that matters to (SIG-1416). Nothing of
- * the old contents is read, for the same reason.
+ * the old file is carried over, neither its contents nor its mode nor its
+ * owner. Each would be read by a path its directory's owner can swap before the
+ * write, and root would then hand them a file they can write wherever they
+ * pointed the directory.
  *
  * The directory is the caller's to create: a spawned worker cannot resolve a
  * relative import, so `mkdirOwnerSync()` is out of its reach and `check()`
@@ -237,34 +230,14 @@ function replace(from: string, to: string): void {
  * @param body - The response, as it came back.
  */
 export function cacheResponse(cacheFile: string, body: unknown): void {
-  // a regular file already there keeps its mode, and under root its owner; a
-  // link is not followed to ask
-  let old: Stats | undefined;
-  try {
-    old = lstatSync(cacheFile);
-  } catch {}
-  const keep = old?.isFile() ? old : undefined;
-
   // random and opened `wx`, so nothing can be waiting at the name, and not built
   // from the cache's own name, which may be as long as a name can be
   const { randomBytes } = process.getBuiltinModule('node:crypto');
   const temp = join(dirname(cacheFile), `.${randomBytes(8).toString('hex')}.tmp`);
-  const fd = openSync(temp, 'wx', keep ? 0o600 : 0o666);
+  const cache: UpdateCache = { ts: Date.now(), body };
 
   try {
-    try {
-      writeFileSync(fd, JSON.stringify({ ts: Date.now(), body } satisfies UpdateCache));
-      // on the descriptor, not the path, which the directory's owner can swap
-      // for a link (SIG-1414)
-      if (keep) {
-        if (process.getuid?.() === 0) {
-          fchownSync(fd, keep.uid, keep.gid);
-        }
-        fchmodSync(fd, keep.mode & 0o777);
-      }
-    } finally {
-      closeSync(fd);
-    }
+    writeFileSync(temp, JSON.stringify(cache), { flag: 'wx' });
     replace(temp, cacheFile);
   } catch (err) {
     try {

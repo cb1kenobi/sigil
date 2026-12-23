@@ -5,10 +5,11 @@ import {
   chownSync,
   existsSync,
   linkSync,
+  lstatSync,
+  mkdirSync,
   readdirSync,
   readFileSync,
   statSync,
-  lstatSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -16,16 +17,12 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 /** The errnos `renameSync()` answers with, one per call, before it really renames. */
-const refusals = vi.hoisted(() => ({ rename: [] as string[], renames: 0, chowns: 0 }));
+const refusals = vi.hoisted(() => ({ rename: [] as string[], renames: 0 }));
 
 vi.mock('node:fs', async (importOriginal) => {
   const real = await importOriginal<typeof import('node:fs')>();
   return {
     ...real,
-    fchownSync(fd: number, uid: number, gid: number): void {
-      refusals.chowns++;
-      real.fchownSync(fd, uid, gid);
-    },
     renameSync(from: string, to: string): void {
       refusals.renames++;
       const code = refusals.rename.shift();
@@ -42,7 +39,6 @@ const posix = process.platform !== 'win32';
 afterEach(() => {
   refusals.rename = [];
   refusals.renames = 0;
-  refusals.chowns = 0;
   vi.restoreAllMocks();
 });
 
@@ -113,45 +109,37 @@ describe('an update cache written through a link', () => {
   });
 });
 
-describe('what a rewritten update cache keeps', () => {
-  it.skipIf(!posix)('should keep the mode of the cache it replaces', () => {
-    const { cacheFile } = setup();
+// the owner and mode came from one look at the path and the temporary file was
+// opened through another, so the directory's owner could swap it in between and
+// be handed a file they could write, wherever they pointed it
+describe('what a rewritten update cache takes from the old one', () => {
+  it.skipIf(!posix)('should not take its mode', () => {
+    const { cacheFile, dir } = setup();
     writeFileSync(cacheFile, '{}');
-    chmodSync(cacheFile, 0o640);
+    chmodSync(cacheFile, 0o777);
 
     cacheResponse(cacheFile, 1);
 
-    expect(statSync(cacheFile).mode & 0o7777).toBe(0o640);
-    expect(refusals.chowns, 'not root, so no owner to set').toBe(0);
+    const plain = join(dir, 'plain');
+    writeFileSync(plain, '');
+    expect(statSync(cacheFile).mode).toBe(statSync(plain).mode);
   });
 
-  // a group this process is in and the directory is not in, which is an owner it
-  // can set without being root
-  const other = process.getgroups?.() ?? [];
+  // a group this process is in, which is an owner it can set without being root
+  const groups = process.getgroups?.() ?? [];
 
-  it.skipIf(!posix || other.length < 2)(
-    'should keep the owner of the cache it replaces where the process is root',
-    () => {
-      const { cacheFile, dir } = setup();
-      const gid = other.find((it) => it !== statSync(dir).gid)!;
-      writeFileSync(cacheFile, '{}');
-      chownSync(cacheFile, process.getuid!(), gid);
-      vi.spyOn(process as { getuid(): number }, 'getuid').mockReturnValue(0);
-
-      cacheResponse(cacheFile, 1);
-
-      expect(statSync(cacheFile).gid).toBe(gid);
-      expect(refusals.chowns).toBe(1);
-    }
-  );
-
-  it.skipIf(!posix)('should set no owner on a new cache, root or not', () => {
-    const { cacheFile } = setup();
+  it.skipIf(!posix || groups.length < 2)('should not take its owner, root or not', () => {
+    const { cacheFile, dir } = setup();
+    const plain = join(dir, 'plain');
+    writeFileSync(plain, '');
+    const gid = groups.find((id) => id !== statSync(plain).gid)!;
+    writeFileSync(cacheFile, '{}');
+    chownSync(cacheFile, process.getuid!(), gid);
     vi.spyOn(process as { getuid(): number }, 'getuid').mockReturnValue(0);
 
     cacheResponse(cacheFile, 1);
 
-    expect(refusals.chowns).toBe(0);
+    expect(statSync(cacheFile).gid).toBe(statSync(plain).gid);
   });
 });
 
@@ -187,5 +175,16 @@ describe('an update cache that cannot be renamed into place', () => {
 
     expect(refusals.renames).toBe(6);
     expect(readdirSync(dir)).toEqual([]);
+  });
+});
+
+describe('an update cache whose temporary file cannot take its place', () => {
+  it('should remove it where the cache name is a directory', () => {
+    const { cacheFile, dir } = setup();
+    mkdirSync(cacheFile);
+
+    expect(() => cacheResponse(cacheFile, 1)).toThrow();
+
+    expect(readdirSync(dir)).toEqual(['pkg@latest']);
   });
 });

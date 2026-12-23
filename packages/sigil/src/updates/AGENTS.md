@@ -478,23 +478,35 @@ the entry it belongs to.
   out in the worker rather than imported from `config/atomic.ts`, for the
   piping rule below. The decisions:
 
-  - **The old contents are not read.** The write used to merge them, to keep
-    "whatever else was in it", and a cache holds only `ts` and `body`, both
-    replaced. Kept with a rename, the merge would be worse than the defect: a
-    link to a root-only JSON file would have its keys copied into a new,
-    readable cache.
-  - **A regular file keeps its mode, and under root its owner**, which is what
-    writing in place did; both are set on the descriptor (SIG-1414's reason). A
-    new cache, or one replacing a link, gets what any new file gets, so root's
-    first write is still root's. A user who made the cache file itself a link
-    loses the link; a linked cache **directory** is followed as before.
-  - **What a rename changes without root** is stated rather than handled: a
-    cache another user owns becomes the writer's, one in a directory the writer
-    cannot write is no longer refreshed, and a read-only one is replaced.
+  - **Nothing of the old file is carried over: not its contents, its mode or its
+    owner.** The write used to merge the contents, to keep "whatever else was
+    in it", and a cache holds only `ts` and `body`, both replaced. Kept with
+    a rename, the merge would have copied a root-only JSON file's keys into a
+    new, readable cache. The mode and owner were kept by the first version of
+    this fix and review found what that gave away: they are read by one path
+    lookup and the temporary file is opened by another, node has no `openat`,
+    and the directory's owner can swap it in between, so root created a file
+    in a directory of their choosing and gave it to them, or made it 0666.
+    Reproduced with a flipping link. So a new cache is a new file, whoever
+    writes it.
+  - **What that costs.** After root runs the app, another user's cache is
+    root's, 0644 under the usual umask. They can still read it, and their next
+    write renames over it, the directory being theirs; under a umask that
+    hides it they read nothing, refetch and replace it. A mode set by hand on
+    the cache file is gone at the next check, and a user who made the file
+    itself a link loses the link; a linked cache **directory** is followed as
+    before.
+  - **What is still possible** is what a followed directory always was: root
+    can be pointed into another directory, where it creates or replaces the
+    one name a cache has, with a file of its own that nobody else can write.
+  - **Without root a rename differs from a write in place too:** a cache in a
+    directory the writer cannot write is no longer refreshed, and a read-only
+    one is replaced (on Windows, as far as the rename allows it).
   - **Windows retries a busy rename**, on `EACCES`, `EBUSY` and `EPERM`, for
     310 ms in all, since a reader or a second check's rename makes one fail where
-    a write in place did not. Then it throws, and a failed cache write is
-    reported as it always was. Not reproduced on Windows.
+    a write in place did not. In a compiled binary that wait is on the app's own
+    thread. Then it throws, and a failed cache write is reported as it always
+    was. Not reproduced on Windows.
   - **A worker killed between the open and the rename leaves its temporary
     file.** The cache is disposable and is not flushed to disk.
   - **The parent still reads the cache through a link.** Reading destroys

@@ -1664,7 +1664,7 @@ describe('a spawned worker writing the cache', () => {
         wait: true,
       };
       const results = await Promise.all([check(opts), check(opts)]);
-      expect(results.map((it) => it.latest)).toEqual(['2.0.0', '2.0.0']);
+      expect(results.map((result) => result.latest)).toEqual(['2.0.0', '2.0.0']);
     } finally {
       await registry.close();
     }
