@@ -15,7 +15,7 @@ const CLI = fileURLToPath(new URL('../../packages/cli/src/sigil.ts', import.meta
 function listed(): string[] {
   const help = execFileSync(process.execPath, [CLI, '--help'], {
     encoding: 'utf-8',
-    env: { ...process.env, FORCE_COLOR: '0' },
+    env: { ...process.env, COLUMNS: '80', FORCE_COLOR: '0' },
   });
   const rows = help.replaceAll('\r\n', '\n').split('Commands:\n')[1]?.split('\n\n')[0] ?? '';
   return rows.split('\n').map((row) => row.trim().split(/\s+/u)[0]!);
