@@ -233,6 +233,12 @@ export async function serveTools(opts: ServeOptions): Promise<void> {
         if (!request) {
           return;
         }
+        // `running` is keyed by id, so a second live call under one would take the
+        // first's controller, and nothing could abort the first again (SIG-1406)
+        if (running.has(id)) {
+          fail(id, -32600, 'Invalid Request: a call with this id is still running');
+          return;
+        }
         const tool = byName.get(String(params?.name));
         if (!tool) {
           fail(id, -32602, `Unknown tool: ${String(params?.name)}`);
