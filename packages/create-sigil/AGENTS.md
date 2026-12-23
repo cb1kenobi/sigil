@@ -22,7 +22,9 @@ or flag here.
 - **The package manager is read here only.** npm, pnpm and Bun set
   `npm_config_user_agent`. vlt 1.10.1 sets none, and is told by
   `__VLT_INTERNAL_EXPLICIT`, which is vlt's own and undocumented: if it goes, a
-  vlt user is shown npm's command.
+  vlt user is shown npm's command. The user agent is read first, so `vlt create`
+  typed inside an npm or pnpm script, whose variable it inherits, is taken for
+  that manager; the other order gets the reverse case wrong.
 - **The command differs per manager.** npm takes a flag as its own without `--`
   in front, and may run a copy it already has without `@latest`. vlt refuses the
   flag without `--`. pnpm and Bun hand a `--` on to `sigil new`, which refuses

@@ -54,8 +54,9 @@ Created my-cli in /home/you/my-cli.
   npm run dev -- --help
 ```
 
-This guide shows npm. `create` sets the app up with the package manager that ran
-it, while `npx @ttylabs/cli new` with `--yes` prefers pnpm when it is installed.
+This guide shows npm. When several are installed, `create` preselects the one that
+ran it, where that is npm, pnpm or vlt, while `npx @ttylabs/cli new` prefers
+pnpm.
 With pnpm, the lines above read `pnpm run dev --help`, and the commands below
 that use `npm run` are `pnpm run` too, without the `--` before the arguments.
 Pass `--pm npm` to see exactly the output shown here.

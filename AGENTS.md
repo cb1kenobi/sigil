@@ -14,6 +14,7 @@ bearing.
 | -------------------------------- | -------------------------------- | --------------------------------------------------------------------------- |
 | `packages/sigil`                 | `@ttylabs/sigil`                 | **Zero, and that is a hard constraint**                                     |
 | `packages/cli`                   | `@ttylabs/cli`                   | Whatever it needs. Provides the `sigil` bin                                 |
+| `packages/create-sigil`          | `@ttylabs/create-sigil`          | `@ttylabs/cli` and `@ttylabs/sigil`. What `npm create @ttylabs/sigil` runs  |
 | `packages/config-xml`            | `@ttylabs/config-xml`            | `@ttylabs/sigil` (peer) and an XML parser. Opt-in per app                   |
 | `packages/config-yaml`           | `@ttylabs/config-yaml`           | `@ttylabs/sigil` (peer) and a YAML parser. Opt-in per app                   |
 | `packages/highlight-tree-sitter` | `@ttylabs/highlight-tree-sitter` | `@ttylabs/sigil` (peer), `web-tree-sitter` and the grammars. Opt-in per app |
@@ -114,11 +115,14 @@ two directories, which is the one arrangement that hides the point. It is
 
 **`packages/` holds the published packages and nothing else.** `packages/*` is
 the glob the workspace, turbo, vitest's `projects`, and the coverage `include`
-all read, so anything put there joins all of them silently -- and the eight
+all read, so anything put there joins all of them silently -- and the nine
 entries that belong there are the ones the table above describes. What a new
 one costs is written down under "An XML config store" in `packages/config-xml`
 and was paid again, identically, for the YAML one, the screenshot one, the pty one and the tree-sitter one:
-two `--filter` lists, two guards in `cli.test.ts`, and this paragraph. Since
+two `--filter` lists, two guards in `cli.test.ts`, and this paragraph. `create-sigil`, the
+ninth, is no library: it is left out of the runtime-peer guard and ships no
+declaration, and like every package it needs a test of its own, since
+`pnpm test:leaks` runs each project and vitest fails one with none. Since
 SIG-1233 a new package also joins two lists in
 `packages/cli/test/declarations.test.ts`: the published package names, and
 `typed`, the packages that ship a declaration. That test reads every package's
