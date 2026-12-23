@@ -247,8 +247,9 @@ claude mcp add my-cli -- my-cli mcp
 Every runnable command is a tool, named after its path (`db migrate` is
 `db_migrate`). Its input schema is the one `my-cli schema` prints, and its
 annotations are the ones the command declares. The `mcp` command itself, hidden
-commands, a namespace that only lists its subcommands and anything named in
-`mcpCommand({ exclude: ['db migrate'] })` are left out. `mcpCommand({ version })`
+commands, a namespace that only lists its subcommands, anything named in
+`mcpCommand({ exclude: ['db migrate'] })` and a command with a `default`
+subcommand, since calling it would run the subcommand, are left out. `mcpCommand({ version })`
 sets the version the server reports, which is the schema's `version` otherwise.
 
 Each call runs the command in a child process of its own, so:

@@ -177,6 +177,7 @@ describe('a sigil app over MCP', () => {
       'deploy',
       'echo',
       'fail',
+      'grow',
       'linger',
       'orphan',
       'pick',
@@ -346,6 +347,14 @@ describe('a sigil app over MCP', () => {
         process.kill(grandchild);
       }
     }
+  });
+
+  it('should not run a default child a parse hook added, through its parent (SIG-1405)', async () => {
+    const client = await connect();
+    const result = await callTool(client, 'grow');
+
+    expect(result.isError).toBe(true);
+    expect(result.content[0]!.text).toContain('default subcommand "wipe"');
   });
 
   it('should exit when the client closes stdin', async () => {

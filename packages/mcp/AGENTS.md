@@ -144,10 +144,15 @@ full.
   nothing is lost; a visible default child is a tool under its own name, and a chain
   of defaults leaves out each link but the last. The root is the same: a `run` on the
   schema beside a `default` command is not a tool. A mounted extension cannot be a
-  default child (`default` is dropped from its schema and its declaration has none). It is
-  read off the surface's `default` entries, so the one child it cannot see is one the
-  surface leaves out because nothing can type its name, a control character and no
-  alias, which is a name only the app's author could write.
+  default child (`default` is dropped from its schema and its declaration has none).
+  **The list is not the guarantee, the check in the call's child is.** The list is read
+  off the `default` entries of the surface, which initializes the tree and parses
+  nothing: a child a `parse` hook adds is not in it, nor is one the surface leaves out
+  because nothing can type its name or because another parent already recorded it. So
+  `answerCall()` wraps the schema's `afterParse` and refuses the call where the parse
+  went deeper than the tool's path, before any `run()`. Such a tool is listed and
+  every call of it fails. The depth is compared and not the names, since a surface
+  segment may be an alias.
 - **Progress and questions travel the same IPC channel, both ways (SIG-722).**
   The child sends `progress`, `elicit` and finally `answer`; the server sends the
   `call` and `elicited` replies. Both are hooks in core rather than in this
