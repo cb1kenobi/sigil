@@ -30,8 +30,9 @@ export function mkdirOwnerSync(dest: string, opts: MkdirOwnerOptions = {}): void
     // read from when the caller named none and nothing below it turns out to be
     // there already. It was once only looked for to read an owner; a named one was
     // given the file system root instead, which is no ceiling at all -- that pass
-    // climbed until it met a directory already owned by the target, so `mkdirOwnerSync('/var/lib/app/cache', { uid, gid })` run
-    // as root handed `/var` away along with what it had just made
+    // climbed until it met a directory already owned by the target, so
+    // `mkdirOwnerSync('/var/lib/app/cache', { uid, gid })` run as root handed `/var`
+    // away along with what it had just made
     //
     // `0` is root's uid and gid, and it is falsy: `uid && gid` read a caller
     // asking for group `0` -- `wheel`, and the group of every ancestor under
