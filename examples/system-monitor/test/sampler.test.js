@@ -1,7 +1,5 @@
 import { createSampler, systemDeps } from '../src/sampler.js';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join, relative } from 'node:path';
+import { basename, dirname, isAbsolute, relative } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
 /** A machine that does exactly what the test says, one reading at a time. */
@@ -283,23 +281,20 @@ describe('systemDeps.exec', () => {
   });
 
   // Windows looks in the working directory first; a relative PATH entry is how
-  // the same program is reached everywhere else
-  it.skipIf(process.platform === 'win32')(
-    'should not run a program in the working directory (SIG-1425)',
-    async () => {
-      const dir = mkdtempSync(join(tmpdir(), 'sigil-monitor-'));
-      try {
-        const planted = join(dir, 'sigil-planted-ps');
-        writeFileSync(planted, '#!/bin/sh\necho planted\n');
-        chmodSync(planted, 0o755);
-        vi.stubEnv('PATH', relative(process.cwd(), dir));
+  // the same program is reached everywhere else. Node's own directory stands in
+  // for a planted one, and there is no such entry to another drive
+  const near = relative(process.cwd(), dirname(process.execPath));
 
+  it.skipIf(isAbsolute(near))(
+    'should not run a program found from the working directory (SIG-1425)',
+    async () => {
+      vi.stubEnv('PATH', near);
+      try {
         await expect(
-          systemDeps.exec('sigil-planted-ps', [], new AbortController().signal)
+          systemDeps.exec(basename(process.execPath), ['-e', ''], new AbortController().signal)
         ).rejects.toThrow('not on the PATH');
       } finally {
         vi.unstubAllEnvs();
-        rmSync(dir, { force: true, recursive: true });
       }
     }
   );
