@@ -490,7 +490,33 @@
           "env": [],
           "hidden": false,
           "long": [
+            "--bin"
+          ],
+          "multiple": false,
+          "required": false,
+          "short": [],
+          "takesValue": true,
+          "type": "string"
+        },
+        {
+          "choices": [],
+          "env": [],
+          "hidden": false,
+          "long": [
             "--cwd"
+          ],
+          "multiple": false,
+          "required": false,
+          "short": [],
+          "takesValue": true,
+          "type": "string"
+        },
+        {
+          "choices": [],
+          "env": [],
+          "hidden": false,
+          "long": [
+            "--dir"
           ],
           "multiple": false,
           "required": false,
@@ -590,10 +616,26 @@
           "type": "bool"
         },
         {
+          "choices": [],
+          "env": [],
+          "hidden": false,
+          "long": [
+            "--no-workspace",
+            "--workspace"
+          ],
+          "multiple": false,
+          "required": false,
+          "short": [],
+          "takesValue": false,
+          "type": "bool"
+        },
+        {
           "choices": [
+            "bun",
             "npm",
             "pnpm",
-            "vlt"
+            "vlt",
+            "yarn"
           ],
           "env": [],
           "hidden": false,
