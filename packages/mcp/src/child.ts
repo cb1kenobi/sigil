@@ -109,6 +109,25 @@ export async function answerCall(state: ParseState): Promise<void> {
     );
   }
 
+  // the server lists no command with a `default` subcommand, but it reads a tree
+  // nothing has parsed: a `parse` hook can add one, which the argv that stops at the
+  // command asked for would then run. So the parse is checked before anything runs
+  const { hooks } = state.schema;
+  const schema: ParseState['schema'] = {
+    ...state.schema,
+    hooks: {
+      ...hooks,
+      async afterParse(parsed) {
+        await hooks?.afterParse?.(parsed);
+        if (parsed.contexts.length !== call.path.length + 1) {
+          throw new Error(
+            `Not run: the program would run its default subcommand "${parsed.contexts[0]!.name}" in place of this tool's command`
+          );
+        }
+      },
+    },
+  };
+
   let answer: Answer;
   // read here, in this process's own run, and not by the nested one when it asks
   const decided = Object.fromEntries(listFeatures().map((it) => [it.name, it.value]));
@@ -120,7 +139,7 @@ export async function answerCall(state: ParseState): Promise<void> {
       // the app handed the run that started this process are not its to be handed
       decideFeatures: () => decided,
       input: call.arguments,
-      schema: state.schema,
+      schema,
       settings: { errorHandler: false },
     });
     // `errorHandler: false` rethrows, so a failed run is the `catch` below and `ran` is
