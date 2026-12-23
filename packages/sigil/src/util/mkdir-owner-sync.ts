@@ -29,7 +29,7 @@ export function mkdirOwnerSync(dest: string, opts: MkdirOwnerOptions = {}): void
     // make, so it is both where an owner is read from when the caller named none
     // and where what is given away has to stop. It was only looked for in the
     // first case; the second was given the file system root instead, which is no
-    // ceiling at all -- that pass climbs until it meets a directory already owned
+    // ceiling at all -- that pass climbed until it met a directory already owned
     // by the target, so `mkdirOwnerSync('/var/lib/app/cache', { uid, gid })` run
     // as root handed `/var` away along with what it had just made
     //
@@ -105,6 +105,8 @@ function makeOwned(
   }
 
   const above = [origin];
+  // every descriptor is closed, whether or not what it names is given away
+  const opened: number[] = [];
   const made: { fd: number; stats: Stats }[] = [];
   let intact = true;
 
@@ -139,13 +141,12 @@ function makeOwned(
           path,
           constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW
         );
+        opened.push(fd);
         const stats = fstatSync(fd);
         intact = above.every(isUnmoved) && stats.uid === (process.geteuid?.() ?? 0);
         if (intact) {
           made.push({ fd, stats });
           above.push({ path, stats });
-        } else {
-          closeSync(fd);
         }
       } catch {
         intact = false;
@@ -153,7 +154,7 @@ function makeOwned(
     }
 
     // the group is asked about as well as the owner: a directory just made as
-    // root is `0:0`, so `{ uid: 0, gid: 1000 }` matches on `uid` alone
+    // root is root's, so `{ uid: 0, gid: 1000 }` matches on `uid` alone
     for (const { fd, stats } of made) {
       if (stats.uid !== owner.uid || stats.gid !== owner.gid) {
         try {
@@ -164,7 +165,7 @@ function makeOwned(
       }
     }
   } finally {
-    for (const { fd } of made) {
+    for (const fd of opened) {
       closeSync(fd);
     }
   }

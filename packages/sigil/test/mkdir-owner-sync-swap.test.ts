@@ -1,6 +1,7 @@
 import { mkdirOwnerSync } from '../src/util/mkdir-owner-sync.js';
 import { tempDir } from './temp.js';
 import * as fs from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -33,7 +34,10 @@ vi.mock('node:fs', async (importOriginal) => {
 });
 
 const own = process.getgid?.();
-const other = process.getgroups?.().find((gid) => gid !== own);
+// nor the group a new directory inherits from the one it is in, which would read
+// as given away when nothing was
+const inherited = fs.statSync(tmpdir()).gid;
+const other = process.getgroups?.().find((gid) => gid !== own && gid !== inherited);
 
 describe.skipIf(process.platform === 'win32' || other === undefined)(
   'mkdirOwnerSync() with a directory swapped for a link',
@@ -150,6 +154,7 @@ describe.skipIf(process.platform === 'win32' || other === undefined)(
     });
 
     afterEach(() => {
+      swap.before = undefined;
       process.getuid = getuid;
     });
 
@@ -181,13 +186,20 @@ describe.skipIf(process.platform === 'win32' || other === undefined)(
         .with.property('code', 'ENOTDIR');
     });
 
-    it('should leave a directory that is already there as it is', () => {
-      fs.mkdirSync(join(base, 'a'));
-      const gid = gidOf('a');
+    // made by somebody else between the owner walk and the `mkdir()` here
+    it('should leave a directory that appeared under it as it is', () => {
+      let gid: number | undefined;
+      swap.before = (call, path) => {
+        if (call === 'mkdir' && path === join(base, 'a') && gid === undefined) {
+          gid = gidOf('.');
+          fs.mkdirSync(join(base, 'a'));
+        }
+      };
 
-      make('a');
+      make('a', 'b');
 
       expect(gidOf('a')).to.equal(gid);
+      expect(gidOf('a', 'b')).to.equal(other);
     });
   }
 );

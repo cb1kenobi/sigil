@@ -159,6 +159,22 @@ describe('mkdirOwnerSync', () => {
     expect(fs.fchownSync).not.toHaveBeenCalled();
   });
 
+  // the checks sit between the open and the list of what is given away, so a
+  // descriptor tracked only by that list was lost when one of them threw
+  it('should close a descriptor it could not check', () => {
+    fs.dirs.set(root, { gid: 0, uid: 0 });
+    fs.dirs.set(ancestor, { gid: 0, uid: 0 });
+    fs.closeSync.mockClear();
+    fs.fstatSync.mockImplementationOnce(() => {
+      throw new Error('gone');
+    });
+
+    mkdirOwnerSync(dest, { gid: 1000, uid: 1000 });
+
+    expect(fs.closeSync).toHaveBeenCalledExactlyOnceWith(expect.any(Number));
+    expect(fs.fchownSync).not.toHaveBeenCalled();
+  });
+
   // the walk climbed until it found a directory, and `dirname('/')` is `'/'`: on a
   // path whose every ancestor `lstatSync()` refuses it had nothing left to climb
   // and no reason to stop climbing

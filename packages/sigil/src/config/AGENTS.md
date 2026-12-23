@@ -1290,13 +1290,17 @@ hold, and `Config.save()` is the one caller of all four.
   **What this does not cover.** The check is by path too, so somebody who moves
   a directory above away after the `mkdir()` and puts it back before the check,
   between a handful of system calls, can still have a root-owned directory of
-  the same name handed to them. A directory made through a link swapped in
-  before its `mkdir()` stays, empty and root's. And a link that was there before
-  the call is followed, as a linked `~/.config` has to be: what is made through
-  it gets the owner of the last real directory above the link, wherever the
-  link points. Closing the first would take `openat()`, which is
-  `/proc/self/fd` on Linux only, or `process.chdir()` or `seteuid()`, which
-  change the whole process.
+  the same name handed to them. What was opened is never compared with what
+  `mkdir()` made, since `mkdir()` answers with no inode, so somebody who holds
+  the directory a new level is in can rename another root-owned directory of
+  theirs to that name before the open and be given it, with no rename back. A
+  directory made through a link that replaced a level this call had made stays,
+  empty and root's. And a link that was there when the `mkdir()` found it,
+  whether before the call or since the walk, is followed, as a linked
+  `~/.config` has to be: what is made through it gets the owner of the last real
+  directory above the link, wherever the link points. Closing the first would
+  take `openat()`, which is `/proc/self/fd` on Linux only, or
+  `process.chdir()` or `seteuid()`, which change the whole process.
 
 - **It flushes the file and not the directory.** Without an `fsync()` the rename
   can be visible after a power loss while the data behind it is not, which is the
