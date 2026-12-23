@@ -354,7 +354,7 @@ describe('a sigil app over MCP', () => {
     const result = await callTool(client, 'grow');
 
     expect(result.isError).toBe(true);
-    expect(result.content[0]!.text).toContain('default subcommand "wipe"');
+    expect(result.content[0]!.text).toContain("did not stop at this tool's command");
   });
 
   it('should exit when the client closes stdin', async () => {
