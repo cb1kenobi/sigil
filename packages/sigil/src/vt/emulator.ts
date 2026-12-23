@@ -135,6 +135,12 @@ const MAX_CLUSTER = 32;
 /** The most links one emulator remembers, which is what a cell's index can name. */
 const MAX_LINKS = 0xffff;
 
+/**
+ * The most characters the link targets one emulator keeps may add up to, in UTF-16
+ * units. A target is up to 8 KiB, so the count alone let a program hold 1 GB.
+ */
+const MAX_LINK_CHARS = 8_000_000;
+
 /** How big the link table gets before the first sweep for links no cell holds. */
 const MIN_SWEEP = 4096;
 
@@ -143,6 +149,9 @@ const SWEEP_HOLD_OFF = 4096;
 
 /** A sweep that leaves less room than this under the limit was not worth its scan, and the next one waits. */
 const SWEEP_WORTH = 256;
+
+/** The same for the character budget: less room than this left, and the next sweep waits. */
+const SWEEP_WORTH_CHARS = 1_000_000;
 
 /**
  * DEC special graphics: what `ESC ( 0` makes of `0x5f` to `0x7e`.
@@ -253,6 +262,8 @@ export class Emulator {
   readonly #links: string[] = [''];
   /** Table slots a sweep emptied, taken before the table grows. */
   readonly #freeLinks: number[] = [];
+  /** The length of every target in the table, added up. */
+  #linkChars = 0;
   readonly #scrollbackLimit: number;
   #alt = false;
   /** Whether the alternate screen was entered by 1049, which is what saved the main screen's cursor. */
@@ -473,6 +484,15 @@ export class Emulator {
     this.#y = 0;
     this.#saved = undefined;
     this.#savedAlt = undefined;
+    // with no history nothing holds a link now, so the table can go without a scan
+    if (this.#scrollback.length === 0) {
+      this.#linkIndex.clear();
+      this.#links.length = 1;
+      this.#freeLinks.length = 0;
+      this.#linkChars = 0;
+      this.#sweepAt = MIN_SWEEP;
+      this.#sweepHoldOff = 0;
+    }
   }
 
   /**
@@ -1082,25 +1102,28 @@ export class Emulator {
     if (known !== undefined) {
       return known;
     }
-    let index = this.#freeLinks.pop();
-    if (index === undefined && this.#links.length >= this.#sweepAt) {
+    const overBudget = this.#linkChars + uri.length > MAX_LINK_CHARS;
+    const tableFull = this.#freeLinks.length === 0 && this.#links.length >= this.#sweepAt;
+    if (overBudget || tableFull) {
       if (this.#sweepHoldOff > 0) {
         this.#sweepHoldOff--;
       } else {
         this.#sweepLinks();
-        index = this.#freeLinks.pop();
       }
     }
-    if (index === undefined) {
-      if (this.#links.length > MAX_LINKS) {
-        return 0;
-      }
-      index = this.#links.length;
-      this.#links.push(uri);
-    } else {
-      this.#links[index] = uri;
+    if (
+      this.#linkChars + uri.length > MAX_LINK_CHARS ||
+      (this.#freeLinks.length === 0 && this.#links.length > MAX_LINKS)
+    ) {
+      return 0;
     }
-    this.#linkIndex.set(uri, index);
+    // a copy of its own: `uri` is a slice of the whole OSC string, which V8 and
+    // JavaScriptCore keep alive for as long as the slice is, params and all
+    const kept = Buffer.from(uri, 'utf16le').toString('utf16le');
+    const index = this.#freeLinks.pop() ?? this.#links.length;
+    this.#links[index] = kept;
+    this.#linkIndex.set(kept, index);
+    this.#linkChars += kept.length;
     return index;
   }
 
@@ -1135,6 +1158,7 @@ export class Emulator {
       end--;
     }
     for (let i = end; i < links.length; i++) {
+      this.#linkChars -= links[i].length;
       this.#linkIndex.delete(links[i]);
     }
     links.length = end;
@@ -1145,6 +1169,7 @@ export class Emulator {
         live++;
       } else {
         if (links[i] !== '') {
+          this.#linkChars -= links[i].length;
           this.#linkIndex.delete(links[i]);
           links[i] = '';
         }
@@ -1154,8 +1179,10 @@ export class Emulator {
     // the next sweep waits until the table has doubled, so what a sweep costs is
     // paid for by the links that filled it
     this.#sweepAt = Math.min(MAX_LINKS + 1, Math.max(MIN_SWEEP, (live + 1) * 2));
-    // a table that is nearly all live sweeps to no purpose each time it is full
-    this.#sweepHoldOff = MAX_LINKS - live < SWEEP_WORTH ? SWEEP_HOLD_OFF : 0;
+    // a table or a budget that is nearly all live sweeps to no purpose each time it is full
+    const noRoom =
+      MAX_LINKS - live < SWEEP_WORTH || MAX_LINK_CHARS - this.#linkChars < SWEEP_WORTH_CHARS;
+    this.#sweepHoldOff = noRoom ? SWEEP_HOLD_OFF : 0;
   }
 
   // --- CSI ------------------------------------------------------------------

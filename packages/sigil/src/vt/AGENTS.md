@@ -235,7 +235,29 @@ and `TextDecoder`, which is what the zero-dependency rule asks of it.
   hold-off is taken out, and at most 25 with it, for 100,000 new links over a table
   that is full. It was a bound of 2.5 s on the clock and took 2,517 ms on a CI runner.
   What a sweep does not do is run before the table is big: entries are held until the
-  first 4,096 are used, which is the memory cost: a few hundred kilobytes for ordinary targets, and at worst 4,096 of the 8 KiB an OSC may be.
+  first 4,096 are used or the budget below is met, which is the memory cost: a few
+  hundred kilobytes for ordinary targets.
+- **The table has a budget of characters as well as a count** (SIG-1422). A target is
+  up to 8 KiB, so 65,535 of them was about 1 GB that a child held by writing half as
+  much. The targets may add up to 8,000,000 UTF-16 units, at most 16 MB. That is 122
+  units a link over a full table, so ordinary targets meet the count first. A new link
+  that would pass the budget sweeps first and, when there is still no room, is drawn
+  without its link. A repeat of a held target costs nothing, and a sweep subtracts what
+  it frees. The hold-off is the one above and is counted the same way: a sweep that
+  leaves less than 1,000,000 units of room, or fewer than 256 slots, lets the next
+  4,096 new links that would have swept by. So past 7,000,000 live units a link can
+  be refused while there are dead ones to free, which is the price of not reading
+  every cell for every few links. A reset empties the table only when there is no
+  history, since a history row holds its indices; with history it waits for a sweep.
+  There is nothing to do on disposal: the table goes with the emulator.
+- **The table keeps a copy of a target, never the slice** (SIG-1422). The target is
+  cut out of the OSC string, and V8 and JavaScriptCore keep the whole string alive for
+  as long as a slice of it is, so a 30-unit target sent after 8 KiB of `params` cost 8
+  to 16 KB on Node 24 and on Bun and was counted as 30. The `Buffer` round trip
+  through `utf16le` is what makes a string of its own and keeps a lone surrogate. Node
+  26 does not show it only because looking the slice up in the `Map` happens to let the
+  parent go there, which nothing promises, so the test can only fail on the older
+  runtimes.
 - **Synchronized output is the emulator's flag and the view's wait** (SIG-827).
   `modes.syncOutput` is DECSET 2026 and the emulator does nothing else with it: output
   is applied as it arrives, `text()` and `line()` read the frame as it stands, and a
