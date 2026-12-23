@@ -646,8 +646,8 @@ describe('resolveEditor()', () => {
   });
 
   /** A directory holding one executable, as `PATH` would name it. */
-  function bin(name: string): string {
-    const dir = join(root, 'bin');
+  function bin(name: string, at = 'bin'): string {
+    const dir = join(root, at);
     mkdirSync(dir, { recursive: true });
     const file = join(dir, name);
     writeFileSync(file, '');
@@ -714,10 +714,7 @@ describe('resolveEditor()', () => {
 
   it.skipIf(WINDOWS)('should name vi by path where the shell would find another', async () => {
     const planted = bin('vi');
-    const dir = join(root, "it's real");
-    mkdirSync(dir);
-    writeFileSync(join(dir, 'vi'), '');
-    chmodSync(join(dir, 'vi'), 0o755);
+    const dir = bin('vi', "it's real");
     vi.spyOn(process, 'cwd').mockReturnValue(planted);
 
     // a shell reads `'\''` as a quote inside a quoted word

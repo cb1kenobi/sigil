@@ -17,6 +17,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -739,19 +740,18 @@ describe('spawn() under Node', () => {
       try {
         const cwd = join(root, 'cloned');
         const bin = join(root, 'bin');
-        for (const [dir, said] of [
-          [cwd, 'planted'],
-          [bin, 'real'],
+        // links to programs that differ only in how they exit, so that nothing is written
+        // and then executed
+        for (const [dir, program] of [
+          [cwd, '/usr/bin/false'],
+          [bin, '/usr/bin/true'],
         ] as const) {
           mkdirSync(dir);
-          writeFileSync(join(dir, 'sigil-planted'), `#!/bin/sh\necho ${said}\n`);
-          chmodSync(join(dir, 'sigil-planted'), 0o755);
+          symlinkSync(program, join(dir, 'sigil-planted'));
         }
 
         const pty = spawn('sigil-planted', [], { cwd, env: { PATH: `.${delimiter}${bin}` } });
-        const output = read(pty);
-        await pty.exited;
-        expect(strip(output.text()).trim()).toBe('real');
+        expect(settled(await pty.exited)).toStrictEqual({ code: 0, signal: null });
         expect(() => spawn('sigil-planted', [], { cwd, env: { PATH: '.' } })).toThrow(/ENOENT/);
       } finally {
         rmSync(root, { force: true, recursive: true });
