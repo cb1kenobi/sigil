@@ -4,9 +4,9 @@ Coding agents run command-line tools the way a script does: they pass arguments,
 read stdout, and check the exit code. They can't see a prompt waiting for input,
 and they can't tell from a command's name whether running it will delete
 something. This guide covers the five things sigil gives an app so an agent can
-use it safely: a description of every command's input, a statement of what
-running each command does, prompts that never wait, a generated agent skill, and
-an MCP server. A sixth is for the full-screen app: `sigil mcp` lets an agent run
+use it safely: prompts that never wait, a description of every command's input,
+a statement of what running each command does, a generated agent skill, and an
+MCP server. A sixth is for the full-screen app: `sigil mcp` lets an agent run
 it and read the screen.
 
 The examples continue the `my-cli` app from [Getting started](getting-started.md).
@@ -43,6 +43,74 @@ $ my-cli status --json
 
 An error comes out in the same format, on stderr, with a `code` for a usage
 error. See [Output formats](../README.md#output-formats) for the rest.
+
+## Never wait on a prompt: name the option that answers it
+
+A prompt with no terminal fails instead of waiting forever. On its own that
+failure doesn't tell an agent what to do next. Name the option that answers the
+prompt, and pass the `state` that `run()` was given:
+
+```ts
+// src/commands/deploy.ts
+import type { ParseState } from '@ttylabs/sigil';
+import { confirm, select } from '@ttylabs/sigil/components/prompt';
+
+export default {
+  desc: 'Ship the current build to a region',
+  destructive: true,
+  format: true,
+  options: {
+    '--region [name]': { choices: ['us', 'eu'], desc: 'Where to ship it' },
+    '--yes': { desc: 'Skip the confirmation' },
+  },
+
+  async run(state: ParseState) {
+    const region = await select({
+      choices: ['us', 'eu'],
+      message: 'Which region?',
+      option: '--region',
+      state,
+    });
+    const sure = await confirm({ message: `Ship to ${region}?`, option: '--yes', state });
+    return { region, shipped: sure };
+  },
+};
+```
+
+When the option was given, the prompt is skipped and its value is the answer:
+
+```console
+$ my-cli deploy --region eu --yes --json
+{
+  "region": "eu",
+  "shipped": true
+}
+```
+
+When it wasn't and there is no terminal, the run fails with a usage error that
+says what to pass. It exits with code 2 and the code `missing-option`:
+
+```console
+$ my-cli deploy --yes < /dev/null
+Error: Cannot ask "Which region?" without a terminal; pass --region <us|eu>
+```
+
+```console
+$ my-cli deploy --region eu --json < /dev/null
+{
+  "error": {
+    "message": "Cannot ask \"Ship to eu?\" without a terminal; pass --yes",
+    "name": "UsageError",
+    "code": "missing-option"
+  }
+}
+```
+
+On a terminal with nothing given, the prompt asks as before. A value from the
+option's environment variable or its `default` answers the prompt too. A flag's
+implied `false` doesn't, because nobody said it. A given value is checked the
+way a typed answer is: a value outside the choices is an `invalid-value` usage
+error. [Prompts](../README.md#prompts) has the details.
 
 ## Describe the input: the `schema` command
 
@@ -117,74 +185,6 @@ agent uses them to decide whether to ask before running a command, so declare
 only what is true: a command that declares none of the three says nothing
 either way.
 
-## Never wait on a prompt: name the option that answers it
-
-A prompt with no terminal fails instead of waiting forever. On its own that
-failure doesn't tell an agent what to do next. Name the option that answers the
-prompt, and pass the `state` that `run()` was given:
-
-```ts
-// src/commands/deploy.ts
-import type { ParseState } from '@ttylabs/sigil';
-import { confirm, select } from '@ttylabs/sigil/components/prompt';
-
-export default {
-  desc: 'Ship the current build to a region',
-  destructive: true,
-  format: true,
-  options: {
-    '--region [name]': { choices: ['us', 'eu'], desc: 'Where to ship it' },
-    '--yes': { desc: 'Skip the confirmation' },
-  },
-
-  async run(state: ParseState) {
-    const region = await select({
-      choices: ['us', 'eu'],
-      message: 'Which region?',
-      option: '--region',
-      state,
-    });
-    const sure = await confirm({ message: `Ship to ${region}?`, option: '--yes', state });
-    return { region, shipped: sure };
-  },
-};
-```
-
-When the option was given, the prompt is skipped and its value is the answer:
-
-```console
-$ my-cli deploy --region eu --yes --json
-{
-  "region": "eu",
-  "shipped": true
-}
-```
-
-When it wasn't and there is no terminal, the run fails with a usage error that
-says what to pass. It exits with code 2 and the code `missing-option`:
-
-```console
-$ my-cli deploy --yes < /dev/null
-Error: Cannot ask "Which region?" without a terminal; pass --region <us|eu>
-```
-
-```console
-$ my-cli deploy --region eu --json < /dev/null
-{
-  "error": {
-    "message": "Cannot ask \"Ship to eu?\" without a terminal; pass --yes",
-    "name": "UsageError",
-    "code": "missing-option"
-  }
-}
-```
-
-On a terminal with nothing given, the prompt asks as before. A value from the
-option's environment variable or its `default` answers the prompt too. A flag's
-implied `false` doesn't, because nobody said it. A given value is checked the
-way a typed answer is: a value outside the choices is an `invalid-value` usage
-error. [Prompts](../README.md#prompts) has the details.
-
 ## Ship a skill: `sigil reference --skill`
 
 Coding agents such as Claude Code load Agent Skills: a `SKILL.md` whose short
@@ -194,6 +194,7 @@ declarations:
 
 ```console
 $ npx sigil reference --skill
+
 my-cli (src/index.ts): 2 files into skills/my-cli
 ```
 
@@ -205,7 +206,7 @@ command.
 
 For `my-cli`, two rows of its command table read:
 
-```md
+```md title="skills/my-cli/SKILL.md"
 | `my-cli deploy` | Ship the current build to a region | **destructive** |
 | `my-cli status` | Show which version each region runs | read-only, idempotent |
 ```
@@ -314,6 +315,7 @@ A session of the `hello` example, as an agent sees it:
 app_start    { "command": "node", "args": ["dist/hello.mjs"], "cols": 60, "rows": 16 }
              Started s1: node (pid 4121), 60x16. Use app_wait to see its screen.
 app_wait     { "session": "s1", "text": "hello, full screen" }
+app_wait     { "session": "s1" }
 app_keys     { "session": "s1", "keys": "enter down enter" }
              ╭──────────────────────────────────────────────────────────╮
              │ hello, full screen                                       │

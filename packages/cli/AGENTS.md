@@ -11185,6 +11185,27 @@ two packages is one definition in the package both depend on.
 
 > Moved: _What the sabotage pass found, and the litter it left twice_, _What review round 1 found, and the two it was right about by the wrong reason_, _What review round 2 found, pointed at round 1's fixes and round 1's skipped list_, _What review round 3 found, pointed at round 2's fixes and round 2's skipped list_, _What review round 4 found, and the pattern across four of them_, _What CI found that four review rounds and five sabotage passes did not_, _What the PR review round found: the one string never cleaned_ — see [docs/history/a-markdown-command-reference-and-a-surface-snapshot.md](../../docs/history/a-markdown-command-reference-and-a-surface-snapshot.md).
 
+#### The built-in commands are not in it, and the website names them (SIG-1392)
+
+`completion`, `schema` and `help` are listed by `sigil --help` and are in no
+page, snapshot or schema a reference writes. That is `commandSurface()`'s rule:
+it initializes the schema rather than parsing it, so it holds what the app
+declared and none of the parser's additions, `--help` and `--version` among them.
+It stays. The surface is also what `mycli schema`, `sigil reference --json-schema`,
+the MCP tools and the generated skill read, so adding them there would offer an
+agent `completion` as a tool and fail every app's `--check` on an upgrade.
+Adding them to the markdown alone would still fail that check over every app's
+committed pages, for text no app wrote, and would need a second mode of the walk.
+An app's own `completion`, `schema` or `help` is a declaration and is documented
+like any other.
+
+What the toolchain's own reference was missing is said by the website instead:
+`website/src/lib/reference.ts` appends a "Built-in commands" table, with a link
+to each one's documentation, to the index page's markdown -- so the page, its
+`.md` copy and the corpora all carry it. It is written by hand, and
+`website/test/reference.test.ts` holds its names to what `sigil --help` lists
+less what the generator gave a page.
+
 ### What the build tells an app's update check to look at
 
 `src/build/update-check.ts`, `updateCheck` in `sigil.json`, and the refusal in

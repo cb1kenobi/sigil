@@ -4,6 +4,7 @@ import {
   customChecker,
   githubChecker,
   npmChecker,
+  type CheckOptions,
   type UpdateChecker,
 } from '../src/updates/index.js';
 import { cacheFileName, distTagsURL } from '../src/updates/registry.js';
@@ -121,6 +122,15 @@ describe('updates', () => {
       await expect(check(undefined as any)).rejects.toThrowError(
         'Update check options must be an object'
       );
+    });
+  });
+
+  describe('notifyInterval', () => {
+    it('should not be an option, since nothing would read it', () => {
+      // the type check is the assertion: the directive is an error if the property is declared
+      // @ts-expect-error TS2353
+      const opts: CheckOptions = { packageName: 'a', packageVersion: '1.0.0', notifyInterval: 1 };
+      expect(opts.packageName).to.equal('a');
     });
   });
 

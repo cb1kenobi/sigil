@@ -403,9 +403,8 @@ the entry it belongs to.
   `ts + checkInterval` concatenates into something twenty digits long, so only
   a type check catches it. A number that is not finite needs no guard of its
   own: Infinity fails `ts <= now`, -Infinity fails the age check and NaN fails
-  both, which is why there is no `Number.isFinite()` beside the `typeof`. The worker writes `ts` and never reads it, and
-  `notifyInterval` is still a `TODO` with no stamp of its own, so the rule has
-  one definition, `isFreshStamp()` in `stamp.ts`, and two readers: `check()`,
+  both, which is why there is no `Number.isFinite()` beside the `typeof`. The worker writes `ts` and never
+  reads it, so the rule has one definition, `isFreshStamp()` in `stamp.ts`, and two readers: `check()`,
   and `sigil package`'s runtime-listing cache (`cached()` in
   `packages/cli/src/build/runtimes.ts`, SIG-420, the entry below). Tested in
   `test/updates.test.ts` against a local listener that counts connections.
@@ -731,6 +730,17 @@ and the pty runs are in
   was declared, and the order is `packageName` option, then the baked name, then
   `schema.name` -- the last being right for the unscoped, same-named package that
   is most apps and wrong for the rest, which is what the first two are for.
+
+- **There is no notice interval (SIG-1391).** `CheckOptions` declared a
+  `notifyInterval` that nothing read, and it is removed rather than built.
+  `check()` prints nothing, so it has no notice to space out. The automatic path
+  never accepted it, since `UpdateCheckOptions` did not pick it, and there
+  `checkInterval` spaces the lookups while the line is printed after every
+  successful command for as long as the cached answer is newer. That repeat is
+  what the option would have had to limit, at the cost of a second stamp and a
+  write by the parent, and nobody has asked for it: `message` can return nothing,
+  and `NO_UPDATE_NOTIFIER` turns the check off. If it is wanted, it belongs on
+  `UpdateCheckOptions`, read in `auto.ts`.
 
 - **No cache directory means no check, not a check that never reports.** The
   fire-and-forget path leaves its answer in the cache, so without one it would

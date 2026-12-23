@@ -22,6 +22,28 @@ import { join } from 'node:path';
 /** Where the generated pages are. */
 const DIR = join(process.cwd(), 'src', 'reference');
 
+/**
+ * The commands the framework adds to every app, which the index page names after
+ * the generated text (SIG-1392).
+ *
+ * `sigil reference` documents what an app declares, so `completion`, `schema` and
+ * `help` are in no page it writes, and the toolchain's own reference would
+ * otherwise read as if `sigil` had no such commands. Written here rather than in
+ * `src/reference/index.md`, which the next run of the generator overwrites, and
+ * appended to the page's markdown so that the `.md` copy and the corpora an agent
+ * reads say it too. `test/reference.test.ts` holds the names to `sigil --help`.
+ */
+const BUILT_INS = `## Built-in commands
+
+The framework adds these commands to every sigil app, \`sigil\` included, unless the app turns one off or declares its own. The reference is written from what an app declares, so they have no page of their own.
+
+| Command | What it does | Documented in |
+| --- | --- | --- |
+| \`sigil completion\` | Print a shell completion script, or install one | [The completion command](${SITE_URL}/docs/parser#the-completion-command) |
+| \`sigil help\` | Show help for a command, as \`--help\` does | [Help](${SITE_URL}/docs/parser#help) |
+| \`sigil schema\` | Print each command's input as JSON Schema | [The \`schema\` command](${SITE_URL}/docs/agent-friendly#describe-the-input-the-schema-command) |
+`;
+
 /** One generated page. */
 export interface ReferenceDoc {
   /** The markdown under the front matter. */
@@ -93,12 +115,24 @@ function read(slug: string, raw: string): ReferenceDoc {
   const matter = end === -1 ? {} : parseMatter(text.slice(4, end));
 
   return {
-    body: end === -1 ? text : text.slice(end + 5).trimStart(),
+    body: withBuiltIns(slug, end === -1 ? text : text.slice(end + 5).trimStart()),
     description: typeof matter.description === 'string' ? matter.description : undefined,
     path: Array.isArray(matter.path) ? (matter.path as string[]) : [],
     slug,
     title: typeof matter.title === 'string' ? matter.title : slug,
   };
+}
+
+/**
+ * A page's markdown as the site shows it: the index is followed by the built-in
+ * commands.
+ *
+ * @param slug - The route segment.
+ * @param body - The generated markdown.
+ * @returns The markdown.
+ */
+function withBuiltIns(slug: string, body: string): string {
+  return slug === 'index' ? `${body.trimEnd()}\n\n${BUILT_INS}` : body;
 }
 
 /**

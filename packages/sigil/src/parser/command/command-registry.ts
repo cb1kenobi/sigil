@@ -111,6 +111,18 @@ export class CommandRegistry extends Map<string, InternalCommand> {
     super.forEach(callback, thisArg);
   }
 
+  /**
+   * The registered commands as they are held, locking none of them (SIG-1379): for a reader
+   * inside the package that takes strings off a command and never hands one on, which is
+   * what a "did you mean" does with a level it is about to report an error about.
+   *
+   * @internal
+   * @returns The commands, in registration order.
+   */
+  unlockedValues(): MapIterator<InternalCommand> {
+    return super.values();
+  }
+
   #lockAll(): void {
     if (this.#unlocked) {
       this.#unlocked = false;
