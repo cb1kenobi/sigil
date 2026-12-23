@@ -136,6 +136,17 @@ const schema: Schema = {
         return { started: true };
       },
     },
+    stubborn: {
+      // handles the signal a cancelled call is sent and carries on (SIG-1406)
+      options: { '--pidfile <file>': {} },
+      run({ argv }) {
+        process.on('SIGTERM', () => {});
+        writeFileSync(String(argv.pidfile), String(process.pid));
+        return new Promise(() => {
+          setInterval(() => {}, 1000);
+        });
+      },
+    },
     wait: {
       options: { '--pidfile <file>': {} },
       run({ argv }) {

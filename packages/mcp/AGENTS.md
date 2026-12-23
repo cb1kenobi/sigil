@@ -119,6 +119,23 @@ full.
   `close` has not come by then, with what the child wrote, which it flushed
   before exiting. What that process does afterwards is not the call's: a command
   that means to leave something running detaches it.
+- **A child that is told to end is killed if it does not (SIG-1406).** A cancelled
+  call and a closed input send `SIGTERM`, and `SIGKILL` follows `KILL_GRACE_MS` later:
+  a command with its own handler for the first held the server open until it ended.
+  The grace is one second, because a client that closed the server's input signals
+  the server itself a few seconds after, and a server that is gone kills nothing. The
+  timer is cleared on the child's `exit` and never set for a child that has exited.
+  Windows has no `SIGTERM` to handle -- `kill()` ends the process whatever it is
+  sent -- so the grace never runs out there. A process the command started is not
+  the child and is not killed. All of this is the server's own doing: a server that
+  is itself signalled or killed, inside the grace or at any other time, ends no
+  child. `sigil mcp` does not spawn through this: its
+  programs have their own hangup and kill in `packages/cli/src/drive/session.ts`.
+- **One live call per request id (SIG-1406).** A `tools/call` whose id belongs to a
+  call still running is answered `-32600`, and the first goes on. The running calls
+  are kept by id, so the second took the first's `AbortController` and closing stdin
+  left one of them running. The error carries the reused id, so a client that did this
+  sees two responses for it; reusing a live id is already a protocol violation. The ids `1` and `"1"` are different.
 - **The arguments travel as data, and core grew `input` for it.** Rebuilt as argv
   they lose what argv cannot say: `--` sends what follows to extra arguments, so
   a positional starting with a dash is read as an option, and with unknown options

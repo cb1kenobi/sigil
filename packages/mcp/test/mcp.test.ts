@@ -184,6 +184,7 @@ describe('a sigil app over MCP', () => {
       'print',
       'read',
       'status',
+      'stubborn',
       'tags',
       'wait',
     ]);
@@ -360,6 +361,28 @@ describe('a sigil app over MCP', () => {
   it('should exit when the client closes stdin', async () => {
     const client = await connect();
     expect(await client.close()).toBe(0);
+  });
+
+  it('should not be kept open by a child that ignores SIGTERM after stdin closes', async () => {
+    const client = await connect();
+    const pidfile = join(tempDir('sigil-mcp-'), 'pid');
+    client.write({
+      id: 'stubborn',
+      jsonrpc: '2.0',
+      method: 'tools/call',
+      params: { arguments: { pidfile }, name: 'stubborn' },
+    });
+    await until(() => existsSync(pidfile) && readFileSync(pidfile, 'utf8') !== '');
+    const pid = Number(readFileSync(pidfile, 'utf8'));
+
+    try {
+      expect(await client.close()).toBe(0);
+      await until(() => !alive(pid));
+    } finally {
+      if (alive(pid)) {
+        process.kill(pid, 'SIGKILL');
+      }
+    }
   });
 });
 

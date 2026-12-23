@@ -31,6 +31,13 @@ export const CALL_FLAG = '--mcp-call';
  */
 const EXIT_GRACE_MS = 250;
 
+/**
+ * How long a child that was told to end has before it is killed. Short, because
+ * a client that closed the server's input signals the server itself a few
+ * seconds later, and a server that is gone kills nothing.
+ */
+const KILL_GRACE_MS = 1000;
+
 /** What `mcpCommand()` may be told. */
 export interface McpOptions {
   /**
@@ -249,11 +256,24 @@ function call(
     const child = spawn(command, [...before, ...own, CALL_FLAG], {
       stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
     });
-    // a cancelled call, and a client that has gone, kill the child
+    // a cancelled call, and a client that has gone, end the child: asked first, and
+    // killed if it is still there after the grace, since a command may handle
+    // `SIGTERM` and carry on. Windows has no signal to handle, so the first kill
+    // ends the child there
+    let killer: NodeJS.Timeout | undefined;
+    const end = (): void => {
+      // a child that has exited has nothing to wait for, and a timer set now
+      // would hold the server open after stdin closed
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill();
+        killer = setTimeout(() => child.kill('SIGKILL'), KILL_GRACE_MS);
+      }
+    };
+    child.once('exit', () => clearTimeout(killer));
     if (along.signal.aborted) {
-      child.kill();
+      end();
     } else {
-      along.signal.addEventListener('abort', () => child.kill(), { once: true });
+      along.signal.addEventListener('abort', end, { once: true });
     }
 
     let stdout = '';
@@ -281,6 +301,10 @@ function call(
       }
     });
     child.on('error', (err) => {
+      // no `exit` follows a child that never started
+      if (child.pid === undefined) {
+        clearTimeout(killer);
+      }
       settle({ content: [{ text: err.message, type: 'text' }], isError: true });
     });
     child.on('close', (code, signal) => {
