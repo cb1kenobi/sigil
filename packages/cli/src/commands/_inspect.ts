@@ -75,6 +75,7 @@ import { SITE_URL } from '../scaffold/agents.ts';
 import { word } from '../shell.ts';
 import { CLIError } from '@ttylabs/sigil';
 import { table } from '@ttylabs/sigil/components/table';
+import { physicalPath } from '@ttylabs/sigil/config';
 import type { TextRun } from '@ttylabs/sigil/element';
 import { escapeControls, isSystemError } from '@ttylabs/sigil/error-handler';
 import { SIGIL_KEYS } from '@ttylabs/sigil/internal/i18n-keys';
@@ -379,15 +380,15 @@ export function assertBuildable(found: Inspection, bin: string | undefined): voi
  * `bakedUpdateCheck()`; those are asked here, by the same functions, so a file
  * either would refuse for them is one `check` refuses.
  *
- * And the output directory is asked of `assertCleanable()`, with what `build`
- * does when it is given no flags: `build.out` from the file, cleaning on, no
- * `--bin`, and the default name. Everything it reads is known before a bundle
+ * And the output directories are asked of `assertCleanable()`, with what `build`
+ * and `package` do when they are given no flags: `build.out` and `package.out`
+ * from the file, cleaning on, no `--bin`, and the default name. Everything it reads is known before a bundle
  * exists -- `build` asks it at the same point -- so it is the same function over
  * the same `reads` and the answer is `build`'s own sentence. What it cannot know
  * is what `--out`, `--bin`, `--name` and `--no-clean` will say on the command
  * line, and what only the bundle knows: a module in the graph that `inspect()`
  * never read, which `clean()` refuses later. `package`'s refusal of
- * `build.external` and its own `package.out` stay with `package`.
+ * `build.external` stays with `package`.
  *
  * And one warning that is the file's own to give: `"compileCache"` beside a `package` section,
  * which `sigil package` would ignore it for (SIG-1364). See `unusedCompileCache()`.
@@ -450,26 +451,33 @@ export function checkConfig(found: Inspection): Diagnostic[] {
     // `writes`: those are asked only of a build that is not cleaning, which is
     // the one thing this is not. It is the file's to answer for only when the
     // file chose the directory; otherwise it is the default `dist`, which is a
-    // fact about the app and not about a file that never mentioned it
-    try {
-      assertCleanable(buildOutDir(root, config), {
-        clean: true,
-        reads: buildReads(found),
-        root,
-      });
-    } catch (e: unknown) {
-      return [
-        ...unsettled,
-        {
-          file: config.build?.out === undefined ? found.app.entry : configFile(root),
+    // fact about the app and not about a file that never mentioned it.
+    // And the same of `package.out`, when the file names one (SIG-1399): the
+    // default `release` is `package`'s own to look at
+    const reads = buildReads(found);
+    const outputs: { fromFile: OutputGuard['fromFile']; out: string }[] = [
+      {
+        fromFile: config.build?.out === undefined ? undefined : 'build.out',
+        out: buildOutDir(root, config),
+      },
+      ...(packaging?.out === undefined
+        ? []
+        : [{ fromFile: 'package.out' as const, out: resolveOut(root, packaging.out) }]),
+    ];
+    const refused: Diagnostic[] = [];
+    for (const { fromFile, out } of outputs) {
+      try {
+        assertCleanable(out, { clean: true, fromFile, reads, root });
+      } catch (e: unknown) {
+        refused.push({
+          file: fromFile === undefined ? found.app.entry : configFile(root),
           message: (e as Error).message,
           severity: 'error',
-        },
-        ...unusedCompileCache(root, config),
-      ];
+        });
+      }
     }
 
-    return [...unsettled, ...unusedCompileCache(root, config)];
+    return [...unsettled, ...refused, ...unusedCompileCache(root, config)];
   } catch (e: unknown) {
     return [{ file: configFile(root), message: (e as Error).message, severity: 'error' }];
   }
@@ -1469,6 +1477,12 @@ export interface OutputGuard {
    * directory itself being refused.
    */
   readonly writes?: readonly string[];
+  /**
+   * The `sigil.json` key that named the output directory, when the file did and
+   * no flag did. Such a directory has to be inside the app to be emptied, since
+   * a cloned repository wrote it and nobody typed it. See `assertCleanable()`.
+   */
+  readonly fromFile?: 'build.out' | 'package.out';
 }
 
 /**
@@ -1481,7 +1495,8 @@ export interface OutputGuard {
  * `assertCleanable()`.
  *
  * What it deliberately does **not** refuse is an `--out` outside the app
- * altogether: a sibling directory is an ordinary place to build into, and
+ * altogether -- one somebody typed, that is; a directory `sigil.json` named is
+ * refused there (SIG-1399): a sibling directory is an ordinary place to build into, and
  * `package` shipped a copy of this that refused one -- `relative()` starting
  * with `..` reads as "outside" and was treated as "above", which are different
  * things and only the second is dangerous.
@@ -1524,7 +1539,7 @@ export interface OutputGuard {
 export function clean(out: string, guard: OutputGuard, modules: readonly string[]): void {
   const target = resolve(out);
 
-  assertCleanable(target, guard);
+  const removed = assertCleanable(target, guard);
 
   if (!guard.clean || !existsSync(target)) {
     return;
@@ -1534,7 +1549,7 @@ export function clean(out: string, guard: OutputGuard, modules: readonly string[
   // it before the runtime look, which may fetch (SIG-1193)
   assertNoBundledModule(target, guard, modules);
 
-  rmSync(target, { force: true, recursive: true });
+  rmSync(removed, { force: true, recursive: true });
 }
 
 /**
@@ -1830,12 +1845,20 @@ function statOf(path: string, read: typeof lstatSync | typeof statSync): BigIntS
  * `package.json` would take the hatch away. There, what is refused is a write
  * that lands on something the build reads -- `guard.writes`, joined to `out`.
  *
+ * The third is for a directory `sigil.json` named (SIG-1399): to be emptied it
+ * has to be inside the app, by real path, or a cloned repository's file could
+ * delete any directory its reader can write. A flag is somebody's own words and
+ * is not held to it.
+ *
  * @param out - The output directory.
  * @param guard - The app, what the build reads and writes, and whether to clean.
+ * @returns The path to remove, which for a directory the file named is the
+ * real one that was checked.
  * @throws If the directory holds the app itself and is to be emptied, if it
- * holds anything the build reads, or if a write would land on one.
+ * holds anything the build reads, if a write would land on one, or if the file
+ * named it and it is outside the app.
  */
-export function assertCleanable(out: string, guard: OutputGuard): void {
+export function assertCleanable(out: string, guard: OutputGuard): string {
   const target = resolve(out);
   const { clean: wanted, reads, root } = guard;
 
@@ -1862,13 +1885,68 @@ export function assertCleanable(out: string, guard: OutputGuard): void {
         throw new CLIError(refusal(write, held, root, false));
       }
     }
-    return;
+    return target;
   }
 
   const held = heldFile(target, reads) ?? (wanted ? undefined : heldFile(landing, reads));
   if (held) {
     throw new CLIError(refusal(target, held, root, wanted));
   }
+
+  return wanted && guard.fromFile !== undefined ? insideApp(target, root, guard.fromFile) : target;
+}
+
+/**
+ * Holds a directory `sigil.json` named to the app (SIG-1399).
+ *
+ * What is asked about is what `rmSync()` would remove: every link on the way is
+ * followed and one at the end is not, since removing that unlinks it. So a
+ * `dist` that is itself a link is removed as the link it is, wherever it points,
+ * while `link/sub` is asked about where `link` leads. The app's root is compared
+ * by real path too, so an app reached through a link is inside itself.
+ *
+ * It asks `physicalPath()` and not `landsAt()`, which answers with the spelling
+ * where the file system cannot resolve a path: here that would pass a link out of
+ * the app that `realpath` refused and the kernel follows. So a directory that is
+ * there and cannot be resolved is refused. One that is not there (under a file, a
+ * link loop) has nothing to remove, and is left to the build's own error.
+ *
+ * @param target - The output directory, resolved.
+ * @param root - The app's root.
+ * @param key - The key that named it.
+ * @returns The real path to remove, or `target` where there is nothing to remove.
+ * @throws If that path is not inside the app's, or cannot be learned.
+ */
+function insideApp(target: string, root: string, key: 'build.out' | 'package.out'): string {
+  const [flag, shown] = [
+    key === 'build.out' ? '--out ./dist' : '--out ./release',
+    escapeControls(displayPath(target)),
+  ];
+  const refuse = (why: string): CLIError =>
+    new CLIError(
+      `Refusing to empty ${shown}, ${why}. "${key}" in ${basename(configFile(root))} may only ` +
+        `name a directory inside the app; pass --out to name one yourself, such as ${flag}.`
+    );
+
+  let removed: string;
+  try {
+    removed = statOf(target, lstatSync)?.isSymbolicLink()
+      ? join(physicalPath(dirname(target)), basename(target))
+      : physicalPath(target);
+  } catch {
+    // asked of `lstat`, which is what `rmSync()` removes by
+    if (statOf(target, lstatSync) === undefined) {
+      return target;
+    }
+    throw refuse('which cannot be resolved to a real path');
+  }
+
+  if (isInside(landsAt(root), removed)) {
+    return removed;
+  }
+
+  const real = removed === target ? '' : ` ${escapeControls(displayPath(removed))} on disk and`;
+  throw refuse(`which is${real} outside the app`);
 }
 
 /**

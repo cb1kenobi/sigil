@@ -253,6 +253,11 @@ const build: AnyCommand = command({
 
     const guard = {
       clean: argv.clean !== false,
+      // a directory only the file named has to be inside the app to be emptied
+      fromFile:
+        argv.out === DEFAULT_BUILD_OUT && config.out !== undefined
+          ? ('build.out' as const)
+          : undefined,
       reads: buildReads(found, bin),
       root: found.app.root,
       writes: bundleWrites(name, sigilConfig.compileCache),
