@@ -111,3 +111,232 @@ describe('input given as data', () => {
     expect(seen).toMatchObject({ n: -1, token: 'x' });
   });
 });
+
+/** What one parse came to: the values and what each transform was handed, or the error. */
+async function outcome(
+  declare: (seen: unknown[]) => Schema,
+  from: { argv?: string[]; input?: Record<string, unknown> }
+): Promise<unknown> {
+  const seen: unknown[] = [];
+  try {
+    const { argv } = await parse({
+      argv: from.argv ?? [],
+      env: {},
+      input: from.input,
+      schema: declare(seen),
+    });
+    return { argv, seen };
+  } catch (err) {
+    const { code, message, name } = err as { code?: string; message: string; name: string };
+    return { code, message, name, seen };
+  }
+}
+
+/** A schema with one option, whose transform records what it is handed. */
+function option(
+  format: string,
+  declaration: Record<string, unknown>,
+  change: (value: any) => unknown = () => undefined
+): (seen: unknown[]) => Schema {
+  return (seen) => ({
+    name: 'mycli',
+    options: {
+      [format]: {
+        ...declaration,
+        transform: (value: any) => {
+          seen.push(value);
+          return change(value);
+        },
+      },
+    },
+  });
+}
+
+/** A schema with one argument, whose transform records what it is handed. */
+function argument(
+  name: string,
+  declaration: Record<string, unknown>,
+  change: (value: any) => unknown = () => undefined
+): (seen: unknown[]) => Schema {
+  return (seen) => ({
+    args: [
+      {
+        ...declaration,
+        name,
+        transform: (value: any) => {
+          seen.push(value);
+          return change(value);
+        },
+      },
+    ],
+    name: 'mycli',
+  });
+}
+
+/** A check an app writes in a `transform`. */
+function noParent(value: string): void {
+  if (value.includes('..')) {
+    throw new UsageError('The path may not contain ..', 'invalid-value');
+  }
+}
+
+describe('input runs a transform as argv does', () => {
+  const table: [
+    string,
+    (seen: unknown[]) => Schema,
+    string[],
+    Record<string, unknown>,
+    // whether both refuse, so that a row cannot pass by failing the same way by accident
+    boolean?,
+  ][] = [
+    [
+      'a check that refuses',
+      option('--path <p>', {}, noParent),
+      ['--path', '../x'],
+      { path: '../x' },
+      true,
+    ],
+    [
+      'a check that throws a plain Error',
+      option('--path <p>', {}, () => {
+        throw new Error('no');
+      }),
+      ['--path', 'x'],
+      { path: 'x' },
+      true,
+    ],
+    [
+      'a check that lets a value by',
+      option('--path <p>', {}, noParent),
+      ['--path', 'x'],
+      { path: 'x' },
+    ],
+    [
+      'a rewrite',
+      option('--tags <t>', {}, (v: string) => v.split(',')),
+      ['--tags', 'a,b'],
+      { tags: 'a,b' },
+    ],
+    [
+      'a number for an int, handed as text',
+      option('--port <n>', { type: 'int' }, (v: string) => v.trim()),
+      ['--port', '8080'],
+      { port: 8080 },
+    ],
+    [
+      'text the transform makes into an int',
+      option('--port <n>', { type: 'int' }, (v: string) => v.replace(',', '')),
+      ['--port', '8,080'],
+      { port: '8,080' },
+    ],
+    [
+      'a returned string the type rejects',
+      option('--port <n>', { type: 'int' }, () => 'nope'),
+      ['--port', '1'],
+      { port: 1 },
+      true,
+    ],
+    [
+      'choices judged on what was returned',
+      option('--mode <m>', { choices: ['FAST'] }, (v: string) => v.toUpperCase()),
+      ['--mode', 'fast'],
+      { mode: 'fast' },
+    ],
+    [
+      'choices refusing what was returned',
+      option('--mode <m>', { choices: ['fast'] }, (v: string) => v.toUpperCase()),
+      ['--mode', 'fast'],
+      { mode: 'fast' },
+      true,
+    ],
+    [
+      'once per member',
+      option('--tag <t>', { multiple: true }, (v: string) => `#${v}`),
+      ['--tag', 'a', '--tag', 'b'],
+      { tag: ['a', 'b'] },
+    ],
+    [
+      'a flag',
+      option('--force', {}, (v: boolean) => (v ? 'yes' : undefined)),
+      ['--force'],
+      { force: true },
+    ],
+    ['a negated flag', option('--no-color', {}), ['--no-color'], { color: false }],
+    ['a counter', option('--verbose', { type: 'count' }), ['--verbose=3'], { verbose: 3 }],
+    [
+      'a counter given something that is no number',
+      option('--verbose', { type: 'count' }, () => true),
+      ['--verbose=3'],
+      { verbose: 3 },
+    ],
+    [
+      'a bool that takes a value',
+      option('--on <v>', { type: 'bool' }),
+      ['--on', 'true'],
+      { on: true },
+    ],
+    ['a yesno', option('--ok <v>', { type: 'yesno' }), ['--ok', 'no'], { ok: false }],
+    [
+      'a json object',
+      option('--data <j>', { type: 'json' }, (v: string) => v.replace('1', '2')),
+      ['--data', '{"a":1}'],
+      { data: { a: 1 } },
+    ],
+    [
+      'a Date',
+      option('--at <d>', { type: 'date' }),
+      ['--at', '2024-06-15T12:00:00.000Z'],
+      { at: new Date('2024-06-15T12:00:00Z') },
+    ],
+    ['an argument', argument('[path]', {}, noParent), ['../x'], { path: '../x' }, true],
+    [
+      'an argument that is not a list, returning one',
+      argument('[path]', {}, (v: string) => v.split('/')),
+      ['a/b'],
+      { path: 'a/b' },
+    ],
+    [
+      'a variadic argument, whole',
+      argument('<n...>', { type: 'int' }, (v: string[]) => v.filter((it) => it !== '0')),
+      ['1', '0', '2'],
+      { n: [1, 0, 2] },
+    ],
+    [
+      'a variadic argument, returning one string',
+      argument('<n...>', {}, (v: string[]) => v.join('+')),
+      ['a', 'b'],
+      { n: ['a', 'b'] },
+    ],
+  ];
+
+  it.each(table)('should treat %s the same both ways', async (_, declare, argv, input, refused) => {
+    const typed = await outcome(declare, { argv });
+    expect(await outcome(declare, { input })).toEqual(typed);
+    expect((typed as { seen: unknown[] }).seen.length).toBeGreaterThan(0);
+    expect('message' in (typed as object)).toBe(refused === true);
+  });
+
+  it('should run the negated flag for false beside a valued twin, as argv does', async () => {
+    const declare = (seen: unknown[]): Schema => ({
+      name: 'mycli',
+      options: {
+        '--cheese <type>': { choices: ['brie'] },
+        '--no-cheese': { transform: (v: boolean) => void seen.push(v) },
+      },
+    });
+    const typed = await outcome(declare, { argv: ['--no-cheese'] });
+    expect(typed).toEqual({ argv: { cheese: false }, seen: [false] });
+    expect(await outcome(declare, { input: { cheese: false } })).toEqual(typed);
+  });
+
+  it('should refuse a typed value of the wrong type before the transform sees it', async () => {
+    const result = await outcome(option('--port <n>', { type: 'int' }), { input: { port: 1.5 } });
+    expect(result).toMatchObject({ code: 'invalid-value', name: 'UsageError', seen: [] });
+  });
+
+  it('should not run a transform over a variadic argument given no members', async () => {
+    // argv never does: with no positional there is nothing to hand it
+    const result = await outcome(argument('[n...]', {}, noParent), { input: { n: [] } });
+    expect(result).toEqual({ argv: { n: [] }, seen: [] });
+  });
+});

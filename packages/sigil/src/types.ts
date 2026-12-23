@@ -205,7 +205,7 @@ export type ArgDataType = DataType;
 
 /**
  * A `transform` on an option or an argument: given the value argv wrote and the
- * parse so far, it returns the value that goes on to type coercion. Synchronous or
+ * parse so far (a value from `main({ input })` is handed over in the same form), it returns the value that goes on to type coercion. Synchronous or
  * asynchronous, because the parser awaits what it returns.
  *
  * The value is the raw input, before `type`, `choices` or `multiple` is applied to it:
