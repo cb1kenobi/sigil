@@ -5,12 +5,14 @@ import { __ } from '@ttylabs/sigil/i18n';
 import {
   isAlias,
   isMap,
+  isPair,
   isScalar,
   isSeq,
   visit,
   type Document,
   type LineCounter,
   type Node,
+  type Pair,
 } from 'yaml';
 
 /**
@@ -39,10 +41,10 @@ import {
  *   name a path that is not the one the file wrote.
  *
  * Everything else `yaml` already reports, and reports better than a second walk
- * would: a multi-document stream is `MULTIPLE_DOCS`, two keys that name one path
- * are `DUPLICATE_KEY` through `options.ts`'s comparator, and a syntax error is
- * what it is -- each with a line, which is why `doc.errors` is consulted rather
- * than reimplemented.
+ * would: a multi-document stream is `MULTIPLE_DOCS` and a syntax error is what it
+ * is -- each with a line, which is why `doc.errors` is consulted rather than
+ * reimplemented. Two keys that name one path are the exception, found by
+ * `firstDuplicate()` here and reported in `yaml`'s own words.
  */
 
 /**
@@ -140,6 +142,96 @@ function lineAt(node: Node, read: ReadShape): number {
 }
 
 /**
+ * The offset `yaml` reports a repeated key at, which is not always where the key
+ * is: it is the end of what precedes the key in its entry, and after an empty
+ * value that took the newline that is the end of the entry before. Worked out
+ * from the source tokens as `yaml` does it, so the position is the one its own
+ * check would have given.
+ */
+function keyOffset(pair: Pair, previous: Pair | undefined): number {
+  const value = previous?.value as Node | null | undefined;
+  // the last of the tokens before this key: its own, or for a previous key with
+  // no value at all, that entry's separators
+  const token =
+    pair.srcToken?.start.at(-1) ?? (value ? undefined : previous?.srcToken?.sep?.at(-1));
+  if (token) {
+    return token.offset + ('source' in token ? token.source.length : 0);
+  }
+
+  const node = (value ?? previous?.key ?? pair.key) as Node;
+  return previous ? node.range![2] : node.range![0];
+}
+
+/**
+ * The offset of the first key that names the same config path as one before it
+ * in its mapping, or `undefined`.
+ *
+ * "The same path" is wider than YAML's own "the same scalar", because a store's
+ * paths are **strings**: `1: a` and `"1": b` are two YAML keys that both
+ * resolve to the path `1`, and `toJS()` silently keeps the second. So a key is
+ * compared as `String(value)`, with two exceptions. A **null** key is only ever
+ * a duplicate of another null key -- `String(null)` is `'null'`, which would
+ * refuse `null: a` beside `"null": b`, two different paths -- and the null key
+ * itself is refused below with a message that says why. A **symbol** key is the
+ * merge key, and two of them in one map are legal.
+ *
+ * Found here, with a `Set` per mapping, because `yaml`'s `uniqueKeys` calls its
+ * comparator for every pair of keys (SIG-1410). The walk is in the order `yaml`
+ * composes, so the key found is the one `yaml` would have reported first.
+ *
+ * @param node - The node to look under.
+ * @returns The offset.
+ */
+function firstDuplicate(node: unknown): number | undefined {
+  // a `!!pairs` or `!!omap` sequence holds pairs rather than maps
+  if (isPair(node)) {
+    return firstDuplicate(node.key) ?? firstDuplicate(node.value);
+  }
+
+  if (isSeq(node)) {
+    for (const item of node.items) {
+      const found = firstDuplicate(item);
+      if (found !== undefined) {
+        return found;
+      }
+    }
+  }
+
+  if (isMap(node)) {
+    const seen = new Set<string | null>();
+    let previous: Pair | undefined;
+
+    for (const pair of node.items) {
+      // a flow map composes the value before it checks the key, and a block map
+      // checks the key first
+      let found = firstDuplicate(pair.key);
+      if (node.flow) {
+        found ??= firstDuplicate(pair.value);
+      }
+
+      const key = pair.key;
+      if (found === undefined && isScalar(key) && typeof key.value !== 'symbol') {
+        const path = key.value === null ? null : String(key.value);
+        if (seen.has(path)) {
+          found = keyOffset(pair, previous);
+        }
+        seen.add(path);
+      }
+
+      if (!node.flow) {
+        found ??= firstDuplicate(pair.value);
+      }
+      if (found !== undefined) {
+        return found;
+      }
+      previous = pair;
+    }
+  }
+
+  return undefined;
+}
+
+/**
  * Refuses a document that would read as something other than what it says.
  *
  * Walked **before** `toJS()` rather than after, which is not an ordering nicety
@@ -155,8 +247,8 @@ function lineAt(node: Node, read: ReadShape): number {
  */
 export function assertReadable(doc: Document, read: ReadShape): void {
   // the first thing the parser had to say, which already carries a line and
-  // says it better than this could: a multi-document stream, two keys naming one
-  // path, a syntax error. `prettyErrors` is the parser's **default**, which is
+  // says it better than this could: a multi-document stream, a syntax error.
+  // `prettyErrors` is the parser's **default**, which is
   // on -- this comment used to say it was off -- so the message is several
   // lines and the first of them is the one with the line number in it, which is
   // what `split` below takes. Setting it off to match the old sentence would
@@ -166,6 +258,18 @@ export function assertReadable(doc: Document, read: ReadShape): void {
   // escape sequence \<ESC>`, a block scalar header, an unresolved tag -- and
   // the source is the config file's rather than ours (SIG-412)
   const first = doc.errors[0];
+
+  // a duplicate key is reported unless the parser's first error is earlier in
+  // the file. For a document with a second fault that is not always the one
+  // `yaml` would have listed first, which AGENTS.md records
+  const duplicate = firstDuplicate(doc.contents);
+  if (duplicate !== undefined && !(first && first.pos[0] < duplicate)) {
+    const { line, col } = read.lines.linePos(duplicate);
+    throw new CLIError(
+      __`Failed to parse ${read.what}: ${`Map keys must be unique at line ${line}, column ${col}:`}`
+    );
+  }
+
   if (first) {
     throw new CLIError(
       __`Failed to parse ${read.what}: ${escapeControls(first.message.split('\n')[0])}`

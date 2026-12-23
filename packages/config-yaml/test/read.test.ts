@@ -92,12 +92,11 @@ describe('reading a document', () => {
     });
 
     it('should say a collection key names no path rather than that it is a duplicate', () => {
-      // the comparator in `options.ts` reads `a.value` off a scalar, and two
-      // collection keys both answer `undefined` -- so without its `isScalar`
-      // guard they compare equal, `yaml` reports `DUPLICATE_KEY`, and
-      // `assertReadable()` reports *that* first because it consults
-      // `doc.errors` before it walks. Both are refusals, so the only thing the
-      // guard changes is which cause the message names
+      // `firstDuplicate()` compares `String(key.value)`, and two collection keys
+      // have no value -- so without its `isScalar` guard they compare equal and
+      // `assertReadable()` reports the duplicate before it walks. Both are
+      // refusals, so the only thing the guard changes is which cause the message
+      // names
       expect(() => yaml(file('[1, 2]: a\n[3, 4]: b\n')).readSync()).toThrow(/key is a sequence/);
     });
 

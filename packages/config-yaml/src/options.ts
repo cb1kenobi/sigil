@@ -1,10 +1,4 @@
-import {
-  isScalar,
-  type DocumentOptions,
-  type Node,
-  type ParseOptions,
-  type SchemaOptions,
-} from 'yaml';
+import type { DocumentOptions, ParseOptions, SchemaOptions } from 'yaml';
 
 /**
  * The schema this store reads every file with, pinned rather than defaulted.
@@ -68,46 +62,6 @@ import {
 const VERSION = '1.2';
 
 /**
- * Whether two map keys name the same config path.
- *
- * `yaml` checks key uniqueness by comparing scalar values with `===`, which is
- * right for YAML and too narrow for a store whose paths are **strings**:
- * measured, `1: a` and `"1": b` are two distinct YAML keys that both resolve to
- * the path `1`, and `toJS()` silently keeps the second. One setting with two
- * answers and nothing said, which is the collision
- * `@ttylabs/config-xml` refuses for the same reason one
- * format along.
- *
- * So the comparator widens "unique" from "identical scalars" to "the same path
- * segment", which turns that file into `yaml`'s own `DUPLICATE_KEY` error with
- * a line in it -- the parser's machinery rather than a second walk of this
- * store's own, which is what makes the line free.
- *
- * A **symbol** key is the merge key, and two of them in one map are legal:
- * `yaml`'s own comparator special-cases that and a custom one replaces it, so
- * excluding a symbol here is what keeps `<<: *a` and `<<: *b` in one map from
- * reading as a duplicate. Measured both ways.
- */
-function samePath(a: Node, b: Node): boolean {
-  if (!isScalar(a) || !isScalar(b)) {
-    return false;
-  }
-  if (typeof a.value === 'symbol' || typeof b.value === 'symbol') {
-    return false;
-  }
-  // a **null** key is only ever a duplicate of another null key. `String(null)`
-  // is `'null'`, so widening it made `null: a` beside `"null": b` a *false*
-  // duplicate -- two different keys, and two different paths under the JSON
-  // rule this comparator is written to, refused as one. `read.ts` refuses a
-  // null key outright with a message that says why, and it can only get there
-  // if this does not refuse it first
-  if (a.value === null || b.value === null) {
-    return a.value === b.value;
-  }
-  return String(a.value) === String(b.value);
-}
-
-/**
  * What every parse in this package reads with.
  *
  * `version` and `schema` were written down as a **declared sabotage survivor**
@@ -128,8 +82,13 @@ function samePath(a: Node, b: Node): boolean {
  * dependency decide.
  */
 export const PARSE_OPTIONS: DocumentOptions & ParseOptions & SchemaOptions = {
+  // where a repeated key is reported is worked out from these, in `read.ts`
+  keepSourceTokens: true,
   merge: true,
   schema: 'core',
-  uniqueKeys: samePath,
+  // duplicate keys are found by `assertReadable()` instead: `yaml`'s own check
+  // compares every pair of keys in a mapping, so a large one took quadratic time
+  // (SIG-1410). Its default is the same check, so this has to say `false`
+  uniqueKeys: false,
   version: VERSION,
 };
