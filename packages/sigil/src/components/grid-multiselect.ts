@@ -21,6 +21,7 @@
  */
 
 import { box, type Element, text as textNode, toDisplayText } from '../element/index.js';
+import { escapeControls } from '../error-handler-entry.js';
 import { __, __n } from '../i18n/index.js';
 import { terminal as defaultTerminal } from '../terminal/index.js';
 import { stringWidth } from '../width/index.js';
@@ -232,18 +233,18 @@ function headings<T>(
   entries: unknown
 ): Choice<T>[] | PromptError {
   if (!Array.isArray(entries)) {
-    return new PromptError(`"${message}" has ${what}s that are not a list`);
+    return new PromptError(`"${escapeControls(message)}" has ${what}s that are not a list`);
   }
   const out: Choice<T>[] = [];
   for (const entry of entries as (Choice<T> | string)[]) {
     // a type that forbids one does not stop a caller who has no types
     if (typeof entry === 'object' && entry !== null && 'separator' in (entry as object)) {
-      return new PromptError(`"${message}" has a separator among its ${what}s`);
+      return new PromptError(`"${escapeControls(message)}" has a separator among its ${what}s`);
     }
     const choice = promptChoice<T>(entry);
     const value = promptValue(choice);
     if (out.some((other) => promptSameValue(promptValue(other), value))) {
-      return new PromptError(`"${message}" has two ${what}s with the same value`);
+      return new PromptError(`"${escapeControls(message)}" has two ${what}s with the same value`);
     }
     out.push(choice);
   }
@@ -292,7 +293,7 @@ export function gridMultiselect<R = string, C = string>(
     if (r === -1 || c === -1) {
       return Promise.reject(
         new PromptError(
-          `"${opts.message}" has a disabled pair (${i}) naming a ${r === -1 ? 'row' : 'column'} it does not offer`
+          `"${escapeControls(opts.message)}" has a disabled pair (${i}) naming a ${r === -1 ? 'row' : 'column'} it does not offer`
         )
       );
     }
@@ -344,7 +345,7 @@ export function gridMultiselect<R = string, C = string>(
       if (r === -1 || c === -1) {
         return Promise.reject(
           new PromptError(
-            `"${opts.message}" has a selected pair (${i}) naming a ${r === -1 ? 'row' : 'column'} it does not offer`
+            `"${escapeControls(opts.message)}" has a selected pair (${i}) naming a ${r === -1 ? 'row' : 'column'} it does not offer`
           )
         );
       }
@@ -404,7 +405,9 @@ export function gridMultiselect<R = string, C = string>(
   // a grid with nothing in it and a grid with nothing on offer are the same
   // question to the person at the keyboard
   if (firstOffered === undefined) {
-    return Promise.reject(new PromptError(`"${opts.message}" has no cells to offer`));
+    return Promise.reject(
+      new PromptError(`"${escapeControls(opts.message)}" has no cells to offer`)
+    );
   }
 
   const label = (choice: Choice<unknown>): string => choice.label;

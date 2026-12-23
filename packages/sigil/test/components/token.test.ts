@@ -22,6 +22,26 @@ describe('the highlight seam', () => {
     expect(() => tokensOf('abc', [{ end: 1, start: 0, token: 'a b' }])).toThrow(PromptError);
   });
 
+  // SIG-1419: `JSON.stringify()` leaves DEL, C1 and the bidi controls as they are
+  it('should write the token name it refuses escaped', () => {
+    const token = 'a\u009Bb\u202Ec';
+
+    expect(() => tokensOf('abc', [{ end: 1, start: 0, token }])).toThrow(
+      'no class can carry: "a\\x9Bb\\u{202E}c"'
+    );
+  });
+
+  // `JSON.stringify()` answers `undefined` for each of these, not a string
+  it.each([undefined, () => {}, Symbol('a')])(
+    'should refuse a token that is not a string with a PromptError: %s',
+    (token) => {
+      const refuse = () => tokensOf('abc', [{ end: 1, start: 0, token: token as never }]);
+
+      expect(refuse).toThrow(PromptError);
+      expect(refuse).toThrow('no class can carry: undefined');
+    }
+  );
+
   it('should spell a token as sigil-token, its own class, and a role if it has one', () => {
     expect(tokenClasses('keyword')).toBe('sigil-token sigil-token-keyword');
     expect(tokenClasses('keyword', 'accent')).toBe('sigil-token sigil-token-keyword accent');
