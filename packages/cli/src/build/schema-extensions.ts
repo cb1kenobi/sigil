@@ -16,6 +16,7 @@
  * settledKey(map, entry): string
  * isRelativeExtensionPath(path): boolean
  * checkRelativeExtensions(app, commands, settled, ownBin): Diagnostic[]
+ * packageAdvice(map): string
  * ```
  *
  * ## What is read, and what is certain
@@ -61,6 +62,7 @@ import {
   bindingObject,
   fieldOf,
   flatten,
+  isNoBaseDir,
   literalString,
   objectLiteral,
   propertyKey,
@@ -75,6 +77,7 @@ import { locate, parseModule, type ParsedModule } from './parse-module.ts';
 import { findSchema } from './schema-module.ts';
 import { walkTree, type ResolvedCommand } from './tree.ts';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
+import { extensionPackageName } from '@ttylabs/sigil/extensions';
 import { readFileSync } from 'node:fs';
 import { dirname, posix } from 'node:path';
 import type { Expression } from 'oxc-parser';
@@ -137,6 +140,13 @@ export interface SchemaExtensions {
    * with no directory of its module's to resolve against. Absent for the schema's.
    */
   readonly loaded?: boolean;
+  /**
+   * `true` when the schema, or for a command's map the module's default export, is seen to set no
+   * `baseDir`: none is written and nothing may carry one, or what is written is `undefined` or
+   * another falsy literal. Absent when one is set, readable or not, and when a spread or a computed
+   * key may set one.
+   */
+  readonly noBaseDir?: boolean;
 }
 
 /**
@@ -210,7 +220,11 @@ export function extensionsIn(
 
   const lacks = lacksResolver(parsed);
   const baseDir = baseDirIn(parsed, found.object, lacks, options.windows);
-  return mapIn(parsed, flatten(found.object, sealedResolver(parsed)), lacks, { baseDir });
+  const noBaseDir = setsNoBaseDir(parsed, found.object, lacks);
+  return mapIn(parsed, flatten(found.object, sealedResolver(parsed)), lacks, {
+    baseDir,
+    noBaseDir,
+  });
 }
 
 /**
@@ -243,7 +257,9 @@ export function commandExtensionsIn(
   const baseDir = loaded
     ? baseDirIn(parsed, found.object, lacks, options.windows)
     : dirname(parsed.file);
-  return inlineMaps(parsed, found.object, [], lacks, { baseDir, loaded });
+  // an inline command under it is given the module's directory or `baseDir`, never its own
+  const noBaseDir = setsNoBaseDir(parsed, found.object, lacks);
+  return inlineMaps(parsed, found.object, [], lacks, { baseDir, loaded, noBaseDir });
 }
 
 /**
@@ -261,7 +277,11 @@ function inlineMaps(
   command: Parameters<typeof flatten>[0],
   at: readonly string[],
   lacks: Lacks,
-  base: { readonly baseDir: string | undefined; readonly loaded: boolean }
+  base: {
+    readonly baseDir: string | undefined;
+    readonly loaded: boolean;
+    readonly noBaseDir: boolean;
+  }
 ): SchemaExtensions[] {
   const resolver = sealedResolver(parsed);
   const members = flatten(command, resolver);
@@ -316,10 +336,11 @@ function mapIn(
     readonly at?: readonly string[];
     readonly baseDir?: string;
     readonly loaded?: boolean;
+    readonly noBaseDir?: boolean;
   }
 ): SchemaExtensions | undefined {
   const field = fieldOf(members, 'extensions', lacks);
-  const { at, baseDir, loaded } = options;
+  const { at, baseDir, loaded, noBaseDir } = options;
   const file = parsed.file;
 
   if (field.kind === 'absent') {
@@ -373,6 +394,7 @@ function mapIn(
     entries,
     file,
     ...(loaded && { loaded }),
+    ...(noBaseDir && { noBaseDir }),
   };
 }
 
@@ -460,6 +482,26 @@ function baseDirIn(
 
   const text = literalString(value);
   return text !== undefined && isFullyQualified(text, windows) ? text : undefined;
+}
+
+/**
+ * Whether a schema, or a command, is seen to set no `baseDir` at all.
+ *
+ * Not the same question as `baseDirIn()`, which answers `undefined` for one that is set and cannot
+ * be read as well. A warning has to be certain, so this is `false` for that one.
+ *
+ * @param parsed - The module.
+ * @param declaration - The object literal.
+ * @param lacks - Whether a name visibly holds no key.
+ * @returns Whether it sets none.
+ */
+function setsNoBaseDir(
+  parsed: ParsedModule,
+  declaration: Parameters<typeof flatten>[0],
+  lacks: Lacks
+): boolean {
+  const field = fieldOf(flatten(declaration, sealedResolver(parsed)), 'baseDir', lacks);
+  return field.kind === 'absent' || (field.kind === 'written' && isNoBaseDir(field.node));
 }
 
 /**
@@ -629,8 +671,9 @@ function entryOf(
 }
 
 /**
- * Warns about each literal entry whose path is relative, which works from source
- * and is not found once the app is built.
+ * Warns about each literal entry that does not name the same thing wherever the app is run: a
+ * relative path, which works from source and is not found once the app is built, and a package
+ * name beside no `baseDir`, which is looked up from the directory the app is run in.
  *
  * A relative path in the schema's `extensions` is resolved **when the app runs**,
  * against the schema's `baseDir` or else the working directory, and `sigil build`
@@ -642,21 +685,26 @@ function entryOf(
  * directory its module is in, and a built command module is a chunk of the bundle with no
  * file to be beside.
  *
+ * A package name is looked for in the `node_modules` of that directory and every one above it
+ * (SIG-1415), so with no `baseDir` an app run inside a cloned repository runs the repository's
+ * package of that name. Which values are names is the runtime's `extensionPackageName()`.
+ *
  * What the build **does** bundle is not reported (SIG-1012): a sigil extension with a
- * relative path and a base the source states is resolved when the app is built, so it
- * means what it meant from source. `settled` names those, and the ones the build tried
+ * relative path or a package name and a base the source states is resolved when the app is built,
+ * so it means what it meant from source. `settled` names those, and the ones the build tried
  * and said something more specific about.
  *
  * A warning rather than an error: the app may be one that really is run beside its
  * extensions (a tool that mounts the ones in the project it is run in), and a
- * computed path is never reported -- the author has said they compute it.
+ * computed path is never reported -- the author has said they compute it. A `baseDir` that is
+ * set and cannot be read is the same, for a package name.
  *
  * @param app - The app.
  * @param commands - The commands of its tree, whose modules' `extensions` are read too.
  * @param settled - The entries the build bundles, or has reported on, by `settledKey()`.
  * @param ownBin - Whether the app's own executable is being built (`--bin`), which writes
  *   no entry to bundle into: nothing is bundled and the message says so.
- * @returns One warning per relative entry, the schema's first and then each command's, in
+ * @returns One warning per such entry, the schema's first and then each command's, in
  *   source order.
  */
 export function checkRelativeExtensions(
@@ -671,11 +719,22 @@ export function checkRelativeExtensions(
   for (const map of [...(schema ? [schema] : []), ...readCommandExtensions(commands)]) {
     for (const entry of map.entries) {
       const path = typeof entry.value === 'string' ? entry.value : entry.value?.path;
-      if (
-        path === undefined ||
-        !isRelativeExtensionPath(path) ||
-        settled.has(settledKey(map, entry))
-      ) {
+      if (path === undefined || settled.has(settledKey(map, entry))) {
+        continue;
+      }
+
+      let problem: string;
+      if (isRelativeExtensionPath(path)) {
+        problem =
+          `is the relative path "${escapeControls(path)}", ` +
+          (map.command === undefined
+            ? schemaAdvice(ownBin)
+            : map.loaded
+              ? loadedAdvice(ownBin)
+              : commandAdvice(ownBin));
+      } else if (map.noBaseDir && extensionPackageName(path) !== undefined) {
+        problem = `is the package "${escapeControls(path)}" and ${packageAdvice(map)}`;
+      } else {
         continue;
       }
 
@@ -683,20 +742,42 @@ export function checkRelativeExtensions(
         column: entry.column,
         file: map.file,
         line: entry.line,
-        message:
-          `the "${escapeControls(entry.key)}" extension is the relative path ` +
-          `"${escapeControls(path)}", ` +
-          (map.command === undefined
-            ? schemaAdvice(ownBin)
-            : map.loaded
-              ? loadedAdvice(ownBin)
-              : commandAdvice(ownBin)),
+        message: `the "${escapeControls(entry.key)}" extension ${problem}`,
         severity: 'warning',
       });
     }
   }
 
   return diagnostics;
+}
+
+/**
+ * What to say about a package name beside no `baseDir`, after the name.
+ *
+ * @param map - The map the name is in, which is one with `noBaseDir`.
+ * @returns What goes wrong, and the line that fixes it.
+ */
+export function packageAdvice(map: SchemaExtensions): string {
+  const runs =
+    'an app run inside a cloned repository runs the package of that name the repository holds. ';
+  if (map.command === undefined) {
+    return (
+      'the schema sets no `baseDir`, so it is looked up from the directory the app is run in: ' +
+      runs +
+      'Add `baseDir: import.meta.dirname` to the schema'
+    );
+  }
+
+  const looked = map.loaded
+    ? 'it is looked up from the directory the app is run in: '
+    : "from source it is looked up from the directory the command's module is in, and once built " +
+      'from the directory the app is run in: ';
+  return (
+    'the command sets no `baseDir`, so ' +
+    looked +
+    runs +
+    "Add `baseDir: import.meta.dirname` to the module's default export"
+  );
 }
 
 /** What to say about a relative path in the schema's `extensions`, after the path. */

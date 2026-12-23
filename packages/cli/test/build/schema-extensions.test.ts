@@ -19,7 +19,7 @@ import { describe, expect, it } from 'vitest';
  * (SIG-1015).
  *
  * A warning is only worth having if it never fires on correct code, so the weight is on
- * what is **not** reported: a computed path, a bare word that is a package name, an entry
+ * what is **not** reported: a computed path, a package name beside a `baseDir`, an entry
  * a later spread may have replaced, a schema that is changed after it is declared.
  */
 
@@ -427,7 +427,6 @@ describe('the warning', () => {
 
   it.each([
     ['a bare word', "'extensions/shout.mjs'"],
-    ['a package name', "'@acme/greeter'"],
     ['an absolute path', "'/opt/extensions/shout.mjs'"],
     ['a call', "resolve('extensions/shout.mjs')"],
     ['a name', 'where'],
@@ -811,7 +810,7 @@ describe("a command's own extensions (SIG-1033)", () => {
 
     it.each([
       ['an absolute path', "'/opt/extensions/shout.mjs'"],
-      ['a bare word', "'shout'"],
+      ['a bare word the runtime refuses', "'extensions/shout.mjs'"],
       ['a call', "resolve('./shout.mjs')"],
     ])('should not warn about %s in a command module', (_, value) => {
       const { commands } = treeOf({
@@ -852,5 +851,110 @@ describe('what an entry is settled as (SIG-1033)', () => {
     ];
 
     expect(new Set(keys).size).toBe(keys.length);
+  });
+});
+
+describe('a package name with no baseDir (SIG-1415)', () => {
+  /** The messages for a schema module. */
+  const about = (source: string): string[] =>
+    checkRelativeExtensions(appOf({ 'index.ts': source }), []).map((d) => d.message);
+
+  it('should warn, naming what goes wrong and the line that fixes it', () => {
+    const app = appOf({ 'index.ts': "export default { extensions: { auth: 'acme-auth' } };" });
+
+    expect(checkRelativeExtensions(app, [])).toMatchObject([
+      {
+        column: 32,
+        file: app.entry,
+        line: 1,
+        message:
+          'the "auth" extension is the package "acme-auth" and the schema sets no `baseDir`, ' +
+          'so it is looked up from the directory the app is run in: an app run inside a cloned ' +
+          'repository runs the package of that name the repository holds. Add ' +
+          '`baseDir: import.meta.dirname` to the schema',
+        severity: 'warning',
+      },
+    ]);
+  });
+
+  it.each([
+    ['a scoped name', "extensions: { a: '@acme/greeter' }"],
+    ['the path of an object entry', "extensions: { a: { path: 'acme-auth', desc: 'x' } }"],
+    ['a baseDir of undefined', "baseDir: undefined, extensions: { a: 'acme-auth' }"],
+    ['an empty baseDir', "baseDir: '', extensions: { a: 'acme-auth' }"],
+  ])('should warn about %s', (_, members) => {
+    expect(about(`export default { ${members} };`)).toEqual([
+      expect.stringContaining('the "a" extension is the package'),
+    ]);
+  });
+
+  it('should warn once for each declaration', () => {
+    expect(warned("export default { extensions: { a: 'one', b: 'two' } };")).toEqual([
+      '1:32 "a"',
+      '1:42 "b"',
+    ]);
+  });
+
+  it.each([
+    ['import.meta.dirname', 'baseDir: import.meta.dirname,'],
+    ['an absolute baseDir', "baseDir: '/opt/app',"],
+    ['a relative baseDir, which somebody chose', "baseDir: '.',"],
+    ['a computed baseDir', 'baseDir: here(),'],
+    ['a spread that may carry a baseDir', '...other,'],
+  ])('should say nothing beside %s', (_, written) => {
+    expect(about(`export default { ${written} extensions: { a: 'acme-auth' } };`)).toEqual([]);
+  });
+
+  it.each([
+    ['a version', "'acme-auth@1.0.0'"],
+    ['a URL', "'https://example.com/a.tgz'"],
+    ['the home directory', "'~/acme-auth'"],
+    ['a computed name', 'which'],
+  ])('should not take %s for a package name', (_, value) => {
+    expect(about(`export default { extensions: { a: ${value} } };`)).toEqual([]);
+  });
+
+  /** The warnings for one command module, read as a file or as what a `load` imports. */
+  function command(source: string, loaded = false): string[] {
+    const root = tempDir('sigil-package-command-');
+    const commandsDir = join(root, 'commands');
+    mkdirSync(commandsDir);
+    writeFileSync(join(commandsDir, 'a.ts'), source);
+    const app = appOf({ 'index.ts': "export default { commands: './commands' };" });
+    const { commands } = resolveCommandTree(commandsDir);
+
+    return checkRelativeExtensions(
+      app,
+      loaded ? commands.map((one) => ({ ...one, loaded: true })) : commands
+    ).map((d) => d.message);
+  }
+
+  it('should warn about one a command module declares, which a built app looks for where it is run', () => {
+    expect(command("export default { extensions: { a: 'acme-auth' } };")).toEqual([
+      expect.stringMatching(
+        /the command sets no `baseDir`, so from source .* once built from the directory the app is run in/u
+      ),
+    ]);
+  });
+
+  it('should not say a module a load imports has a directory from source', () => {
+    const [warning, ...rest] = command("export default { extensions: { a: 'acme-auth' } };", true);
+
+    expect(rest).toEqual([]);
+    expect(warning).toContain('so it is looked up from the directory the app is run in');
+    expect(warning).not.toContain('from source');
+  });
+
+  it('should ask the module for the baseDir of an inline command, which has none of its own', () => {
+    const inline = "commands: { b: { baseDir: import.meta.dirname, extensions: { a: 'x' } } }";
+
+    expect(command(`export default { ${inline} };`)).toHaveLength(1);
+    expect(command(`export default { baseDir: import.meta.dirname, ${inline} };`)).toEqual([]);
+  });
+
+  it('should say nothing about a command module that sets a baseDir', () => {
+    expect(
+      command("export default { baseDir: import.meta.dirname, extensions: { a: 'acme-auth' } };")
+    ).toEqual([]);
   });
 });

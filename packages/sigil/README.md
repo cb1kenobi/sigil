@@ -878,7 +878,10 @@ import { main } from '@ttylabs/sigil';
 
 await main({
   name: 'mycli',
+  // where a relative path, and the search for a package name, start from
+  baseDir: import.meta.dirname,
   extensions: {
+    auth: '@acme/cli-auth', // a dependency, by name
     greeter: './tools/greeter', // a directory with a package.json
     lint: { path: './scripts/lint.mjs', desc: 'Lint everything' },
     search: '/usr/local/bin/ripgrep',
@@ -898,8 +901,14 @@ run from source does not run its own entry while mounting:
 A `.cmd` or `.bat` is refused: Windows cannot start one without a shell, and a
 shell reads the arguments again. A bare word is a **package name**, looked for in
 `node_modules` (or `NODE_PATH`, or Yarn Plug'n'Play) and never on `PATH`: `extensions: { auth: '@acme/cli-auth' }` mounts an
-installed dependency (set `baseDir: import.meta.dirname`, or it is looked for from the working
-directory; with one, `sigil build` bundles a sigil extension named this way), and a program is given as a path, as `process.execPath` is.
+installed dependency, and a program is given as a path, as `process.execPath` is.
+
+**Set `baseDir: import.meta.dirname` when you name a package.** Without a `baseDir` the name is
+looked for from the directory the app is **run** in, so an app run inside a cloned repository
+runs whatever package of that name the repository holds. `sigil check`, `sigil build` and
+`sigil package` warn about it. With a `baseDir` the package is the app's own dependency, and
+`sigil build` bundles a sigil extension named this way.
+
 A value is a path when it starts with `.`, `/`, `\` or `~`, is a drive letter, a UNC
 path, a `file:` URL or a name ending in `.tgz` (but not a scoped package name, `@acme/x.tgz`), which is the rule `extensions install` reads a source by --
 `./tools/greeter` is a path and `tools/greeter` is refused.
@@ -971,6 +980,7 @@ import { installedExtensions } from '@ttylabs/sigil/extensions';
 
 await main({
   name: 'mycli',
+  baseDir: import.meta.dirname,
   extensions: { ...installedExtensions(extensionsDir), greeter: './tools/greeter' },
 });
 ```
