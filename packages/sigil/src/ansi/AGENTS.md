@@ -376,6 +376,43 @@ turn on 26 failed `red()` at 6.2 times its control, `strip()` at 5.8 and
 `hasIntroducer()` at 3.8 (either of the two it asks about, 3.6), each naming only the
 operation that depends on it.
 
+**What CI read above 2.5 was the test timing `red()` while it was still being optimized, and
+twenty untimed rounds come first now (SIG-1398).** `red() of a paragraph`, and never
+the other two, failed four times in two days: 2.77, 2.75 and 2.60 on node 24 on the macOS
+runner and 2.50 on node 26 on Ubuntu. Timed round by round on an M5 Pro, a call of
+`red()` cost 1,600 to 3,100 ns in the first round, 720 to 830 in the second and about 200
+once it settled, around the tenth, while its control, a regular expression compiled at its
+first run, was at 170 to 280 from the third. Fifteen rounds with nothing before them put the
+median among the slow ones, and nearer to them the later the optimized code arrived. That
+`red()` is slower to get there because it is JavaScript several calls deep where the
+control is one native call, and that a busy runner optimizes later, is a reading of those
+figures and not something traced. The guard had not regressed: in the steady state `red()`
+was 1.06 to 1.07 times its control at `d1facdb55` (SIG-1377) and 1.11 to 1.13 at
+`9a5f9c72a`, the difference being the cost SIG-1390 records below. What SIG-1390 did add
+to was the warm-up, which is why the reading of the test as it was rose with it (the 2.77
+was from before).
+
+The test as it was and as it is, over builds of three commits, 200 runs a cell one at a
+time, node 24.18.0 / 26.15.1, load 10 to 31, the median and the maximum of `red()`'s ratio:
+
+| build                 | as it was, median |         max | warmed, median |         max |
+| --------------------- | ----------------: | ----------: | -------------: | ----------: |
+| `c036a14e5`, unprimed |       6.71 / 5.67 | 8.59 / 7.60 |    7.49 / 5.68 | 8.91 / 6.67 |
+| `d1facdb55`           |       1.44 / 1.22 | 3.00 / 1.86 |    1.07 / 1.06 | 1.14 / 1.45 |
+| `9a5f9c72a`           |       2.00 / 1.80 | 2.57 / 2.22 |    1.11 / 1.13 | 1.17 / 1.35 |
+
+Under 30 busy processes of our own beside four parallel streams, load 31 to 37, 500 runs a
+node on `9a5f9c72a`, the test as it was read 2.5 or more 6 times on node 24 (maximum 2.73) and 3
+on 26 (2.63), which is what CI read; warmed, none in 1,000, the worst 1.77 on 24 and 1.46
+on 26, so the threshold is 0.73 above the worst and is where it was. `strip()` and
+`hasIntroducer()` did not pass 1.21 either way. A minimum or a lower quartile of the cold
+rounds was tried on the same recorded rounds and was no better, since they are still
+rounds of warm-up. Warming changes nothing the defect is made of, which is chosen by the
+first calls and kept: every sabotage above was run again, 30 runs each, and failed all 30.
+`runs = 0` read 5.27 at the least and `runs = 1` 5.78 on node 24 (and passed on 26, as
+before), `needsWork` unprimed 4.86 for `red()`, `starters` 4.24 for `strip()` and 2.90 for
+`hasIntroducer()`, and `lowC1` 3.20 for `hasIntroducer()`.
+
 #### Measured and left alone, as of SIG-1377 and SIG-1378
 
 **The paragraph gap of the baseline is not on this machine, and it is the

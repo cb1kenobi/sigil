@@ -13,9 +13,11 @@ import { describe, expect, it } from 'vitest';
  * exactly those, two of each so that it is the same on a node that decides at the
  * second execution, read as a ratio to a control pattern of the same set that was
  * run over plain text first, in the one process, interleaved: the defect is 3.4
- * to 7 times, a healthy guard 1.0 to 1.9 over 160 runs at load 23 to 42, and the
- * threshold is 2.5, which is what a ratio can tell apart on a shared machine without
- * a deadline. It spawns `node` over `dist/`
+ * to 7 times, and the threshold is 2.5, which is what a ratio can tell apart on a
+ * shared machine without a deadline. Rounds that are not timed come first, because
+ * `red()` is JavaScript that V8 optimizes over several rounds where a control is a
+ * regular expression that is compiled at once, and timing those rounds failed a
+ * healthy guard at 2.5 to 2.8 (SIG-1398). It spawns `node` over `dist/`
  * because the state it is about belongs to a process's first call, and a test
  * file's process has had many.
  *
@@ -66,14 +68,21 @@ const ratios = {};
 for (const [name, [op, ctl, inputs]] of Object.entries(operations)) {
   const ours = [];
   const theirs = [];
-  for (let round = 0; round < 15; round++) {
+  // the rounds below zero are warm-up, and what they take is thrown away
+  for (let round = -20; round < 15; round++) {
+    let a;
+    let b;
     // the order alternates, so neither one is always the one that ran second
     if (round % 2) {
-      theirs.push(time((t) => String(ctl(t)), inputs));
-      ours.push(time(op, inputs));
+      b = time((t) => String(ctl(t)), inputs);
+      a = time(op, inputs);
     } else {
-      ours.push(time(op, inputs));
-      theirs.push(time((t) => String(ctl(t)), inputs));
+      a = time(op, inputs);
+      b = time((t) => String(ctl(t)), inputs);
+    }
+    if (round >= 0) {
+      ours.push(a);
+      theirs.push(b);
     }
   }
   ratios[name] = median(ours) / median(theirs);
