@@ -1924,7 +1924,7 @@ const SILENT_ABORT_WITHIN = 1000;
  *
  * The test failed with nothing written six times in about 1,250 macOS jobs (SIG-1263). The
  * one failure since the report says why was this, at 206 ms, and so was the one local
- * failure in some 40,000 spawns under load, at 209 ms. A manager that mishandles
+ * failure in about 11,000 spawns under load, at 209 ms (31,200 more on the runner had none). A manager that mishandles
  * `--`, which is what the test is for, exits on its own, so it never matches this, and a
  * spawn its bound ended has `ETIMEDOUT` and a `SIGTERM`. Anything else fails at once.
  *
