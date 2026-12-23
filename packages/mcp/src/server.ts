@@ -108,7 +108,8 @@ export function ownPath(state: ParseState): string[] {
 
 /**
  * The tools an app serves: every runnable command but the server itself and
- * what is under it, and what `exclude` names.
+ * what is under it, what `exclude` names, and any command with a `default`
+ * subcommand, whose call would run that subcommand (SIG-1405).
  *
  * @param state - The parse state.
  * @param opts - The server's options.
@@ -126,11 +127,18 @@ export async function toolsOf(
   const surface = await commandSurface({ ...state.schema, name: program }, { gates: 'current' });
   const excluded = new Set((opts.exclude ?? []).map((it) => it.trim().split(/\s+/).join(' ')));
 
+  // a call sends the command's path and no more, and the parser dispatches the `default`
+  // child of the command argv stops at, hidden or excluded or not
+  const dispatching = new Set(
+    surface.commands.filter((it) => it.default).map((it) => it.path.slice(0, -1).join(' '))
+  );
+
   const tools: Tool[] = [];
   const named = new Map<string, string>();
   for (const entry of inputSchemas(surface).commands) {
     const under = own.length > 0 && own.every((segment, i) => entry.path[i] === segment);
-    if (under || excluded.has(entry.path.join(' '))) {
+    const path = entry.path.join(' ');
+    if (under || excluded.has(path) || dispatching.has(path)) {
       continue;
     }
 

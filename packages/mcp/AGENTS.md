@@ -136,6 +136,26 @@ full.
 - **Hidden commands are not tools; `exclude` leaves out others.** A per-command
   `mcp: false` was the alternative and is not taken: it would be a property the
   core declares for one package's sake.
+- **A command with a `default` subcommand is not a tool (SIG-1405).** A call is the
+  command's path and nothing after it, and the parser dispatches the `default` child
+  of the command argv stops at -- hidden, excluded or neither. So the parent's tool ran
+  the child under the parent's annotations and schema: a hidden `destructive` child
+  behind `readOnlyHint: true`. The parent's own `run` cannot be reached anyway, so
+  nothing is lost; a visible default child is a tool under its own name, and a chain
+  of defaults leaves out each link but the last. The root is the same: a `run` on the
+  schema beside a `default` command is not a tool. A mounted extension cannot be a
+  default child (`default` is dropped from its schema and its declaration has none).
+  **The call's child checks what the list cannot see.** The list is read
+  off the `default` entries of the surface, which initializes the tree and parses
+  nothing: a child a `parse` hook adds is not in it, nor is one the surface leaves out
+  because nothing can type its name or because another parent already recorded it. So
+  `answerCall()` wraps the schema's `afterParse` and refuses the call where the parse
+  went deeper than the tool's path, before any `run()`. Such a tool is listed and
+  every call of it fails. The depth is compared and not the names, since a surface
+  segment may be an alias. So it is a check for a subcommand nobody named and no
+  more: a hook that rewrites the tokens, replaces `state.cmd` or takes a listed
+  command away while adding a default one changes what a tool runs, as it changes
+  what the same words run at a terminal. Those are the app's own code.
 - **Progress and questions travel the same IPC channel, both ways (SIG-722).**
   The child sends `progress`, `elicit` and finally `answer`; the server sends the
   `call` and `elicited` replies. Both are hooks in core rather than in this
