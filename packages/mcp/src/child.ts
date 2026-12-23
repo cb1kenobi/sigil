@@ -121,7 +121,7 @@ export async function answerCall(state: ParseState): Promise<void> {
         await hooks?.afterParse?.(parsed);
         if (parsed.contexts.length !== call.path.length + 1) {
           throw new Error(
-            `Not run: the program would run its default subcommand "${parsed.contexts[0]!.name}" in place of this tool's command`
+            "Not run: the parse did not stop at this tool's command, so another one, such as a default subcommand, would have run"
           );
         }
       },
