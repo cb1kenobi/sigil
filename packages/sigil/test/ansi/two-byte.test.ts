@@ -130,11 +130,11 @@ describe('render() of a long string', () => {
   it.each(texts)('should write the same bytes by either arm: %s', async (_, text) => {
     const level = { level: 3 as const };
     const wide = await fresh(() => false);
-    const byIndexOf = wide.ansi.createAnsi(level).red(text);
+    const byIncludes = wide.ansi.createAnsi(level).red(text);
     const narrow = await fresh(() => true);
     const byClass = narrow.ansi.createAnsi(level).red(text);
 
-    expect(byIndexOf).toBe(byClass);
+    expect(byIncludes).toBe(byClass);
     expect(wide.calls).toEqual([text]);
     expect(narrow.calls).toEqual([text]);
   });

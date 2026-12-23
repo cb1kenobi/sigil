@@ -349,7 +349,7 @@ const needsWork = /* @__PURE__ */ primed(new RegExp(`[${ESC}${CSI}\\n]`));
 
 /**
  * `needsWork` for a long string stored two bytes a character, where the class is
- * scanned a character at a time and each `indexOf()` is not: the same three
+ * scanned a character at a time and each `includes()` is not: the same three
  * characters, asked one at a time.
  *
  * @param text - The text.

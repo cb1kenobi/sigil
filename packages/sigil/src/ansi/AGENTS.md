@@ -690,7 +690,7 @@ the 333 to 809 us import above and the 3 ns, the first of which would be paid by
 more would move it to the first long string, which has not been tried. A ticket for it
 should start there rather than from the ASCII paragraph.
 
-#### A long string stored two bytes a character is asked, and `render()` answers it with `indexOf()` (SIG-1390)
+#### A long string stored two bytes a character is asked, and `render()` answers it with `includes()` (SIG-1390)
 
 The previous entry found one row that is not the one the tickets named: a paragraph
 with a single U+2500 in it costs a character-class guard 212 ns on x64 and 246 on the
@@ -761,8 +761,8 @@ the 920-character ASCII paragraph 47.4 and 47.8 on `main`, 49.6 and 50.0 now; La
 260 on `main` and 105 now, the same for a slice of a two-byte string that holds only ASCII.
 **The bar was two bytes at least 2x faster and one byte no more than 5% slower. The first
 is met by a distance (2.4x on the Mac, 4.5x on x64), the second sits on the line:** the
-920-character paragraph is 4.6 to 5.0% slower on x64 and 2 to 6% on the Mac, Latin-1 4.1
-to 5.4 and 2 to 8, all of it the one call. Node 24 pays more for that call -- 4% to 12% on
+920-character paragraph is 4.6% slower on x64 in both runs and 2 to 6% on the Mac, Latin-1 4.1
+to 5.4% and 2 to 8, all of it the one call. Node 24 pays more for that call -- 4% to 12% on
 the paragraph, a fixed 1.5 to 4 ns -- and is the reading to weigh, since CI runs it.
 A string 5,000 characters long pays 1 to 3%, so the cost is a fixed 2 ns and not a
 fraction. That is what this change is: a fixed 2 to 4 ns on every long one-byte string,
