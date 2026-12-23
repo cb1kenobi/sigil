@@ -679,6 +679,20 @@ interface rather than inventing one. They are written for the surface
   bidi characters in `emulator.test.ts` are built from code points with
   `String.fromCodePoint()`, for the rule `sources.test.ts` holds the tree to: a format
   character in source is invisible in an editor and a diff.
+- **A bare name is looked up here, and not by `spawn()`** (SIG-1425). Windows looks in the
+  child's working directory before `PATH`, so a `git.exe` in a cloned repository was the one
+  run. `programFor()` resolves it with `which()` and `excludeCwd`, as SIG-1407 has every lookup
+  that is run, on the child's `PATH` and on every platform, and hands `spawn()` the path with
+  `argv0` set to the name, so the child sees what it did before. It tries `.com` and `.exe`
+  only, which is what Node's own search tries: `PATHEXT` would find a `.cmd` shim ahead of an
+  `.exe`, and Node refuses to start one. A name that is a path is not looked up, so the error
+  says why it could not be run. A miss is reported as it was before, `spawn <name> ENOENT` on
+  the screen and `exited` resolving, by a `ChildProcess` that was never started: throwing would
+  change what a caller has to catch, and there is no name `spawn()` can be given that is sure
+  to fail. **A `shell: true` line is not covered.** The names in it are the shell's to find, and
+  `cmd.exe` looks in the working directory first; a caller who runs one in a directory it does
+  not trust sets `NoDefaultCurrentDirectoryInExePath` in `env`. It is not set for them, since
+  it also changes what the line means.
 - **A spawn test waits for `close`, and `exited` is not it** (SIG-886). `spawnInEmulator()`
   holds a child's group, and the hooks it puts on the process (`exit`, `SIGHUP`,
   `SIGINT`, `SIGTERM`), until the child's `close`. `exited` is reported earlier when a

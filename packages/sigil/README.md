@@ -13414,7 +13414,9 @@ Kitty keyboard flags is sent Shift-Enter, Escape and Ctrl or Alt over a characte
 it never asked for -- Super-A, a key release, the keypad's Insert -- is sent nothing.
 
 **`spawnInEmulator()` runs the program over pipes**, because Node has no
-pseudo-terminal. The child sees `isTTY` as false, so a shell, an editor or `top`
+pseudo-terminal. A bare name is looked up on the child's `PATH` and never in its
+working directory, which Windows would otherwise look in first; a name that is a path, such as
+`./build`, is run as it is, and with `shell: true` the shell does the looking. The child sees `isTTY` as false, so a shell, an editor or `top`
 will usually refuse to draw; it suits programs that draw anyway, which is most
 build and test tools given `FORCE_COLOR`, and the environment it sets asks for
 that (`TERM`, `COLORTERM`, `FORCE_COLOR`, `COLUMNS`, `LINES`). `kill()` sends

@@ -18,6 +18,7 @@ import {
   parseVmStat,
   rate,
 } from './data.js';
+import { whichSync } from '@ttylabs/sigil/which';
 import { execFile } from 'node:child_process';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import os from 'node:os';
@@ -61,7 +62,13 @@ export const systemDeps = /** @type {SamplerDeps} */ ({
   exec: (file, args, signal) =>
     new Promise((resolve, reject) => {
       const env = { ...process.env, LC_ALL: 'C' };
-      execFile(file, args, { env, maxBuffer: 16 * 1024 * 1024, signal }, (err, stdout) =>
+      // never a `ps` in the working directory, which Windows looks in first
+      const program = whichSync(file, { excludeCwd: true });
+      if (program === undefined) {
+        reject(new Error(`${file} is not on the PATH`));
+        return;
+      }
+      execFile(program, args, { env, maxBuffer: 16 * 1024 * 1024, signal }, (err, stdout) =>
         err ? reject(err) : resolve(stdout)
       );
     }),

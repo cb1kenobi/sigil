@@ -1,5 +1,8 @@
 import { createSampler, systemDeps } from '../src/sampler.js';
-import { describe, expect, it } from 'vitest';
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, relative } from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
 
 /** A machine that does exactly what the test says, one reading at a time. */
 function machine(platform, files = {}, commands = {}, cores = 1) {
@@ -278,6 +281,28 @@ describe('systemDeps.exec', () => {
     running.abort();
     await expect(child).rejects.toMatchObject({ name: 'AbortError' });
   });
+
+  // Windows looks in the working directory first; a relative PATH entry is how
+  // the same program is reached everywhere else
+  it.skipIf(process.platform === 'win32')(
+    'should not run a program in the working directory (SIG-1425)',
+    async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'sigil-monitor-'));
+      try {
+        const planted = join(dir, 'sigil-planted-ps');
+        writeFileSync(planted, '#!/bin/sh\necho planted\n');
+        chmodSync(planted, 0o755);
+        vi.stubEnv('PATH', relative(process.cwd(), dir));
+
+        await expect(
+          systemDeps.exec('sigil-planted-ps', [], new AbortController().signal)
+        ).rejects.toThrow('not on the PATH');
+      } finally {
+        vi.unstubAllEnvs();
+        rmSync(dir, { force: true, recursive: true });
+      }
+    }
+  );
 
   it('should run commands in the C locale, whose words the parsers read', async () => {
     const out = await systemDeps.exec(

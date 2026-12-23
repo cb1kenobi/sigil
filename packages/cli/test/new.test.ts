@@ -974,7 +974,8 @@ describe('the release workflow', () => {
       function scaffoldedWith(
         output: string,
         status = 0,
-        manager: 'pnpm' | 'vlt' = 'pnpm'
+        manager: 'pnpm' | 'vlt' = 'pnpm',
+        extra: Record<string, string> = {}
       ): Record<string, string> {
         const bin = join(dir, 'bin');
         mkdirSync(bin);
@@ -993,7 +994,7 @@ describe('the release workflow', () => {
         spawnSync(
           process.execPath,
           [cli, 'new', 'demo', '--pm', manager, '--yes', '--no-install', '--no-git'],
-          { cwd: dir, encoding: 'utf-8', env: { ...env, PATH: bin } }
+          { cwd: dir, encoding: 'utf-8', env: { ...env, ...extra, PATH: bin } }
         );
         return JSON.parse(readFileSync(join(dir, 'demo', 'package.json'), 'utf-8')) as Record<
           string,
@@ -1015,6 +1016,51 @@ describe('the release workflow', () => {
       it('should write nothing when pnpm fails', () => {
         expect(scaffoldedWith('9.15.4', 1).packageManager).toBeUndefined();
       });
+
+      // Windows looks in the working directory first, which is the new app or the temp
+      // directory; the variable is what turns that off, and only its shell reads it
+      it('should start every program with the working directory not searched (SIG-1425)', () => {
+        const bin = join(dir, 'bin');
+        mkdirSync(bin);
+        const win = process.platform === 'win32';
+        const log = join(dir, 'log');
+        for (const name of ['git', 'pnpm']) {
+          writeExecutable(
+            join(bin, win ? `${name}.cmd` : name),
+            win
+              ? `@>>"${log}" echo ${name} %NoDefaultCurrentDirectoryInExePath%\r\n`
+              : `#!/bin/sh\necho "${name} $NoDefaultCurrentDirectoryInExePath" >> '${log}'\n`
+          );
+        }
+        const env = { ...process.env };
+        for (const key of Object.keys(env)) {
+          if (['path', 'nodefaultcurrentdirectoryinexepath'].includes(key.toLowerCase())) {
+            delete env[key];
+          }
+        }
+        spawnSync(process.execPath, [cli, 'new', 'demo', '--pm', 'pnpm', '--yes'], {
+          cwd: dir,
+          encoding: 'utf-8',
+          env: { ...env, PATH: bin },
+        });
+
+        const lines = readFileSync(log, 'utf-8').trim().split(/\r?\n/);
+        // the version, `git init` and the install
+        expect(lines.map((line) => line.trim())).toStrictEqual(['pnpm 1', 'git 1', 'pnpm 1']);
+      });
+
+      it.runIf(process.platform === 'win32')(
+        'should not ask a pnpm.cmd in the temp directory for its version (SIG-1425)',
+        () => {
+          const temp = join(dir, 'temp');
+          mkdirSync(temp);
+          writeFileSync(join(temp, 'pnpm.cmd'), '@echo 6.6.6\r\n');
+
+          expect(
+            scaffoldedWith('9.15.4', 0, 'pnpm', { TEMP: temp, TMP: temp }).packageManager
+          ).toBe('pnpm@9.15.4');
+        }
+      );
 
       const release = () =>
         readFileSync(join(dir, 'demo', '.github', 'workflows', 'release.yml'), 'utf-8');
