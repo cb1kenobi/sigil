@@ -528,9 +528,28 @@ the entry it belongs to.
     was. Not reproduced on Windows.
   - **A worker killed between the open and the rename leaves its temporary
     file.** The cache is disposable and is not flushed to disk.
-  - **The parent still reads the cache through a link**, with no bound, so a
-    FIFO or an endless file planted there hangs or stalls the app. Reading destroys
-    nothing; the write is what this is about.
+  - **The parent reads the cache through a link**, and that is the entry below.
+
+- **The parent reads only a regular file, up to `MAX_CACHE_BYTES`, through one
+  `readCache()` (SIG-1436).** `readFileSync()` on a FIFO at the cache's name
+  blocked the app's thread until somebody wrote to it, and on a link to
+  `/dev/zero` read until it was killed. The file is opened `O_NONBLOCK` (which
+  Windows lacks), `fstat`ed by descriptor so what was checked is what is read,
+  and counted as it is read, since a size is what the filesystem claims (a file
+  under `/proc` is regular and says 0). Anything refused is no cache, as quietly
+  as a missing one, and the check that follows renames a new file over the name.
+  - **A link to a regular file is still read**, as is a linked cache directory.
+    What it points at is parsed and only a version is taken out of it, which a
+    user who can plant the link could have written there themselves.
+  - **The bound is the writer's too.** It is `MAX_BODY_BYTES` and 1024 for the
+    stamp: a dist-tags answer is hundreds of bytes, a GitHub release or an
+    abbreviated packument under a few megabytes. A body can grow when written
+    out again (`1e20` becomes 21 digits), so `cacheResponse()` refuses past the
+    bound and the check fails as it does for an oversized response, rather than
+    leave a cache that reads as none on every run.
+  - **What is left.** A regular file on a mount that does not answer (a hung
+    FUSE or network filesystem) still blocks, and a cache at the bound costs its
+    parse on each run.
 
 ### What the update check can and cannot survive
 
