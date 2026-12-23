@@ -158,6 +158,30 @@ declares as `ExtensionRecord` and reads with `installedExtensions()`. Nothing is
   that is unusable, is not taken: the installer wrote it and may replace it.
   (A decision to confirm.)
 
+  **The name is the archive's, so an npm source holds it to the one asked for
+  (SIG-1408).** A registry does not check the `package.json` inside an archive
+  against the name it was published under (`darcyclarke-manifest-pkg@2.1.15`
+  holds one that says `express`), so `install cool-ext` could replace an
+  installed `deploy` as its upgrade, with `cool-ext` only in the last line.
+  `inspectUnpacked()` refuses an npm archive whose `name` is not exactly the
+  one asked for, scope included, nameless included, before the dependencies,
+  over an installed extension or not and `--force` or not. `npm:foo` asks for
+  `foo`; an alias is refused already. What it costs is that a published package
+  whose name really does differ cannot be installed from npm, and that a record
+  such a package left before this cannot be upgraded. A dry run of an npm record
+  reads no archive, so it can still say `would upgrade` for one the upgrade
+  refuses, as for a renamed package.
+
+  A URL, a git repository, a file and a link have no second name, and refusing
+  a changed address would break the recorded upgrade from `a.tgz` to
+  `b.tgz`. They keep the behavior, and every install or link over a readable
+  record returns it as `replaced`, read under the mount's lock, which the
+  command prints with its name, version and source (redacted and escaped as
+  `list` shows one). That is every source, npm included, and `--force` over a
+  different package. It is a report after the fact and not a question: what was
+  replaced is gone, and a caller of `installExtension()` has to read
+  `replaced` itself.
+
 - **The mount is the package name with its scope removed, and a plainer word
   than a route may be.** It is a directory on every platform as well as a command
   name, so the rule is the intersection: letters, numbers and `. _ ~ -`,

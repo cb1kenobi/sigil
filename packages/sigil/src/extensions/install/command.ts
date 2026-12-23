@@ -404,9 +404,13 @@ export function extensionsCommand(options: { dir: string }): Command {
   };
 }
 
-/** The line an install or a link ends with. */
-function announce({ mount, record }: InstalledExtension): string {
-  return `${record.linked ? 'Linked' : 'Installed'} ${escapeControls(mount)} ${escapeControls(record.version)} (${record.kind}) from ${escapeControls(where(record))}`;
+/** What an install or a link ends with, and what it replaced when it replaced something. */
+function announce({ mount, record, replaced }: InstalledExtension): string {
+  const line = `${record.linked ? 'Linked' : 'Installed'} ${escapeControls(mount)} ${escapeControls(record.version)} (${record.kind}) from ${escapeControls(where(record))}`;
+
+  return replaced
+    ? `${line}\nIt replaced ${escapeControls(replaced.name)} ${escapeControls(replaced.version)}, from ${escapeControls(where(replaced))}`
+    : line;
 }
 
 /** Where a record's package came from, as one phrase. */

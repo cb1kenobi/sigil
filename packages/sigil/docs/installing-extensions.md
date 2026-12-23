@@ -352,6 +352,25 @@ record is rewritten atomically, and then the old version is removed. If it canno
 be -- on Windows, while one of its programs is running -- it is left, and swept by
 the next install of that name.
 
+A package from **npm** is installed only under the name it was asked for. The name is
+what says which installed extension this is, and a registry does not hold the
+`package.json` inside an archive to the name the archive was published under, so
+`install cool-ext` that sends a package calling itself `deploy` is refused, `--force`
+or not, and nothing is installed.
+
+A URL, a git repository, a file and a linked directory have no second name to compare
+with: the package's own name is the only one there is, so one that calls itself
+`deploy` replaces an installed `deploy` as an upgrade. When an install or a link
+writes over an extension, it says so, and where that one had come from:
+
+```
+Installed deploy 9.0.0 (sigil) from https://example.com/x.tgz (unverified)
+It replaced deploy 1.4.0, from npm deploy
+```
+
+Read that line before running an extension you installed from an address you do not
+control.
+
 ## Upgrading
 
 `mycli extensions upgrade` installs the newest version of every installed extension,

@@ -13147,11 +13147,14 @@ rewrites the record atomically, then deletes the old version; one that cannot be
 deleted -- Windows, an executable still running -- is swept by the next install of
 that name. The mount name is the package's name with its scope removed, unless
 `name` gives one; a name held by a **different** package is refused unless
-`force` is set, and the same package is an upgrade.
+`force` is set, and the same package is an upgrade. A package from npm has to call itself
+by the name it was asked for in its `package.json`, or it is refused. A URL, a git repository,
+a file and a link have no second name to compare, so what one replaced is reported instead:
+`replaced` on the result, the record that was there, which the commands print.
 
 **The types.** `installExtension()` takes `InstallOptions`, the
 `{ dir, name?, integrity?, force?, registry?, allowScripts?, onScripts?, progress?, cwd? }` above,
-and resolves, as `linkExtension()` does, to an `InstalledExtension`, `{ mount, record, dir, warnings? }`.
+and resolves, as `linkExtension()` does, to an `InstalledExtension`, `{ mount, record, dir, replaced?, warnings? }`.
 `upgradeExtension()` takes `UpgradeOptions`, `{ dir, dryRun? }`, and resolves to an
 `UpgradedExtension`, which is told apart by its `status`: `'current'`, `'skipped'`,
 `'would-upgrade'` or `'upgraded'`, each with the `mount` and the fields that status has -- `version` for
