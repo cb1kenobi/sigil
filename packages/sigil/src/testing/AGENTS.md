@@ -2209,16 +2209,48 @@ pointing it at a node that kills itself with `SIGABRT` (`was killed by SIGABRT a
   jobs had. What can signal an npm in that window is another file's worker, which the
   pool runs in parallel in the same process, calling `process.kill()` on a pid it stored,
   or the operating system. The five failures do not say which, and the report will.
-- **No retry, because there is no condition to key it on.** SIG-1236 refused one for the
+- **No retry, because there was no condition to key it on.** SIG-1236 refused one for the
   same reason: an npm that ended with nothing printed is also what an npm that mishandled
-  `--` looks like, and the test exists to check that. A retry would also take away the only
-  thing that can say what this is, since the next failure is the first one with a report.
-- **If it comes back, read the first line of the message.** `was killed by SIGKILL`
-  points at another file's worker killing a stale pid, or at the runner; `SIGABRT` or `SIGSEGV` at node
-  or npm crashing; `exited 0` with empty output at npm doing nothing; `was ended after
-  its 45000 ms bound` at the machine. Search a job log for `to the script as given`,
-  with `filter=all` for a rerun's first attempt. A retry is justified when the same line
-  repeats and names a runner fault, and it goes in this entry beside that line.
+  `--` looks like, and the test exists to check that. A retry would also have taken away the
+  only thing that could say what this is, since the next failure was the first one with a
+  report. **The report then gave it a condition, and there is one retry now** (below).
+- **The report's answer: `SIGABRT`, early, and nothing written.** One recurrence in the 638
+  macOS jobs after the report went in (job 155740099535, `yojimbo`, node 24, 2026-12-19):
+  `npm run dev -- ops --help` `was killed by SIGABRT after 206 ms`, `status: null`, `error:
+  none`, both streams empty -- the same as the one local failure at 209 ms. A node or npm
+  that aborts on its own usually prints why before it does, so an abort with an empty stderr
+  is either a signal from outside or an abort below node's own reporting, and neither is
+  found. It is not another worker killing a stale pid: nothing in the suite sends
+  `SIGABRT`, only `SIGKILL`, `SIGTERM` and `SIGINT`.
+- **One more start for exactly that, and for nothing else.** `abortedSilently()` in
+  `new-tui.test.ts` is the key: killed by `SIGABRT`, no error from the spawn, both streams
+  the empty string, in under `SILENT_ABORT_WITHIN` (1,000 ms; the CI one was 206 and the
+  local one 209). It cannot hide the thing the test is for, because a manager that ran the script
+  without its arguments exits on its own and has a `status`, and a spawn its own bound ended
+  carries `ETIMEDOUT` and `SIGTERM`. The test starts again once, writes the first attempt's
+  report with `console.warn` so that a retried pass still leaves the fault in the job log
+  (search for `after a silent abort`), and a second failure fails with both reports. An
+  abort later than a second, or one that wrote anything, fails at once, as before. Pinned
+  by `a silent abort`, which holds the key to every neighbour it must not match. The cause
+  is still open; a third report, or a rate that climbs, is the reason to go back to it.
+- **If it comes back, read the first line of the message.** `was killed by SIGKILL`,
+  `SIGTERM` or `SIGINT` points at another file's worker killing a stale pid (those are the
+  only signals the suite sends), or at the runner; `SIGABRT` or `SIGSEGV` with something on
+  stderr at node or npm crashing and saying so; `exited 0` with empty output at npm doing
+  nothing; `was ended after its 45000 ms bound` at the machine. Search a job log for `to the
+  script as given`, with `filter=all` for a rerun's first attempt.
+- **The bar this entry first set for a retry -- the same line repeating, and naming a
+  runner fault -- is not the one the retry above meets, and it was replaced deliberately.**
+  The line has been seen once on CI and once on a laptop, so it does not name the runner.
+  What justifies it instead is that the key cannot match what the test is for, which every
+  neighbour of it in `a silent abort` holds, so a retry costs the test nothing it checks. It
+  applies to pnpm and vlt as well as npm, though only npm has shown it, because the key
+  is not about the manager. The cost is the evidence: a retried pass does not fail a job, so
+  the rate is read from **passing** jobs' logs now, by searching every macOS job for `after
+  a silent abort` and not only the failed ones as the sweeps above did. Sabotaged by faking
+  a silent abort for npm's first attempt (the case passed and the warning was printed) and
+  for both attempts (it failed with `the first attempt, which was started again` and both
+  reports), and reverted.
 
 ### A run that goes silent is ended, and says which file (SIG-1254)
 

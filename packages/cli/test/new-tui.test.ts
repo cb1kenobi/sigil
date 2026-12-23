@@ -1178,18 +1178,60 @@ describe('a script that runs with arguments', () => {
         // (on Windows the bound ends the shell and not what it started, so a timed-out
         // run may leave npm holding the directory, which is on a path that already failed)
         const options = { cwd: dir, encoding: 'utf-8', timeout: SCRIPT_SPAWN_TIMEOUT } as const;
-        const started = performance.now();
-        const ran =
-          process.platform === 'win32'
-            ? spawnSync(command, { ...options, shell: true })
-            : spawnSync(cmd, argv, options);
-        const report = spawnReport(command, ran, performance.now() - started);
+        const attempt = (): [SpawnSyncReturns<string>, string, boolean] => {
+          const started = performance.now();
+          const ran =
+            process.platform === 'win32'
+              ? spawnSync(command, { ...options, shell: true })
+              : spawnSync(cmd, argv, options);
+          const elapsed = performance.now() - started;
+          return [ran, spawnReport(command, ran, elapsed), abortedSilently(ran, elapsed)];
+        };
+
+        // one more start for an abort that said nothing, and for nothing else (SIG-1263)
+        let [ran, report, aborted] = attempt();
+        if (aborted) {
+          console.warn(`retrying once, after a silent abort (SIG-1263):\n${report}`);
+          const first = report;
+          [ran, report] = attempt();
+          report = `${report}\n\nthe first attempt, which was started again:\n${first}`;
+        }
 
         expect(ran.stderr, report).not.toContain('DEP0190');
         expect(/^ARGS(.*)$/m.exec(ran.stdout ?? '')?.[1], report).toBe(JSON.stringify(args));
       },
       SCRIPT_TEST_TIMEOUT
     );
+  });
+
+  // the retry above is keyed on one fault, and a wider key would hide what the test is
+  // for: a manager that ran the script without its arguments exits on its own
+  describe('a silent abort', () => {
+    const spawned = (over: Partial<SpawnSyncReturns<string>>): SpawnSyncReturns<string> => ({
+      output: [],
+      pid: 1,
+      signal: 'SIGABRT',
+      status: null,
+      stderr: '',
+      stdout: '',
+      ...over,
+    });
+
+    it('should be started again when SIGABRT ended it early with nothing written', () => {
+      expect(abortedSilently(spawned({}), 206)).toBe(true);
+    });
+
+    it.each([
+      ['it exited 0 with nothing written', { signal: null, status: 0 }, 206],
+      ['it exited 1 with nothing written', { signal: null, status: 1 }, 206],
+      ['another signal ended it', { signal: 'SIGKILL' }, 206],
+      ['it wrote to stdout', { stdout: 'ARGS[]\n' }, 206],
+      ['it wrote to stderr', { stderr: 'npm error\n' }, 206],
+      ['the spawn failed', { error: new Error('spawn npm ENOENT') }, 206],
+      ['it came late', {}, SILENT_ABORT_WITHIN],
+    ] as const)('should not be started again when %s', (_, over, elapsed) => {
+      expect(abortedSilently(spawned(over), elapsed)).toBe(false);
+    });
   });
 });
 
@@ -1871,6 +1913,33 @@ function spawnReport(command: string, ran: SpawnSyncReturns<string>, elapsed: nu
     `stdout (${ran.stdout?.length ?? 'none'}): ${JSON.stringify(ran.stdout)}`,
     `stderr (${ran.stderr?.length ?? 'none'}): ${JSON.stringify(ran.stderr)}`,
   ].join('\n');
+}
+
+/** How soon a silent abort has to come for {@link abortedSilently} to call it one. */
+const SILENT_ABORT_WITHIN = 1000;
+
+/**
+ * Whether a spawn is the one fault the script-arguments test starts again: killed by
+ * `SIGABRT`, early, having written nothing to either stream, with no error from the spawn.
+ *
+ * The test failed with nothing written six times in about 1,250 macOS jobs (SIG-1263). The
+ * one failure since the report says why was this, at 206 ms, and so was the one local
+ * failure in about 11,000 spawns under load, at 209 ms (31,200 more on the runner had none). A manager that mishandles
+ * `--`, which is what the test is for, exits on its own, so it never matches this, and a
+ * spawn its bound ended has `ETIMEDOUT` and a `SIGTERM`. Anything else fails at once.
+ *
+ * @param ran - What `spawnSync` returned.
+ * @param elapsed - Milliseconds from just before the spawn to just after it.
+ * @returns `true` when the run is that fault.
+ */
+function abortedSilently(ran: SpawnSyncReturns<string>, elapsed: number): boolean {
+  return (
+    ran.signal === 'SIGABRT' &&
+    ran.error === undefined &&
+    ran.stdout === '' &&
+    ran.stderr === '' &&
+    elapsed < SILENT_ABORT_WITHIN
+  );
 }
 
 /**
