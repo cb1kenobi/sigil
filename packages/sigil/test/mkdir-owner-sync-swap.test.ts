@@ -1,0 +1,193 @@
+import { mkdirOwnerSync } from '../src/util/mkdir-owner-sync.js';
+import { tempDir } from './temp.js';
+import * as fs from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+/**
+ * A directory made as root is swapped for a symlink part way through
+ * `mkdirOwnerSync()`. It runs on a real file system and without root: `getuid`
+ * says `0`, and the owner asked for is the user running the test with another
+ * group they belong to, which is the change of owner an ordinary user may make.
+ */
+
+const swap = vi.hoisted(() => ({
+  before: undefined as ((call: string, path: unknown) => void) | undefined,
+}));
+
+vi.mock('node:fs', async (importOriginal) => {
+  const real = await importOriginal<typeof import('node:fs')>();
+  const hooked = <F extends (...args: never[]) => unknown>(name: string, fn: F): F =>
+    ((...args: Parameters<F>) => {
+      swap.before?.(name, args[0]);
+      return fn(...args);
+    }) as F;
+
+  return {
+    ...real,
+    fchownSync: hooked('fchown', real.fchownSync),
+    lchownSync: hooked('lchown', real.lchownSync),
+    mkdirSync: hooked('mkdir', real.mkdirSync),
+    openSync: hooked('open', real.openSync),
+  };
+});
+
+const own = process.getgid?.();
+const other = process.getgroups?.().find((gid) => gid !== own);
+
+describe.skipIf(process.platform === 'win32' || other === undefined)(
+  'mkdirOwnerSync() with a directory swapped for a link',
+  () => {
+    let getuid: typeof process.getuid;
+    let base: string;
+    let victim: string;
+    let opts: { gid: number; uid: number };
+
+    beforeEach(() => {
+      const root = tempDir('sigil-mkdir-swap-');
+      base = join(root, 'base');
+      victim = join(root, 'victim');
+      fs.mkdirSync(base);
+      fs.mkdirSync(victim);
+      opts = { gid: other!, uid: process.getuid!() };
+      getuid = process.getuid;
+      process.getuid = () => 0;
+    });
+
+    afterEach(() => {
+      swap.before = undefined;
+      process.getuid = getuid;
+    });
+
+    /**
+     * Replaces `base/a` with a link to `victim`, once, just before the first
+     * call that `when` picks out.
+     */
+    function swapBefore(when: (call: string, path: unknown) => boolean): () => boolean {
+      let swapped = false;
+      swap.before = (call, path) => {
+        if (!swapped && when(call, path)) {
+          swapped = true;
+          fs.renameSync(join(base, 'a'), join(base, 'aside'));
+          fs.symlinkSync(victim, join(base, 'a'));
+        }
+      };
+      return () => swapped;
+    }
+
+    it('should not change the owner of what a swapped link names', () => {
+      fs.mkdirSync(join(victim, 'b'));
+      const { gid } = fs.statSync(join(victim, 'b'));
+      const swapped = swapBefore((call) => call === 'lchown' || call === 'fchown');
+
+      mkdirOwnerSync(join(base, 'a', 'b'), opts);
+
+      expect(swapped()).to.equal(true);
+      expect(fs.statSync(join(victim, 'b')).gid).to.equal(gid);
+      // and what the call did make has its owner all the same
+      expect(fs.statSync(join(base, 'aside')).gid).to.equal(other);
+      expect(fs.statSync(join(base, 'aside', 'b')).gid).to.equal(other);
+    });
+
+    it('should not open its way through a link swapped in after the mkdir', () => {
+      fs.mkdirSync(join(victim, 'b'));
+      const { gid } = fs.statSync(join(victim, 'b'));
+      const swapped = swapBefore((call, path) => call === 'open' && path === join(base, 'a', 'b'));
+
+      mkdirOwnerSync(join(base, 'a', 'b'), opts);
+
+      expect(swapped()).to.equal(true);
+      expect(fs.statSync(join(victim, 'b')).gid).to.equal(gid);
+    });
+
+    // nothing above this one has moved, so only the open itself can refuse it
+    it('should not open a link swapped in where it made a directory', () => {
+      const { gid } = fs.statSync(victim);
+      const swapped = swapBefore((call, path) => call === 'open' && path === join(base, 'a'));
+
+      mkdirOwnerSync(join(base, 'a'), opts);
+
+      expect(swapped()).to.equal(true);
+      expect(fs.statSync(victim).gid).to.equal(gid);
+    });
+
+    // the directory swapped is the one that was already there, so nothing the
+    // call made is between it and what it opens
+    it('should not open its way through the directory it started from', () => {
+      fs.mkdirSync(join(base, 'a'));
+      fs.mkdirSync(join(victim, 'b'));
+      const { gid } = fs.statSync(join(victim, 'b'));
+      const swapped = swapBefore((call, path) => call === 'open' && path === join(base, 'a', 'b'));
+
+      mkdirOwnerSync(join(base, 'a', 'b'), opts);
+
+      expect(swapped()).to.equal(true);
+      expect(fs.statSync(join(victim, 'b')).gid).to.equal(gid);
+    });
+
+    it('should not give away a directory made through a link swapped in before it', () => {
+      const { gid } = fs.statSync(victim);
+      const swapped = swapBefore((call, path) => call === 'mkdir' && path === join(base, 'a', 'b'));
+
+      mkdirOwnerSync(join(base, 'a', 'b'), opts);
+
+      expect(swapped()).to.equal(true);
+      expect(fs.statSync(join(victim, 'b')).gid).to.equal(gid);
+    });
+  }
+);
+
+describe.skipIf(process.platform === 'win32' || other === undefined)(
+  'mkdirOwnerSync() making one level at a time as root',
+  () => {
+    let getuid: typeof process.getuid;
+    let base: string;
+
+    beforeEach(() => {
+      base = tempDir('sigil-mkdir-levels-');
+      getuid = process.getuid;
+      process.getuid = () => 0;
+    });
+
+    afterEach(() => {
+      process.getuid = getuid;
+    });
+
+    const make = (...path: string[]) =>
+      mkdirOwnerSync(join(base, ...path), { gid: other!, uid: getuid!() });
+    const gidOf = (...path: string[]) => fs.lstatSync(join(base, ...path)).gid;
+
+    // a dotfiles repository linked into the home directory, under `sudo`
+    it('should make directories through a link that was already there', () => {
+      fs.mkdirSync(join(base, 'dotfiles'));
+      fs.symlinkSync(join(base, 'dotfiles'), join(base, 'config'));
+      const link = gidOf('config');
+
+      make('config', 'app', 'cache');
+
+      expect(gidOf('dotfiles', 'app')).to.equal(other);
+      expect(gidOf('dotfiles', 'app', 'cache')).to.equal(other);
+      expect(gidOf('config')).to.equal(link);
+    });
+
+    it('should fail as it did where a file is in the way', () => {
+      fs.writeFileSync(join(base, 'file'), '');
+
+      expect(() => make('file'))
+        .to.throw()
+        .with.property('code', 'EEXIST');
+      expect(() => make('file', 'a'))
+        .to.throw()
+        .with.property('code', 'ENOTDIR');
+    });
+
+    it('should leave a directory that is already there as it is', () => {
+      fs.mkdirSync(join(base, 'a'));
+      const gid = gidOf('a');
+
+      make('a');
+
+      expect(gidOf('a')).to.equal(gid);
+    });
+  }
+);

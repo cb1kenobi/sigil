@@ -1,5 +1,14 @@
-import { chownSync, lchownSync, lstatSync, mkdirSync } from 'node:fs';
-import type { MakeDirectoryOptions } from 'node:fs';
+import {
+  closeSync,
+  constants,
+  fchownSync,
+  fstatSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  statSync,
+} from 'node:fs';
+import type { MakeDirectoryOptions, Stats } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 
 interface MkdirOwnerOptions extends MakeDirectoryOptions {
@@ -7,19 +16,18 @@ interface MkdirOwnerOptions extends MakeDirectoryOptions {
   uid?: number;
 }
 
-const changeOwner = lchownSync || chownSync;
-
 export function mkdirOwnerSync(dest: string, opts: MkdirOwnerOptions = {}): void {
   dest = resolve(dest);
 
   let { gid, uid } = opts;
   const applyOwner = !!process.getuid && process.getuid() === 0;
   let origin: string | undefined;
+  let originStats: Stats | undefined;
 
   if (applyOwner) {
     // the deepest directory that already exists is the last one this call did not
     // make, so it is both where an owner is read from when the caller named none
-    // and where the chown pass below has to stop. It was only looked for in the
+    // and where what is given away has to stop. It was only looked for in the
     // first case; the second was given the file system root instead, which is no
     // ceiling at all -- that pass climbs until it meets a directory already owned
     // by the target, so `mkdirOwnerSync('/var/lib/app/cache', { uid, gid })` run
@@ -36,6 +44,7 @@ export function mkdirOwnerSync(dest: string, opts: MkdirOwnerOptions = {}): void
         if (st.isDirectory()) {
           gid ??= st.gid;
           uid ??= st.uid;
+          originStats = st;
           break;
         }
       } catch {
@@ -58,29 +67,111 @@ export function mkdirOwnerSync(dest: string, opts: MkdirOwnerOptions = {}): void
   // macOS drops those on a new directory and Linux keeps the sticky bit, so the
   // same call made a different directory per kernel, and nobody wanted either.
   // The umask still applies, and a caller's own `mode` replaces this one
-  mkdirSync(dest, {
-    mode: 0o777,
-    recursive: true,
-    ...opts,
-  });
+  const options = { mode: 0o777, recursive: true, ...opts };
 
-  if (applyOwner && uid !== undefined && gid !== undefined) {
-    let st = lstatSync(dest);
-    // `origin` is an ancestor of `dest`, so it is what ends this walk -- and the
-    // root ends it too, for the reason the walk above has the same guard: a loop
-    // that climbs until it recognizes where it is should not depend on arriving.
-    // The group is asked about as well as the owner, because the two are one
-    // answer: a directory `mkdirSync()` has just made as root is `0:0`, so a
-    // caller asking for `{ uid: 0, gid: 1000 }` matched on `uid` alone and the
-    // group it asked for was never applied
-    while (dest !== origin && dest !== dirname(dest) && (st.uid !== uid || st.gid !== gid)) {
+  if (originStats && uid !== undefined && gid !== undefined) {
+    makeOwned(dest, { path: origin!, stats: originStats }, { gid, uid }, options);
+  } else {
+    mkdirSync(dest, options);
+  }
+}
+
+/** A directory on the way to the one asked for, and which one it was. */
+interface Level {
+  path: string;
+  stats: Stats;
+}
+
+/**
+ * Makes each missing directory below `origin` and gives the ones this call made
+ * to the owner.
+ *
+ * The owner is set on an open descriptor, never by path: whoever owns a directory
+ * on the way can replace it with a symlink, and a `chown` by path follows one in
+ * the middle of it. The open refuses a link only at the end of the path and Node
+ * has no `openat()`, so what was opened counts only if every directory above it
+ * is still the one it was. See "A directory made as root is given away through a
+ * descriptor" in `../config/AGENTS.md` for what that leaves open.
+ */
+function makeOwned(
+  dest: string,
+  origin: Level,
+  owner: { gid: number; uid: number },
+  options: MakeDirectoryOptions
+): void {
+  const paths: string[] = [];
+  for (let path = dest; path !== origin.path && path !== dirname(path); path = dirname(path)) {
+    paths.unshift(path);
+  }
+
+  const above = [origin];
+  const made: { fd: number; stats: Stats }[] = [];
+  let intact = true;
+
+  try {
+    for (const path of paths) {
+      let isNew = true;
       try {
-        changeOwner(dest, uid, gid);
-        dest = dirname(dest);
-        st = lstatSync(dest);
+        mkdirSync(path, { ...options, recursive: false });
+      } catch (e: unknown) {
+        // already there, as a directory or a link to one, so not this call's to
+        // give away. Anything else at `dest` is the error it always was
+        const { code } = e as NodeJS.ErrnoException;
+        if (code !== 'EEXIST' || (path === dest && !statSync(path).isDirectory())) {
+          throw e;
+        }
+        isNew = false;
+      }
+
+      // once something has moved, the directories are still made and no more of
+      // them are given away
+      if (!intact) {
+        continue;
+      }
+
+      try {
+        if (!isNew) {
+          above.push({ path, stats: lstatSync(path) });
+          continue;
+        }
+
+        const fd = openSync(
+          path,
+          constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW
+        );
+        const stats = fstatSync(fd);
+        intact = above.every(isUnmoved) && stats.uid === (process.geteuid?.() ?? 0);
+        if (intact) {
+          made.push({ fd, stats });
+          above.push({ path, stats });
+        } else {
+          closeSync(fd);
+        }
       } catch {
-        break;
+        intact = false;
       }
     }
+
+    // the group is asked about as well as the owner: a directory just made as
+    // root is `0:0`, so `{ uid: 0, gid: 1000 }` matches on `uid` alone
+    for (const { fd, stats } of made) {
+      if (stats.uid !== owner.uid || stats.gid !== owner.gid) {
+        try {
+          fchownSync(fd, owner.uid, owner.gid);
+        } catch {
+          break;
+        }
+      }
+    }
+  } finally {
+    for (const { fd } of made) {
+      closeSync(fd);
+    }
   }
+}
+
+/** Whether a path still names the directory it did. */
+function isUnmoved({ path, stats }: Level): boolean {
+  const now = lstatSync(path);
+  return now.dev === stats.dev && now.ino === stats.ino;
 }

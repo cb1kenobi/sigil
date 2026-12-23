@@ -1273,6 +1273,31 @@ hold, and `Config.save()` is the one caller of all four.
   `sudo` the app's text can be written over the file it
   points at, which keeps its own owner and mode.
 
+- **A directory made as root is given away through a descriptor (SIG-1426).**
+  `mkdirOwnerSync()` made the tree and then ran `lchown()` on each new level by
+  path. `lchown()` refuses to follow a link only at the end of a path, so the
+  owner of the existing parent could replace a middle level with a symlink and
+  have the level below it, in another tree, handed to them. Reproduced on macOS
+  with the swap staged by the test. As root it now makes one level at a time,
+  opens each one it made with `O_DIRECTORY | O_NOFOLLOW`, and sets the owner with
+  `fchown()`. Node has no `openat()`, so the open can still be led through a
+  link, and what it opened is given away only if the directory the walk started
+  from and every level between are the same ones by device and inode, and if it
+  is owned by root. Once that fails, the rest are still made and stay root's. A
+  level `mkdir()` found already there is not this call's to give away, so a link
+  or a directory somebody else made is left alone.
+
+  **What this does not cover.** The check is by path too, so somebody who moves
+  a directory above away after the `mkdir()` and puts it back before the check,
+  between a handful of system calls, can still have a root-owned directory of
+  the same name handed to them. A directory made through a link swapped in
+  before its `mkdir()` stays, empty and root's. And a link that was there before
+  the call is followed, as a linked `~/.config` has to be: what is made through
+  it gets the owner of the last real directory above the link, wherever the
+  link points. Closing the first would take `openat()`, which is
+  `/proc/self/fd` on Linux only, or `process.chdir()` or `seteuid()`, which
+  change the whole process.
+
 - **It flushes the file and not the directory.** Without an `fsync()` the rename
   can be visible after a power loss while the data behind it is not, which is the
   truncated file this exists to prevent arriving by the other road. The
