@@ -144,7 +144,7 @@ export function App(): Element {
   onMount(() => app.input.focus.focus(rows[0]));
 ```
 
-Five things in there are worth reading twice:
+Six things in there are worth reading twice:
 
 - **`App` takes no props.** `useApp()` hands it the app it is running under:
   `input` is the router, and `exit()` ends the app. Call `useApp()` in the
@@ -363,7 +363,8 @@ terminal what it is, which a test terminal cannot answer.
 ## Starting from the scaffold
 
 `sigil new` writes this app for you. Answer yes to "Include a full-screen app
-(TUI)?", or pass `--tui`, and the app gets `src/ui/app.tsx`, a `test/tui.test.ts`
+(TUI)?", or pass `--tui`, and the app gets `src/ui/app.tsx` (`app.jsx` for a
+JavaScript app, and `app.ts` or `app.js` with `--syntax ui`), a `test/tui.test.ts`
 that runs it over a fake terminal like the one above, and a `dev` script that
 builds it and runs the bundle. A full-screen app is something a command does, so
 it is asked after whether the app has one command or several, and an app with
@@ -535,8 +536,9 @@ the delete's on No, because only the trash can be undone.
 
 **And offer the undo.** `trash()` resolves with where the item went, and that
 path with the one you handed it is what `restoreFromTrash()` takes to put the
-item back -- on every platform, macOS included, where the trash cannot be
-listed. Both examples keep the last item `t` moved and take it back on `u`,
+item back, as `restoreFromTrash({ original: file, path })` -- on every platform,
+macOS included, where the trash cannot be listed. It resolves with where the
+item is now. Both examples keep the last item `t` moved and take it back on `u`,
 listing `u` in the footer only while there is something to take back. A restore
 is refused while something has the item's name again, and the item stays in the
 trash, so `u` is still there to try once it has moved.

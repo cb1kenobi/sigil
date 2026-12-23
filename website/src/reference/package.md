@@ -32,7 +32,7 @@ sigil package [options] [dir]
 | `--no-clean` | `bool` | Keep what is already in the output directory |
 | `--no-shake` | `bool` | Keep every utility rule, rather than only the ones the source can name |
 | `--out [dir]` | `string` | Where the binaries go, relative to the app. Not where the build goes (default: release) |
-| `--runtime [runtime]` | `string` | Which runtime the binary embeds, as bun or node, optionally bun@1.3.14 |
+| `--runtime [runtime]` | `string` | Which runtime the binary embeds, as bun or node, optionally bun@1.3.14. There is no default: it asks at a terminal and stops anywhere else, unless sigil.json names one |
 | `--sign [identity]` | `string` | A codesigning identity for macOS. Ad-hoc by default, which is what makes it run |
 | `--target [target]` | `string` | A \<platform\>-\<arch\> to build for, repeatable. Defaults to this machine (may be repeated) |
 | `--format [name]` | `string` | Present the result in this format |

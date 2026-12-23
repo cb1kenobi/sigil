@@ -179,25 +179,29 @@ declaring both throws.
 
 ### Command properties
 
-| Property      | Type                               | Notes                                                          |
-| ------------- | ---------------------------------- | -------------------------------------------------------------- |
-| `alias`       | `string \| string[]`               | Additional names, left out of help                             |
-| `args`        | `(string \| Argument)[]`           | Positional arguments                                           |
-| `commands`    | `object \| string`                 | Subcommands, or a path to load them from                       |
-| `default`     | `boolean`                          | Runs when argv named no command — see below                    |
-| `desc`        | `string`                           | Description for help                                           |
-| `destructive` | `boolean`                          | It may delete or overwrite something — see below               |
-| `extensions`  | `Record<string, string \| object>` | Programs to mount, keyed by name — see below                   |
-| `format`      | `boolean \| string[]`              | Output formats this command presents — see below               |
-| `hidden`      | `boolean`                          | Omit from help; a `!` name prefix sets it too                  |
-| `hooks`       | `object`                           | `init`, `parse`, `help`, `afterRun`, `beforeError` — see below |
-| `idempotent`  | `boolean`                          | Running it again changes nothing more — see below              |
-| `load`        | `() => Promise<unknown>`           | The module as a function, for a bundled app                    |
-| `options`     | `object`                           | Options scoped to this command and its children                |
-| `passthrough` | `boolean`                          | Claims every token after its name — see below                  |
-| `path`        | `string`                           | A module to load the command from                              |
-| `readOnly`    | `boolean`                          | It changes nothing — see below                                 |
-| `run`         | `(state) => unknown`               | Handler invoked by `main()` when this command wins             |
+| Property      | Type                                   | Notes                                                                                        |
+| ------------- | -------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `alias`       | `string \| string[]`                   | Additional names, left out of help                                                           |
+| `args`        | `(string \| Argument)[]`               | Positional arguments                                                                         |
+| `commands`    | `object \| array \| string`            | Subcommands: a map, a list, or a path to load them from                                      |
+| `default`     | `boolean`                              | Runs when argv named no command — see below                                                  |
+| `desc`        | `string \| (() => string)`             | Description for help; a function for a translated one                                        |
+| `destructive` | `boolean`                              | It may delete or overwrite something — see below                                             |
+| `examples`    | `{ label, text } \| { label, text }[]` | Usage examples, printed in an `Examples:` block of its help                                  |
+| `extensions`  | `Record<string, string \| object>`     | Programs to mount, keyed by name — see below                                                 |
+| `feature`     | `string`                               | A feature the schema declares; off, the command does not exist                               |
+| `format`      | `boolean \| string[]`                  | Output formats this command presents — see below                                             |
+| `help`        | `string \| function`                   | Replaces the generated help screen — see below                                               |
+| `hidden`      | `boolean`                              | Omit from help; a `!` name prefix sets it too                                                |
+| `hooks`       | `object`                               | `init`, `parse`, `help`, `afterRun`, `beforeError`, `subcommandLoaded` — see [Hooks](#hooks) |
+| `idempotent`  | `boolean`                              | Running it again changes nothing more — see below                                            |
+| `load`        | `() => Promise<unknown>`               | The module as a function, for a bundled app                                                  |
+| `name`        | `string`                               | The name string; in a `commands` array it names the command, in a map it overrides the key   |
+| `options`     | `object`                               | Options scoped to this command and its children                                              |
+| `passthrough` | `boolean`                              | Claims every token after its name — see below                                                |
+| `path`        | `string`                               | A module to load the command from                                                            |
+| `readOnly`    | `boolean`                              | It changes nothing — see below                                                               |
+| `run`         | `(state) => unknown`                   | Handler invoked by `main()` when this command wins                                           |
 
 `readOnly`, `destructive` and `idempotent` are annotations: what running the
 command does, as its author says, for an agent or a person deciding whether to
@@ -228,6 +232,37 @@ the label or the `Alias:` block.
 The label lists the bare and `@` labels in the order the name string wrote
 them, so `'@ls, list'` is listed as `ls, list` although the command is named
 `list`.
+
+### Schema properties
+
+The schema is the root command, so it takes the command properties above that mean
+something on a root -- `desc`, `args`, `options`, `commands`, `run`, `hooks`,
+`extensions` and the `readOnly`, `destructive` and `idempotent` annotations -- and
+these of its own:
+
+| Property         | Type                                  | Notes                                                                                   |
+| ---------------- | ------------------------------------- | --------------------------------------------------------------------------------------- |
+| `name`           | `string`                              | The program's name, as usage lines and the `<NAME>_FEATURES` variable spell it          |
+| `version`        | `string \| () => string`              | Adds `-v, --version`; a function is called only when `--version` is used                |
+| `settings`       | `Settings`                            | See [Settings](#settings)                                                               |
+| `features`       | `Record<string, { desc?, default? }>` | The features a command, option or argument can be gated by; see [Features](features.md) |
+| `baseDir`        | `string`                              | What the schema's relative `commands` and `extensions` paths resolve against            |
+| `formats`        | `Record<string, (value) => string>`   | Serializers by the name `--format` takes; `json` is built in                            |
+| `topicSeparator` | `' ' \| ':'`                          | See [Topic separator](#topic-separator)                                                 |
+| `help`           | `boolean`                             | `false` adds neither `--help` nor the `help` command                                    |
+| `completion`     | `boolean`                             | `false` adds no `completion` command                                                    |
+| `schema`         | `boolean`                             | `false` adds no `schema` command                                                        |
+| `quiet`          | `boolean`                             | `false` adds no `-q, --quiet`                                                           |
+| `updateCheck`    | `boolean \| checker \| object`        | Say so when a newer version exists; see [the update check](update-check.md)             |
+| `locales`        | `Record<string, () => Promise<…>>`    | A catalog loader per locale; see [Translating](../README.md#translating)                |
+| `defaultLocale`  | `string`                              | The locale used when nothing else names one                                             |
+
+The schema's `hooks` take two more than a command's, `beforeParse` and `afterParse`; see
+[Hooks](#hooks). A `run` on the schema is what the app does when argv named no
+command, and it is how a single-command app is written: the schema's own `args` and
+`options` are that command's. It does so whether or not the schema also declares
+`commands`, and a `default` command, `--help` and `--version` outrank it. A schema
+that declares `commands` and no `run` prints the help screen when argv names none.
 
 ### Topic separator
 
@@ -815,17 +850,19 @@ even when a later one is missing.
 
 ### Argument properties
 
-| Property    | Type                    | Notes                                    |
-| ----------- | ----------------------- | ---------------------------------------- |
-| `choices`   | `unknown[]`             | Allowed values; validated when present   |
-| `complete`  | `function`              | Suggests values; never validates         |
-| `default`   | `unknown`               | Used when the argument is absent         |
-| `env`       | `string \| string[]`    | Environment fallback; first defined wins |
-| `multiple`  | `boolean`               | Collect into an array                    |
-| `name`      | `string`                | Required                                 |
-| `required`  | `boolean`               |                                          |
-| `transform` | `(value, state) => any` | Runs before coercion, on the raw input   |
-| `type`      | `DataType`              | Defaults to `string`                     |
+| Property    | Type                     | Notes                                                            |
+| ----------- | ------------------------ | ---------------------------------------------------------------- |
+| `choices`   | `unknown[]`              | Allowed values; validated when present                           |
+| `complete`  | `function`               | Suggests values; never validates                                 |
+| `default`   | `unknown`                | Used when the argument is absent                                 |
+| `desc`      | `string \| () => string` | Description for help                                             |
+| `env`       | `string \| string[]`     | Environment fallback; first defined wins                         |
+| `feature`   | `string`                 | A feature the schema declares; off, the argument is not declared |
+| `multiple`  | `boolean`                | Collect into an array                                            |
+| `name`      | `string`                 | Required                                                         |
+| `required`  | `boolean`                |                                                                  |
+| `transform` | `(value, state) => any`  | Runs before coercion, on the raw input                           |
+| `type`      | `DataType`               | Defaults to `string`                                             |
 
 ## Options
 
@@ -1195,21 +1232,25 @@ declared, `-vXY=z` sets `-v` and leaves the positional `-XY=z`.
 
 ### Option properties
 
-| Property    | Type                    | Notes                                       |
-| ----------- | ----------------------- | ------------------------------------------- |
-| `alias`     | `string \| string[]`    | Extra short or long names                   |
-| `choices`   | `unknown[]`             | Allowed values; the format needs a hint     |
-| `complete`  | `function`              | Suggests values; the format needs a hint    |
-| `default`   | `unknown`               | Used when absent                            |
-| `desc`      | `string`                | Description for help                        |
-| `env`       | `string \| string[]`    | Environment fallback; first defined wins    |
-| `hidden`    | `boolean`               | Omit from help                              |
-| `hint`      | `string`                | Renames the format's own hint               |
-| `multiple`  | `boolean`               | Repeatable; collects into an array          |
-| `negate`    | `boolean`               | Force or suppress negation                  |
-| `required`  | `boolean`               | Option must be present                      |
-| `transform` | `(value, state) => any` | Runs before coercion, on the raw input      |
-| `type`      | `OptionDataType`        | Defaults to `bool` for flags, else `string` |
+| Property    | Type                     | Notes                                                                                          |
+| ----------- | ------------------------ | ---------------------------------------------------------------------------------------------- |
+| `alias`     | `string \| string[]`     | Extra short or long names                                                                      |
+| `choices`   | `unknown[]`              | Allowed values; the format needs a hint                                                        |
+| `complete`  | `function`               | Suggests values; the format needs a hint                                                       |
+| `default`   | `unknown`                | Used when absent                                                                               |
+| `desc`      | `string \| () => string` | Description for help                                                                           |
+| `env`       | `string \| string[]`     | Environment fallback; first defined wins                                                       |
+| `feature`   | `string`                 | A feature the schema declares; off, the option is refused                                      |
+| `format`    | `string`                 | The format string, for a declaration that is not under it as a key (`options.add({ format })`) |
+| `group`     | `string`                 | Lists it under its own heading; see [Option groups](#option-groups)                            |
+| `hidden`    | `boolean`                | Omit from help                                                                                 |
+| `hint`      | `string`                 | Renames the format's own hint                                                                  |
+| `multiple`  | `boolean`                | Repeatable; collects into an array                                                             |
+| `name`      | `string`                 | The destination's base name, in place of the format's first long name                          |
+| `negate`    | `boolean`                | Force or suppress negation                                                                     |
+| `required`  | `boolean`                | Option must be present                                                                         |
+| `transform` | `(value, state) => any`  | Runs before coercion, on the raw input                                                         |
+| `type`      | `OptionDataType`         | Defaults to `bool` for flags, else `string`                                                    |
 
 ## Data types
 
@@ -1224,6 +1265,10 @@ declared, `-vXY=z` sets `-v` and leaves the positional `-XY=z`.
 | `json`   | valid JSON                                      | `unknown` |
 | `count`  | flags only; counts occurrences                  | `number`  |
 | `auto`   | guesses bool, then date, then number, JSON      | varies    |
+
+The parser's coercion is published as `@ttylabs/sigil/coerce` (`transformValue()`,
+`envValue()`, `daysInMonth()`), for code that has to agree with it; see
+[`sigil/coerce`](../README.md#sigilcoerce).
 
 `string` is the default. `auto` is opt-in because its guesses are lossy —
 it turns `007` into `7` — and because it makes static types unusable.
@@ -1298,9 +1343,10 @@ as true.
 
 For each option and argument, the first defined source wins:
 
-1. A value parsed from `argv`
-2. `env`
-3. `default`
+1. A value from `main({ input })`, when one was passed
+2. A value parsed from `argv`
+3. `env`
+4. `default`
 
 String values from `argv`, `env`, and string `default`s are all coerced to the
 declared type. Non-string defaults are passed through untouched, so
@@ -1365,16 +1411,37 @@ export default {
 };
 ```
 
-| Setting                    | Default | Effect                                                      |
-| -------------------------- | ------- | ----------------------------------------------------------- |
-| `allowExtraArguments`      | `false` | Permit arguments after `--`                                 |
-| `allowUnexpectedArguments` | `false` | Permit undeclared positional arguments                      |
-| `allowUnknownOptions`      | `true`  | Collect undeclared options instead of throwing              |
-| `assertCwd`                | `true`  | Fail early if the working directory is gone                 |
-| `crashes`                  | —       | What a crash prints: `'stack'`, or one generic `'message'`  |
-| `errorHandler`             | —       | `false` to rethrow, or a function to render errors yourself |
-| `helpExitCode`             | `0`     | Exit code `main()` sets after printing help                 |
-| `suggestions`              | `true`  | Offer the nearest command or option a typo missed           |
+| Setting                    | Default           | Effect                                                                     |
+| -------------------------- | ----------------- | -------------------------------------------------------------------------- |
+| `allowExtraArguments`      | `false`           | Permit arguments after `--`                                                |
+| `allowUnexpectedArguments` | `false`           | Permit undeclared positional arguments                                     |
+| `allowUnknownOptions`      | `true`            | Collect undeclared options instead of throwing                             |
+| `assertCwd`                | `true`            | Fail early if the working directory is gone                                |
+| `crashes`                  | —                 | What a crash prints: `'stack'`, or one generic `'message'`                 |
+| `errorHandler`             | —                 | `false` to rethrow, or a function to render errors yourself                |
+| `featuresEnv`              | `<NAME>_FEATURES` | The environment variable holding the feature list, or `false` to read none |
+| `helpExitCode`             | `0`               | Exit code `main()` sets after printing help                                |
+| `suggestions`              | `true`            | Offer the nearest command or option a typo missed                          |
+
+### The rest of what `main()` takes
+
+Beside `schema` and `settings`, `main()` takes these, all optional:
+
+| Option                     | Effect                                                                                                                  |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `argv`                     | The tokens to parse; defaults to `process.argv.slice(2)`                                                                |
+| `input`                    | Values for the command's options and arguments as data, keyed by destination; see below                                 |
+| `importModule`             | Imports each module the app declared, in place of `import()`; for a test whose runner compiles what node cannot         |
+| `stdout`, `stderr`         | Where this call writes help, `--version`, a formatted result and a rendered error, in place of the process's            |
+| `locale`                   | The locale to render the framework's own messages in, outranking every environment variable                             |
+| `config`, `decideFeatures` | Where a feature reads `features.<name>` from, and a function that decides features in code; see [Features](features.md) |
+
+`input` is for a caller that holds a tool call's arguments as JSON, such as an MCP
+server, and would otherwise turn them back into argv, which cannot say a positional
+that starts with a dash. Each value is judged as a typed one is -- against the
+declared type, then `choices` and the required checks -- and a key nothing declares is
+an `unknown-option` usage error. It outranks argv, the environment and a `default`
+for its destination. The [README](../README.md#mainopts) has the rest.
 
 ## Sharing options between commands
 
@@ -1529,7 +1596,7 @@ await main({
 
 ```
 $ mycli build --help
-Usage: mycli build <entry>
+Usage: mycli build [options] <entry>
 
 Compile the project
 
@@ -1537,7 +1604,8 @@ Arguments:
   <entry>
 
 Global options:
-  -h, --help  Show help for a command
+  -h, --help   Show help for a command
+  -q, --quiet  Suppress progress, not results
 ```
 
 `help [command...]` answers the same question from the other direction, and takes
@@ -1557,6 +1625,9 @@ Nothing is added over the top of a declaration.
 | a `help` command | no `help` command from here; the app's runs              |
 | `help: false`    | nothing at all                                           |
 
+`--quiet` follows the same rule, and is off with `quiet: false`. `-v, --version` is added only
+when the schema declares a `version`, and is answered before anything runs.
+
 An app that declares `--help` itself is responsible for what `--help` does, which
 is the only reading of a declaration that means anything. Its value reaches
 `argv` like any other option's.
@@ -1567,8 +1638,9 @@ it; the parser reads the flag off `state.$` instead.
 
 ### The completion command
 
-A schema also gets a `completion` command, which prints a shell completion
-script for bash or zsh. The same rules apply: an app that declares its own
+A schema also gets a `completion` command. Given `bash` or `zsh` it prints a shell
+completion script; run bare on a terminal it asks which shell and installs one. The same
+rules apply: an app that declares its own
 `completion` keeps it, and `completion: false` adds nothing.
 
 ```
@@ -1876,7 +1948,7 @@ escaped) is a crash, and is printed by how the app runs ([below](#a-crash)).
 `errorHandler()` sets `process.exitCode` rather than calling `process.exit()`,
 so buffered stdout still flushes. The code is `1`, unless the thrown value
 carries an `exitCode` that is an integer from 0 to 255 — an explicit `0`
-included, which is how a future `--help` short-circuit will exit cleanly. A
+included. A
 `UsageError` carries an `exitCode` of `2`, which is why the run above exits
 with it, and a plain `CLIError` carries `1`.
 Anything that is not an `Error` renders too: a thrown string, an object with a
@@ -2132,9 +2204,8 @@ await main({
 
 ### Rendering more than the message
 
-`errorHandler(err, opts)` takes a `render` function — this is the seam the
-Phase 3 help and ANSI work plugs into, once there is a usage line to print and
-color to print it in:
+`errorHandler(err, opts)` takes a `render` function, which is how an app adds a usage
+line or color to what is printed:
 
 ```js
 import { errorHandler, renderError } from '@ttylabs/sigil';
@@ -2428,9 +2499,14 @@ a `run()`, though `beforeError` hooks are given the one the parse died with.)
 | `cmd`         | The innermost matched or default command, if any                                                       |
 | `contexts`    | The context chain, innermost first                                                                     |
 | `env`         | The environment used for fallbacks                                                                     |
+| `format`      | The output format argv selected, by name; set only when a command that opted in was asked for one      |
+| `help`        | Set when argv asked for help: `--help`, `-h` or the `help` command                                     |
+| `input`       | The `input` `main()` was given, as passed                                                              |
+| `quiet`       | Set when argv asked for no progress                                                                    |
 | `passthrough` | What followed a [passthrough](#a-command-that-claims-the-rest-of-argv) command's name; unset otherwise |
 | `schema`      | The schema, exactly as it was given                                                                    |
 | `settings`    | The settings in effect: the schema's, with the call's laid over them                                   |
+| `version`     | The version to print, set when argv asked for it; `main()` writes it and runs nothing                  |
 
 Each entry in `$` is classified as one of `Command`, `Option`, `UnknownOption`,
 `Extra`, `Passthrough` or `Unknown`, the last being a positional value.

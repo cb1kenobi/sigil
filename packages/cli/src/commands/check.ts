@@ -92,7 +92,7 @@ const check: AnyCommand = command({
       desc: "The module declaring the app's schema, when the conventions find the wrong one",
     },
     '--tree': {
-      desc: 'Print the command tree as it resolved',
+      desc: 'Print the command tree as it resolved. Not with --json or --format',
       type: 'bool',
     },
   },

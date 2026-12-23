@@ -95,7 +95,8 @@ return ui`
     `;
 ```
 
-A failed refresh is an answer too, so the error replaces the table and the next `r` clears it. For a
+A failed refresh is an answer too, so the error replaces the table, and it stays up while the next
+`r` loads until that load answers. For a
 refresh that should keep the rows and say it failed beside them, leave `error` out and read
 `packages.error()` in the children.
 

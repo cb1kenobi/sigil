@@ -130,7 +130,7 @@
         "type": "string"
       },
       {
-        "description": "",
+        "description": "Parser and runtime settings for this call; see `Settings`.",
         "name": "settings",
         "optional": true,
         "type": "Settings"

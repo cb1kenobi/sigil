@@ -115,6 +115,7 @@ const GUIDES: Record<(typeof GUIDE_SLUGS)[number], CorpusId> = {
   extensions: 'toolchain',
   'installing-extensions': 'toolchain',
   'native-addons': 'toolchain',
+  packages: 'toolchain',
   'sigil-json': 'toolchain',
 };
 

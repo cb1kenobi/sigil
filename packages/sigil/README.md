@@ -2906,8 +2906,8 @@ _inside_ an array is data and is kept.
 
 A JSON or YAML file hands back `true`, `8080` and `{...}` already typed, so
 `transformValue()` — which turns a _string_ into a value — is the wrong function
-for it. `checkValue(value, type)` sits beside it and reads the same vocabulary:
-a string goes straight to `transformValue()`, and anything else is validated
+for it. `checkValue(value, type)`, which the package keeps to itself, sits beside it and
+reads the same vocabulary: a string goes straight to `transformValue()`, and anything else is validated
 against the type.
 
 Coercing the string is what makes a format with no scalar kind but a string work
@@ -3497,6 +3497,38 @@ hexChannels('f00'); // [255, 0, 0]
 hexChannels('ff00'); // undefined
 ```
 
+**Style names and the level.** The properties of a chain are the modifiers (`reset`, `bold`,
+`dim`, `italic`, `underline`, `inverse`, `hidden`, `strikethrough`, `overline`), the eight
+colors `black` to `white`, their `Bright` forms (`redBright`, with `gray` and `grey` for
+`blackBright`), and a `bg` form of each of those (`bgRed`, `bgRedBright`, `bgGray`). `hex()`
+and `bgHex()` take `#rgb` or `#rrggbb`, with or without the `#`, and throw
+`Invalid hex color "zz"` for anything else. `ansi.level` is `0` for no sequences at all, `1`
+for the basic 16 colors, `2` for the 256-color palette and `3` for truecolor. It is read
+when text is rendered, so a color written at a level the terminal cannot show is downsampled
+rather than written: `rgb(255, 0, 0)` is `ESC[38;2;255;0;0m` at level 3, `ESC[38;5;196m` at 2
+and `ESC[91m` at 1, and at 0 the text comes back unchanged. Assigning a level overrides
+detection, assigning `undefined` restores it, and any other value than 0 to 3 throws
+`Invalid color level "7"; expected 0, 1, 2, or 3`. `ansi` is bound to `process.stdout`; for
+output going to `process.stderr` build a styler of its own with `createAnsi({ stream })`.
+
+`ESC` and `CSI` are the two introducer characters as strings: `ESC` is U+001B and `CSI` is
+the single-byte C1 form of `ESC [`, U+009B. `supportsHyperlinks()` is `supportsColor()`'s
+counterpart for OSC 8 links, and takes the same options. This module only detects: a link is
+written by a `text()` element's `href` (see `sigil/element`) or by `markdown()`.
+`FORCE_HYPERLINK` decides it
+outright (`0` or `false` is no, anything else is yes); otherwise it is no for a stream that
+is not a TTY, under `TERM=dumb`, inside tmux or screen and in CI, and yes only for a
+terminal known to draw them, such as iTerm2 3.1 and later, WezTerm, Ghostty, kitty, Windows
+Terminal, VS Code 1.72 and later, foot and the VTE family. An unknown terminal is a no.
+
+```js
+import { supportsHyperlinks } from '@ttylabs/sigil/ansi';
+
+supportsHyperlinks({ env: { FORCE_HYPERLINK: '1' } }); // true
+supportsHyperlinks({ env: { TERM_PROGRAM: 'ghostty' }, isTTY: true }); // true
+supportsHyperlinks({ env: {}, isTTY: true }); // false: an unknown terminal
+```
+
 **The types.** `Styler` is what `ansi` and every link of a chain is: callable with the text
 to style, with a method for each color that takes arguments (`hex()`, `rgb()`, `ansi256()` and
 their `bg` forms) and a property for every `StyleName`, each of them another `Styler`; `Styles` is that map of
@@ -3562,6 +3594,26 @@ and `active`.
 Wrapping is ANSI-aware and grapheme-aware: a style open at a line break is
 closed and reopened, so a background color never bleeds into the margin.
 
+A few rules the options leave implicit. `indent` goes in front of every line and counts
+against `width`; `hangingIndent` is added to every line after the first line of the output
+(not of each paragraph), which is what a term and its wrapped definition need. A word too
+long for a line is broken across lines unless `hard: false`, which lets it overflow a line of
+its own. Newlines already in the text are kept and each line is wrapped on its own, a tab is
+treated as one space, and trailing blanks are dropped from every line while leading ones are
+kept as indentation. A width that is `NaN`, zero or negative holds nothing and gives `''`, and
+`Infinity` wraps nothing.
+
+```js
+wrap('see /very/long/path/name/here ok', { width: 10, hard: false });
+// see
+// /very/long/path/name/here
+// ok
+wrap('term: some definition words here', { width: 14, hangingIndent: 2 });
+// term: some
+//   definition
+//   words here
+```
+
 `isBreakSpace(text)` says where `wrap()` breaks, for code that lays out cells of
 its own. A line breaks at U+0020 and a tab and nowhere else, so
 a no-break, figure, narrow no-break or ideographic space belongs to the word beside
@@ -3597,14 +3649,17 @@ line of only blanks, or nothing, while a style is open, which comes out as the
 style), and with one neither spelling is, so wrap the whole text or cut inside a paragraph. And a row
 that begins with a sequence in the middle of a word can only be made by a
 character wider than the room (`日` where there is one column), and starting there
-reads the sequence as indentation. See `createStreamWrapper()` for the caller this
+reads the sequence as indentation. See `createStreamWrapper()`, from `sigil/components`, for the caller this
 is written for.
 
 `truncate(text, width, mode, { ascii })` cuts a line to a width and marks the cut with
 `ELLIPSIS`, `…`, or with `ASCII_ELLIPSIS`, `...`, when `ascii` is set, for a component
 drawing where `…` cannot be trusted. The three dots are kept back from the width the way
 the one column of `…` is, so a width of three is the dots alone and a narrower one is
-clipped.
+clipped. `mode` is where the mark goes -- `'ellipsis'` (the default), `'ellipsis-start'`,
+`'ellipsis-middle'`, or `'clip'`, which cuts and marks nothing -- and the result is never
+wider than `width`, though a wide character that would straddle the edge is dropped, so it
+may be a column narrower.
 
 ```js
 import { ASCII_ELLIPSIS, truncate } from '@ttylabs/sigil/wrap';
@@ -3656,6 +3711,14 @@ graphemes('á日🇯🇵'); // ['á', '日', '🇯🇵']
 unicodeVersion; // '17.0.0'
 ```
 
+`stringWidth()` strips escape sequences before measuring, so styled text measures as its
+visible text, and it counts a tab and a newline as zero: they have an effect rather than a
+width, so measure one line at a time and expand tabs first. `graphemeWidth(cluster)` measures
+one cluster as `graphemes()` splits it, and pass it exactly one: a string of several is read as
+a whole, so `'ab'` is 2 and a joiner and a pictograph anywhere in it make it an emoji. An emoji
+cluster is two columns however many characters it holds; anything else is the sum of its parts,
+so a spacing vowel sign takes a column of its own and `का` is two columns.
+
 `charWidth(codePoint)` is the lookup under `stringWidth()`: how many columns one
 code point takes on its own, 0, 1 or 2. It knows nothing about the cluster the code
 point may belong to -- each part of a joined emoji measures by itself, and
@@ -3700,6 +3763,32 @@ tab measures nothing and draws a space; and `toDisplayLine(s)` is the same on
 one line, each line break a space, which is what a table cell or a prefix
 beside a message wants -- a cell two lines tall pushes every row after it down
 by one.
+
+`renderToString(root, { width })` lays a tree out and reads it back as one string of styled
+lines, joined by newlines with no trailing one; `renderToLines()` takes the same options and
+answers with the array. It needs no terminal, so it is how to draw an element tree into a
+log, a file or a test. `width` is required and `height` defaults to what the tree measures.
+`colorLevel` defaults to truecolor, so pass `0` when writing to something that is not a
+terminal, and `cascade` and `colorScheme` bring stylesheets and a light or dark background
+(with none, only props and inheritance apply).
+
+```js
+import { box, renderToString, text } from '@ttylabs/sigil/element';
+
+renderToString(box({ border: 'round' }, text('hi')), { colorLevel: 0, width: 8 });
+// ╭──────╮
+// │hi    │
+// ╰──────╯
+```
+
+For a clipping box (`overflow: scroll`), `scrollRange(viewport)` is the largest `{ x, y }`
+offset it may take, read off the arranged tree, so it is `{ x: 0, y: 0 }` until something has
+been laid out. `scrollBy(viewport, dx, dy)` scrolls by a relative amount clamped to that range
+and answers whether the offset moved. `scrollIntoView(element, { margin })` scrolls every
+clipping ancestor until the element is on screen, keeping `margin` cells visible past it, and
+answers whether anything scrolled right then; it reads where the element is from the last
+arrange, so it also asks the frame to look again after the next layout.
+`noSize()` is the `measure` of a `raw` element that takes no room of its own.
 
 `paragraph(runs, props?)` is one block of prose. A `text` wears one style, so
 three of them in a row wrap as three boxes; a paragraph is a wrapping row of
@@ -3882,14 +3971,27 @@ Each shape above is exported as a type.
 ### `sigil/template`
 
 The `ui` tag: a template written as a tagged string, which builds the same element tree the JSX
-frontend does and needs no build step. It is what `sigil new --tui` writes when you do not choose
-JSX.
+frontend does and needs no build step. It is what `sigil new --tui --syntax ui` writes;
+`--syntax` defaults to `jsx`.
 
 ```js
 import { ui } from '@ttylabs/sigil/template';
 
 const view = ui`<box class="row"><text>${() => count.get()} items</text></box>`;
 ```
+
+The syntax is the JSX one, with `${}` as the only interpolation. A **function** under a prop or
+as a child is reactive and a value is static: `${() => count.get() * 2}` follows `count`,
+`${count.get()}` is a snapshot, and a `State` itself is neither (it is an object, and is written
+out as `[object Object]`). A host element is written bare, `<box>`, `<text>`, `<raw>`; a
+component is interpolated, `<${Panel} title="hi" />`, because a tag function has no scope to
+look a name up in. Whitespace follows JSX: each line loses the indentation that is only there
+because the template spans lines, blank lines go, and what is left joins with one space, so
+`hello` and `world` on two lines read `hello world`. In a `<text>`, `false`, `true`, `null` and
+`undefined` draw nothing and `0` draws `0`, so `${ready && 'ready'}` is empty when it is false.
+An element inside a `<text>` and any child of a `<raw>` are refused with `SIGIL_NO_CHILDREN`.
+JSX is the canonical syntax, since an editor can check its props; the tag exists because Node's
+type stripping does not read JSX, so a command module can use it with no build step.
 
 `sigil build` compiles these templates ahead of time, and the compiled code calls seven helpers
 that this entry also exports. They are listed [at the end](#used-by-compiled-output) and an app
@@ -4068,7 +4170,15 @@ result.children[1].box; // { x: 11, y: 0, width: 29, height: 3 }
 | `clampSize(value, min, max)`                             | A size held between its minimum and maximum, the minimum winning where they conflict, as in CSS, and never negative                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `borderCells(style)`                                     | How many cells a border takes on each edge: one, or none                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 
-`Box`, `LayoutNode`, `LayoutOptions`, `LayoutResult` and `Measurement` are the types.
+`Box`, `LayoutNode`, `LayoutOptions`, `LayoutResult` and `Measurement` are the types. A
+`LayoutResult` is `{ box, content, children, node }`: `box` is the border box, `content` the
+area inside padding and border where the children were placed, and `node` the `LayoutNode` it
+was made from. `resolveLength()` takes the `Length` a style holds, `{ type: 'cells' | 'percent'
+| 'auto', value }`. A size to `measureSubtree()` is a whole number, so for "as wide as it
+likes" pass a large one and not `Infinity`, which is a `SIGIL_LAYOUT_SIZE` error; a tree
+nested too deeply for the call stack is a `RangeError` as well. Which style properties the
+engine reads (`flex-direction`, `flex-wrap`, `gap`, `justify-content`, `position`, `order` and
+the rest) is the property table under [`sigil/style`](#sigilstyle).
 
 A `measure` is called with the width on offer and returns `{ width, height }`, with
 `minWidth` and `minHeight` for the narrowest and shortest the content can be without
@@ -4090,9 +4200,14 @@ await resolveHelp(state); // fires the command's help hooks, then renders
 renderHelp(state, { width: 100 }); // renders a context chain directly
 ```
 
-`HelpOptions` takes `ansi`, `gap`, `indent`, `maxLabel`, `name`, `sections`,
-and `width`. `heading(title)` is a section heading with its punctuation included,
-so the colon is part of the one string a translation can change.
+`HelpOptions` takes `gap` (2), `indent` (2), `maxLabel` (28, the widest a label
+column gets before descriptions start on their own lines), `name`, `sections` and
+`width` (the terminal's), and the styling options of anything drawn as a string:
+`ansi`, `colorLevel`, `colorScheme`, `reducedMotion`, `theme` and `sheets`.
+`helpView(target, opts)` is the same screen as an element tree, which `renderHelp()`
+renders, for a caller that wants to lay it out itself. `heading(title)` is a
+section heading with its punctuation included, so the colon is part of the one
+string a translation can change.
 
 `renderHelp()` takes a `HelpTarget`, which is no more than `{ contexts, schema? }`: the
 command chain, innermost first, ending at the schema's root, and the schema for the
@@ -4103,7 +4218,7 @@ registry so that a negated flag is paired with its twin as the command's own are
 build one: a command's `help` hook contributes sections with `sections.add()`, shown under
 Hooks above, and `sections` here is for handing back sections a help hook already built.
 
-Five of help's own rules are published for anything else that lists a command:
+Three of help's own rules are published for anything else that lists a command:
 `formatValue(value)` is how a default or a choice reads in help -- a string as it
 stands unless that would show nothing or hide where it ends, anything else as
 JSON, and what JSON cannot write as itself -- and `listedSpellings(opt)` is the
@@ -4193,6 +4308,17 @@ locale(); // 'de', or undefined for English
 See [Translating](#translating). Also `loadCatalog()`, `resolveLocale()`,
 `normalizeLocale()`, `localeChain()`, `templateKey()` and `loadMountedCatalog()`.
 
+The locale rules `main()` follows are functions of their own. `normalizeLocale(raw)`
+turns an environment value or a tag into a BCP 47 tag (`de_DE.UTF-8` is `de-DE`) and
+answers `undefined` for English, which is `C`, `POSIX` and nothing. `resolveLocale(env,
+explicit?, fallback?)` reads the order in [Which locale](#which-locale) from the `env` it is
+given and returns that tag. `localeChain(tag)` is the tags to try for a canonical one,
+most specific first (`de-DE` is `['de-DE', 'de']`). `loadCatalog(locales, env?, explicit?,
+fallback?)` resolves the locale and loads its catalog once, which `main()` does ahead of
+`parse()`; `setLocale()` is the later change. `templateKey(cooked, raw)` is the key a
+`__` template makes from its literal parts, the same rule `sigil check` reads an app's keys
+with.
+
 **The types.** A `Catalog` is flat and keyed by the English sentence: `Record<string, string |
 PluralForms>`, with `{0}` and `{1}` where the values go. A `PluralForms` has one string for each
 `PluralCategory` the locale uses -- `'zero' | 'one' | 'two' | 'few' | 'many' | 'other'` -- and
@@ -4260,6 +4386,17 @@ claim.release();
 
 Nothing is installed on the process until there is something to put back, so
 importing this does not give every CLI a signal handler.
+
+The other modes the terminal switches on are the same shape as `hideCursor()` and
+`setRawMode()`: `enterAltScreen()`, `enableBracketedPaste()`, `enableMouse({ motion? })`
+and `enableKeyboardProtocol()` each write their sequence, register its partner
+(`leaveAltScreen()`, `disableBracketedPaste()`, `disableMouse()`,
+`disableKeyboardProtocol()`) for `restore()` to run, and return whether **this call**
+did the work. `false` means something had already, or there is no terminal, and the
+caller owes no matching call -- so a prompt inside a full-screen app does not undo
+what the app turned on. `restore()` writes the partners in the reverse order and is
+idempotent. `writeStatus(line)` writes a line to stderr that stays above whatever
+holds the live region, and is `writeErr()` when nothing does.
 
 `Terminal` is the type of `terminal` and of what `createTerminal(options)` returns,
 and `TerminalOptions` is what that takes -- `stdout`, `stderr`, `stdin`, `env`,
@@ -10133,6 +10270,28 @@ above. `DEFAULT_STYLE` is the style of a cell nothing has styled: no colour of e
 attributes and no link. It is frozen, and it is what a `StyleTable` holds at index `0`, so
 `styles.intern({})` is always `0`.
 
+A `paint()` callback is handed a `Painter`, whose calls are:
+
+| Call                                          | What it does                                                                                                                                          |
+| --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `text(x, y, text, style?)`                    | Paints one row of plain text and returns the columns it used. A glyph with a `DEFAULT_COLOR` background keeps the background already in that cell     |
+| `fill(x, y, width, height, style?, cluster?)` | Fills a rectangle, with a blank unless `cluster` says otherwise. Unlike `text()`, a fill is a background, so it replaces what was under it            |
+| `overlay(x, y, length, transform)`            | Restyles a run of cells already painted: `transform(style, x, y)` returns the style to leave, or `undefined` to leave a cell alone. Selection uses it |
+| `clip(box, draw)`                             | Runs `draw` with every cell outside `{ x, y, width, height }` left alone. Clips nest by intersection                                                  |
+| `inside(x, y)`                                | Whether a write there would land: on the grid and inside the clip                                                                                     |
+| `backgroundAt(x, y)`                          | The background already in a cell, `DEFAULT_COLOR` where there is none, for something blending over it                                                 |
+| `cursor(x, y, { shape?, blink? })`            | Asks for the terminal's own cursor at a cell once the frame is on screen: `shape` is `'block'` (the default), `'bar'` or `'underline'`. The last wins |
+
+`ATTR` is the attribute bitmask: `bold` 1, `dim` 2, `italic` 4, `underline` 8, `inverse` 16,
+`hidden` 32, `strikethrough` 64 and `overline` 128, with `none` 0, so `ATTR.bold | ATTR.italic`
+is both. `selectedStyle(style)` is the style a selected cell is shown in, which is reverse video
+**toggled** rather than set, so a cell already drawn inverse comes out un-inverted and the
+highlight is visible on every cell. `seeded(seed)` is a small deterministic generator of
+fractions in `[0, 1)` (a `Random`), which `dissolveMask()` and the other mask generators accept
+in place of `Math.random` so a run can be reproduced. It starts small: the first draw is nearly
+linear in the seed, so one generator across a loop is the shape to copy, not a fresh one per
+round.
+
 #### Styles
 
 A cell's style is a foreground, a background, and a bitmask of attributes.
@@ -10938,6 +11097,8 @@ process.exitCode = await runApp(App, { sheets: ['.title { font-weight: bold }'] 
 | `quitKey`                      | `'q'`         | The key that ends it with 0, as a `fallback()`: a focused field that takes `q` keeps it. `false` binds nothing                                       |
 | `console`                      | `true`        | Captures `console.*` while it runs, into `app.logs`; `false` leaves the console alone                                                                |
 | `mouse`                        | off           | `true`, or `{ motion: true }` for `:hover`                                                                                                           |
+| `keyboard`                     | off           | Asks for keys the legacy encoding cannot tell apart, Shift-Enter above all, if the terminal says it can send them                                    |
+| `paste`                        | on            | Whether a paste arrives whole, rather than as the keys it is made of                                                                                 |
 | `detect`                       | `true`        | Asks the terminal for its colour depth once the app is up (`{ background: true }` adds the background); a `colorLevel` the app named is never raised |
 | `onError`                      | one line      | Where a failure goes; by default one line on stderr, after the screen is back                                                                        |
 | `terminal`, `stdin`, `backend` | the process's | Injected for a test or an unusual destination                                                                                                        |
@@ -11177,6 +11338,18 @@ load starts in the app's scope, and unmounting aborts the one in flight.
 `enableSelection()` wires a drag over the painted frame to the input router and the
 clipboard.
 
+Four more exports are for a component of your own. `useFeature(name)` is a
+[feature](#features) as a read-only `Computed<boolean>` that follows `setFeature()`
+and a watched config, and stops following when the component unmounts; a name nothing
+declares is always `false`. `trackedRaw(options, props)` takes what `raw()` takes, but
+what its paint and its measure read through `get()` is what it is repainted and laid
+out again for, so no effect has to sit beside it. `createBranch()` makes a child owner
+and its disposer, which is what `Show` and `For` mount a branch into. `MAX_TIMER_DELAY`
+(2^31 - 1 ms) is the longest a `setTimeout()` can wait; a longer delay fires at once, so
+a timer that may be longer waits in pieces. `COMPONENT_NAMES` is the framework's own
+component names, for a bundler's `mangle.reserved`, so an owner path in an error still
+reads `<For>`; `sigil build` passes it for you.
+
 #### The types
 
 - `Component<P>` is `(props: P) => Element`: a function of props that builds one element, once.
@@ -11256,10 +11429,12 @@ rather than CSS-shaped — `border-style` names a box-drawing set (`single`,
 `double`, `round`, `bold`, `ascii`) rather than a rendering mode, because which
 characters to draw with is the only question a terminal border has.
 
-`position` takes `static` and `relative`, and `absolute` is an error rather than
+`position` takes `static`, `relative`, `absolute` and `fixed`; `sticky` is an error rather than
 a keyword that parses and lays out in flow anyway. A `relative` box is offset by
-its insets from where the flow put it, without moving anything else; the insets
-are read nowhere else, which is CSS and is why `position` starts at `static`.
+its insets from where the flow put it, without moving anything else. An `absolute` box is
+taken out of the flow and takes no space, and is placed by its insets inside the padding box of
+the nearest positioned ancestor; a `fixed` box is placed against the root, which is the screen.
+An inset on a `static` box does nothing, which is CSS and is why `position` starts at `static`.
 
 #### One unit, and it is a cell
 
@@ -11684,8 +11859,9 @@ and quiet is `setQuiet()` and `resolveOutput()`, under [`--quiet`](#--quiet-noth
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------ |
 | `forcedScheme(env)`          | `light` or `dark` from `SIGIL_COLOR_SCHEME`, the one answer nothing overrules; `undefined` for anything else |
 | `schemeFromTerminalEnv(env)` | The scheme `COLORFGBG` implies, which is a hint: often stale, and wrong under tmux                           |
+| `schemeFromEnv(env)`         | Both in that order: what `SIGIL_COLOR_SCHEME` said, else what `COLORFGBG` implies, else `undefined`          |
 
-Both take the environment to read, which is `process.env` by default, so a test never reads the
+All three take the environment to read, which is `process.env` by default, so a test never reads the
 machine's.
 
 #### The utility sheet
@@ -11803,6 +11979,25 @@ plain rule in an app's own sheet beats a default with no `!important`. Reach for
 `frameworkSheet()` to build a `Cascade` of your own under the defaults, and for
 `themedCascade({ theme })` when what you want is the defaults with a theme between them
 and the app; `FRAMEWORK_CSS` is for showing or checking the defaults.
+
+`themedCascade()` takes `StyledOptions`, which is `ThemeOptions` plus how the output is read:
+`colorScheme` (`light` or `dark`, defaulting to `SIGIL_COLOR_SCHEME`, then `COLORFGBG`, then
+dark), `colorLevel` (defaulting to the level of `ansi`, or of the styler passed as `ansi`) and
+`reducedMotion` (defaulting to `SIGIL_REDUCED_MOTION`). `parseTheme(css)` reads a theme's source
+into a `Stylesheet` at origin `theme`, which is what `theme: string` does for you.
+`TOKEN_ROLE` is the `ReadonlyMap` from a syntax token name to the role it draws in, which is how
+a theme colours highlighted code without the highlighter knowing a colour: a component puts
+`sigil-token-<token>` on the cells and, for the tokens in the map, the role beside it, so
+`keyword` is `sigil-accent`, `comment` is `sigil-muted` and `string` is `sigil-success`. Recolor the
+role to move every token that wears it, or write a rule on `.sigil-token-keyword` for that token
+alone.
+
+```js
+import { themedCascade, TOKEN_ROLE } from '@ttylabs/sigil/theme';
+
+TOKEN_ROLE.get('keyword'); // 'sigil-accent'
+themedCascade({ colorLevel: 1, colorScheme: 'light' }); // the defaults, resolved for a light 16-colour terminal
+```
 
 ### `sigil/theme/presets`
 
@@ -12215,8 +12410,12 @@ configDirs(); // search path, XDG_CONFIG_DIRS included
 expand('~/x'); // '/Users/you/x'
 ```
 
-`XDG_*_HOME` and `XDG_*_DIRS` are honored everywhere. Linux and Windows get
-their own tables; other platforms follow the Linux ones. `runtime()` is the
+`XDG_*_HOME` and `XDG_*_DIRS` are honored everywhere. macOS, Linux and Windows
+get their own tables; other platforms follow the Linux ones. The answer for each
+directory (`cache()`, `configHome()`, `data()`, `state()`, `home()`, `tmp()` and
+the two search paths) is worked out on the first call and kept, so changing an
+`XDG_*` variable afterwards in the same process changes nothing; `runtime()` is
+read every time. `runtime()` is the
 user's runtime directory, `XDG_RUNTIME_DIR`. It has no platform fallback, so it
 is `undefined` where the variable is unset, and segments passed to it are joined
 on when the directory is set.
@@ -12522,6 +12721,15 @@ What it records is what the app declared. `help`, `completion`, `schema`,
 not have them — which is what keeps an app's snapshot moving when the app moves
 rather than when the framework does.
 
+`commandSurface(schema, { gates })` says what to do with [features](#features).
+`'defaults'`, the default, is the program as its features' declared defaults leave
+it: a command, option or argument whose feature is off is absent and no `feature`
+is named. `'all'` records every declaration with its `feature` set, which is what
+the snapshot uses. `'current'` is the program as the `main()` call it runs under
+resolved its features, which is what a tool server offers an agent. A command's
+`readOnly`, `destructive` and `idempotent` are copied onto its `SurfaceCommand`
+where they were declared as booleans.
+
 ```js
 import { commandSurface, inputSchema, inputSchemas } from '@ttylabs/sigil/reference';
 
@@ -12680,7 +12888,7 @@ import {
 installedExtensions('/path/to/installed'); // { greeter: { path, desc? }, ... }, for `extensions`
 skippedExtensions(state); // what a command left out, and why
 inspectExtension('./tools/greeter'); // { kind: 'sigil', module, shared?, peer?, name, desc, path }
-extensionPackageName('@acme/cli-auth'); // '@acme/cli-auth'; undefined for a path, a URL, a version...
+extensionPackageName('@acme/cli-auth'); // '@acme/cli-auth'; undefined for a path, a URL, `name@1.2.3`...
 programKind('./scripts/lint.mjs'); // 'node'; 'executable', or undefined for a .cmd or .bat
 ```
 
@@ -12688,6 +12896,9 @@ programKind('./scripts/lint.mjs'); // 'node'; 'executable', or undefined for a .
 installer that records one; the `ExtensionRecord` type is the record it writes.
 `extensionPackageName()` says whether a declared value is a package name by the rule a mount
 reads it with, which is how `sigil build` knows to look one up.
+`inspectExtension()` throws an `ExtensionError`, a `CLIError` with the `code`
+`extension-unusable`, when nothing at the path can be mounted; it is the error a
+run fails with when argv names a broken extension.
 
 **The types.** A value of `Schema.extensions` is an `ExtensionDeclaration`: a string -- a path
 or a package name -- or `{ path, alias?, desc?, hidden? }`, and the key it is declared under
@@ -13008,7 +13219,9 @@ nearMiss('xyz', ['build', 'check', 'new'], asTyped); // undefined: nothing is cl
 distance('build', 'buidl'); // 1, since a swap of two neighbours is one slip
 ```
 
-It is what `Unknown command "buidl"` uses to suggest `build`. A candidate counts
+It is what `Unknown command "buidl"` uses to suggest `build`. This subpath is the
+edit-distance half of the parser's rule: the parser also suggests a command the
+typed text abbreviates (`bld` for `build`), which is not here. A candidate counts
 as near if it is at most one slip per three characters of the shorter string
 away, measured by Damerau-Levenshtein distance, and shares at least something
 with what was typed. When two candidates are equally near there is no
@@ -13035,8 +13248,9 @@ image.data; // Uint8Array of width * height * 4: R, G, B, A for each pixel, row 
 writeFileSync('copy.png', encodePng(image));
 ```
 
-Both directions use one shape, `{ width, height, data }`, where `data` is 8-bit
-RGBA with straight alpha. Pixel `(x, y)` starts at byte `(y * width + x) * 4`.
+Both directions use one shape, `{ width, height, data }`, which is the `RgbaImage` type, where
+`data` is 8-bit RGBA with straight alpha. `decodePng()` takes the file's bytes and `encodePng()`
+returns a `Uint8Array`; both are synchronous. Pixel `(x, y)` starts at byte `(y * width + x) * 4`.
 Raw RGBA is also how any other format gets in: if you have a JPEG, decode it
 with something else and pass the pixels to `encodePng()`.
 
@@ -13213,7 +13427,10 @@ const { current, latest } = await check({
 ```
 
 By default it returns immediately with whatever the cache already had and lets
-the worker refresh it for next time.
+the worker refresh it for next time. `checkInterval` is one day (in milliseconds) and
+`timeout` is 5000 ms unless you say otherwise, `force: true` asks again whatever the cache
+holds, and with no `cacheDir` nothing is kept between runs. `latest` is `undefined` when
+nothing is known yet: the first run, or a check that failed.
 
 **The types.** `check()` takes `CheckOptions`, among them `packageName`, `packageVersion`, `cacheDir`,
 `checkInterval`, `distTag`, `checker`, `force`, `linger`, `wait`, `timeout` and `registryURL`. A

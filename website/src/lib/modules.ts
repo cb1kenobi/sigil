@@ -122,7 +122,7 @@ export const MODULES: readonly ModuleEntry[] = [
     group: 'terminal-text',
     subpaths: ['ansi'],
     description:
-      'Chainable ANSI styling, stripping, hyperlinks and color-support detection, with no dependency.',
+      'Chainable ANSI styling, stripping, and color and hyperlink support detection, with no dependency.',
     readme: ['`sigil/ansi`'],
   },
   {
@@ -160,7 +160,7 @@ export const MODULES: readonly ModuleEntry[] = [
     group: 'drawing',
     subpaths: ['template', 'jsx-runtime', 'jsx-dev-runtime'],
     description:
-      'The ui tag, and the JSX runtimes: two syntaxes for one template, with no build step needed.',
+      'The ui tag, which needs no build step, and the JSX runtimes: two syntaxes for one element tree.',
     readme: ['`sigil/template`', '`sigil/jsx-runtime` and `sigil/jsx-dev-runtime`'],
     compiled: [
       'appendValue',
@@ -323,7 +323,8 @@ export const MODULES: readonly ModuleEntry[] = [
     name: 'reference',
     group: 'command-lines',
     subpaths: ['reference'],
-    description: "An app's command surface as data: every command, option and argument.",
+    description:
+      "An app's command surface as data (every command, option and argument), and as a JSON Schema for each command's input.",
     readme: ['`sigil/reference`'],
   },
   {
@@ -394,7 +395,7 @@ export const MODULES: readonly ModuleEntry[] = [
     group: 'system',
     subpaths: ['trash'],
     description:
-      'Move a file or directory to the trash on any platform, where the user can take it back.',
+      'Move a file or directory to the trash on any platform, where the user can take it back, and list or restore what is there.',
     readme: ['`sigil/trash`'],
   },
   {

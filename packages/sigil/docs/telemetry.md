@@ -25,10 +25,10 @@ sigil has no telemetry of its own. It sends nothing, has no endpoint, and does
 not decide for your app whether to ask. What it gives you is two hooks on the
 schema that between them see every run:
 
-| Hook          | Fires                                               | What it is handed                     |
-| ------------- | --------------------------------------------------- | ------------------------------------- |
-| `afterRun`    | After a command's `run()` returned or threw         | the command, its result, its duration |
-| `beforeError` | Before any error is shown, including a failed parse | the error, and the parse state if any |
+| Hook          | Fires                                               | What it is handed                                      |
+| ------------- | --------------------------------------------------- | ------------------------------------------------------ |
+| `afterRun`    | After a command's `run()` returned or threw         | the command, its result, its duration, the parse state |
+| `beforeError` | Before any error is shown, including a failed parse | the error, and the parse state if any                  |
 
 A run that fails to parse never gets to a command, so `afterRun` never fires for
 it, and a typo is exactly the kind of run you most want to count. A command that
@@ -320,7 +320,10 @@ export default {
 - **`afterRun` is every command that ran**, whether `run()` returned or threw.
   `result.ok` says which, and `ms` is how long `run()` took, measured by sigil
   with `performance.now()`. A run answered by `--help` or `--version` runs no
-  command, so it fires nothing.
+  command, so it fires nothing. The `completion` command that sigil adds is an
+  ordinary command with a `run()`, so `my-cli completion bash` fires it and is
+  recorded as `my-cli completion`: leave it out in `afterRun` if you do not want
+  it counted.
 - **`beforeError` is every run that failed before a command started**: a
   mistyped command, a missing argument, a value its type rejects. It resolves
   to nothing, so the error is left as it is and shown as usual.

@@ -378,6 +378,7 @@ All those cursor movements come down to one line.
 
 `new Screen(columns, rows)` makes a screen, and `write()` replays bytes onto it.
 A sequence cut off at the end of one `write()` is finished by the next one.
+`width` and `height` hold its size, and `resize(width, height)` changes it.
 Read it back with:
 
 - `viewport`: the rows on the screen, top to bottom, with trailing spaces
@@ -551,7 +552,8 @@ waits for the prompt to act on each one, so the next assertion sees the result.
   ```
 
   `settleKeys(ui)` is the wait on its own, for an Escape that was one of several
-  keys in a `press()`. Both ask the input router whether it still holds a key, so
+  keys in a `press()`. It throws if a router still holds a key after three
+  seconds, or after the milliseconds you pass as its second argument. Both ask the input router whether it still holds a key, so
   they return as soon as it has decided and not before, however slow the machine
   is, and they know only the routers built over the terminal `createTestTerminal()`
   returned. The alternative, sleeping a fixed span past the 50 ms timeout, reads the
@@ -603,6 +605,9 @@ nothing.
 
 `tick()` lets pending work run, which is what `press()` does after each read.
 Use it before the first key, as above, or after writing to `ui.stdin` yourself.
+It takes two turns of the event loop by default, and `tick(5)` takes five; a
+count that is not a whole number of at least one is ignored and the default
+stands.
 
 **The screen.** The prompt draws onto a `Screen`, and the test terminal reads
 it back for you:

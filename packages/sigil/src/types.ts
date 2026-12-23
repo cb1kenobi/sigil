@@ -96,6 +96,7 @@ export type AppOptions = {
    */
   locale?: string;
   schema?: Schema;
+  /** Parser and runtime settings for this call; see `Settings`. */
   settings?: Settings;
   /**
    * Where this call writes a rendered error and the update notice, in place of

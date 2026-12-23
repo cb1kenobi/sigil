@@ -88,6 +88,18 @@ useFeature('newShip').get(); // a read-only signal, which follows the config
 | `FeatureConfig`      | what `main({ config })` takes: a `Config`, or anything with a synchronous `get(path)`                                            |
 | `FeatureDecider`     | `main({ decideFeatures })`: `(declared) => { [name]: boolean }`, or a promise of one                                             |
 
+To have the compiler check a name, merge the names into `FeatureNames` from the module that declares them:
+
+```ts
+declare module '@ttylabs/sigil' {
+  interface FeatureNames {
+    newShip: true;
+  }
+}
+```
+
+After that `getFeature('newShp')`, `setFeature()`, `useFeature()` and a `feature` property are type errors for a name that is not listed. The value of a key is not read, so write `true`. A `FeatureConfig` may also have a `watch(path, handler)` that returns a function to stop it, as a `Config` does, and a `useFeature()` signal then follows the config as it changes.
+
 ## Extensions, the REPL and the reference
 
 - A schema an extension mounts is outside all of this. Its `features` are not read, and a `feature` inside it is neither applied nor refused.

@@ -195,4 +195,4 @@ const WORDS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eig
  */
 export const COMPONENTS_LEDE = `${COMPONENTS.length} components in ${
   WORDS[FAMILIES.length] ?? FAMILIES.length
-} families. Every prompt takes an AbortSignal, and those marked Accessible have a plain line form for screen readers.`;
+} families. Every prompt takes an AbortSignal (group() leaves it to the prompts it runs), and those marked Accessible have a plain line form for screen readers.`;

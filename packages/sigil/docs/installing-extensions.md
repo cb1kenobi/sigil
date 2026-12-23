@@ -52,6 +52,28 @@ a record that is broken, files that are gone, and an extension the mount left
 out of this run -- one whose name a command of the app already has, or one the
 app declared that cannot be read.
 
+The table has the columns `NAME`, `PACKAGE`, `VERSION`, `KIND` and `SOURCE`. `list --json`
+(or `--format <name>`) prints the same rows as data, under one key, and leaves the table out:
+
+```json
+{
+  "extensions": [
+    {
+      "kind": "node",
+      "linked": false,
+      "mount": "deploy",
+      "package": "@acme/deploy",
+      "source": "npm @acme/deploy@^1",
+      "version": "1.4.0",
+      "desc": "Deploy it"
+    }
+  ]
+}
+```
+
+`desc` and `registry` are left out where the record has none, and `problem` is there on a
+row that is not usable, with the reason `Not usable:` would print.
+
 ## What can be installed from
 
 The text after `install` is read in this order, and the first match decides.
@@ -244,6 +266,8 @@ what it printed, and nothing is installed.
 
 While it runs, a spinner on stderr says so, **when stderr is a terminal**. Piped or
 redirected, nothing is drawn, and nothing the manager prints is shown unless it fails.
+`extensionsCommand()` asks for the spinner; a call to `installExtension()` draws nothing
+unless it is given `progress: true`.
 
 Your `.npmrc` is the manager's to read, so a private registry or a token you
 already use for `npm install` works for an extension's dependencies. (The
@@ -397,6 +421,15 @@ await upgradeExtension('deploy', { dir }); // { status: 'upgraded' | 'current' |
 await upgradeExtension('deploy', { dir, dryRun: true }); // 'would-upgrade' where it would be 'upgraded'
 await uninstallExtension('deploy', { dir }); // a linked directory is never touched
 ```
+
+`installExtension()` takes `{ dir }` and, optionally, `name`, `integrity`, `force`, `registry`,
+`allowScripts` with `onScripts` (called with the packages whose scripts are about to run, before
+any of them does), `progress`, and `cwd`, the directory a project `.npmrc` is looked for from
+(the working directory by default). It resolves to `{ mount, record, dir, warnings? }`, where
+`warnings` holds what the command prints as `warning: ...` on stderr. `upgradeExtension()` takes
+`{ dir, dryRun? }` and resolves to `{ mount, status: 'upgraded', from, installed }`,
+`{ mount, status: 'current', version }`, `{ mount, status: 'would-upgrade', from, to }` or
+`{ mount, status: 'skipped', reason }`.
 
 Every refusal is a `CLIError`, whose message is written for the person at the
 terminal.

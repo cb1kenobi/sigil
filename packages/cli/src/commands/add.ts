@@ -146,7 +146,7 @@ function apply(plan: Plan): void {
 const add: AnyCommand = command({
   args: [
     {
-      desc: 'The components to copy in. With none, lists what the registry has',
+      desc: 'The entries to copy in, named as the listing shows them, or as @scope/package/entry for another registry. With none, lists what the registry has',
       multiple: true,
       name: '[components...]',
     },
