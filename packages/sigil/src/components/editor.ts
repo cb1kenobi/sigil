@@ -25,6 +25,7 @@
  */
 
 import { box, text as textNode, toDisplayText } from '../element/index.js';
+import { escapeControls } from '../error-handler-entry.js';
 import { __ } from '../i18n/index.js';
 import { canReadKeys } from '../input/index.js';
 import {
@@ -509,7 +510,7 @@ export async function editor(opts: EditorOptions): Promise<string> {
     command = opts.editor?.trim() ?? (await resolveEditor());
     if (command === undefined) {
       throw new PromptError(
-        __`Cannot open an editor for "${opts.message}": set $VISUAL or $EDITOR`
+        __`Cannot open an editor for "${escapeControls(opts.message)}": set $VISUAL or $EDITOR`
       );
     }
   }

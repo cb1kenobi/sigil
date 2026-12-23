@@ -33,6 +33,7 @@
  */
 
 import { box, text as textNode } from '../element/index.js';
+import { escapeControls } from '../error-handler-entry.js';
 import { __ } from '../i18n/index.js';
 import { terminal as defaultTerminal } from '../terminal/index.js';
 import { isControlChar, isSpaceCluster, typedText } from './editing.js';
@@ -202,7 +203,9 @@ export function selectKey<T = string>(opts: SelectKeyOptions<T>): Promise<T> {
   // the list was empty or every choice was disabled, which is why it is one
   // message and the same one `select()` gives
   if (offered.length === 0) {
-    return Promise.reject(new PromptError(`"${opts.message}" has no choices to offer`));
+    return Promise.reject(
+      new PromptError(`"${escapeControls(opts.message)}" has no choices to offer`)
+    );
   }
 
   const byKey = new Map(offered.map((line) => [line.key, line]));

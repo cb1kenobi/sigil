@@ -25,6 +25,7 @@
  */
 
 import { box, type Element, renderToString, text as textNode } from '../element/index.js';
+import { escapeControls } from '../error-handler-entry.js';
 import { __ } from '../i18n/index.js';
 import { baseDir } from '../paths.js';
 import { terminal as defaultTerminal } from '../terminal/index.js';
@@ -354,7 +355,9 @@ interface TreeNode<T> {
  */
 export function selectTree<T = string>(opts: SelectTreeOptions<T>): Promise<T> {
   if (Array.isArray(opts.items) && opts.items.length === 0) {
-    return Promise.reject(new PromptError(`"${opts.message}" has nothing to offer`));
+    return Promise.reject(
+      new PromptError(`"${escapeControls(opts.message)}" has nothing to offer`)
+    );
   }
 
   const terminal = opts.terminal ?? defaultTerminal;
