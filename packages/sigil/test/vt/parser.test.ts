@@ -208,6 +208,35 @@ describe('the VT parser', () => {
     expect(joined(split.events)).toEqual(joined(whole.events));
   });
 
+  it('should read a string the same however a write cuts it, on both sides of the limit', () => {
+    // a string's characters are taken a run at a time, so every end of a run is
+    // one of these: the limit, a terminator, CAN, a control character it skips
+    const smile = String.fromCodePoint(0x1f600);
+    const full = 'a'.repeat(MAX_OSC);
+    const input =
+      `\x1b]${full}\x07\x1b]${full}b\x07\x1b]${full}\x1b\\` +
+      `\x1b]0;x\x7f\x9b${smile}\ny\x1b\\\x1b]0;gone\x18kept\x1b]0;left\x1b[mz`;
+    const whole = record();
+    whole.write(input);
+
+    expect(whole.events).toEqual([
+      { osc: full },
+      { osc: full },
+      { osc: `0;x\x7f\x9b${smile}y` },
+      { print: 'kept' },
+      { csi: 'm', intermediates: '', marker: '', params: [] },
+      { print: 'z' },
+    ]);
+    for (const size of [1, 7, MAX_OSC - 1, MAX_OSC, MAX_OSC + 1]) {
+      const split = record();
+      for (let i = 0; i < input.length; i += size) {
+        split.write(input.slice(i, i + size));
+      }
+
+      expect(joined(split.events), `in pieces of ${size}`).toEqual(whole.events);
+    }
+  });
+
   it('should forget a half-read sequence on reset', () => {
     const p = record();
     p.write('\x1b[3');

@@ -69,9 +69,10 @@ sigil completion zsh                           # a named shell prints the script
 ```
 
 - `sigil new` asks for language, layout, full-screen app, template syntax,
-  linter and package manager. `--yes` takes the defaults for anything not
-  passed (TypeScript, a commands directory, no full-screen app, oxlint, and
-  pnpm when it is installed). It refuses a directory that exists and is not
+  linter and package manager (in a [monorepo](#sigil-new) it asks where to put the
+  app, and not which manager). `--yes` takes the defaults for anything not
+  passed (TypeScript, a commands directory, no full-screen app, oxlint, and pnpm
+  when it is installed). It refuses a directory that exists and is not
   empty.
 - `sigil package` with no runtime from a flag or `sigil.json`, and nobody to
   ask, stops and explains the two choices. There is no default runtime on
@@ -578,10 +579,22 @@ its `dev` script is `sigil build --quiet` and then the bundle.
 Every scaffold's manifest carries `"sigil": { "extension": "./dist/extension.mjs" }`
 and a `shared` form beside it, which makes the app mountable in another sigil app;
 delete the keys to opt out, and
-`extension` and `extension.shared` are refused as names. `--no-install` and `--no-git` skip the
+`extension` and `extension.shared` are refused as executable names. `--no-install` and `--no-git` skip the
 install and `git init`. See
 [Running without a terminal](#running-without-a-terminal) for the flags that
 replace each question.
+
+In a monorepo (pnpm, npm, vlt, Bun or Yarn workspace) the app is made as a package of it: no
+`git init`, `packageManager` or workflows, no linter setup when the root has one, and one install
+at the root. Without a terminal, say where and allow the edit of the workspace file:
+
+```sh
+sigil new @acme/cli --dir apps/cli --bin acme --yes
+```
+
+`--yes` alone picks a directory only when the member globs leave one choice, and `--pm` is needed
+only when nothing in the workspace says which manager it uses. A `!` glob that leaves the directory
+out is refused. `--no-workspace` makes a standalone project.
 
 ## `sigil mcp`
 

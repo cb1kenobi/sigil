@@ -97,6 +97,12 @@ export const MANAGERS = ['pnpm', 'vlt', 'npm'] as const;
 export type Manager = (typeof MANAGERS)[number];
 
 /**
+ * A package manager a scaffold's commands can be spelled for: the three above, and the two that
+ * only a workspace already using them can ask for (SIG-1430).
+ */
+export type AnyManager = Manager | 'bun' | 'yarn';
+
+/**
  * The pnpm major a pnpm app's release workflow installs when the developer's own
  * pnpm could not be read (`pnpmVersion`), since no runner image has one.
  *
@@ -201,8 +207,10 @@ function uses(action: (typeof ACTIONS)[keyof typeof ACTIONS]): string {
  * @param args - What to hand the script.
  * @returns The command, for a person to run.
  */
-export function runScript(manager: Manager, script: string, ...args: string[]): string {
-  const separator = manager === 'pnpm' || args.length === 0 ? [] : ['--'];
+export function runScript(manager: AnyManager, script: string, ...args: string[]): string {
+  // bun and yarn forward what follows the script's name, as pnpm does
+  const needs = manager === 'npm' || manager === 'vlt';
+  const separator = needs && args.length > 0 ? ['--'] : [];
   return [manager, 'run', script, ...separator, ...args].join(' ');
 }
 
@@ -225,9 +233,24 @@ export interface ScaffoldOptions {
    * is manager-agnostic, and CI is the one place a command has to be spelled
    * with the manager's own name.
    */
-  readonly manager: Manager;
-  /** The app's name, which is also its bin. */
+  readonly manager: AnyManager;
+  /** The package's name, which may be scoped. */
   readonly name: string;
+  /**
+   * What the executable is called, and so the schema's name. The package's name without its
+   * scope when left out.
+   */
+  readonly bin?: string;
+  /**
+   * Whether the app is a package in a workspace (SIG-1430): no `packageManager` and no
+   * `.github/`, which belong to the root.
+   */
+  readonly member?: boolean;
+  /**
+   * Whether the workspace's root has a `biome.json`, which makes a member's own one a nested
+   * configuration that has to say it is not a root.
+   */
+  readonly nestedBiome?: boolean;
   /**
    * The exact pnpm the developer has, which is what a pnpm app's CI installs.
    *
@@ -352,45 +375,80 @@ export interface ScaffoldFile {
   readonly path: string;
 }
 
-/**
- * Whether a string is usable as both an npm package name and a bin.
- *
- * npm's own rule, minus the parts that do not apply to something being created:
- * no uppercase, no leading dot or underscore, and nothing that needs escaping
- * in a path. A scope is refused rather than handled -- the name is also the
- * directory and the bin, and `@acme/thing` is neither. So are `extension` and
- * `extension.shared`: every app is scaffolded mountable, its build writes the
- * modules a host mounts as `extension.mjs` and `extension.shared.mjs`, and the
- * executable is named after the app, so one called either could never be built
- * (SIG-994, SIG-1013). Asked of a typed name by the prompt as well as
- * of an argument, which is why it lives here and not in the command.
- *
- * @param name - The proposed name.
- * @returns What is wrong with it, or `undefined`.
- */
-export function nameProblem(name: string): string | undefined {
-  if (name.length === 0) {
+/** A package name without its scope, which is what the directory and the bin default to. */
+export function unscoped(name: string): string {
+  return name.startsWith('@') ? name.slice(name.indexOf('/') + 1) : name;
+}
+
+/** What is wrong with one part of a name: a whole name, a scope, or what follows the scope. */
+function partProblem(part: string): string | undefined {
+  if (part.length === 0) {
     return 'A name is required';
   }
+  if (part.startsWith('.') || part.startsWith('_')) {
+    return 'A name cannot start with a dot or an underscore';
+  }
+  if (part !== part.toLowerCase()) {
+    return 'A name must be lowercase';
+  }
+  if (!/^[a-z0-9][a-z0-9._-]*$/.test(part)) {
+    return 'A name may only hold lowercase letters, digits, dots, hyphens and underscores';
+  }
+  return undefined;
+}
+
+/**
+ * What is wrong with an executable's name, if anything.
+ *
+ * The rule of a package name's own part, since it is a file name and a manifest key:
+ * no uppercase, no leading dot or underscore, and nothing that needs escaping in a path. So
+ * are `extension` and `extension.shared` refused: every app is scaffolded mountable, its
+ * build writes the modules a host mounts as `extension.mjs` and `extension.shared.mjs`, and
+ * the executable is named after the bin, so one called either could never be built
+ * (SIG-994, SIG-1013).
+ *
+ * @param bin - The proposed name.
+ * @returns What is wrong with it, or `undefined`.
+ */
+export function binProblem(bin: string): string | undefined {
+  const problem = partProblem(bin);
+  if (problem) {
+    return problem;
+  }
+  return bin === 'extension' || bin === 'extension.shared'
+    ? 'The name is reserved for the module a host mounts, which the executable would be written over'
+    : undefined;
+}
+
+/**
+ * What is wrong with a package name, if anything: npm's own rule, minus the parts that do not
+ * apply to something being created. It may be scoped, `@acme/cli`.
+ *
+ * Asked of a typed name by the prompt as well as of an argument, which is why it lives here and
+ * not in the command.
+ *
+ * @param name - The proposed name.
+ * @param bin - The executable's name, when one was given. Without it the name's own unscoped
+ *   part is the executable, and has to be usable as one.
+ * @returns What is wrong with it, or `undefined`.
+ */
+export function nameProblem(name: string, bin?: string): string | undefined {
   if (name.length > 214) {
     return 'A name must be 214 characters or fewer';
   }
-  if (name.startsWith('.') || name.startsWith('_')) {
-    return 'A name cannot start with a dot or an underscore';
-  }
+  let rest = name;
   if (name.startsWith('@')) {
-    return 'A scoped name cannot be used here, because the name is also the directory and the bin';
+    const scoped = /^@([^/]*)\/([^/]*)$/.exec(name);
+    if (!scoped) {
+      return 'A scoped name is written @scope/name';
+    }
+    const problem = partProblem(scoped[1] as string);
+    if (problem) {
+      return problem;
+    }
+    rest = scoped[2] as string;
   }
-  if (name !== name.toLowerCase()) {
-    return 'A name must be lowercase';
-  }
-  if (!/^[a-z0-9][a-z0-9._-]*$/.test(name)) {
-    return 'A name may only hold lowercase letters, digits, dots, hyphens and underscores';
-  }
-  if (name === 'extension' || name === 'extension.shared') {
-    return 'The name is reserved for the module a host mounts, which the executable would be written over';
-  }
-  return undefined;
+  return partProblem(rest) ?? (bin === undefined ? binProblem(rest) : undefined);
 }
 
 /**
@@ -417,7 +475,8 @@ function ext(language: Language): string {
 /** The app's manifest. */
 function manifest(opts: ScaffoldOptions): string {
   const { language, linter, name, version, versions } = opts;
-  const exactPnpm = pnpmVersionOf(opts);
+  const bin = opts.bin ?? unscoped(name);
+  const exactPnpm = opts.member ? undefined : pnpmVersionOf(opts);
 
   const scripts: Record<string, string> = {
     build: 'sigil build',
@@ -426,7 +485,7 @@ function manifest(opts: ScaffoldOptions): string {
     // `sigil build` type-checks on the way, so the loop is also the check. `--quiet`
     // because the size tables it prints are ~25 lines before every run of the app
     dev: builtToRun(opts)
-      ? `sigil build --quiet && node dist/${name}.mjs`
+      ? `sigil build --quiet && node dist/${bin}.mjs`
       : `node dev.${ext(language)}`,
     // the runtime it embeds is asked for when this runs, and the release workflow
     // names `--runtime bun` on its own command line: CI cannot be asked, and
@@ -470,9 +529,9 @@ function manifest(opts: ScaffoldOptions): string {
   // in the diff to point at
   return `${JSON.stringify(
     {
-      bin: { [name]: `./dist/${name}.mjs` },
+      bin: { [bin]: `./dist/${bin}.mjs` },
       dependencies: { '@ttylabs/sigil': version },
-      description: appDesc(name),
+      description: appDesc(bin),
       devDependencies: sorted(devDependencies),
       engines: { node: '>=22.19.0' },
       name,
@@ -701,7 +760,11 @@ ${ts ? '  tseslint.configs.recommended,\n' : ''}  {
 }
 
 /** The linter's config, where there is one. */
-function linterConfig(linter: Linter, language: Language): ScaffoldFile | undefined {
+function linterConfig(
+  linter: Linter,
+  language: Language,
+  nestedBiome = false
+): ScaffoldFile | undefined {
   if (linter === 'oxlint') {
     return {
       contents: `${JSON.stringify(
@@ -725,6 +788,7 @@ function linterConfig(linter: Linter, language: Language): ScaffoldFile | undefi
       contents: `${JSON.stringify(
         {
           $schema: `https://biomejs.dev/schemas/${BIOME}/schema.json`,
+          ...(nestedBiome ? { root: false } : {}),
           // the scaffold's imports are in this repository's oxfmt order, which
           // `new-tui.test.ts` holds the templates to and Biome sorts differently
           assist: { actions: { source: { organizeImports: 'off' } } },
@@ -767,7 +831,9 @@ function linterConfig(linter: Linter, language: Language): ScaffoldFile | undefi
  * @returns The workflow.
  */
 function releaseWorkflow(opts: ScaffoldOptions): string {
-  const { manager, name } = opts;
+  // only a standalone project has one, and it is set up with one of `MANAGERS`
+  const { name } = opts;
+  const manager = opts.manager as Manager;
   // `--ignore-scripts` on the install: the job runs the app's own
   // devDependencies, so a dependency's `postinstall` would otherwise run beside
   // a token that can write to the repository. vlt has no such flag because it
@@ -1073,7 +1139,7 @@ ${body}});
 }
 
 /** The README, which is the only place the next steps are written down. */
-function readme(opts: ScaffoldOptions): string {
+function readme(opts: ScaffoldOptions, title: string): string {
   const { language, layout, name, tui } = opts;
   const e = ext(language);
   const syntax = opts.syntax ?? 'jsx';
@@ -1149,7 +1215,7 @@ screen back as text. It is the test to copy for the next screen.
 `
     : '';
 
-  return `# ${name}
+  return `# ${title}
 
 A CLI built with [sigil](https://github.com/cb1kenobi/sigil).
 
@@ -1209,19 +1275,21 @@ lands there stops following the framework.
  * creates anything -- the same split `add` makes, and for the same reason: the
  * showing and the doing must not be two walks that agree for now.
  *
- * @param opts - What was chosen.
+ * @param options - What was chosen.
  * @returns The files, in the order they would be written.
  */
-export function scaffold(opts: ScaffoldOptions): ScaffoldFile[] {
+export function scaffold(options: ScaffoldOptions): ScaffoldFile[] {
+  // every file but the manifest and the two headings means the command when it says a name
+  const opts = { ...options, name: options.bin ?? unscoped(options.name) };
   const e = ext(opts.language);
   const files: ScaffoldFile[] = [
-    { contents: manifest(opts), path: 'package.json' },
-    { contents: readme(opts), path: 'README.md' },
+    { contents: manifest(options), path: 'package.json' },
+    { contents: readme(opts, options.name), path: 'README.md' },
     // what a coding agent reads first: the block Getting started tells everyone
     // else to paste in, which points it at the skills both packages ship. Claude
     // Code reads `CLAUDE.md` rather than `AGENTS.md`, so that file is one import
     // of the other -- the arrangement this repository uses for itself
-    { contents: `# ${opts.name}\n\n${agentInstructions(opts.version)}`, path: 'AGENTS.md' },
+    { contents: `# ${options.name}\n\n${agentInstructions(opts.version)}`, path: 'AGENTS.md' },
     { contents: '@AGENTS.md\n', path: 'CLAUDE.md' },
     { contents: 'node_modules\ndist\nrelease\n', path: '.gitignore' },
     // written rather than left to the convention: a scaffold is exactly where
@@ -1243,12 +1311,15 @@ export function scaffold(opts: ScaffoldOptions): ScaffoldFile[] {
     { contents: entry(opts), path: `src/index.${e}` },
     { contents: vitestConfig(opts), path: `vitest.config.${e}` },
     { contents: appTest(opts), path: `test/app.test.${e}` },
-    {
-      contents: releaseWorkflow(opts),
-      path: '.github/workflows/release.yml',
-    },
-    { contents: dependabotConfig(), path: '.github/dependabot.yml' },
   ];
+
+  // GitHub reads both only at the repository's root, which a member is not
+  if (!opts.member) {
+    files.push(
+      { contents: releaseWorkflow(opts), path: '.github/workflows/release.yml' },
+      { contents: dependabotConfig(), path: '.github/dependabot.yml' }
+    );
+  }
 
   // a JSX app has nothing for a dev runner to do: Node cannot load the component
   // it would start, and the `dev` script builds and runs the bundle instead
@@ -1299,7 +1370,7 @@ export function scaffold(opts: ScaffoldOptions): ScaffoldFile[] {
     });
   }
 
-  const linter = linterConfig(opts.linter, opts.language);
+  const linter = linterConfig(opts.linter, opts.language, opts.nestedBiome);
   if (linter) {
     files.push(linter);
   }
