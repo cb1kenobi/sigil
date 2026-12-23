@@ -20,8 +20,10 @@
 
 import { whichSync } from '../which.js';
 import type { Emulator } from './emulator.js';
-import { ChildProcess, spawn } from 'node:child_process';
-import { basename } from 'node:path';
+import { type ChildProcess, spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
 
 /**
  * A function that turns each bare line feed in a stream into a carriage return and a line feed.
@@ -256,21 +258,6 @@ function programFor(
   return whichSync(command, { cwd, excludeCwd: true, path, pathExt: '.COM;.EXE' });
 }
 
-/** A child that was never started, saying so the way Node's own `spawn()` does. */
-function notFound(command: string): ChildProcess {
-  const child = new ChildProcess();
-  const error = Object.assign(new Error(`spawn ${command} ENOENT`), {
-    code: 'ENOENT',
-    path: command,
-    syscall: `spawn ${command}`,
-  });
-  process.nextTick(() => {
-    child.emit('error', error);
-    child.emit('close', null, null);
-  });
-  return child;
-}
-
 /**
  * Starts a program with its output going to an emulator.
  *
@@ -311,19 +298,20 @@ export function spawnInEmulator(
   const settings = {
     // the name as it was given, not the path it was found at
     argv0: options.shell ? undefined : command,
-    cwd: options.cwd,
     shell: options.shell,
     env: env as NodeJS.ProcessEnv,
     // a group of its own, on a platform that has them, so `kill()` can reach what the
     // child started; it is a session of its own too, which is what `hold()` is for
     detached: process.platform !== 'win32',
-    stdio: ['pipe', 'pipe', 'pipe'],
     windowsHide: true,
-  } as const;
-  const child =
-    program === undefined
-      ? notFound(command)
-      : spawn(program, [...args], { ...settings, stdio: ['pipe', 'pipe', 'pipe'] });
+  };
+  // a name that was not found is spawned in a directory there is none of, which fails as
+  // Node fails a missing program, on every platform, and can start nothing
+  const child = spawn(program ?? command, [...args], {
+    ...settings,
+    cwd: program === undefined ? join(tmpdir(), `sigil-none-${randomUUID()}`) : options.cwd,
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
   /** The child's process group, which may have members until every pipe it held has closed. */
   const pid = process.platform !== 'win32' ? child.pid : undefined;
   if (pid !== undefined) {
@@ -472,6 +460,11 @@ export function spawnInEmulator(
   return {
     exited,
     kill() {
+      // a child that was never started has no pid, and Node 22 and early 24 signal the
+      // host's own process group for one that is asked before the failure is reported
+      if (child.pid === undefined) {
+        return;
+      }
       if (process.platform === 'win32') {
         child.kill();
         return;
@@ -488,7 +481,7 @@ export function spawnInEmulator(
     },
     process: child,
     resize() {
-      if (process.platform !== 'win32' && child.exitCode === null) {
+      if (process.platform !== 'win32' && child.pid !== undefined && child.exitCode === null) {
         child.kill('SIGWINCH');
       }
     },

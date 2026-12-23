@@ -687,9 +687,12 @@ interface rather than inventing one. They are written for the surface
   only, which is what Node's own search tries: `PATHEXT` would find a `.cmd` shim ahead of an
   `.exe`, and Node refuses to start one. A name that is a path is not looked up, so the error
   says why it could not be run. A miss is reported as it was before, `spawn <name> ENOENT` on
-  the screen and `exited` resolving, by a `ChildProcess` that was never started: throwing would
-  change what a caller has to catch, and there is no name `spawn()` can be given that is sure
-  to fail. **A `shell: true` line is not covered.** The names in it are the shell's to find, and
+  the screen and `exited` resolving, by spawning the name in a directory there is none of
+  (`tmpdir()` and a random name), which Node fails the way it fails a missing program:
+  throwing would change what a caller has to catch. **A `ChildProcess` is never constructed
+  to stand in.** One that was not spawned has a handle with no pid, and on Node 22 and early
+  24 its `kill()` signals the caller's whole process group (measured on 24.18.0), so
+  `kill()` and `resize()` also do nothing for a child with no pid. **A `shell: true` line is not covered.** The names in it are the shell's to find, and
   `cmd.exe` looks in the working directory first; a caller who runs one in a directory it does
   not trust sets `NoDefaultCurrentDirectoryInExePath` in `env`. It is not set for them, since
   it also changes what the line means.
