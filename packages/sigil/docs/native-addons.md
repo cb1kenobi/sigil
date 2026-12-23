@@ -205,6 +205,10 @@ It has to be an absolute path, since a relative one is ignored. `sudo -H` sets `
 root's own, which is enough only when `XDG_CACHE_HOME` is not also carried into the root
 environment, as `sudo -E` carries it.
 
+On Windows an elevated run by your own account uses the same `%LOCALAPPDATA%` as the rest of
+your programs, so any of them can reach the file it loads. Setting `XDG_CACHE_HOME` to a
+directory that only administrators can write to avoids that too.
+
 ### Package for another target
 
 A package manager installs the optional dependencies of the machine it runs on and skips the

@@ -9614,21 +9614,24 @@ about what a valid app is would be the worse half of the feature.
   per run is the thing the ticket ruled out and a shared one is a place another
   user can plant a file.
 
-  **The check and the load are two reads of one path, and that is an accepted
-  limit (SIG-1417).** `extractAddon()` hashes the file and `loadAddon()` then
-  hands the same path to `process.dlopen()`, which takes a path and nothing
-  else, so whoever can write to the cache directory can swap the file in
-  between. That is ordinarily the user running the binary, who needs no race. It
-  crosses a boundary only when one user runs the binary over another's cache,
-  such as root with that user's `HOME`, and then root trusts that user: in the
-  review that found it, a swapped library loaded in 39 of 60 starts. Chris's
-  call is to accept and document it. The way out was to extract to a private
-  directory for that run when root meets a cache root does not own, which
-  departs from the rule above against a temporary directory and fails where
-  `/tmp` is mounted `noexec`. What a user does about it is in
-  `packages/sigil/docs/native-addons.md`: an `XDG_CACHE_HOME` only root can
-  write to. **Do not "fix" this** with a second check after the load or an
-  owner test on the directory: the first runs after the library's own code has.
+  **The check and the load are two steps, and that is an accepted limit
+  (SIG-1417).** `extractAddon()` hashes a file already in the cache, or writes
+  the embedded bytes there, and `loadAddon()` then hands the path to
+  `process.dlopen()`, which takes a path and nothing else, so whoever can
+  write to the cache directory can swap the file in between. That is ordinarily
+  the user running the binary, who needs no race. It crosses a boundary only
+  when one user runs the binary over another's cache, such as root with that
+  user's `HOME`, and then root trusts that user: in the review that found it, a
+  swapped library loaded in 39 of 60 starts. Chris's call is to accept and
+  document it, with no change to how an addon is extracted or loaded. The way
+  out the ticket offered was to extract to a private directory for that run
+  when root meets a cache root does not own, which departs from the rule above
+  against a temporary directory and fails where `/tmp` is mounted `noexec`.
+  What a user does about it is in `packages/sigil/docs/native-addons.md`: an
+  `XDG_CACHE_HOME` only root can write to. **Do not "fix" this** with a second
+  check after the load, which runs after the library's own code has, or with an
+  owner test that refuses the directory, which changes how an addon is loaded
+  and would stop a plain `sudo` wherever `sudo` keeps `HOME`.
 
   **What is decided and not measured everywhere.** The bytes are copied
   verbatim, never re-signed: an addon that ships signed keeps its signature, an
