@@ -548,9 +548,9 @@ function assertEditable(edit: Edit, fences: Fences, read: ReadShape): void {
  * A segment the document does not have is kept as the string it is, which is a
  * new key and is correct: a key this write is adding is a string key.
  *
- * `String(value)` is the same widening `samePath()` compares with, deliberately
- * -- one rule for "the same path segment" rather than two that can disagree. A
- * **null** key cannot reach here, because `assertReadable()` refuses one.
+ * `String(value)` is the same widening `firstDuplicate()` compares with,
+ * deliberately -- one rule for "the same path segment" rather than two that can
+ * disagree. A **null** key cannot reach here, because `assertReadable()` refuses one.
  *
  * @param doc - The parsed document.
  * @param at - The path as `editsFor()` built it.

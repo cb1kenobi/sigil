@@ -78,18 +78,33 @@ the diff and the three write refusals, `src/fidelity.ts` is `wouldLose`,
   it a `<<` is a literal key spelled `<<` -- a file that reads **wrong** rather
   than one that errors, which is the worst of the three outcomes available.
 
-- **The key-uniqueness comparator is widened to "the same path segment", which
-  is a collision `yaml` does not have.** It checks uniqueness by comparing scalar
-  values with `===`, which is right for YAML and too narrow for a store whose
-  paths are strings: measured, `1: a` and `"1": b` are two distinct YAML keys
-  that both resolve to the path `1`, and `toJS()` silently keeps the second. One
-  setting with two answers and nothing said, which is the collision the XML store
-  refuses for the same reason one format along. A `uniqueKeys` comparator turns
-  it into `yaml`'s own `DUPLICATE_KEY` **with a line** -- the parser's machinery
-  rather than a second walk, which is what makes the line free. A **symbol** key
-  is the merge key and two of them in one map are legal, so excluding a symbol is
-  what keeps `<<: *a` and `<<: *b` from reading as a duplicate; `yaml`'s own
-  comparator special-cases that and a custom one replaces it.
+- **"Unique" means "the same path segment", which is a collision `yaml` does not
+  have.** It checks uniqueness by comparing scalar values with `===`, which is
+  right for YAML and too narrow for a store whose paths are strings: measured,
+  `1: a` and `"1": b` are two distinct YAML keys that both resolve to the path
+  `1`, and `toJS()` silently keeps the second. One setting with two answers and
+  nothing said, which is the collision the XML store refuses for the same reason
+  one format along. So a key is compared as `String(value)`; a **null** key only
+  matches another null key, and a **symbol** key is the merge key, two of which in
+  one map are legal.
+
+- **The store finds duplicate keys itself, and `uniqueKeys` is `false`**
+  (SIG-1410). `yaml` calls a `uniqueKeys` comparator, its own default included,
+  for every pair of keys in a mapping: 40,000 keys took 13 s to read and take
+  0.3 s now, so a large file in a cloned repository stalled the app that read it.
+  `firstDuplicate()` in `read.ts` walks the document with a `Set` per mapping and
+  says what `yaml` said, at the position `yaml` said it, which is not always where
+  the key is: after an empty value it is the end of the entry before, so the
+  position is worked out from the source tokens (`keepSourceTokens`). The walk
+  follows the order `yaml` composes in -- a flow map checks a key after its value,
+  a block map before it.
+
+  **A file with a second fault may be told about the other one.** `doc.errors`
+  holds the parser's errors and the duplicate is not among them, so the duplicate
+  is reported unless the first of those is earlier in the file. That is
+  `yaml`'s order for a file read top to bottom, and not for the errors it raises
+  late at an earlier position: `!!set {a: 1, a: 2}` is told its set has values,
+  where it used to be told its keys repeat. Either file is refused either way.
 
 #### What is refused at read, and the four `yaml` resolves to the wrong thing
 
@@ -124,7 +139,7 @@ Almost all of the reading is the parser's. What the walk adds is the four shapes
   Found by the first run of the tests.
 
 Everything else `yaml` already reports and reports better: a multi-document
-stream is `MULTIPLE_DOCS`, a duplicate is `DUPLICATE_KEY`, a syntax error is what
+stream is `MULTIPLE_DOCS`, a syntax error is what
 it is -- each with a line, which is why `doc.errors` is consulted rather than
 reimplemented.
 
