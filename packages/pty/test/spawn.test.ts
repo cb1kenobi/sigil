@@ -773,7 +773,8 @@ describe('spawn() under Node', () => {
         await pty.exited;
         expect(strip(output.text())).toContain('git version');
       } finally {
-        rmSync(cwd, { force: true, recursive: true });
+        // it was the child's working directory, which Windows holds until the console is gone
+        rmSync(cwd, { force: true, maxRetries: 20, recursive: true });
       }
     }
   );

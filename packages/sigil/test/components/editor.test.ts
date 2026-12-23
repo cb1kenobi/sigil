@@ -675,6 +675,10 @@ describe('resolveEditor()', () => {
     expect(await resolveEditor({ PATH: dir })).toBe('vi');
   });
 
+  it.skipIf(WINDOWS)('should read Path, which is how a plain object may spell it', async () => {
+    expect(await resolveEditor({ Path: bin('vi') })).toBe('vi');
+  });
+
   it('should have no editor where neither variable is set and PATH has no default', async () => {
     expect(await resolveEditor({ PATH: join(root, 'empty') })).toBeUndefined();
   });
@@ -709,14 +713,15 @@ describe('resolveEditor()', () => {
   });
 
   it.skipIf(WINDOWS)('should name vi by path where the shell would find another', async () => {
-    const dir = bin('vi');
-    const planted = join(root, "it's cloned");
-    mkdirSync(planted);
-    writeFileSync(join(planted, 'vi'), '');
-    chmodSync(join(planted, 'vi'), 0o755);
+    const planted = bin('vi');
+    const dir = join(root, "it's real");
+    mkdirSync(dir);
+    writeFileSync(join(dir, 'vi'), '');
+    chmodSync(join(dir, 'vi'), 0o755);
     vi.spyOn(process, 'cwd').mockReturnValue(planted);
 
+    // a shell reads `'\''` as a quote inside a quoted word
     const found = await resolveEditor({ PATH: `.${delimiter}${dir}` });
-    expect(found).toBe(`'${join(dir, 'vi')}'`);
+    expect(found).toBe(`'${join(dir, 'vi').replace("it's", "it'\\''s")}'`);
   });
 });

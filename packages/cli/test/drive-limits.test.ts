@@ -16,7 +16,7 @@ import {
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 /**
  * `app_list`, and what `app_start` may be told to refuse (SIG-1288).
@@ -373,6 +373,21 @@ describe('sigil mcp --allow', () => {
       await client.exited;
     }
   );
+
+  it('should not read an entry out of the working directory (SIG-1407)', () => {
+    const dir = join(sandbox, 'entry-cwd');
+    mkdirSync(dir, { recursive: true });
+    const name = 'sigil-planted-entry';
+    writeExecutable(join(dir, process.platform === 'win32' ? `${name}.cmd` : name), '');
+    vi.spyOn(process, 'cwd').mockReturnValue(dir);
+    vi.stubEnv('PATH', '.');
+    try {
+      expect(() => resolveAllow([name])).toThrow('is not a program that can be found');
+    } finally {
+      vi.unstubAllEnvs();
+      vi.restoreAllMocks();
+    }
+  });
 
   it('should not start with a command that is not there', { timeout: SLOW }, async () => {
     const client = new McpClient(['--allow', join(sandbox, 'no-such-program')]);

@@ -108,7 +108,8 @@ export interface EditorOptions extends Omit<PromptOptions, 'router'> {
  * a different one than a lookup without the working directory does, which is a
  * `PATH` with an empty or relative entry.
  *
- * @param env - The environment handed to `resolveEditor()`.
+ * @param env - The environment handed to `resolveEditor()`, which decides where
+ *   `vi` is looked for. Where Notepad is belongs to the machine.
  */
 async function fallbackEditor(
   env: Readonly<Record<string, string | undefined>>

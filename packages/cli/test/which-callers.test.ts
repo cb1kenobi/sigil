@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { basename, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
@@ -7,6 +7,9 @@ import { describe, expect, it } from 'vitest';
  * Every lookup in a published package's source leaves the working directory out
  * (SIG-1407). What they find is run, and on Windows the working directory is
  * otherwise looked in first, so a `git.exe` in a cloned repository would be it.
+ *
+ * It reads calls written by name, so an alias or a member call gets past it, and
+ * it says nothing about a program started by a bare name with no lookup at all.
  */
 
 const PACKAGES = fileURLToPath(new URL('../../', import.meta.url));
@@ -20,13 +23,17 @@ const CALL =
  * and `resolveEditor()` and `pty`'s asking what a second lookup would find.
  */
 const ALLOWED = new Map([
-  ['editor.ts', ["system32('notepad.exe')", "'vi', { path }"]],
-  ['spawn.ts', ['command, lookup']],
+  [join('sigil', 'src', 'components', 'editor.ts'), ["system32('notepad.exe')", "'vi', { path }"]],
+  [join('pty', 'src', 'spawn.ts'), ['command, lookup']],
 ]);
 
 /** Every source file of every package, `which.ts` itself left out. */
 function sources(): string[] {
-  return readdirSync(PACKAGES).flatMap((name) => {
+  const packages = readdirSync(PACKAGES, { withFileTypes: true }).filter((entry) =>
+    entry.isDirectory()
+  );
+
+  return packages.flatMap(({ name }) => {
     const src = join(PACKAGES, name, 'src');
     return readdirSync(src, { recursive: true, withFileTypes: true })
       .filter((entry) => entry.isFile() && /\.tsx?$/.test(entry.name))
@@ -52,7 +59,7 @@ describe('what a lookup finds is run', () => {
   it('should be looked for outside the working directory', () => {
     const without = calls.filter(
       ({ file, args }) =>
-        !args.includes('excludeCwd: true') && !ALLOWED.get(basename(file))?.includes(args)
+        !args.includes('excludeCwd: true') && !ALLOWED.get(relative(PACKAGES, file))?.includes(args)
     );
 
     expect(without).toStrictEqual([]);

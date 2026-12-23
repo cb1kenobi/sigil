@@ -215,14 +215,15 @@ describe('an emptied bun-targets triple directory (SIG-1183)', () => {
   describe('a build that meets a removal in progress (SIG-1197)', () => {
     /** Makes the platform Windows, and records how long each wait was asked for. */
     function onWindows(): number[] {
-      Object.defineProperty(process, 'platform', { ...origPlatform, value: 'win32' });
-      // Windows extracts with the `tar.exe` under `System32`, which only Windows has
+      // Windows extracts with the `tar.exe` under `System32`, which only Windows has. Written
+      // before the platform is faked, or it is written as Windows would and is not executable
       if (origPlatform.value !== 'win32') {
         const root = join(box, 'windows');
         mkdirSync(join(root, 'System32'), { recursive: true });
         writeExecutable(join(root, 'System32', 'tar.exe'), '#!/bin/sh\nexec tar "$@"\n');
         vi.stubEnv('SystemRoot', root);
       }
+      Object.defineProperty(process, 'platform', { ...origPlatform, value: 'win32' });
       const waits: number[] = [];
       vi.spyOn(Atomics, 'wait').mockImplementation((_a, _i, _v, ms) => {
         waits.push(ms as number);
