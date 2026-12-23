@@ -5249,8 +5249,7 @@ other is refused with numbers.
   one anywhere (SIG-1399).** `build.out` and `package.out` may be absolute or
   climb, so a cloned repository could make a plain `sigil build` or `sigil
   package` delete any directory its reader can write -- `"out": "../Documents"`
-  -- with no `node_modules` installed and before a line of the repository had
-  run; `"out": "link/sub"` did it through a link in the app, and `sigil check`
+  -- with no `node_modules` installed; `"out": "link/sub"` did it through a link in the app, and `sigil check`
   passed both. An outside `--out` was allowed because a sibling is an ordinary
   place to build into, which holds for a flag somebody typed and not for a value
   read from a file. So when the file chose the directory and cleaning is on,
@@ -5264,9 +5263,11 @@ other is refused with numbers.
   removing that unlinks it. So a `dist` that is itself a link still works
   wherever it points, while `link/sub` is judged where `link` leads and a link
   _outside_ the app pointing into it is refused. The app's root is compared by
-  real path too, so an app reached through a link is inside itself, and by
-  spelling as well, for the path the file system cannot resolve (under a file, a
-  link loop), where there is nothing to remove either. `clean()` removes the
+  real path too, so an app reached through a link is inside itself. A directory
+  that is there and cannot be resolved is **refused** rather than judged by its
+  spelling, as `landsAt()` would: `realpath` and the kernel need not give up on
+  the same path, and one the kernel follows could leave the app. One that is not
+  there (under a file, a link loop) has nothing to remove. `clean()` removes the
   path the check returned rather than resolving the name a second time, and
   asks again just before it does.
 
@@ -5274,7 +5275,8 @@ other is refused with numbers.
   `--out`. What it does not cover: `--no-clean` still writes the file's bundle
   or binaries wherever it says, over files of the same names; `--out dist` is
   indistinguishable from no flag (the rule in the flag table of the guide), so
-  it does not override a file that points outside and is refused; and
+  it does not override a file that points outside and is refused, which is why
+  the message suggests `--out ./dist`; and
   `reference.out`, `reference.snapshot` and `components` are writes rather
   than removals and are not held to it. Pinned in `test/out-inside-app.test.ts`.
 

@@ -3,6 +3,7 @@ import { assertCleanable, clean } from '../src/commands/_inspect.ts';
 import { run } from '../src/index.ts';
 import { linkedFixture } from './copy-fixture.ts';
 import { tempDir } from './temp.ts';
+import { physicalPath } from '@ttylabs/sigil/config';
 import {
   existsSync,
   lstatSync,
@@ -14,6 +15,13 @@ import {
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+
+// the real one, wrapped so one test can make it fail for one path: no file system
+// here resolves a path `existsSync()` follows and `realpath` does not
+vi.mock('@ttylabs/sigil/config', async (original) => {
+  const real = await original<typeof import('@ttylabs/sigil/config')>();
+  return { ...real, physicalPath: vi.fn(real.physicalPath) };
+});
 
 const fixtures = resolve(dirname(fileURLToPath(import.meta.url)), 'fixtures');
 
@@ -122,6 +130,34 @@ describe('an output directory sigil.json named', () => {
     expect(assertCleanable(out, { clean: true, fromFile: 'build.out', reads, root: app })).toBe(
       landsAt(join(app, 'real', 'out'))
     );
+  });
+
+  it('should refuse a directory that is there and cannot be resolved', () => {
+    const { app, base, reads } = makeApp();
+    const keep = victim(join(base, 'elsewhere', 'sub'));
+    link(join(base, 'elsewhere'), join(app, 'link'));
+    const out = join(app, 'link', 'sub');
+    const real = vi.mocked(physicalPath).getMockImplementation();
+    vi.mocked(physicalPath).mockImplementation((path) => {
+      if (path === out) {
+        throw new Error('ELOOP');
+      }
+      return real!(path);
+    });
+
+    try {
+      expect(() => emptied(app, reads, out)).toThrow('cannot be resolved to a real path');
+      expect(existsSync(keep)).toBe(true);
+    } finally {
+      vi.mocked(physicalPath).mockImplementation(real!);
+    }
+  });
+
+  it('should leave a path under a file to the build, which has nothing to remove', () => {
+    const { app, reads } = makeApp();
+    writeFileSync(join(app, 'afile'), '');
+
+    expect(() => emptied(app, reads, join(app, 'afile', 'out'))).not.toThrow();
   });
 
   it('should still refuse the app and its parents with their own message', () => {

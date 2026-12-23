@@ -75,6 +75,7 @@ import { SITE_URL } from '../scaffold/agents.ts';
 import { word } from '../shell.ts';
 import { CLIError } from '@ttylabs/sigil';
 import { table } from '@ttylabs/sigil/components/table';
+import { physicalPath } from '@ttylabs/sigil/config';
 import type { TextRun } from '@ttylabs/sigil/element';
 import { escapeControls, isSystemError } from '@ttylabs/sigil/error-handler';
 import { SIGIL_KEYS } from '@ttylabs/sigil/internal/i18n-keys';
@@ -1904,32 +1905,47 @@ export function assertCleanable(out: string, guard: OutputGuard): string {
  * while `link/sub` is asked about where `link` leads. The app's root is compared
  * by real path too, so an app reached through a link is inside itself.
  *
+ * It asks `physicalPath()` and not `landsAt()`, which answers with the spelling
+ * where the file system cannot resolve a path: here that would pass a link out of
+ * the app that `realpath` refused and the kernel follows. So a directory that is
+ * there and cannot be resolved is refused. One that is not there (under a file, a
+ * link loop) has nothing to remove, and is left to the build's own error.
+ *
  * @param target - The output directory, resolved.
  * @param root - The app's root.
  * @param key - The key that named it.
  * @returns The real path to remove.
- * @throws If that path is not inside the app's.
+ * @throws If that path is not inside the app's, or cannot be learned.
  */
 function insideApp(target: string, root: string, key: 'build.out' | 'package.out'): string {
-  const removed = statOf(target, lstatSync)?.isSymbolicLink()
-    ? join(landsAt(dirname(target)), basename(target))
-    : landsAt(target);
+  const [flag, shown] = [
+    key === 'build.out' ? '--out ./dist' : '--out ./release',
+    escapeControls(displayPath(target)),
+  ];
+  const refuse = (why: string): CLIError =>
+    new CLIError(
+      `Refusing to empty ${shown}, ${why}. "${key}" in ${basename(configFile(root))} may only ` +
+        `name a directory inside the app; pass --out to name one yourself, such as ${flag}.`
+    );
 
-  // and by spelling, which is what is left where the file system cannot resolve
-  // the path (under a file, a link loop): `removed` is then as spelled, and
-  // nothing there can be removed either. A resolved path holds no link, so it
-  // starts with a spelled root only if that root is the real one
-  if (isInside(landsAt(root), removed) || isInside(root, removed)) {
+  let removed: string;
+  try {
+    removed = statOf(target, lstatSync)?.isSymbolicLink()
+      ? join(physicalPath(dirname(target)), basename(target))
+      : physicalPath(target);
+  } catch {
+    if (!existsSync(target)) {
+      return target;
+    }
+    throw refuse('which cannot be resolved to a real path');
+  }
+
+  if (isInside(landsAt(root), removed)) {
     return removed;
   }
 
-  const shown = escapeControls(displayPath(target));
   const real = removed === target ? '' : ` ${escapeControls(displayPath(removed))} on disk and`;
-  throw new CLIError(
-    `Refusing to empty ${shown}, which is${real} outside the app. "${key}" in ` +
-      `${basename(configFile(root))} may only name a directory inside the app; ` +
-      `pass --out to write somewhere else.`
-  );
+  throw refuse(`which is${real} outside the app`);
 }
 
 /**
