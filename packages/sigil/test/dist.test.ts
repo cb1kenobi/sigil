@@ -1137,6 +1137,7 @@ describe('the builtins an entry loads, and the ones it only asks for', () => {
     ['config.mjs', 'node:crypto'],
     ['updates.mjs', 'node:https'],
     ['updates.mjs', 'node:child_process'],
+    ['ansi.mjs', 'node:v8'],
   ];
 
   it.each(LAZY)('should not import %s at load: %s', (entry, builtin) => {
@@ -1185,6 +1186,7 @@ describe('the builtins an entry loads, and the ones it only asks for', () => {
     ['png.mjs', ['node:zlib']],
     ['config.mjs', ['node:crypto']],
     ['updates.mjs', ['node:https', 'node:tls', 'node:child_process']],
+    ['ansi.mjs', ['node:v8']],
   ];
 
   it.each(LOADED)('should load none of them to import %s: %j', (entry, builtins) => {
