@@ -192,8 +192,9 @@ describe('what a rewritten update cache takes from the old one', () => {
 });
 
 // `rename()` looks its two paths up one after the other, so a directory flipped
-// between them, or between the write and the rename, moved a file its owner had
-// put at the temporary name into wherever they pointed it
+// between them moved a file its owner had put at the temporary name into wherever
+// they pointed it. That instant cannot be hit on purpose, so the flip here is
+// made just before the rename, which the same entering of the directory covers
 describe('an update cache directory swapped while a root worker writes it', () => {
   it.skipIf(!posix)('should finish in the directory it started in', () => {
     const { dir } = setup();
@@ -236,7 +237,11 @@ describe('an update cache written by root in the app itself', () => {
         setTimeout() {},
       })) as never);
     vi.spyOn(process as { getuid(): number }, 'getuid').mockReturnValue(0);
-    const chdir = vi.spyOn(process, 'chdir').mockImplementation(() => {});
+    // it throws, so that a write that did ask could not go on to put its
+    // relative names in whatever directory the tests run in
+    const chdir = vi.spyOn(process, 'chdir').mockImplementation(() => {
+      throw new Error('chdir in the app');
+    });
     try {
       await check({
         cacheDir: dir,

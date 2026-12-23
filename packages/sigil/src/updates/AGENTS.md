@@ -501,7 +501,7 @@ the entry it belongs to.
     cleanup are each a lookup of their own, and `rename()` resolves `from` and
     then `to`: the owner, swapping in their own file at the temporary name and
     flipping the directory between the two, moved it, theirs and with their
-    text, into another directory. Reproduced by round 2's probe.
+    text, into another directory. Reproduced with a link flipped in a loop.
     `process.chdir()` is what node has instead of `openat`. `main()` asks for
     it with `cacheResponse()`'s third argument, and the directory is not put
     back, since the worker writes its answer to stdout and exits.
@@ -529,7 +529,7 @@ the entry it belongs to.
   - **A worker killed between the open and the rename leaves its temporary
     file.** The cache is disposable and is not flushed to disk.
   - **The parent still reads the cache through a link**, with no bound, so a
-    FIFO or an endless file planted there hangs the app. Reading destroys
+    FIFO or an endless file planted there hangs or stalls the app. Reading destroys
     nothing; the write is what this is about.
 
 ### What the update check can and cannot survive
