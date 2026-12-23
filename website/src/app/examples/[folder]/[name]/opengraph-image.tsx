@@ -2,6 +2,8 @@ import { demoEntry } from '@/lib/demo-data';
 import { demoTitle, plainSentence } from '@/lib/demos';
 import { OG_CONTENT_TYPE, OG_SIZE, sectionCard } from '@/lib/og';
 export { generateStaticParams } from './page';
+// as the page: a card does not inherit this, and draws for any name without it
+export const dynamicParams = false;
 
 export const alt = 'A sigil demo';
 export const size = OG_SIZE;
