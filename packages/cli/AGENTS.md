@@ -5267,7 +5267,9 @@ other is refused with numbers.
   that is there and cannot be resolved is **refused** rather than judged by its
   spelling, as `landsAt()` would: `realpath` and the kernel need not give up on
   the same path, and one the kernel follows could leave the app. One that is not
-  there (under a file, a link loop) has nothing to remove. `clean()` removes the
+  there (under a file, a link loop) has nothing to remove. So on a volume where
+  `realpath` fails for directories that exist, an inside `out` is refused and
+  `--out` is the way; do not fall back to the spelling there. `clean()` removes the
   path the check returned rather than resolving the name a second time, and
   asks again just before it does.
 

@@ -221,6 +221,7 @@ describe('sigil over a sigil.json that sends the output outside the app', () => 
     const said = await sigil('build', app);
 
     expect(said).toContain('"build.out" in sigil.json may only name a directory inside the app');
+    expect(said).toContain('such as --out ./dist.');
     expect(process.exitCode).toBeTruthy();
     expect(readFileSync(keep, 'utf-8')).toBe('keep');
   }, 60_000);

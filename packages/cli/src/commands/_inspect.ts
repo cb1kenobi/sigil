@@ -1914,7 +1914,7 @@ export function assertCleanable(out: string, guard: OutputGuard): string {
  * @param target - The output directory, resolved.
  * @param root - The app's root.
  * @param key - The key that named it.
- * @returns The real path to remove.
+ * @returns The real path to remove, or `target` where there is nothing to remove.
  * @throws If that path is not inside the app's, or cannot be learned.
  */
 function insideApp(target: string, root: string, key: 'build.out' | 'package.out'): string {
@@ -1934,7 +1934,8 @@ function insideApp(target: string, root: string, key: 'build.out' | 'package.out
       ? join(physicalPath(dirname(target)), basename(target))
       : physicalPath(target);
   } catch {
-    if (!existsSync(target)) {
+    // asked of `lstat`, which is what `rmSync()` removes by
+    if (statOf(target, lstatSync) === undefined) {
       return target;
     }
     throw refuse('which cannot be resolved to a real path');
