@@ -532,15 +532,15 @@ the entry it belongs to.
 
 - **The parent reads only a regular file, up to `MAX_CACHE_BYTES`, through one
   `readCache()` (SIG-1436).** `readFileSync()` on a FIFO at the cache's name
-  blocked the app's thread until somebody wrote to it, and on a link to
+  blocked the app's thread until a writer opened it and closed it, and on a link to
   `/dev/zero` read until it was killed. The file is opened `O_NONBLOCK` (which
   Windows lacks), `fstat`ed by descriptor so what was checked is what is read,
   and counted as it is read, since a size is what the filesystem claims (a file
   under `/proc` is regular and says 0). Anything refused is no cache, as quietly
   as a missing one, and the check that follows renames a new file over the name.
   - **A link to a regular file is still read**, as is a linked cache directory.
-    What it points at is parsed and only a version is taken out of it, which a
-    user who can plant the link could have written there themselves.
+    What it points at is parsed, never echoed, and only what is at the checker's
+    version path is taken out of it.
   - **The bound is the writer's too.** It is `MAX_BODY_BYTES` and 1024 for the
     stamp: a dist-tags answer is hundreds of bytes, a GitHub release or an
     abbreviated packument under a few megabytes. A body can grow when written

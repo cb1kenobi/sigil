@@ -92,7 +92,7 @@ describe('an update cache that is not a cache file', () => {
     const { cacheFile, dir } = setup();
     expect(spawnSync('mkfifo', [cacheFile]).status).toBe(0);
 
-    const result = read(dir, { wait: true }, `process.execPath = '/usr/bin/true';`);
+    const result = read(dir, { wait: true }, `process.execPath = 'true';`);
 
     expect(result).toMatchObject(ended);
     expect(result.latest).toBeUndefined();
@@ -133,12 +133,16 @@ describe('an update cache that is not a cache file', () => {
 });
 
 describe('the size of an update cache', () => {
-  it('should be read up to the bound and no further', () => {
+  // a test each, so that each process has the whole of a test's timeout
+  it('should be read up to the bound', () => {
     const { cacheFile, dir } = setup();
-
     writeFileSync(cacheFile, cacheOf(MAX_CACHE_BYTES));
-    expect(read(dir)).toMatchObject({ ...ended, latest: '2.0.0' });
 
+    expect(read(dir)).toMatchObject({ ...ended, latest: '2.0.0' });
+  });
+
+  it('should not be read past the bound', () => {
+    const { cacheFile, dir } = setup();
     writeFileSync(cacheFile, cacheOf(MAX_CACHE_BYTES + 1));
     const over = read(dir);
     expect(over).toMatchObject(ended);
