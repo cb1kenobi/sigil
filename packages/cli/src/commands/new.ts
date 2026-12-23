@@ -540,7 +540,7 @@ async function askPlace(workspace: WorkspaceOf, name: string, yes: boolean): Pro
 
   const places = simplePlaces(patterns)
     .map((place) => join(root, place, name))
-    .filter((dir) => membership(patterns, fromRoot(root, dir), manager).state !== 'excluded')
+    .filter((dir) => !exclusionProblem(workspace, dir))
     .filter((dir) => packageAbove(root, dirname(dir)) === undefined);
 
   if (yes || !process.stdin.isTTY) {
@@ -556,7 +556,7 @@ async function askPlace(workspace: WorkspaceOf, name: string, yes: boolean): Pro
   }
 
   const offered = [...new Set([...(here ? [here] : []), ...places, join(root, 'cli')])].filter(
-    (dir) => !dirProblem(dir) && !parentProblem(dirname(dir))
+    (dir) => !dirProblem(dir) && !parentProblem(dirname(dir)) && !exclusionProblem(workspace, dir)
   );
   const picked = (await select({
     choices: [

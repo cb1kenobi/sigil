@@ -6950,7 +6950,8 @@ manager's, and adding the list would give the repository a second one. A manager
 nothing names is asked about, and
 under `--yes` refused when several are installed. A directory a `!` glob
 excludes is refused as soon as it is known, before the other questions, and at
-the prompt when it is typed there; the glob is not removed. `--dir` and `--cwd` are taken
+the prompt when it is typed there, and is never one of the places offered; the
+glob is not removed. `--dir` and `--cwd` are taken
 at their word, inside another package included; only the offered places avoid
 that. `--pm` accepts `bun` and `yarn` only to name what a workspace uses.
 

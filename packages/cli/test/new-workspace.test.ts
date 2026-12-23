@@ -517,6 +517,22 @@ describe('the questions in a workspace', { timeout: SPAWNED }, () => {
     expect(manifest(root, 'apps/cli').bin).toEqual({ acme: './dist/acme.mjs' });
   });
 
+  it('should not offer a directory the workspace leaves out', async () => {
+    const root = pnpm({
+      '.oxlintrc.json': '{}',
+      'pnpm-workspace.yaml':
+        "packages:\n  - packages/*\n  - apps/*\n  - '!packages/tool'\n  - '!cli'\n",
+    });
+    // from `packages/`, where the directory itself would come first and `cli/` after the globs
+    const { code, out } = await prompted(join(root, 'packages'), ['tool', ...ASKED], ['\r']);
+
+    expect(out).toContain('apps/tool/');
+    expect(out).not.toContain('packages/tool/');
+    expect(out).not.toContain('cli/');
+    expect(code).toBe(0);
+    expect(manifest(root, 'apps/tool').name).toBe('tool');
+  });
+
   it('should refuse a typed directory the workspace leaves out, at the prompt', async () => {
     const root = pnpm({
       '.oxlintrc.json': '{}',
