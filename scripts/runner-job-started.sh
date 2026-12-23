@@ -37,11 +37,22 @@ finish() {
   if [ -n "$allowed" ]; then
     exit "$status"
   fi
-  echo "::error title=Job refused by the runner::$why"
+  # the kill has to be reached whatever becomes of the line that says why: with
+  # `bash -e`, a write that failed would end the trap here
+  set +e
+  trap '' PIPE
+  # asked before anything is written: bash keeps what it failed to write and can
+  # put it in front of what `ps` answers
+  worker=
   if parent_is_worker; then
-    kill -KILL "$PPID"
+    worker=1
   fi
-  echo "::warning title=Job not stopped::Runner.Worker is not this hook's parent, so steps with always() or failure() still run"
+  echo "::error title=Job refused by the runner::$why"
+  if [ -n "$worker" ]; then
+    kill -KILL "$PPID"
+  else
+    echo "::warning title=Job not stopped::Runner.Worker is not this hook's parent, so steps with always() or failure() still run"
+  fi
   exit 1
 }
 
@@ -52,10 +63,11 @@ trap 'exit 1' HUP INT TERM
 runner_path=$PATH
 PATH=/usr/bin:/bin
 
-# One string out of the event, or nothing when it is not there or not a string.
-# The event holds text a stranger wrote, so it takes a JSON parser to read it.
+# One string out of the event, or nothing when it is not there, not a string, or
+# the file is not one JSON value. The event holds text a stranger wrote, so it
+# takes a JSON parser to read it.
 event_string() {
-  jq -r "$1 | strings" <"$GITHUB_EVENT_PATH" 2>/dev/null
+  jq -rs "select(length == 1) | .[0] | $1 | strings" <"$GITHUB_EVENT_PATH" 2>/dev/null
 }
 
 decide() {

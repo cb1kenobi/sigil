@@ -2855,10 +2855,11 @@ and the event at `GITHUB_EVENT_PATH`, it has no timeout, and a non-zero exit fai
   script has to be what `.env` names, and a hook that was there before is run _by_ it, through
   `RUNNER_GUARD_NEXT_HOOK`, not the other way round. When its parent is not `Runner.Worker`, a
   job it lets through says so in a warning, which is how to check an install.
-- **It fails closed.** The kill is in an `EXIT` trap, so a failed command or a canceled job
-  refuses as a fork does. A push, a schedule and a manual run are let through, since each takes
-  write access to cause. A pull request run (and `pull_request_target`, a review, a review
-  comment) is let through only when `pull_request.head.repo.full_name` equals
+- **It fails closed.** The kill is in an `EXIT` trap, so a failed command, or a signal before
+  it has decided, refuses as a fork does. A canceled job or a job timeout does not signal the
+  hook, whose condition is `always()`; a runner that is shutting down does. A push, a schedule and a manual run are let through, since each takes
+  write access to cause. A pull request run (and `pull_request_target`, a review, a
+  review comment) is let through only when `pull_request.head.repo.full_name` equals
   `GITHUB_REPOSITORY`, and a `workflow_run` only when its `head_repository` does. The name is
   compared rather than `fork` read, so a missing or null head repository is refused by the same
   line. **Every other event is refused**, `issue_comment` and `merge_group` included: a stranger
@@ -2901,8 +2902,9 @@ RUNNER_GUARD_NEXT_HOOK=/the/path/the/old/line/named/job-started.sh
 
 It runs with `bash -e` and the runner's own `PATH`, only for a job that was let through, and its
 exit status is the hook's. Restart each runner while it is idle: in its directory,
-`./svc.sh stop && ./svc.sh start` on macOS, the same with `sudo` on Linux, or restart `run.sh`
-where it is run by hand.
+`./svc.sh stop && ./svc.sh start` (on macOS as the runner user without `sudo`, on Linux with
+it), or restart `run.sh` where it is run by hand. The path in `.env` must hold no space: the
+runner passes it to `bash` unquoted.
 
 **Checking it.**
 
@@ -2920,12 +2922,17 @@ where it is run by hand.
 2. Run a job on each runner and open its `A job started hook` step. It has to say
    `Job allowed: ...` and have **no** `Runner hook cannot stop a job` warning. No warning is
    what shows the parent check matches the real worker.
-3. After an update of the script, copy it again: nothing updates the installed copy.
+3. Once, to see a refusal on a real runner, which neither check above does: from a second
+   account, open a pull request from a fork whose only change is a workflow that runs on each
+   machine's labels and has one step, `run: echo ran` with `if: always()`. Approve it. The job
+   has to fail with `ran` never printed. Close it afterwards.
+4. After an update of the script, copy it again: nothing updates the installed copy.
 
 **What it leaves open.**
 
 - **`.env` is writable by the runner user**, and so are the runner's programs, its `.path` file,
-  its service definition and, with Homebrew, the `bash` the runner picks to run the hook. So the
+  its service definition, `~/.jq`, which `jq` loads, and, with Homebrew, the `bash` the runner
+  picks to run the hook. So the
   hook stops a job before the job runs anything, and does not protect a machine where hostile
   code has already run as the runner user: that code can take the hook out for the next job.
   `sudo chflags schg .env` (Linux: `sudo chattr +i .env`) stops the line being edited and not the
@@ -2938,8 +2945,11 @@ where it is run by hand.
   written, so the job can show only a crashed runner. The reason is then in the runner's
   `_diag` logs. Neither the kill nor what GitHub shows has been run on a real runner; the tests
   run the script under a process named `Runner.Worker`.
-- **A cancellation or a job timeout that lands before the script's first line** ends the hook
-  with no trap set.
+- **The runner downloads and unpacks every action a job `uses:` before the hook runs.** Nothing
+  in them is executed, and a stranger's files are on the disk.
+- **A refusal whose parent check fails stops nothing** (`ps` not answering, or a runner that
+  one day puts a process between the worker and the hook). The warning on allowed jobs is the
+  only sign.
 - **This repository's own pull requests are let through**, a dependency bot's among them.
 
 `packages/cli/test/runner-job-started.test.ts` runs the script over event files, under a fake

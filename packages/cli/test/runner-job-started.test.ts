@@ -45,6 +45,7 @@ function hookEnv(name: string, path: string, more: Record<string, string> = {}) 
 function run(name: string, event: unknown, more?: Record<string, string>, file = script) {
   return spawnSync('bash', ['-e', file], {
     encoding: 'utf8',
+    timeout: 30_000,
     env: hookEnv(name, eventFile(event), more),
   });
 }
@@ -63,11 +64,12 @@ function withTools(bin: string): string {
  * Runs the script as a child of a shell whose process is named `Runner.Worker`,
  * which then says whether it is still alive.
  */
-function underWorker(name: string, event: unknown, file = script) {
+function underWorker(name: string, event: unknown, file = script, redirect = '') {
   const worker = join(tempDir('runner-hook-'), 'Runner.Worker');
   symlinkSync('/bin/bash', worker);
-  return spawnSync(worker, ['-c', `bash -e '${file}'; echo "survived with $?"`], {
+  return spawnSync(worker, ['-c', `bash -e '${file}' ${redirect}; echo "survived with $?"`], {
     encoding: 'utf8',
+    timeout: 30_000,
     env: hookEnv(name, eventFile(event)),
   });
 }
@@ -120,6 +122,7 @@ describe.skipIf(process.platform === 'win32')('the job-started hook of a runner'
       ],
       ['an event file that is not JSON', 'pull_request', `${JSON.stringify(own)} {`],
       ['an empty event file', 'pull_request', ''],
+      ['an event file with a second value in it', 'pull_request', `${JSON.stringify(own)}\n{}`],
       ['an event a stranger can cause', 'issue_comment', own],
       ['an event with no name', '', own],
     ])('should refuse %s', (_, name, event) => {
@@ -194,6 +197,13 @@ describe.skipIf(process.platform === 'win32')('the job-started hook of a runner'
       expect(result.signal).toBe('SIGKILL');
       expect(result.stdout).toContain('::error title=Job refused by the runner::');
       expect(result.stdout).not.toContain('survived');
+      expect(result.stdout).not.toContain('Job not stopped');
+    });
+
+    it('should kill the worker when the line saying why cannot be written', () => {
+      const result = underWorker('pull_request', forked, script, '1</dev/null');
+
+      expect(result.signal).toBe('SIGKILL');
     });
 
     it('should leave the worker alone when it lets the job through', () => {
@@ -204,11 +214,11 @@ describe.skipIf(process.platform === 'win32')('the job-started hook of a runner'
       expect(result.signal).toBeNull();
     });
 
-    it('should kill the worker when it is canceled before it has decided', () => {
+    it('should kill the worker when a signal ends it before it has decided', () => {
       const dir = tempDir('runner-hook-');
       const reading = join(dir, 'reading');
-      // a `jq` that is still reading when the job is canceled, and whose answer would
-      // have let the job through
+      // a `jq` that is still reading when the hook is told to stop, and whose answer
+      // would have let the job through
       writeFileSync(
         join(dir, 'jq'),
         `#!/bin/sh\n: >'${reading}'\n/bin/sleep 1\necho ${REPOSITORY}\n`
@@ -216,13 +226,14 @@ describe.skipIf(process.platform === 'win32')('the job-started hook of a runner'
       chmodSync(join(dir, 'jq'), 0o755);
       const worker = join(dir, 'Runner.Worker');
       symlinkSync('/bin/bash', worker);
-      const cancel = [
+      const stop = [
         `bash -e '${withTools(`${dir}:/usr/bin:/bin`)}' & hook=$!`,
         `until [ -e '${reading}' ]; do sleep 0.05; done`,
         'kill -TERM "$hook"; wait "$hook"; echo "survived with $?"',
       ].join('\n');
-      const result = spawnSync(worker, ['-c', cancel], {
+      const result = spawnSync(worker, ['-c', stop], {
         encoding: 'utf8',
+        timeout: 30_000,
         env: hookEnv('pull_request', eventFile(own)),
       });
 
