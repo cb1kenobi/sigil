@@ -914,8 +914,9 @@ describe('@ttylabs/cli', () => {
 
     it('should run the benchmarks by hand, on the x64 Linux machine, over what the tests build', () => {
       // a number is worth quoting from a run somebody chose to make on a quiet
-      // machine, and a fork's pull request must never reach a self-hosted one,
-      // so the workflow has no trigger but the button (SIG-1351)
+      // machine, and this workflow must not take a fork's pull request to one, so
+      // it has no trigger but the button (SIG-1351). That keeps no fork off the
+      // machine, which is the runner's job-started hook (SIG-1401)
       const bench = workflows.find(({ file }) => file === 'benchmarks.yml');
       // the keys under `on:`, which run to the next line that starts a top-level key;
       // split as the reader splits, since a Windows checkout ends each line with \r\n
