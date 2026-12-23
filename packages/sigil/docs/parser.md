@@ -1348,10 +1348,10 @@ For each option and argument, the first defined source wins:
 3. `env`
 4. `default`
 
-An empty list from `input` for a required `multiple` option or variadic argument
-is not a value, since argv could not have written one. The next source in the
-list fills it, and with none the parse reports it missing. An optional one keeps
-the empty list.
+An empty list from `input` is not a value where any declaration of that
+destination is required, since argv could not have written one. The next source
+in the list fills it, and with none the parse reports it missing. Where nothing
+requires the destination, the empty list is kept.
 
 String values from `argv`, `env`, and string `default`s are all coerced to the
 declared type. Non-string defaults are passed through untouched, so

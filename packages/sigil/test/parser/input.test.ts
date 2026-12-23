@@ -411,6 +411,29 @@ describe('an empty list where a value is required (SIG-1428)', () => {
     }
   );
 
+  it('should not count where another declaration of the destination requires it', async () => {
+    const twin = { options: { '--no-tag': {}, '--tag <tag>': { multiple: true } } };
+    expect(await got(twin, { input: { tag: [] } })).toBe('missing-option');
+    expect(await got(twin, { input: { tag: false } })).toEqual({ tag: false });
+
+    const both = {
+      args: [{ name: '[tag...]' }],
+      options: { '--tag <tag>': { multiple: true } },
+    };
+    expect(await got(both, { input: { tag: [] } })).toBe('missing-option');
+
+    // the root requires it, and the nearer declaration, which takes the value, does not
+    const nested: Schema = {
+      commands: {
+        go: { options: { '--tag [tag]': { default: 'd', multiple: true } }, run() {} },
+      },
+      name: 'mycli',
+      options: { '--tag <tag>': { multiple: true } },
+    };
+    const { argv } = await parse({ argv: ['go'], env: {}, input: { tag: [] }, schema: nested });
+    expect(argv.tag).toEqual(['d']);
+  });
+
   it('should keep the empty list of an optional one, over its default', async () => {
     const tags = { options: { '--tag [tag]': { default: 'd', multiple: true } } };
     expect(await got(tags, { input: { tag: [] } })).toEqual({ tag: [] });
