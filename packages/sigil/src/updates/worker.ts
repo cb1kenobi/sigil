@@ -27,7 +27,7 @@
 // check, and this one is now left with no judgement to make.
 
 import { renameSync, unlinkSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 
 /**
  * What the runtime is told, which is nothing but "read a module from stdin".
@@ -220,7 +220,9 @@ function replace(from: string, to: string): void {
  * the old file is carried over, neither its contents nor its mode nor its
  * owner. Each would be read by a path its directory's owner can swap before the
  * write, and root would then hand them a file they can write wherever they
- * pointed the directory.
+ * pointed the directory. The same swap between two of the write's own lookups
+ * would move their file there, so root enters the directory first and names
+ * both files from inside it: node has no `openat`.
  *
  * The directory is the caller's to create: a spawned worker cannot resolve a
  * relative import, so `mkdirOwnerSync()` is out of its reach and `check()`
@@ -230,20 +232,33 @@ function replace(from: string, to: string): void {
  * @param body - The response, as it came back.
  */
 export function cacheResponse(cacheFile: string, body: unknown): void {
+  // for root alone, so an app's own working directory is never moved under it
+  const enter = process.getuid?.() === 0;
+  const from = enter ? process.cwd() : '';
+  const dir = enter ? '.' : dirname(cacheFile);
+
   // random and opened `wx`, so nothing can be waiting at the name, and not built
   // from the cache's own name, which may be as long as a name can be
   const { randomBytes } = process.getBuiltinModule('node:crypto');
-  const temp = join(dirname(cacheFile), `.${randomBytes(8).toString('hex')}.tmp`);
+  const temp = join(dir, `.${randomBytes(8).toString('hex')}.tmp`);
+  const target = join(dir, basename(cacheFile));
   const cache: UpdateCache = { ts: Date.now(), body };
 
+  if (enter) {
+    process.chdir(dirname(cacheFile));
+  }
   try {
     writeFileSync(temp, JSON.stringify(cache), { flag: 'wx' });
-    replace(temp, cacheFile);
+    replace(temp, target);
   } catch (err) {
     try {
       unlinkSync(temp);
     } catch {}
     throw err;
+  } finally {
+    if (enter) {
+      process.chdir(from);
+    }
   }
 }
 

@@ -1,5 +1,6 @@
 import { cacheResponse, type UpdateCache } from '../src/updates/worker.js';
 import { tempDir } from './temp.js';
+import { spawnSync } from 'node:child_process';
 import {
   chmodSync,
   chownSync,
@@ -52,6 +53,46 @@ function setup(): { cacheFile: string; dir: string; victim: string } {
 
 function read(file: string): UpdateCache {
   return JSON.parse(readFileSync(file, 'utf-8')) as UpdateCache;
+}
+
+/**
+ * Writes a cache in a process of its own that believes it is root. Root changes
+ * directory, which a vitest worker thread cannot.
+ *
+ * @param cacheFile - Where the cache lives.
+ * @param atRename - Run in the child before each rename.
+ * @returns What the write threw, and where the child's working directory ended.
+ */
+function writeAsRoot(cacheFile: string, atRename = ''): { error?: string; moved: boolean } {
+  const worker = new URL('../src/updates/worker.ts', import.meta.url).href;
+  const script = `
+    import fs from 'node:fs';
+    import { syncBuiltinESMExports } from 'node:module';
+    const rename = fs.renameSync;
+    fs.renameSync = (from, to) => {
+      ${atRename}
+      rename(from, to);
+    };
+    syncBuiltinESMExports();
+    process.getuid = () => 0;
+    const { cacheResponse } = await import(${JSON.stringify(worker)});
+    const cwd = process.cwd();
+    let error;
+    try {
+      cacheResponse(${JSON.stringify(cacheFile)}, 1);
+    } catch (err) {
+      error = err.message;
+    }
+    process.stdout.write(JSON.stringify({ error, moved: process.cwd() !== cwd }));
+  `;
+  const { NODE_OPTIONS: _ignored, ...env } = process.env;
+  const child = spawnSync(process.execPath, ['--input-type=module'], {
+    encoding: 'utf-8',
+    env,
+    input: script,
+  });
+  expect(child.stderr).not.toContain('Error');
+  return JSON.parse(child.stdout) as { error?: string; moved: boolean };
 }
 
 function onWindows(): void {
@@ -116,7 +157,7 @@ describe('what a rewritten update cache takes from the old one', () => {
   it.skipIf(!posix)('should not take its mode', () => {
     const { cacheFile, dir } = setup();
     writeFileSync(cacheFile, '{}');
-    chmodSync(cacheFile, 0o777);
+    chmodSync(cacheFile, 0o620);
 
     cacheResponse(cacheFile, 1);
 
@@ -128,18 +169,48 @@ describe('what a rewritten update cache takes from the old one', () => {
   // a group this process is in, which is an owner it can set without being root
   const groups = process.getgroups?.() ?? [];
 
-  it.skipIf(!posix || groups.length < 2)('should not take its owner, root or not', () => {
+  it.skipIf(!posix || new Set(groups).size < 2)('should not take its owner, root or not', () => {
     const { cacheFile, dir } = setup();
     const plain = join(dir, 'plain');
     writeFileSync(plain, '');
     const gid = groups.find((id) => id !== statSync(plain).gid)!;
     writeFileSync(cacheFile, '{}');
     chownSync(cacheFile, process.getuid!(), gid);
-    vi.spyOn(process as { getuid(): number }, 'getuid').mockReturnValue(0);
 
-    cacheResponse(cacheFile, 1);
+    expect(writeAsRoot(cacheFile)).toEqual({ moved: false });
 
     expect(statSync(cacheFile).gid).toBe(statSync(plain).gid);
+  });
+});
+
+// `rename()` looks its two paths up one after the other, so a directory flipped
+// between them, or between the write and the rename, moved a file its owner had
+// put at the temporary name into wherever they pointed it
+describe('an update cache directory swapped while root writes it', () => {
+  it.skipIf(!posix)('should finish in the directory it started in', () => {
+    const { dir } = setup();
+    const other = tempDir('sigil-upd-other-');
+    const link = join(tempDir('sigil-upd-link-'), 'cache');
+    symlinkSync(dir, link);
+
+    const result = writeAsRoot(
+      join(link, 'pkg@latest'),
+      `fs.unlinkSync(${JSON.stringify(link)});
+      fs.symlinkSync(${JSON.stringify(other)}, ${JSON.stringify(link)});`
+    );
+
+    expect(result).toEqual({ moved: false });
+    expect(read(join(dir, 'pkg@latest')).body).toBe(1);
+    expect(readdirSync(dir)).toEqual(['pkg@latest']);
+    expect(readdirSync(other)).toEqual([]);
+  });
+
+  it.skipIf(!posix)('should put the working directory back where the write fails', () => {
+    const { cacheFile } = setup();
+
+    const result = writeAsRoot(cacheFile, "throw new Error('rename refused');");
+
+    expect(result).toEqual({ error: 'rename refused', moved: false });
   });
 });
 
