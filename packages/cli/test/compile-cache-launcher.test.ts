@@ -245,9 +245,10 @@ for (const name of ['statSync', 'lstatSync']) {
 
     it("should not judge an entry that is another user's", async () => {
       const { sub, tmp } = await filled();
-      // a link, which would turn the cache off under this user's own id
+      // a link, which would turn the cache off under this user's own id. Not to a directory
+      // above it: `filesUnder()` follows links, and would go around until the path is too long
       const theirs = basename(sub).replace(/\d+$/, (uid) => String(Number(uid) + 1));
-      symlinkSync(tmp, join(parentOf(tmp), theirs));
+      symlinkSync(tempDir('sigil-cache-another-'), join(parentOf(tmp), theirs));
 
       expect((await launch(tmp)).length).toBeGreaterThan(0);
     });
