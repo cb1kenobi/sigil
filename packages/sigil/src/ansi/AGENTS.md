@@ -689,3 +689,112 @@ the 333 to 809 us import above and the 3 ns, the first of which would be paid by
 `ansi`; `process.getBuiltinModule('node:v8')` on the first string of 256 characters or
 more would move it to the first long string, which has not been tried. A ticket for it
 should start there rather than from the ASCII paragraph.
+
+#### A long string stored two bytes a character is asked, and `render()` answers it with `indexOf()` (SIG-1390)
+
+The previous entry found one row that is not the one the tickets named: a paragraph
+with a single U+2500 in it costs a character-class guard 212 ns on x64 and 246 on the
+Mac, 5 to 8 times its one-byte figure, and sigil's own output is full of box-drawing
+characters. V8 compiles a regular expression apart for a two-byte subject and that
+code reads a character at a time, where `indexOf()` is as fast over two bytes as the
+class is slow. `render()` of a string of 256 characters or more now asks
+`isTwoByte()` (`two-byte.ts`) first, and a string V8 holds two bytes a character is
+guarded by three `includes()` calls -- `ESC`, `CSI` and `\n`, the characters
+`needsWork` is -- where everything else still takes the class. Nothing is written
+differently: `test/ansi/two-byte.test.ts` reads the output of both arms over the same
+texts, `ESC` and single-byte `CSI` sequences, newlines and `\r\n` included.
+
+**The question is `v8.isStringOneByteRepresentation()`, asked through a lookup that
+waits for the first long string.** `node:v8` is `process.getBuiltinModule('node:v8')`
+in `lookup()` and not an import, which is the whole of what SIG-1378 declined it for:
+`import('@ttylabs/sigil/ansi')` in a fresh process was 1,310 against 1,316 us on node 26
+and 1,321 against 1,329 on 24 (medians of 31, interleaved), and `dist.test.ts` holds
+`ansi.mjs` to asking for `node:v8` without loading it, sabotaged by a call at module
+level. What it costs is paid once, by the first string of 256 characters or more:
+42 us to 281 on node 26 (the lookup is about 240) and 43 to 749 on node 24, which is
+what `node:v8` is on each, and a program that never styles a paragraph never pays it.
+Where there is no `process.getBuiltinModule()`, no `node:v8` or no such function,
+`lookup()` answers that every string is one byte and the class is what runs, which is
+what the guards did before this entry; three tests pin it, and removing the `typeof`
+check fails all three. Nothing is imported at load that was not.
+
+**What the gate is, and why the lookup is `??=` rather than a function that replaces
+itself.** The gate is 256, SIG-1378's: below it the guard is 14 to 27 ns and the call
+is 1.5 to 2.5, which is over the 5% this ticket allows, so a short string never asks.
+That leaves a two-byte string of 61 to 255 characters on the class, where it costs
+92 ns at 250 and the other arm 42, and is the price of the bar. The first version
+of `isTwoByte()` started as `let oneByte = (text) => { oneByte = lookup(); return
+oneByte(text); }` and was measurably slower on one-byte text than the one in the tree, in
+a run of its own on a machine that was in its slow state, so no figure from it is kept;
+the reading is that the call site saw two targets, the initializer and then V8's
+function, and TurboFan does not speculate on the second. Now the only target the call
+has ever seen is V8's, and the cost is the call: 1.0 to 1.5 ns over an empty function
+(SIG-1378), and the whole dispatch about 2.2 ns.
+
+**Measured, `render()` as written against `main`'s build.** Both builds in one process,
+the two orders alternating, 64 distinct strings of each kind, medians of 61 to 81
+rounds of 4,000 calls, five runs on the M5 Pro (node 26.15.1, load 1.4 to 3.5; a
+calibration loop of `indexOf()` over 920 characters was 18 to 22 ns before and after
+each, which is what a calm machine reads -- a run on the same machine in a slow state
+read 5 times that everywhere, was thrown away and is why the calibration exists). The
+ratios of the whole `red()` call, new over `main`:
+
+| text                                  | Mac, node 26 | Mac, node 24 | x64, node 26 (two runs) |
+| ------------------------------------- | -----------: | -----------: | ----------------------: |
+| ASCII, 61                             |    1.00-1.01 |    0.94-1.01 |                       - |
+| ASCII, 250 (under the gate)           |    1.00-1.01 |    1.01-1.02 |               1.01 each |
+| ASCII, 920                            |    1.02-1.06 |    1.04-1.12 |            1.046, 1.046 |
+| ASCII, 5,000                          |    1.01-1.02 |    1.01-1.03 |              1.02, 1.01 |
+| Latin-1, 61                           |    1.00-1.03 |    0.98-1.01 |              1.01, 1.01 |
+| Latin-1, 920                          |    1.02-1.08 |    1.05-1.10 |              1.04, 1.05 |
+| U+2500, 61 (under the gate)           |    1.00-1.01 |    1.00-1.02 |              1.01, 1.02 |
+| U+2500, 250 (under the gate)          |    1.00-1.01 |         1.00 |              1.01, 1.00 |
+| U+2500, 920, first, middle and last   |    0.40-0.41 |    0.40-0.41 |               0.22 each |
+| U+2500, 5,000                         |    0.38-0.41 |    0.38-0.39 |               0.15 each |
+| ASCII 920, stored two bytes (a slice) |    0.40-0.41 |    0.40-0.41 |               0.22 each |
+
+In nanoseconds, x64 (Intel Core Ultra 7 270K Plus, node 26.15.0, load 0.15 to 1.58 and
+0.59 to 1.16; runs 51201216179 and 51202344968, the second after the first): `red()` of
+the 920-character ASCII paragraph 47.4 and 47.8 on `main`, 49.6 and 50.0 now; Latin-1
+48.2 and 48.4, 50.2 and 51.0; with a U+2500 in it 220 on `main` and 48.2 to 49.2 now, and
+5,000 characters 1,086 to 163 and 164. On the Mac the paragraph with a U+2500 is 255 to
+260 on `main` and 105 now, the same for a slice of a two-byte string that holds only ASCII.
+**The bar was two bytes at least 2x faster and one byte no more than 5% slower. The first
+is met by a distance (2.4x on the Mac, 4.5x on x64), the second sits on the line:** the
+920-character paragraph is 4.6 to 5.0% slower on x64 and 2 to 6% on the Mac, Latin-1 4.1
+to 5.4 and 2 to 8, all of it the one call. Node 24 pays more for that call -- 4% to 12% on
+the paragraph, a fixed 1.5 to 4 ns -- and is the reading to weigh, since CI runs it.
+A string 5,000 characters long pays 1 to 3%, so the cost is a fixed 2 ns and not a
+fraction. That is what this change is: a fixed 2 to 4 ns on every long one-byte string,
+for a 2.4 to 7 times gain on every long two-byte one.
+
+**`strip()` does not take it, and the same adapters say why.** Seven `indexOf()`
+calls for a two-byte string, asked after the same dispatch (the adapter
+`strip-candidate-seven-when-two-byte` in both runs): 210.8 to 78.8 on x64, 2.7 times, and
+a one-byte paragraph 37.6 to 39.6 and 37.8 to 39.8, **5.3% slower**. On the Mac the seven calls
+cost 232 against the class's 265 over a 920-character paragraph, which is 1.14 times,
+because a call over two bytes is about 33 ns there and seven of them are what the class is.
+Nothing that spells the class differently helps a two-byte subject (an alternation of
+single characters, the class first or last, `u`, `search()`, 262 to 268 each), and the
+three-way split -- `ESC`, U+009B, then a class of the other five -- is slower, 327. The rule
+for taking a change is both machines, so `strip()` keeps `starters`, the helper is read
+by one function, and the comment on `starters` says where its two-byte figure is.
+
+**`hasIntroducer()` and `lowC1` do not either.** Over a two-byte paragraph the two classes
+cost 511 ns on the Mac and one class of both ranges, `[ESC U+0080-U+009F]`, 233, which is
+2.2 times, and over a one-byte paragraph that class is 262 where the pair is 64, the slow
+spelling the entries above found. So it would be a third regular expression behind the
+same dispatch for a function whose two callers, `stripWellFormed()` and the field
+layout, are handed a value a person typed. It is the one place a two-byte arm would help
+something real that is not in this entry, and it is a follow-up and not a lack.
+
+**What a slice is.** V8 keeps a slice of a two-byte string two bytes a character,
+whatever the slice holds, and `isStringOneByteRepresentation()` reports how the string
+is stored and not what is in it. So a 920-character paragraph of ASCII that was cut
+from a longer line with a box-drawing character in it is on the `indexOf()` arm, which
+is 0.40 to 0.41 of the class's time on it as well -- the arm is not a slower answer for
+text it was not meant for -- and the output is the same either way, since both guards
+ask for the same three characters. Neither arm is primed: the two-byte code is compiled
+apart and does not depend on the subject, which the entry above found, and the one-byte
+one is the class that already is. `first-subject.test.ts` is unchanged, passes under
+node 24 and 26, and still fails at 6.1, 5.7 and 5.8 times its controls with `runs = 0`.

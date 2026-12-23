@@ -145,7 +145,10 @@ const finder = new RegExp(sequences);
  * on a plain 920-character paragraph, `ESC` with all of U+0080 to U+009F took 300,
  * and an `includes()` for each introducer 156 (SIG-1334). Why the one is scanned
  * ahead and the other a character at a time is not something to rely on; the
- * figures are, and `src/ansi/AGENTS.md` has them. Built from a template with a
+ * figures are, and `src/ansi/AGENTS.md` has them. It is also what a long string
+ * stored two bytes a character is asked, which `render()` does not do (SIG-1390):
+ * seven `indexOf()` calls there are 2.7 times faster on x64 and 1.14 times on arm64,
+ * and cost a one-byte paragraph 5% to ask. Built from a template with a
  * substitution, because `no-control-regex` flags a literal, a plain string and a
  * template with none, and cannot evaluate one that has.
  */
