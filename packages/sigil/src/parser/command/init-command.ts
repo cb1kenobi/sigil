@@ -96,7 +96,8 @@ type CommandsLike = AnyCommand | InternalCommand | Schema;
  * string is not the `alias` property and is not held to its rule (SIG-688). A
  * replacement a hook builds from a loaded command is given the loaded command's
  * own aliases the same way, since a spread of it carries them in `alias`.
- * @param lazy - Whether the command is a declared child of one being built, whose
+ * @param lazy - Whether the command goes into a registry that locks what it hands out --
+ * a declared child of one being built, or one the parser adds itself -- so that its
  * derived properties may be locked when something first asks for it rather than now
  * (SIG-1345). Everything is still read and refused here, so a bad declaration throws
  * from the build whether or not argv names it; only `lockDerived()` waits. Not for a

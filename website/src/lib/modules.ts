@@ -421,6 +421,8 @@ export const NOT_MODULES: Readonly<Record<string, string>> = {
   '.': 'the root entry, which is the parser: the guides and the parser reference',
   components: 'the components, which have a page each under /docs/components',
   'components/*': 'one component each, on its page under /docs/components',
+  'components/keys':
+    'not a component: decodeKeys() and isAbort(), which have no component page and are written up on the input module page',
   'extensions/install':
     'the extension installer, on the Letting users install extensions guide at /docs/installing-extensions: a module page is addressed by one word and this subpath has a slash in it',
   'internal/addon':

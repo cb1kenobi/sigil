@@ -10,3 +10,5 @@
 export { alt, contentType, default, size } from '../opengraph-image';
 // the same set as the page's, so the cards are built with it rather than per request
 export { generateStaticParams } from './page';
+// as the page: a card does not inherit this, and draws for any name without it
+export const dynamicParams = false;

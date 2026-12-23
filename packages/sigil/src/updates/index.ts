@@ -52,7 +52,6 @@ export interface CheckOptions {
    * `checkInterval` where the check actually fires.
    */
   linger?: boolean;
-  notifyInterval?: number;
   packageName: string;
   packageVersion: string;
   /** An absolute `https://` URL; anything else makes `check()` reject with a `TypeError`. */
@@ -206,8 +205,6 @@ export async function check(
       cache = await checkInWorker({ cache, cacheFile, checker, timeout, wait });
     }
   }
-
-  // TODO: notifyInterval
 
   const latest = versionIn(cache, checker);
 

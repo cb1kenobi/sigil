@@ -185,7 +185,9 @@ export function nearest(
 export function commandTokens(cmd: InternalCommand): string[] {
   const tokens = new Set<string>();
 
-  for (const child of cmd[Internal].commands.values()) {
+  // names, aliases and `hidden`, none of which locking touches, so the level is not locked
+  // for an error that hands no command out
+  for (const child of cmd[Internal].commands.unlockedValues()) {
     if (child.hidden) {
       continue;
     }

@@ -20,11 +20,13 @@
  */
 
 import {
+  chmodSync,
   lstatSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -36,7 +38,32 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const calls: string[] = [];
 
 /** Which call should fail next, so that the cleanup path is reachable. */
-let fail: 'close' | 'fsync' | 'loop' | 'readlink' | 'rename' | 'stat' | undefined;
+let fail: 'chown' | 'close' | 'fsync' | 'loop' | 'readlink' | 'rename' | 'stat' | undefined;
+
+/** The path each open descriptor was opened at, so a call on one can be named. */
+const descriptors = new Map<number, string>();
+
+/**
+ * A file to swap a symlink in for, at the temp name, once the descriptor is
+ * closed: whoever owns the directory, between the close and whatever the writer
+ * does next.
+ */
+let swapFor: string | undefined;
+
+/** Does the swap `swapFor` asks for. */
+function swapAt(path: string, real: typeof import('node:fs')): void {
+  if (swapFor !== undefined) {
+    real.unlinkSync(path);
+    real.symlinkSync(swapFor, path);
+  }
+}
+
+/** What a refused `chown` throws, on the descriptor or on the path. */
+function refuseChown(): void {
+  if (fail === 'chown') {
+    throw Object.assign(new Error('EPERM: chown refused'), { code: 'EPERM' });
+  }
+}
 
 /**
  * What to put at a temp name just before it is opened, standing in for whoever
@@ -85,12 +112,38 @@ vi.mock('node:fs', async (importOriginal) => {
 
   return {
     ...real,
+    // every way of setting a mode or an owner is recorded, by path as well as by
+    // descriptor, so that going back to a path shows up rather than going unseen
+    chmodSync(path: string, mode: number): void {
+      calls.push(`chmod ${path}`);
+      real.chmodSync(path, mode);
+    },
     chownSync(path: string, uid: number, gid: number): void {
       calls.push(`chown ${path}`);
+      refuseChown();
       real.chownSync(path, uid, gid);
+    },
+    lchownSync(path: string, uid: number, gid: number): void {
+      calls.push(`lchown ${path}`);
+      real.lchownSync(path, uid, gid);
+    },
+    fchmodSync(fd: number, mode: number): void {
+      calls.push(`fchmod ${descriptors.get(fd)}`);
+      real.fchmodSync(fd, mode);
+    },
+    fchownSync(fd: number, uid: number, gid: number): void {
+      calls.push(`fchown ${descriptors.get(fd)}`);
+      refuseChown();
+      real.fchownSync(fd, uid, gid);
     },
     closeSync(fd: number): void {
       real.closeSync(fd);
+      const path = descriptors.get(fd);
+      if (path !== undefined) {
+        descriptors.delete(fd);
+        calls.push(`close ${path}`);
+        swapAt(path, real);
+      }
       if (fail === 'close') {
         throw new Error('close refused');
       }
@@ -116,7 +169,9 @@ vi.mock('node:fs', async (importOriginal) => {
     openSync(path: string, flags: string, mode?: number): number {
       calls.push(`open ${path}`);
       plantAt(path, real);
-      return real.openSync(path, flags, mode);
+      const fd = real.openSync(path, flags, mode);
+      descriptors.set(fd, path);
+      return fd;
     },
     readlinkSync(path: string, opts?: unknown): unknown {
       if (fail === 'readlink') {
@@ -153,7 +208,39 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     async open(path: string, flags: string, mode?: number): Promise<unknown> {
       calls.push(`open ${path}`);
       plantAt(path, fs);
-      return real.open(path, flags, mode);
+      const handle = await real.open(path, flags, mode);
+      const chmod = handle.chmod.bind(handle);
+      const chown = handle.chown.bind(handle);
+      const close = handle.close.bind(handle);
+      return Object.assign(handle, {
+        async chmod(bits: number): Promise<void> {
+          calls.push(`fchmod ${path}`);
+          await chmod(bits);
+        },
+        async chown(uid: number, gid: number): Promise<void> {
+          calls.push(`fchown ${path}`);
+          refuseChown();
+          await chown(uid, gid);
+        },
+        async close(): Promise<void> {
+          await close();
+          calls.push(`close ${path}`);
+          swapAt(path, fs);
+        },
+      });
+    },
+    async rename(from: string, to: string): Promise<void> {
+      calls.push(`rename ${from} -> ${to}`);
+      await real.rename(from, to);
+    },
+    async chmod(path: string, mode: number): Promise<void> {
+      calls.push(`chmod ${path}`);
+      await real.chmod(path, mode);
+    },
+    async chown(path: string, uid: number, gid: number): Promise<void> {
+      calls.push(`chown ${path}`);
+      refuseChown();
+      await real.chown(path, uid, gid);
     },
   };
 });
@@ -167,12 +254,15 @@ beforeEach(() => {
   fail = undefined;
   plant = undefined;
   planted.length = 0;
+  descriptors.clear();
+  swapFor = undefined;
   flushCode = 'EINVAL';
   linkCode = 'EACCES';
   root = mkdtempSync(join(tmpdir(), 'sigil-atomic-'));
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   rmSync(root, { force: true, recursive: true });
 });
 
@@ -194,7 +284,11 @@ describe('where the temp file goes', () => {
     expect(dirname(opened())).to.equal(root);
     expect(dirname(opened())).to.not.equal(tmpdir());
     expect(opened()).to.not.equal(path);
-    expect(calls).to.deep.equal([`open ${opened()}`, `rename ${opened()} -> ${path}`]);
+    expect(calls).to.deep.equal([
+      `open ${opened()}`,
+      `close ${opened()}`,
+      `rename ${opened()} -> ${path}`,
+    ]);
   });
 
   it('should pick a name no other save in this process can pick', () => {
@@ -232,22 +326,6 @@ describe('where the temp file goes', () => {
     expect(readdirSync(root)).to.deep.equal([]);
   });
 
-  it('should attempt no chown where the process is not root', () => {
-    // the owner is the target's or the directory's **under sudo** only, because
-    // a non-root process cannot hand a file to anybody and a `chown` it tries
-    // anyway is a failure over a file it was going to write correctly. The root
-    // half -- that `sudo mycli config set` leaves a config its owner can still
-    // edit -- is a claim no non-root test can make, so it is declared in
-    // docs/history/writing-a-config-file-back-without-destroying-it.md rather
-    // than asserted here
-    const path = join(root, 'c.jsonc');
-    writeFileSync(path, 'old');
-    writeAtomicSync(path, 'new');
-
-    expect(process.getuid?.()).to.not.equal(0);
-    expect(calls.filter((it) => it.startsWith('chown '))).to.deep.equal([]);
-  });
-
   it.each(['EINVAL', 'ENOSYS', 'ENOTSUP', 'EOPNOTSUPP', 'EPERM'])(
     'should write anyway where the filesystem declined to flush with %s',
     (code) => {
@@ -264,6 +342,105 @@ describe('where the temp file goes', () => {
       expect(readFileSync(path, 'utf8')).to.equal('new');
     }
   );
+});
+
+// SIG-1414: the mode and the owner were set on the temp file **by path**, after it
+// was closed, so whoever owned the directory could swap a symlink in between and
+// have a `sudo` run `chmod` and `chown` the file it pointed at
+describe('the mode and the owner of the temp file', () => {
+  const writes = {
+    async: (path: string, text: string) => writeAtomic(path, text),
+    sync: async (path: string, text: string) => writeAtomicSync(path, text),
+  };
+
+  /** The calls that set a mode or an owner, and the close and rename around them. */
+  function settled(): string[] {
+    const temp = opened();
+    return calls
+      .filter((it) => /^(?:f|l)?ch(?:mod|own) |^close |^rename /.test(it))
+      .map((it) => it.split(' ').slice(0, 2).join(' ').replace(temp, 'TEMP'));
+  }
+
+  /**
+   * Says the process is root, which is the only thing that has an owner set. The
+   * files here are this user's own, so the real `chown` to their owner succeeds.
+   */
+  function asRoot(): void {
+    vi.spyOn(process as { getuid(): number }, 'getuid').mockReturnValue(0);
+  }
+
+  for (const [how, write] of Object.entries(writes)) {
+    // no `getuid` to stand in for on Windows, and no owner to set
+    it.skipIf(process.platform === 'win32')(
+      `should set the owner and then the mode on the open file (${how})`,
+      async () => {
+        const path = join(root, 'c.jsonc');
+        writeFileSync(path, 'old');
+        asRoot();
+
+        await write(path, 'new');
+
+        expect(settled()).to.deep.equal([
+          'fchown TEMP',
+          'fchmod TEMP',
+          'close TEMP',
+          'rename TEMP',
+        ]);
+      }
+    );
+
+    it(`should attempt no chown where the process is not root (${how})`, async () => {
+      // the owner is the target's or the directory's **under sudo** only, because
+      // a non-root process cannot hand a file to anybody and a `chown` it tries
+      // anyway is a failure over a file it was going to write correctly. The mode
+      // is in the list so that a recorder that saw nothing would fail too
+      const path = join(root, 'c.jsonc');
+      writeFileSync(path, 'old');
+
+      await write(path, 'new');
+
+      expect(process.getuid?.()).to.not.equal(0);
+      expect(settled()).to.deep.equal(['fchmod TEMP', 'close TEMP', 'rename TEMP']);
+    });
+
+    it.skipIf(process.platform === 'win32')(
+      `should fail the save and keep the old file where the chown is refused (${how})`,
+      async () => {
+        const path = join(root, 'c.jsonc');
+        writeFileSync(path, 'old');
+        asRoot();
+        fail = 'chown';
+
+        await expect(write(path, 'new')).rejects.toThrow(/chown refused/);
+        expect(readFileSync(path, 'utf8')).to.equal('old');
+        expect(readdirSync(root)).to.deep.equal(['c.jsonc']);
+      }
+    );
+
+    // Windows has no POSIX mode to read back, and a symlink takes a privilege there
+    it.skipIf(process.platform === 'win32')(
+      `should not change a file swapped in at the temp name (${how})`,
+      async () => {
+        const path = join(root, 'config.json');
+        const victim = join(root, 'victim.txt');
+        writeFileSync(path, 'old');
+        chmodSync(path, 0o666);
+        writeFileSync(victim, 'VICTIM');
+        chmodSync(victim, 0o600);
+        asRoot();
+        swapFor = victim;
+        // the `chmod`s above went through the recorder too
+        calls.length = 0;
+
+        await write(path, 'new');
+
+        expect(statSync(victim).mode & 0o777).to.equal(0o600);
+        expect(calls.filter((it) => /^(?:l?chown|chmod) /.test(it))).to.deep.equal([]);
+        // the swap did happen: what was renamed over the config is the link
+        expect(lstatSync(path).isSymbolicLink()).toBe(true);
+      }
+    );
+  }
 });
 
 describe('a file somebody else put at the temp name', () => {

@@ -241,3 +241,43 @@ a named run replaces the files it was given and every other file, a file nothing
 and a directory it was not given are byte for byte what they were, and a whole kind still removes
 what is gone. Sabotaged by emptying the directory before a named run writes, which fails the two tests
 that say it must not.
+
+## A dynamic route's card says what its page says about unknown names (SIG-1413)
+
+Five pages refused an unknown name with `dynamicParams = false` and their `opengraph-image.tsx`
+did not. A metadata image is a route of its own and does not take the setting from the page beside
+it, so `/docs/<anything>/opengraph-image-...` answered 200, drew an image and stored it under
+`.next/server/route-cache`: CPU and disk for anybody who asked, while the page answered 404. Each
+card now says `export const dynamicParams = false;` itself, beside the `generateStaticParams` it
+takes from the page.
+
+`test/metadata-images.test.ts` walks `src/app`, and fails for a metadata image under a dynamic
+segment that does not agree with its page (or with a layout above it that closes the page), is
+closed with no `generateStaticParams`, or has no page beside it. A committed image
+(`opengraph-image.png`) under a closed page fails too, since it has no way to say anything. It reads
+the written-out `true` or `false` only, and fails on a `dynamicParams` it cannot read (a re-export,
+`false as const`), because a page read as saying nothing would pass an open card.
+
+`images: { unoptimized: true }` in `next.config.ts` turns off `/_next/image`, which nothing used
+and which resized and cached on request. A change that brings in `next/image` gets unoptimized
+images, and removing the setting to change that brings the endpoint back. No test holds it.
+
+**What this does not cover:** the known pages and cards are still copied into
+`.next/server/route-cache` as they are first asked for, which the number of pages bounds, and a
+dynamic page or `route.ts` that never says `dynamicParams = false` renders any name on request --
+the test holds a card to its page, not a page or a handler to being closed. A `sitemap.ts` under a
+dynamic segment is a route of its own in the same way and is not walked; there is none.
+
+## Names with no page of their own (SIG-1394)
+
+`components/keys` is no component, so it is in `NOT_MODULES` by name, and what it
+exports is written up in the README's `sigil/input` section, which the input
+module page is made of. `test/modules.test.ts` holds the page to every export of
+the subpath. `HELPERS` is not drawn anywhere: a name listed there is accounted
+for, not documented.
+
+A component page's `registry` becomes a `sigil add` command in its Markdown copy
+(`componentMarkdown()`) and not on the HTML page. `spinner-frames` sits beside
+`spinner`, which is that page's `registry`, so it is a `sigil add` command in the
+`lede`, which both forms show. `test/components.test.ts` fails on an entry that is
+neither a `registry` nor named in a lede.
