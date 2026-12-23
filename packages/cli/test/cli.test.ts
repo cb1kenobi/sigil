@@ -840,6 +840,47 @@ describe('@ttylabs/cli', () => {
       ).toStrictEqual([]);
     });
 
+    it('should keep a fork and a dependency bot off the self-hosted runners', () => {
+      const jobs = workflows.flatMap(({ file, workflow }) =>
+        [...workflow.jobs.values()]
+          .filter(({ head }) => head.some((line) => /^\s+runs-on:.*self-hosted/.test(line)))
+          .map(({ name, head }) => ({ job: `${file} ${name}`, head }))
+      );
+      // `bench` is started by hand and by nothing else, which the test of the
+      // benchmarks workflow holds. A third job here has to answer for itself
+      expect(jobs.map(({ job }) => job)).toStrictEqual(['benchmarks.yml bench', 'test.yml test']);
+
+      // the expression, evaluated: what it uses of GitHub's syntax means the same
+      // in JavaScript once a missing property is null rather than an error
+      const line = jobs[1].head.find((l) => l.includes('runs-on:')) ?? '';
+      const expression = /^ {4}runs-on: \$\{\{ (.+) \}\}$/.exec(line)?.[1] ?? '';
+      expect(expression).not.toBe('');
+      const evaluate = new Function(
+        'github',
+        'matrix',
+        'fromJSON',
+        `return ${expression
+          .replaceAll('matrix.self-hosted', "matrix['self-hosted']")
+          .replace(/(?<=pull_request(?:\.\w+)*)\./g, '?.')}`
+      ) as (github: unknown, matrix: unknown, fromJSON: unknown) => unknown;
+      const runsOn = (pull_request?: unknown) =>
+        evaluate(
+          { event: { pull_request }, actor: 'cb1kenobi' },
+          { os: 'macos-latest', 'self-hosted': '["self-hosted"]' },
+          JSON.parse
+        );
+      const pull = (login: string, fork: boolean) => ({
+        head: { repo: { fork } },
+        user: { login },
+      });
+
+      expect(runsOn()).toStrictEqual(['self-hosted']);
+      expect(runsOn(pull('cb1kenobi', false))).toStrictEqual(['self-hosted']);
+      expect(runsOn(pull('stranger', true))).toBe('macos-latest');
+      // with somebody else as the actor, as after a push to the bot's branch
+      expect(runsOn(pull('dependabot[bot]', false))).toBe('macos-latest');
+    });
+
     it('should install pnpm somewhere of its own in a job that can run self-hosted', () => {
       // each self-hosted machine runs up to three jobs at once under one home
       // directory, and `pnpm/action-setup` installs into `~/setup-pnpm` unless

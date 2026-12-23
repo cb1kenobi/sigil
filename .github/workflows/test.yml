@@ -133,12 +133,16 @@ jobs:
     # it on these machines unless its diff leaves `.github/` alone. What a fork
     # cannot edit is the job-started hook on each runner,
     # `scripts/runner-job-started.sh`, where it has been installed (SIG-1401). A
-    # push has no `pull_request`, so the
-    # fork test is empty and a push to `main` runs self-hosted too. Each machine
+    # Dependabot pull request goes to the hosted image too: its branch is in this
+    # repository, so no fork test or approval applies, and it runs a new release
+    # of a dependency before anyone has read it (SIG-1402). The pull request's
+    # author is asked and not `github.actor`, so it holds after somebody else
+    # pushes to the branch. A push has no `pull_request`, so both tests pass and
+    # a push to `main` runs self-hosted too. Each machine
     # has three runners registered under one account, so up to three jobs run on
     # it at once and share its home directory: anything a step installs goes
     # somewhere of the job's own, never a fixed path under `~` (SIG-1139).
-    runs-on: ${{ (matrix.self-hosted && !github.event.pull_request.head.repo.fork) && fromJSON(matrix.self-hosted) || matrix.os }}
+    runs-on: ${{ (matrix.self-hosted && !github.event.pull_request.head.repo.fork && github.event.pull_request.user.login != 'dependabot[bot]') && fromJSON(matrix.self-hosted) || matrix.os }}
     # A job with no limit holds its runner for GitHub's six hours, and a macOS job
     # did for four, silent, until it was cancelled by hand (SIG-1254). The slowest
     # job in the last 40 runs took 17 minutes (a Windows one, with coverage) and the
