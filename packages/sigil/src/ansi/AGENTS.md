@@ -364,7 +364,7 @@ load 23 to 42. It spawns `node` over `dist/` -- the state belongs to a process's
 calls, and a test file's has had many -- makes two hits of each kind, which is what
 breaks a node that decides at the second execution, and times `red()`, `strip()` and
 `hasIntroducer()` of a paragraph against a control: a pattern of the same set that
-was run over plain text the same three times, interleaved over fifteen rounds with
+was run over plain text the same three times, interleaved over thirty-one rounds (fifteen until SIG-1429) with
 the order alternating. The controls spell their classes with the members in another
 order, because V8 keeps one compiled body for each source and flags and a control
 spelled as the library spells it would be handed whatever the library's was compiled
@@ -421,6 +421,30 @@ every sabotage above was run again, 30 runs each, and failed all 30.
 `runs = 0` read 5.27 at the least and `runs = 1` 5.78 on node 24 (and passed on 26, as
 before), `needsWork` unprimed 4.86 for `red()`, `starters` 4.24 for `strip()` and 2.90 for
 `hasIntroducer()`, and `lowC1` 3.20 for `hasIntroducer()`.
+
+**The ratio is each round's own, because a change of speed part way through split the two
+medians (SIG-1429).** With the warm-up in, CI still read 3.00, 3.04, 3.02 and 2.51 on the
+macOS runner, on `red()` and once on `hasIntroducer()`, whose control is the same two
+native calls. What reproduces it is a change of speed, not a slow guard. On an M5 Pro,
+`taskpolicy -b` (the background QoS) runs these patterns about 3 times slower, and a process
+under it can change speed inside the timed rounds. The test divided the median of the operation's
+rounds by the median of the control's, so when the change fell between the two halves of
+one round, one median came from the slow rounds and the other from the fast ones, and the
+answer was the ratio of the two speeds. One recorded window: 7 rounds near 70 and 60 ns a
+call, then 8 near 215 and 175, read 2.60 where the median round was 1.26. Under
+`taskpolicy -b` with 8 busy processes, node 26, the old test read 2.5 or more in 4 of 100
+runs (up to 6.95), and the new statistic over its 15 rounds reached 2.24, which is why there
+are more of them. The statistic is now the median of the per-round ratios, which a single change
+of speed reaches in one round only, over 31 rounds, and a failure prints every round. That
+CI's failures were this is inferred from the values and the reproduction, not observed on
+that runner, so a next one is to be read from its rounds. Healthy, 1,000 runs a cell on
+node 24.18.0 and 26.15.1, at full speed and under `taskpolicy -b`: the largest ratio was
+1.74 (the old statistic, same runs, 2.00, and as low as 0.36).
+Under 8 busy processes (600 runs, a third under `taskpolicy -b`) it was 1.36. The defect was
+reintroduced as `runs = 0`, `runs = 1` and each of the three left unprimed, 1,300 runs
+across both nodes and both speeds: every run failed where the entry above says it should
+(`runs = 1` passes on 26), the smallest defective ratio was 2.94, and the threshold stays at
+2.5.
 
 #### Measured and left alone, as of SIG-1377 and SIG-1378
 
