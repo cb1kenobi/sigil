@@ -69,16 +69,20 @@ describe('an app name', () => {
     ['', 'A name is required'],
     ['.hidden', 'dot or an underscore'],
     ['_private', 'dot or an underscore'],
-    ['@acme/thing', 'scoped'],
+    ['@acme', '@scope/name'],
+    ['@acme/thing/deeper', '@scope/name'],
     ['MyCli', 'lowercase'],
     ['my cli', 'lowercase letters'],
   ])('should refuse %s', (name, because) => {
     expect(nameProblem(name)).toContain(because);
   });
 
-  it.each(['my-cli', 'mycli', 'my.cli', 'my_cli', 'cli2'])('should take %s', (name) => {
-    expect(nameProblem(name)).toBeUndefined();
-  });
+  it.each(['my-cli', 'mycli', 'my.cli', 'my_cli', 'cli2', '@acme/thing'])(
+    'should take %s',
+    (name) => {
+      expect(nameProblem(name)).toBeUndefined();
+    }
+  );
 });
 
 describe('the scaffold', () => {

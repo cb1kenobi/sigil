@@ -21,12 +21,23 @@
  * The package manager is asked about only when more than one is installed:
  * `--pm` answers it, one found on `PATH` is used without asking, none found is
  * npm, and `--yes` takes the one that ran `create`, then pnpm, then npm
- * (`askManager()`). Git is not asked about; it just does it.
+ * (`askManager()`). Git is not asked about; it just does it, unless the project is inside
+ * a repository already.
  *
+ * ## Inside a monorepo
+ *
+ * Run in a workspace, the app is a package of it (SIG-1430): the manager is the
+ * workspace's, nothing is written that only a repository's root is read for, and the
+ * directory is added to the member globs when they do not cover it. What the workspace
+ * has decided is not asked about. `--no-workspace` makes a standalone project anyway.
+ * Everything that can be refused is refused before anything is written.
  */
 
 import { displayPath } from '../build/index.ts';
+import { detectedManager, inRepository } from '../build/package-manager.ts';
 import {
+  type AnyManager,
+  binProblem,
   commandNameProblem,
   type Language,
   LANGUAGES,
@@ -44,9 +55,28 @@ import {
   type Syntax,
   SYNTAXES,
   type Tui,
+  unscoped,
 } from '../scaffold/index.ts';
 import { invokingManager, newCommand } from '../scaffold/invocation.ts';
-import { command, type AnyCommand, CLIError } from '@ttylabs/sigil';
+import {
+  addMember,
+  canAddMember,
+  findWorkspaceRoot,
+  fromRoot,
+  membership,
+  type Members,
+  type Membership,
+  membersOf,
+  packageAbove,
+  realTarget,
+  rootHasBiome,
+  rootLinterConfig,
+  simplePlaces,
+  usesPnp,
+  declaresWorkspaces,
+} from '../scaffold/workspace.ts';
+import { windowsWord, word } from '../shell.ts';
+import { command, type AnyCommand, CLIError, UsageError } from '@ttylabs/sigil';
 import { confirm, select, textPrompt } from '@ttylabs/sigil/components/prompt';
 import { writeOut, writeTo } from '@ttylabs/sigil/output';
 import { expand } from '@ttylabs/sigil/paths';
@@ -54,7 +84,7 @@ import { which } from '@ttylabs/sigil/which';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 
 /** This toolchain's own manifest, for the versions it writes. */
 function toolchainManifest(): { devDependencies: Record<string, string>; version: string } {
@@ -137,10 +167,7 @@ async function askManager(argv: Record<string, unknown>, yes: boolean): Promise<
     return argv.pm as Manager;
   }
 
-  const found = await Promise.all(
-    MANAGERS.map(async (name) => ((await which(name, { excludeCwd: true })) ? name : null))
-  );
-  const installed = found.filter((name): name is Manager => name !== null);
+  const installed = await installedOf(MANAGERS);
 
   // npm ships with node, so nothing found means a PATH this cannot see rather
   // than a machine with no package manager on it -- and naming the one that is
@@ -167,6 +194,14 @@ async function askManager(argv: Record<string, unknown>, yes: boolean): Promise<
   })) as Manager;
 }
 
+/** The managers among `names` that are on `PATH`. */
+async function installedOf<T extends string>(names: readonly T[]): Promise<T[]> {
+  const found = await Promise.all(
+    names.map(async (name) => ((await which(name, { excludeCwd: true })) ? name : null))
+  );
+  return found.filter((name) => name !== null) as T[];
+}
+
 /** Whether a directory is absent or empty, which is the only place to scaffold. */
 function usable(dir: string): boolean {
   if (!existsSync(dir)) {
@@ -184,7 +219,7 @@ function usable(dir: string): boolean {
 const newApp: AnyCommand = command({
   args: [
     {
-      desc: 'The directory to create, which is also the app name',
+      desc: 'The package name, which may be scoped; the directory and executable are named after it',
       name: '[project-name]',
     },
   ],
@@ -192,8 +227,14 @@ const newApp: AnyCommand = command({
   // the usage line names what the reader typed, which `create` changes
   help: ({ generated }) => generated.replace('sigil new', newCommand),
   options: {
+    '--bin [name]': {
+      desc: 'What the executable is called, defaulting to the name without its scope',
+    },
     '--cwd [dir]': {
-      desc: 'Where to create it, defaulting to the working directory',
+      desc: 'The directory to create it in, defaulting to the working directory',
+    },
+    '--dir [path]': {
+      desc: 'Exactly the directory to create it in',
     },
     '--lang [lang]': {
       choices: [...LANGUAGES],
@@ -205,7 +246,8 @@ const newApp: AnyCommand = command({
     },
     '--no-git': { desc: 'Do not run git init' },
     '--pm [manager]': {
-      choices: [...MANAGERS],
+      // `bun` and `yarn` only name the manager a workspace already uses
+      choices: [...MANAGERS, 'bun', 'yarn'],
       desc: 'Which package manager to set the app up with',
     },
     '--no-install': { desc: 'Do not install dependencies' },
@@ -213,6 +255,7 @@ const newApp: AnyCommand = command({
       choices: [...LAYOUTS],
       desc: 'One command (single) or a commands directory (multi)',
     },
+    '--no-workspace': { desc: 'Make a standalone project, even inside a monorepo' },
     '--syntax [syntax]': {
       choices: [...SYNTAXES],
       desc: 'Which template syntax the full-screen app is written in: jsx, or ui for the Sigil UI template',
@@ -244,32 +287,78 @@ const newApp: AnyCommand = command({
     // first, before the name is asked for: a flag that cannot work is refused
     // before any question, so nothing has been answered when it is
     checkTuiFlags(argv, yes);
+    const givenBin = argv.bin as string | undefined;
+    const badBin = givenBin === undefined ? undefined : binProblem(givenBin);
+    if (badBin) {
+      throw new CLIError(`${badBin}: "${givenBin}"`);
+    }
+    if (argv.cwd !== undefined && argv.dir !== undefined) {
+      throw new CLIError(
+        '--cwd says which directory to create the project in, and --dir which directory it is. Pass one of them.'
+      );
+    }
 
-    const parent = parentDir(argv.cwd as string | undefined);
+    const dirFlag =
+      argv.dir === undefined ? undefined : resolve(process.cwd(), expand(argv.dir as string));
+    const parent =
+      dirFlag === undefined ? parentDir(argv.cwd as string | undefined) : dirname(dirFlag);
     const blocked = parentProblem(parent);
     if (blocked) {
       throw new CLIError(blocked);
     }
-    const name = await askName(argv.projectName as string | undefined, yes, parent);
+
+    const root = findWorkspaceRoot(realTarget(parent));
+    const member = argv.workspace === false ? undefined : root;
+    // at the root of a workspace, or anywhere in it, the name does not say where
+    const placed = dirFlag !== undefined || argv.cwd !== undefined || member === undefined;
+
+    const name = await askName(
+      argv.projectName as string | undefined,
+      yes,
+      placed ? parent : undefined,
+      dirFlag,
+      givenBin
+    );
     // asked again of a name that came from the argument, which the prompt never
     // saw; for one that was typed it is the check the prompt already passed
-    const problem = nameProblem(name);
+    const problem = nameProblem(name, givenBin);
     if (problem) {
       throw new CLIError(`${problem}: "${name}"`);
     }
 
-    const dir = join(parent, name);
-    const taken = dirProblem(dir);
+    const workspace = member === undefined ? undefined : await workspaceManager(member, argv, yes);
+    if (workspace === undefined && (argv.pm === 'bun' || argv.pm === 'yarn')) {
+      throw new CLIError(
+        `--pm ${argv.pm} is for a workspace that already uses it. A new project is set up with ${MANAGERS.join(', ')}.`
+      );
+    }
+
+    let dir = dirFlag ?? join(parent, unscoped(name));
+    if (!placed) {
+      dir = await askPlace(workspace as WorkspaceOf, unscoped(name), yes);
+    }
+    const taken = dirProblem(dir) ?? parentProblem(dirname(dir));
     if (taken) {
       throw new CLIError(taken);
     }
+    // here and not with the edit below, so that nothing is answered for a directory that
+    // cannot be used
+    const left = workspace && exclusionProblem(workspace, dir);
+    if (left) {
+      throw new CLIError(`${left}. Choose another directory with --dir, or pass --no-workspace.`);
+    }
 
+    const bin = await askBin(argv, yes, name, workspace?.root);
     const language = await askLanguage(argv, yes);
     const layout = await askLayout(argv, yes);
-    const tui = await askTui(argv, yes, layout, name);
+    const tui = await askTui(argv, yes, layout, bin);
     const syntax = await askSyntax(argv, yes, tui);
-    const linter = await askLinter(argv, yes);
-    const pm = await askManager(argv, yes);
+    const inherited = workspace && rootLinterConfig(workspace.root);
+    // the root's setup covers the package, unless a linter was asked for by name
+    const linter =
+      inherited !== undefined && argv.linter === undefined ? 'none' : await askLinter(argv, yes);
+    const pm: AnyManager = workspace?.manager ?? (await askManager(argv, yes));
+    const plan = workspace && (await planMembership(workspace, dir, yes));
 
     const own = toolchainManifest();
     const files = scaffold({
@@ -281,27 +370,58 @@ const newApp: AnyCommand = command({
       // on its first tag
       manager: pm,
       name,
-      // only a pnpm app reads it, so the others do not pay for a process
-      pnpmVersion: pm === 'pnpm' ? installedPnpmVersion() : undefined,
+      bin,
+      member: workspace !== undefined,
+      nestedBiome: workspace !== undefined && rootHasBiome(workspace.root),
+      // only a standalone pnpm app reads it, so the others do not pay for a process
+      pnpmVersion: pm === 'pnpm' && !workspace ? installedPnpmVersion() : undefined,
       syntax,
       tui,
       version: own.version,
       versions: own.devDependencies,
     });
 
+    // a standalone project inside a workspace: pnpm and vlt would install the workspace
+    // instead of it unless told otherwise
+    const inside = workspace === undefined ? root : undefined;
+    if (inside !== undefined && pm === 'vlt') {
+      files.push({ contents: '{}\n', path: 'vlt.json' });
+    }
+    const installArgs =
+      inside !== undefined && pm === 'pnpm' ? ['install', '--ignore-workspace'] : ['install'];
+
     write(dir, files);
 
-    if (argv.git !== false) {
-      run('git', ['init', '--quiet'], dir);
-    }
-    if (argv.install !== false) {
-      writeOut(`\nInstalling with ${pm}...\n`);
-      run(pm, ['install'], dir);
+    // edited after the files are written, so a scaffold that fails leaves it alone
+    let joined = plan?.state !== 'absent';
+    if (plan?.add) {
+      try {
+        joined = await addMember(workspace!.root, workspace!.manager, plan.path);
+      } catch (error) {
+        writeTo(process.stderr, `\n${(error as Error).message}\n`);
+      }
     }
 
+    if (argv.git !== false && !workspace && !inRepository({ root: realTarget(dir) })) {
+      run('git', ['init', '--quiet'], dir);
+    }
+    // sigil does not run Yarn, and a package that is not a member would not be installed
+    const install = argv.install !== false && pm !== 'yarn' && joined;
+    if (install) {
+      writeOut(`\nInstalling with ${pm}...\n`);
+      run(pm, installArgs, workspace?.root ?? dir, workspace !== undefined);
+    }
+
+    const cd = displayPath(relative(process.cwd(), dir) || '.');
     writeOut(
-      `\nCreated ${name} in ${displayPath(dir)}.\n\n  cd ${displayPath(relative(process.cwd(), dir) || '.')}\n` +
-        (argv.install === false ? `  ${pm} install\n` : '') +
+      `\nCreated ${name} in ${displayPath(dir)}.\n` +
+        (plan ? membershipNote(plan, joined) : '') +
+        (inherited !== undefined && linter === 'none'
+          ? `The workspace root has ${inherited}, so the package has no linter setup of its own.\n`
+          : '') +
+        (inside === undefined ? '' : insideNote(inside, dir, pm)) +
+        `\n  cd ${workspace ? quoted(cd) : cd}\n` +
+        (install ? '' : `  ${pm} ${installArgs.join(' ')}\n`) +
         (tui?.at === 'root' ? `  ${runScript(pm, 'dev')}\n` : '') +
         (tui?.at === 'command' ? `  ${runScript(pm, 'dev', tui.command)}\n` : '') +
         `  ${runScript(pm, 'dev', '--help')}\n` +
@@ -316,6 +436,295 @@ const newApp: AnyCommand = command({
     );
   },
 });
+
+/** A workspace, and the manager it uses. */
+interface WorkspaceOf {
+  readonly root: string;
+  readonly manager: AnyManager;
+}
+
+/** A path to paste into a shell. */
+function quoted(path: string): string {
+  const posix = word(path);
+  return posix === path || process.platform !== 'win32' ? posix : windowsWord(path);
+}
+
+/**
+ * The manager of a workspace, which is not a choice where the workspace says.
+ *
+ * `devEngines`, `packageManager`, a lockfile, `vlt.json` or `pnpm-workspace.yaml` say. A
+ * `workspaces` list with none of them could be npm's, Bun's or vlt's, so `--pm` or a
+ * question says, and `--yes` does not guess between several that are installed.
+ *
+ * @param root - The workspace's root.
+ * @param argv - The parsed options.
+ * @param yes - Whether to take the default rather than asking.
+ * @returns The workspace.
+ */
+async function workspaceManager(
+  root: string,
+  argv: Record<string, unknown>,
+  yes: boolean
+): Promise<WorkspaceOf> {
+  const given = argv.pm as AnyManager | undefined;
+  const declared = detectedManager({ root });
+  if (declared !== undefined && given !== undefined && given !== declared) {
+    throw new CLIError(
+      `The workspace at ${displayPath(root)} uses ${declared}, and --pm says ${given}. Leave --pm out, or pass --no-workspace for a standalone project.`
+    );
+  }
+
+  let manager = declared ?? given;
+  if (manager === undefined) {
+    const installed = await installedOf(['npm', 'vlt', 'bun'] as const);
+    if (installed.length <= 1) {
+      manager = installed[0] ?? 'npm';
+    } else if (yes || !process.stdin.isTTY) {
+      throw new UsageError(
+        `Nothing in ${displayPath(root)} says which package manager the workspace uses. Pass --pm <${installed.join('|')}>.`,
+        'missing-option'
+      );
+    } else {
+      manager = (await select({
+        choices: installed.map((name) => ({ label: name, value: name })),
+        message: 'Which package manager does this workspace use?',
+      })) as AnyManager;
+    }
+  }
+
+  if (manager === 'yarn' && usesPnp(root)) {
+    throw new CLIError(
+      `The workspace at ${displayPath(root)} uses Yarn Plug'n'Play, which sigil does not support. Set \`nodeLinker: node-modules\` in .yarnrc.yml, or pass --no-workspace.`
+    );
+  }
+  // npm, Bun and Yarn read `workspaces` in package.json and no other file, so a root that
+  // only another manager's file makes one is not to be given a second list
+  if (manager !== 'pnpm' && manager !== 'vlt' && !declaresWorkspaces(root)) {
+    throw new CLIError(
+      `The workspace at ${displayPath(root)} is declared in a file ${manager} does not read: package.json has no \`workspaces\`. Remove the lockfile or \`packageManager\` that says ${manager} if it is stale, or pass --no-workspace for a standalone project.`
+    );
+  }
+  return { root, manager };
+}
+
+/**
+ * Where in a workspace the package goes, when no flag said.
+ *
+ * A directory a member glob covers is the answer by itself. At the root, or inside another
+ * package, the places the globs name are offered. Anywhere else, so is the directory itself.
+ *
+ * @param workspace - The workspace.
+ * @param name - The directory's name.
+ * @param yes - Whether to take the only answer rather than asking.
+ * @returns The directory to create.
+ */
+async function askPlace(workspace: WorkspaceOf, name: string, yes: boolean): Promise<string> {
+  const { root, manager } = workspace;
+  const { patterns } = membersOf(root, manager);
+  const cwd = realTarget(process.cwd());
+  const holder = packageAbove(root, cwd);
+  const here = holder === undefined && cwd !== root ? join(cwd, name) : undefined;
+
+  if (
+    here !== undefined &&
+    membership(patterns, fromRoot(root, here), manager).state === 'member'
+  ) {
+    return here;
+  }
+  if (holder !== undefined) {
+    writeOut(
+      `${displayPath(fromRoot(root, holder))} is a package, so the new one does not go inside it.\n`
+    );
+  }
+
+  const places = simplePlaces(patterns)
+    .map((place) => join(root, place, name))
+    .filter((dir) => !exclusionProblem(workspace, dir))
+    .filter((dir) => packageAbove(root, dirname(dir)) === undefined);
+
+  if (yes || !process.stdin.isTTY) {
+    // the one place the workspace plainly has for it, and never one of several
+    if (yes && here === undefined && places.length === 1) {
+      return places[0] as string;
+    }
+    const found = places.map((dir) => fromRoot(root, dir)).join(', ');
+    throw new UsageError(
+      `Where in the workspace at ${displayPath(root)} should it go? Pass --dir <path>${found ? ` (its globs have room at ${found})` : ''}, or --no-workspace for a standalone project.`,
+      'missing-option'
+    );
+  }
+
+  const offered = [...new Set([...(here ? [here] : []), ...places, join(root, 'cli')])].filter(
+    (dir) => !dirProblem(dir) && !parentProblem(dirname(dir)) && !exclusionProblem(workspace, dir)
+  );
+  const picked = (await select({
+    choices: [
+      ...offered.map((dir) => ({
+        hint: dir === here ? 'here' : undefined,
+        label: `${fromRoot(root, dir)}/`,
+        value: dir,
+      })),
+      { hint: 'type one', label: 'another path', value: '' },
+    ],
+    message: 'Where should it go?',
+  })) as string;
+  if (picked) {
+    return picked;
+  }
+
+  const typed = await textPrompt({
+    message: 'Which directory, from the workspace root?',
+    validate: (value) => placeProblem(workspace, value.trim()),
+  });
+  return resolve(root, typed.trim());
+}
+
+/** What is wrong with a directory typed at the prompt. */
+function placeProblem(workspace: WorkspaceOf, typed: string): string | undefined {
+  const { root } = workspace;
+  const dir = resolve(root, typed);
+  const path = fromRoot(root, dir);
+  if (typed === '' || path === '' || path === '..' || path.startsWith('../') || isAbsolute(path)) {
+    return 'A directory inside the workspace is required';
+  }
+  const holder = packageAbove(root, dirname(dir));
+  return holder === undefined
+    ? (dirProblem(dir) ?? parentProblem(dirname(dir)) ?? exclusionProblem(workspace, dir))
+    : `${fromRoot(root, holder)} is a package, so the new one cannot go inside it`;
+}
+
+/**
+ * What the executable is called.
+ *
+ * The package's name without its scope, which is asked about only when that is `cli`: the
+ * usual name of the directory and rarely of the command.
+ */
+async function askBin(
+  argv: Record<string, unknown>,
+  yes: boolean,
+  name: string,
+  root: string | undefined
+): Promise<string> {
+  if (typeof argv.bin === 'string') {
+    return argv.bin;
+  }
+  const bin = unscoped(name);
+  if (bin !== 'cli' || yes || !process.stdin.isTTY) {
+    return bin;
+  }
+
+  const project = name.startsWith('@') ? name.slice(1, name.indexOf('/')) : rootName(root);
+  const suggested = project !== undefined && !binProblem(project) ? project : bin;
+  return (
+    await textPrompt({
+      default: suggested,
+      message: 'What should the executable be called?',
+      validate: (value) => binProblem(value.trim() || suggested),
+      value: suggested,
+    })
+  ).trim();
+}
+
+/** A workspace's own name, without a scope, if its manifest has one. */
+function rootName(root: string | undefined): string | undefined {
+  if (root === undefined) {
+    return undefined;
+  }
+  try {
+    const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf-8')) as {
+      name?: unknown;
+    };
+    return typeof manifest.name === 'string' ? unscoped(manifest.name) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** How the new package comes to be a member, settled before anything is written. */
+interface Plan {
+  readonly state: Membership;
+  /** The directory, from the root. */
+  readonly path: string;
+  readonly members: Members;
+  /** The glob that covers it, for a member. */
+  readonly glob?: string;
+  /** Whether the workspace file is to be edited. */
+  readonly add: boolean;
+}
+
+/** Whether the workspace covers a directory, and the file that says so. */
+function membershipOf({ root, manager }: WorkspaceOf, dir: string) {
+  const path = fromRoot(root, realTarget(dir));
+  const members = membersOf(root, manager);
+  const nested = packageAbove(root, dirname(join(root, path))) !== undefined;
+  return { path, members, ...membership(members.patterns, path, manager, nested) };
+}
+
+/** What is wrong with a directory that a `!` glob takes out of the workspace. */
+function exclusionProblem(workspace: WorkspaceOf, dir: string): string | undefined {
+  const { glob, members, path, state } = membershipOf(workspace, dir);
+  return state === 'excluded'
+    ? `${path} is left out of the workspace by "${glob}" in ${members.file}`
+    : undefined;
+}
+
+/**
+ * Settles the workspace file: nothing to do, an edit that was agreed to, or a line to print.
+ *
+ * @param workspace - The workspace.
+ * @param dir - The new package's directory, which no glob excludes.
+ * @param yes - Whether the edit is agreed to already.
+ * @returns The plan.
+ */
+async function planMembership(workspace: WorkspaceOf, dir: string, yes: boolean): Promise<Plan> {
+  const plan = membershipOf(workspace, dir);
+  const { members, path } = plan;
+  if (plan.state !== 'absent' || !canAddMember(workspace.root, members, path)) {
+    return { ...plan, add: false };
+  }
+  if (yes) {
+    return { ...plan, add: true };
+  }
+  if (!process.stdin.isTTY) {
+    throw new UsageError(
+      `${path} has to be added to ${members.file}. Pass --yes to allow the edit.`,
+      'missing-option'
+    );
+  }
+  return {
+    ...plan,
+    add: await confirm({ default: true, message: `Add "${path}" to ${members.file}?` }),
+  };
+}
+
+/** What the summary says about the workspace file. */
+function membershipNote(plan: Plan, joined: boolean): string {
+  const { add, glob, members, path, state } = plan;
+  const key = members.file === 'pnpm-workspace.yaml' ? 'packages' : 'workspaces';
+  if (state === 'member') {
+    return `It is a member of the workspace already: "${glob}" in ${members.file} covers it.\n`;
+  }
+  if (add && joined) {
+    return `Added "${path}" to \`${key}\` in ${members.file}.\n`;
+  }
+  const line =
+    members.file === 'pnpm-workspace.yaml'
+      ? `  - '${path.replaceAll("'", "''")}'`
+      : `  ${JSON.stringify(path)}`;
+  return state === 'unknown'
+    ? `Could not tell whether ${members.file} covers ${path}. If it does not, add it to \`${key}\`:\n\n${line}\n`
+    : `It is not in the workspace yet. Add it to \`${key}\` in ${members.file} before installing:\n\n${line}\n`;
+}
+
+/** What the summary says about a standalone project made inside a workspace. */
+function insideNote(root: string, dir: string, pm: AnyManager): string {
+  const manager = detectedManager({ root }) ?? pm;
+  const members = membersOf(root, manager);
+  const path = fromRoot(root, realTarget(dir));
+  return membership(members.patterns, path, manager).state === 'member'
+    ? `The workspace's ${members.file} covers this directory, so ${manager} treats it as a member all the same.\n`
+    : '';
+}
 
 /**
  * The directory the project is created *in*.
@@ -391,12 +800,23 @@ function parentProblem(parent: string): string | undefined {
  * so the prompt and the positional argument cannot disagree about what a name is.
  *
  * @param value - What was typed.
- * @param parent - The directory the project would be created in.
+ * @param parent - The directory the project would be created in, when that is known.
+ * @param dir - What `--dir` named, if anything.
+ * @param bin - What `--bin` named, if anything.
  * @returns What is wrong with it, or `undefined`.
  */
-function typedNameProblem(value: string, parent: string): string | undefined {
+function typedNameProblem(
+  value: string,
+  parent: string | undefined,
+  dir: string | undefined,
+  bin: string | undefined
+): string | undefined {
   const name = value.trim();
-  return nameProblem(name) ?? dirProblem(join(parent, name));
+  return (
+    nameProblem(name, bin) ??
+    // in a workspace with no flag saying where, the directory is not settled yet
+    (parent === undefined ? undefined : dirProblem(dir ?? join(parent, unscoped(name))))
+  );
 }
 
 /**
@@ -406,7 +826,13 @@ function typedNameProblem(value: string, parent: string): string | undefined {
  * the field and waits. Empty is one of them, so there is no placeholder to
  * suggest a name nobody chose.
  */
-async function askName(given: string | undefined, yes: boolean, parent: string): Promise<string> {
+async function askName(
+  given: string | undefined,
+  yes: boolean,
+  parent: string | undefined,
+  dir: string | undefined,
+  bin: string | undefined
+): Promise<string> {
   if (given !== undefined) {
     return given;
   }
@@ -419,7 +845,7 @@ async function askName(given: string | undefined, yes: boolean, parent: string):
   return (
     await textPrompt({
       message: 'What is it called?',
-      validate: (value) => typedNameProblem(value, parent),
+      validate: (value) => typedNameProblem(value, parent, dir, bin),
     })
   ).trim();
 }
@@ -687,8 +1113,9 @@ function write(dir: string, files: readonly ScaffoldFile[]): void {
  * @param cmd - The program.
  * @param argv - Its arguments.
  * @param cwd - Where to run it.
+ * @param atRoot - Whether that is a workspace's root rather than the new app.
  */
-function run(cmd: string, argv: string[], cwd: string): void {
+function run(cmd: string, argv: string[], cwd: string, atRoot = false): void {
   const result = spawnSync(cmd, argv, {
     cwd,
     encoding: 'utf-8',
@@ -699,7 +1126,7 @@ function run(cmd: string, argv: string[], cwd: string): void {
   if (result.status !== 0) {
     writeTo(
       process.stderr,
-      `\n${cmd} ${argv.join(' ')} did not succeed; run it yourself in the new app.\n`
+      `\n${cmd} ${argv.join(' ')} did not succeed; run it yourself in ${atRoot ? displayPath(cwd) : 'the new app'}.\n`
     );
   }
 }
