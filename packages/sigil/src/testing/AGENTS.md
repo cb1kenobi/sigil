@@ -1919,8 +1919,17 @@ was excused is counted" and "A wait that succeeded while the second watcher hear
   runs, one row each: run, OS, node, runner, the test (`file > name`) and the note with its
   whitespace folded to one line, newest run first. Decisions, each over what
   `--platform-silent` already does so that the two read alike:
-  - **A control character in a note is printed as `\xNN`**, since a note is a test's words and
-    may quote a child's output; `--json` escapes it as JSON does.
+  - **Everything an artifact holds is escaped before it reaches the terminal (SIG-1403)**, in
+    all four tables and in every line on stderr. An artifact is written by whatever ran in its
+    job, on any branch, so a platform, a runner, a test's name or a parse error that quotes the
+    file could retitle the reader's window or draw over the table. Each cell goes through
+    `printable()`, which folds whitespace and then calls `escapeControls()`, before it is
+    shortened or measured, so `--width` and the columns count what is printed. The helper is
+    imported from `packages/sigil/src/util/escape-controls.ts`, the source rather than
+    `dist/`, so the script still needs no build. That holds while the module imports nothing
+    with a `.js` specifier, which node's type stripping does not rewrite, and
+    `test-durations.test.ts` runs the script, so it fails if that changes. `--json` is left as
+    `JSON.stringify()` writes it, which escapes C0 and not C1 or a bidi control.
   - **Every note, not only the platform-silent ones.** A note is what the reporter keeps it as,
     a non-empty string; the reader filters nothing by phrase, which is the point of it, and
     `--test` or `--file` is how a reader narrows to one test. A job that left none has no
