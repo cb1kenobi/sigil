@@ -287,6 +287,17 @@ export async function upgradeExtension(
 
   let parsed: ParsedSource;
 
+  // a git address is read as an install reads one before anything can answer for it: a record an
+  // older installer wrote may name `git://`, which a full commit or a query would otherwise
+  // report as current or skipped (SIG-1409)
+  if (source.type === 'git') {
+    parseSource(
+      String(source.url)
+        .replace(/[?#].*$/s, '')
+        .trim()
+    );
+  }
+
   switch (source.type) {
     case 'link':
       return skipped(

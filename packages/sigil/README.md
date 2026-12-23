@@ -13119,8 +13119,9 @@ package is. A source is tried in this order: a drive letter or UNC path, then a
 path starting `.`, `/` or `\`, or `~`, `~/` or `~\` (not `~user`, which is refused; `npm:~user --name word` installs a package of that name), a `file:` URL, or a name ending in
 `.tgz` (a **directory** is linked in place and a **file** is extracted); an
 `https://` URL, downloaded and extracted, redirects followed; a git repository
-(`github:owner/repo`, a bare `owner/repo`, `git+https://`, `git+ssh://`, `git://`,
-`git@host:owner/repo.git`, each with an optional `#ref`); and anything else
+(`github:owner/repo`, a bare `owner/repo`, `git+https://`, `git+ssh://`,
+`git@host:owner/repo.git`, each with an optional `#ref`; `git://` and `git+http://`
+are refused, since nothing authenticates what they send); and anything else
 is an npm package name with an optional `@version`, tag or range, which may
 begin `npm:`. A bare `foo` is an npm name and never a relative directory --
 `./foo` is how one is named, and a bare `owner/repo` is GitHub, so a
