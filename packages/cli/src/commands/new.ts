@@ -20,7 +20,7 @@
  *
  * The package manager is asked about only when more than one is installed:
  * `--pm` answers it, one found on `PATH` is used without asking, none found is
- * npm, and `--yes` takes pnpm when it is there and npm otherwise
+ * npm, and `--yes` takes the one that ran `create`, then pnpm, then npm
  * (`askManager()`). Git is not asked about; it just does it.
  *
  */
@@ -45,6 +45,7 @@ import {
   SYNTAXES,
   type Tui,
 } from '../scaffold/index.ts';
+import { invokingManager, newCommand } from '../scaffold/invocation.ts';
 import { command, type AnyCommand, CLIError } from '@ttylabs/sigil';
 import { confirm, select, textPrompt } from '@ttylabs/sigil/components/prompt';
 import { writeOut, writeTo } from '@ttylabs/sigil/output';
@@ -120,18 +121,12 @@ function installedPnpmVersion(): string | undefined {
 /**
  * Which package manager to use, asked only when there is something to ask.
  *
- * This used to read `npm_config_user_agent`, on the argument that a question
- * whose answer is already on the table is not worth asking. The answer was on
- * the table less often than that assumed: the variable is set by the package
- * manager that *invoked* this process, so running the toolchain directly --
- * `node src/sigil.ts new`, which is the dev loop, and any global install --
- * sets nothing and the scaffold silently said `npm` to somebody who has not
- * used it in years.
- *
- * What is actually knowable is which ones are installed, which is what `which`
- * is for. One installed is not a question. Several is a real preference and
- * nothing here can infer it, so it is asked, with pnpm preselected because it
- * is the one somebody went and installed on purpose.
+ * What is knowable is which ones are installed, which is what `which` is for.
+ * One installed is not a question. Several is a real preference, so it is asked,
+ * with the one that ran `create` preselected, else pnpm, which somebody went and
+ * installed on purpose. `npm_config_user_agent` is not read here: run as `sigil`,
+ * it would name whatever happened to start the process, and a global install sets
+ * nothing.
  *
  * @param argv - The parsed options.
  * @param yes - Whether to take the default rather than asking.
@@ -157,7 +152,9 @@ async function askManager(argv: Record<string, unknown>, yes: boolean): Promise<
     return installed[0] as Manager;
   }
 
-  const preferred: Manager = installed.includes('pnpm') ? 'pnpm' : 'npm';
+  const preferred: Manager =
+    installed.find((name) => name === invokingManager()) ??
+    (installed.includes('pnpm') ? 'pnpm' : 'npm');
 
   if (yes) {
     return preferred;
@@ -192,6 +189,8 @@ const newApp: AnyCommand = command({
     },
   ],
   desc: 'Create a new app',
+  // the usage line names what the reader typed, which `create` changes
+  help: ({ generated }) => generated.replace('sigil new', newCommand),
   options: {
     '--cwd [dir]': {
       desc: 'Where to create it, defaulting to the working directory',

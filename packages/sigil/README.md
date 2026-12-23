@@ -9,9 +9,10 @@ handling, text wrapping, display width, and XDG paths.
 Start an app from the scaffold, or add the runtime and the toolchain to one you have:
 
 ```sh
-npx @ttylabs/cli new my-cli    # a new app, with both installed
-npm i @ttylabs/sigil           # the runtime, in an existing app
-npm i -D @ttylabs/cli          # the `sigil` toolchain: check, build, package
+npm create @ttylabs/sigil@latest my-cli    # a new app, with both installed
+npx @ttylabs/cli new my-cli                # the same, from the toolchain
+npm i @ttylabs/sigil                       # the runtime, in an existing app
+npm i -D @ttylabs/cli                      # the `sigil` toolchain: check, build, package
 ```
 
 ```js

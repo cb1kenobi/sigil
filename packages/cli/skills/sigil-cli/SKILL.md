@@ -59,6 +59,7 @@ having written nothing; `sigil add` and `sigil package` say instead which flag
 answers it (`--yes`, `--runtime`). Pass the answer instead:
 
 ```sh
+npm create @ttylabs/sigil@latest -- my-cli --yes   # `sigil new`, with nothing installed
 sigil new my-cli --yes --no-install --no-git   # every default; the name is required with --yes
 sigil new my-cli --lang ts --layout multi --linter oxlint --pm pnpm --no-tui
 sigil add spinner --yes                        # --force as well to overwrite an existing file

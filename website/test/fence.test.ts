@@ -67,7 +67,11 @@ describe('readFence()', () => {
 describe('a fence that asks for more on its line', () => {
   it('should make an install= script the install box, for the command it shows', () => {
     assert.deepEqual(
-      readFence('sh', 'install=cli location=getting-started', 'npx @ttylabs/cli new my-cli'),
+      readFence(
+        'sh',
+        'install=cli location=getting-started',
+        'npm create @ttylabs/sigil@latest my-cli'
+      ),
       { kind: 'install', location: 'getting-started', package: 'cli' }
     );
   });
@@ -75,12 +79,12 @@ describe('a fence that asks for more on its line', () => {
   it('should refuse an install box whose guide shows a different command', () => {
     // the drift the box exists to make loud: GitHub would say one thing, the page another
     assert.throws(
-      () => readFence('sh', 'install=cli location=x', 'npx @ttylabs/cli new other'),
-      /has to show "npx @ttylabs\/cli new my-cli"/
+      () => readFence('sh', 'install=cli location=x', 'npm create @ttylabs/sigil@latest other'),
+      /has to show "npm create @ttylabs\/sigil@latest my-cli"/
     );
     assert.throws(() => readFence('sh', 'install=nope location=x', 'x'), /install=nope is not/);
     assert.throws(
-      () => readFence('sh', 'install=cli', 'npx @ttylabs/cli new my-cli'),
+      () => readFence('sh', 'install=cli', 'npm create @ttylabs/sigil@latest my-cli'),
       /needs a location=/
     );
   });
