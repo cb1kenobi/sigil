@@ -4,6 +4,7 @@ import {
   customChecker,
   githubChecker,
   npmChecker,
+  type CheckOptions,
   type UpdateChecker,
 } from '../src/updates/index.js';
 import { cacheFileName, distTagsURL } from '../src/updates/registry.js';
@@ -128,6 +129,15 @@ describe('updates', () => {
   // spawned with three pipes and no IPC channel -- where `disconnect` is not
   // defined -- so an ordinary fire-and-forget update check threw instead of
   // returning
+  describe('notifyInterval', () => {
+    it('should not be an option, since nothing would read it', () => {
+      // the type check is the assertion: the directive is an error if the property is declared
+      // @ts-expect-error TS2353
+      const opts: CheckOptions = { packageName: 'a', packageVersion: '1.0.0', notifyInterval: 1 };
+      expect(opts.packageName).to.equal('a');
+    });
+  });
+
   describe('Fire and forget', () => {
     it('should return without waiting on the worker', async () => {
       const registry = await serveRegistry({ latest: '9.9.9' });
