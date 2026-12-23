@@ -100,6 +100,13 @@ const enum State {
   Ignored,
 }
 
+/**
+ * The same text in a string of its own. V8 and JavaScriptCore keep a whole
+ * string alive for as long as a slice of it is, and the `utf16le` round trip
+ * keeps a lone surrogate.
+ */
+export const ownCopy = (text: string): string => Buffer.from(text, 'utf16le').toString('utf16le');
+
 const ESC = 0x1b;
 const CAN = 0x18;
 const SUB = 0x1a;
@@ -374,7 +381,8 @@ export function createParser(handler: ParserHandler): Parser {
             oscTooLong = true;
             osc = '';
           } else {
-            osc += text.slice(i, j);
+            // a copy, or a string kept, abandoned or still open holds the whole write
+            osc += ownCopy(text.slice(i, j));
           }
         }
         i = j;

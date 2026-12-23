@@ -27,7 +27,7 @@ import { ATTR, DEFAULT_COLOR } from '../canvas/style.js';
 import { charWidth, graphemeWidth } from '../width/index.js';
 import { KITTY_SUPPORTED } from './keys.js';
 import { Line, WIDE_TAIL } from './line.js';
-import { type CsiSequence, createParser, type Parser } from './parser.js';
+import { type CsiSequence, createParser, ownCopy, type Parser } from './parser.js';
 
 /** Which mouse events a program asked to be told about. */
 export type MouseTracking = 'any' | 'button' | 'none' | 'normal' | 'x10';
@@ -131,13 +131,6 @@ const DEFAULT_SCROLLBACK = 1000;
 
 /** The longest cluster one cell holds, in UTF-16 units. */
 const MAX_CLUSTER = 32;
-
-/**
- * The same text in a string of its own. V8 and JavaScriptCore keep a whole
- * string alive for as long as a slice of it is, and the `utf16le` round trip
- * keeps a lone surrogate.
- */
-const ownCopy = (text: string): string => Buffer.from(text, 'utf16le').toString('utf16le');
 
 /** The most links one emulator remembers, which is what a cell's index can name. */
 const MAX_LINKS = 0xffff;
@@ -1080,9 +1073,7 @@ export class Emulator {
     switch (command) {
       case '0':
       case '2': {
-        // copied for the reason a link's target is: `rest` can be a slice of the
-        // whole string a program's write came in as
-        this.#title = ownCopy(rest.replaceAll(UNSAFE_TITLE, '').replaceAll(BIDI, ''));
+        this.#title = rest.replaceAll(UNSAFE_TITLE, '').replaceAll(BIDI, '');
         this.#emit('title', this.#title);
         break;
       }
