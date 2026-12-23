@@ -38,7 +38,8 @@ export { toolName, type McpOptions } from './server.js';
  *
  * Every runnable command but this one, and anything under it, is a tool. A
  * hidden command is not, because hiding a command is the author saying it is not
- * offered; `exclude` leaves out others by their path.
+ * offered; `exclude` leaves out others by their path. A command with a
+ * `default` subcommand is not a tool either: calling it would run the subcommand.
  *
  * @param opts - What to leave out, and the version to report.
  * @returns The command declaration.

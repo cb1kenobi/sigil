@@ -364,7 +364,7 @@ load 23 to 42. It spawns `node` over `dist/` -- the state belongs to a process's
 calls, and a test file's has had many -- makes two hits of each kind, which is what
 breaks a node that decides at the second execution, and times `red()`, `strip()` and
 `hasIntroducer()` of a paragraph against a control: a pattern of the same set that
-was run over plain text the same three times, interleaved over fifteen rounds with
+was run over plain text the same three times, interleaved over thirty-one rounds (fifteen until SIG-1429) with
 the order alternating. The controls spell their classes with the members in another
 order, because V8 keeps one compiled body for each source and flags and a control
 spelled as the library spells it would be handed whatever the library's was compiled
@@ -421,6 +421,30 @@ every sabotage above was run again, 30 runs each, and failed all 30.
 `runs = 0` read 5.27 at the least and `runs = 1` 5.78 on node 24 (and passed on 26, as
 before), `needsWork` unprimed 4.86 for `red()`, `starters` 4.24 for `strip()` and 2.90 for
 `hasIntroducer()`, and `lowC1` 3.20 for `hasIntroducer()`.
+
+**The ratio is each round's own, because one median over the other can come from two
+different speeds (SIG-1429).** With the warm-up in, CI still read 3.00, 3.04, 3.02 and 2.51
+on the macOS runner, on `red()` and once on `hasIntroducer()`, whose control is the same
+two native calls. The cause on that runner is not established. What was reproduced on an M5
+Pro under `taskpolicy -b` (the background QoS): a process changes speed inside the timed
+rounds, here from about 70 to 215 ns a call, and the old test divided the median of the
+operation's rounds by the median of the control's. In one window of a 300-run set on node
+24, the change fell between the two halves of a round, the two medians came from different
+speeds, and the old statistic read 2.60 where the median round was 1.26. With 8 busy
+processes as well, on node 26, the old test read 2.5 or more in 4 of 100 runs (up to 6.95).
+Those four windows were not one clean change but many stalls, some far longer than a round.
+The median of the per-round ratios over the same 100 runs reached 2.24, which is why there
+are now 31 rounds and not 15, and a failure prints every round. At 31 rounds the old
+statistic did not reach 2.5 in any healthy run either, so the two changes are not told apart
+there. That CI's failures were either of these is an inference from the values, and a
+`red()` still being optimized after the warm-up (SIG-1398) is not ruled out, so a next one
+is to be read from its rounds. Healthy, 1,000 runs a cell on node 24.18.0 and 26.15.1, at
+full speed and under `taskpolicy -b`: the largest ratio was 1.74 (the old statistic, same
+runs, 2.00, and as low as 0.36). Under 8 busy processes (600 runs, a third under
+`taskpolicy -b`) it was 1.36. The defect was reintroduced as `runs = 0`, `runs = 1` and
+each of the three left unprimed, 1,300 runs across both nodes and both speeds: every run
+failed where the entry above says it should (`runs = 1` passes on 26), the smallest
+defective ratio was 2.94, and the threshold stays at 2.5.
 
 #### Measured and left alone, as of SIG-1377 and SIG-1378
 

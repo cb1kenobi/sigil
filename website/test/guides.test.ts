@@ -136,7 +136,7 @@ describe('the guides', () => {
   it('should open Getting started with the install box, for the command the guide shows', () => {
     assert.match(
       guide('getting-started')!.source,
-      /^```sh install=cli location=getting-started\nnpx @ttylabs\/cli new my-cli\n```$/m
+      /^```sh install=cli location=getting-started\nnpm create @ttylabs\/sigil@latest my-cli\n```$/m
     );
   });
 

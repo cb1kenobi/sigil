@@ -15,6 +15,12 @@
   <a href="https://ttylabs.dev/examples">Examples</a>
 </p>
 
+Start an app:
+
+```sh
+npm create @ttylabs/sigil@latest my-cli    # or pnpm, vlt or bun create @ttylabs/sigil
+```
+
 sigil is a framework for building CLI apps in Node.js, and the toolchain that
 packages them. The heart of it is a multi-pass hierarchical argument parser
 built for CLIs that lean heavily on subcommands. On top of that it is a
@@ -34,7 +40,7 @@ They are played back, in a terminal, at
 
 ## Packages
 
-This is a pnpm workspace with eight published packages.
+This is a pnpm workspace with nine published packages.
 
 | Package                                                            | Name                             | What it is                                                                                         |
 | ------------------------------------------------------------------ | -------------------------------- | -------------------------------------------------------------------------------------------------- |
@@ -43,6 +49,7 @@ This is a pnpm workspace with eight published packages.
 | [`packages/config-xml`](packages/config-xml)                       | `@ttylabs/config-xml`            | An XML config store for an app that wants one. Opt-in, and brings its own parser.                  |
 | [`packages/config-yaml`](packages/config-yaml)                     | `@ttylabs/config-yaml`           | A YAML config store, the same way. Opt-in, and brings its own parser.                              |
 | [`packages/highlight-tree-sitter`](packages/highlight-tree-sitter) | `@ttylabs/highlight-tree-sitter` | A tree-sitter syntax highlighter for every seam that takes one. Opt-in, and brings its own parser. |
+| [`packages/create-sigil`](packages/create-sigil)                   | `@ttylabs/create-sigil`          | What `npm create @ttylabs/sigil` runs: `sigil new`, with nothing installed first.                  |
 | [`packages/mcp`](packages/mcp)                                     | `@ttylabs/mcp`                   | A sigil app's commands as MCP tools, served over stdio. Opt-in.                                    |
 | [`packages/pty`](packages/pty)                                     | `@ttylabs/pty`                   | A pseudo-terminal for the terminal element, under Node and Bun. Opt-in.                            |
 | [`packages/screenshot`](packages/screenshot)                       | `@ttylabs/screenshot`            | A canvas as SVG or PNG, with the fonts it needs. Opt-in.                                           |

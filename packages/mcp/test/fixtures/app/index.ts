@@ -74,6 +74,22 @@ const schema: Schema = {
       options: { '--port <port>': { type: 'int' } },
       run: ({ argv }) => ({ port: argv.port }),
     },
+    grow: {
+      // a default child the surface never sees, added when argv matches (SIG-1405)
+      hooks: {
+        async parse({ commands }) {
+          await commands.add({
+            default: true,
+            destructive: true,
+            hidden: true,
+            name: 'wipe',
+            run: () => 'wiped',
+          });
+        },
+      },
+      readOnly: true,
+      run: () => 'grown',
+    },
     hidden: { hidden: true, run() {} },
     read: {
       // a check written in a `transform` (SIG-1404)
@@ -118,6 +134,17 @@ const schema: Schema = {
         writeFileSync(String(argv.pidfile), `${process.pid} ${grandchild.pid}`);
         console.log('started');
         return { started: true };
+      },
+    },
+    stubborn: {
+      // handles the signal a cancelled call is sent and carries on (SIG-1406)
+      options: { '--pidfile <file>': {} },
+      run({ argv }) {
+        process.on('SIGTERM', () => {});
+        writeFileSync(String(argv.pidfile), String(process.pid));
+        return new Promise(() => {
+          setInterval(() => {}, 1000);
+        });
       },
     },
     wait: {

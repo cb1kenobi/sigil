@@ -81,9 +81,9 @@ const PREFIXED_GITHUB =
   /^github:([A-Za-z0-9][A-Za-z0-9-]*)\/([A-Za-z0-9._-]+?)(?:\.git)?(?:#([\s\S]*))?$/i;
 
 /**
- * A git address that is a URL: `git+https://`, `git+ssh://`, `git+file://` and
- * `git://`. Group 2 is the transport, absent for `git://`. `git+http://` is matched
- * so that it can be refused by name.
+ * A git address that is a URL: `git+https://`, `git+ssh://` and `git+file://`.
+ * Group 2 is the transport, absent for `git://`. `git://` and `git+http://` are
+ * matched so that they can be refused by name.
  */
 const GIT_URL = /^git(\+([A-Za-z][A-Za-z0-9.+-]*))?:\/\//i;
 
@@ -134,8 +134,8 @@ const NPM_PREFIX = /^npm:/i;
  * 2. **An `https://` URL.** Plain `http://` is refused: what is verified is read
  *    over the same channel as what it verifies.
  * 3. **A git repository**: `github:owner/repo`, `git+https://`, `git+ssh://`,
- *    `git+file://`, `git://` or the scp form `git@host:owner/repo.git`, each with an
- *    optional `#ref`; and a bare `owner/repo`, which is GitHub as npm reads it
+ *    `git+file://` or the scp form `git@host:owner/repo.git`, each with an
+ *    optional `#ref`; `git://` and `git+http://` are refused; and a bare `owner/repo`, which is GitHub as npm reads it
  *    (after a name ending `.tgz`, so `a/b.tgz` is still a file).
  * 4. **An npm name**, with an optional `@version`, tag or range, and with an
  *    optional `npm:` in front of it: `npm:foo@1` is `foo@1`.
@@ -370,8 +370,8 @@ function fileUrlPath(text: string, windows: boolean): string {
  * Reads a git source, or says it is not one.
  *
  * Four spellings: `github:owner/repo`, which goes through GitHub's tarball
- * endpoint and needs no `git`; a URL (`git+https://`, `git+ssh://`, `git+file://`,
- * `git://`) and the scp form (`git@host:owner/repo.git`), which `git` fetches. Each
+ * endpoint and needs no `git`; a URL (`git+https://`, `git+ssh://`,
+ * `git+file://`) and the scp form (`git@host:owner/repo.git`), which `git` fetches. Each
  * takes a `#ref` after it. Everything that is wrong with one is refused here,
  * before `git` is run or the network asked, because each of these ends up on a
  * command line or in a URL.
@@ -454,7 +454,6 @@ function parseGit(text: string, context: SourceContext): ParsedSource | undefine
   const shown = (): string => redactGitUrl(address);
 
   switch (scheme) {
-    case 'git':
     case 'https':
       // the address is kept and printed, so a token in it is not (SIG-1004's rule)
       if (hasCredentials(`${scheme}://${rest}`)) {
@@ -529,13 +528,16 @@ function parseGit(text: string, context: SourceContext): ParsedSource | undefine
 
       break;
 
+    // neither encrypts nor says who answered, so whoever is on the network chooses
+    // what is installed (SIG-1409). A pinned commit is refused too: one rule
+    case 'git':
     case 'http':
       throw refuse(
         context,
         'Refusing',
         escapeControls(shown()),
-        'only https is installed from, because a repository read over plain http can be rewritten on the way. Use git+https://, or git+ssh://.',
-        'only https is read, because a repository read over plain http can be rewritten on the way'
+        'only https and ssh are installed from a server, because a repository read over plain http or git:// can be rewritten on the way. Use git+https://, or git+ssh://.',
+        'only https and ssh are read from a server, because a repository read over plain http or git:// can be rewritten on the way'
       );
 
     default:
@@ -543,8 +545,8 @@ function parseGit(text: string, context: SourceContext): ParsedSource | undefine
         context,
         'Cannot install',
         escapeControls(shown()),
-        'a git address is git+https://, git+ssh://, git+file://, git:// or user@host:path.',
-        'a git address is git+https://, git+ssh://, git+file://, git:// or user@host:path'
+        'a git address is git+https://, git+ssh://, git+file:// or user@host:path.',
+        'a git address is git+https://, git+ssh://, git+file:// or user@host:path'
       );
   }
 

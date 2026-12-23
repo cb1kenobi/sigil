@@ -159,6 +159,55 @@ describe('serveTools()', () => {
     expect(lines()[0]?.result).toMatchObject({ content: [{ text: 'let go' }] });
   });
 
+  it('should refuse a reused id while its call is live, and still abort the first', async () => {
+    // SIG-1406: the second call took the first's controller, so closing the input
+    // aborted one of them or neither and the server waited for the other
+    const aborted: unknown[] = [];
+    const slow: ProtocolTool = {
+      call: (args, call) =>
+        new Promise((resolve) => {
+          call.signal.addEventListener('abort', () => {
+            aborted.push(args.word);
+            resolve({ content: [{ text: String(args.word), type: 'text' }] });
+          });
+        }),
+      inputSchema: { type: 'object' },
+      name: 'slow',
+    };
+    const { done, input, lines, send } = server([slow]);
+    const call = (id: number | string, word: string): void =>
+      send({ id, method: 'tools/call', params: { arguments: { word }, name: 'slow' } });
+    call(1, 'first');
+    call(1, 'second');
+    // a string is another id than the number that reads the same
+    call('1', 'third');
+    await settle();
+    expect(lines()).toStrictEqual([
+      expect.objectContaining({ error: expect.objectContaining({ code: -32600 }), id: 1 }),
+    ]);
+    expect(aborted).toStrictEqual([]);
+
+    input.end();
+    await done;
+    expect(aborted).toStrictEqual(['first', 'third']);
+    expect(
+      lines()
+        .slice(1)
+        .map((line) => line.id)
+    ).toStrictEqual([1, '1']);
+  });
+
+  it('should take an id again once its call has been answered', async () => {
+    const { done, input, lines, send } = server([echo]);
+    send({ id: 1, method: 'tools/call', params: { arguments: { word: 'a' }, name: 'echo' } });
+    await settle();
+    send({ id: 1, method: 'tools/call', params: { arguments: { word: 'b' }, name: 'echo' } });
+    await settle();
+    input.end();
+    await done;
+    expect(lines().map((line) => line.error)).toStrictEqual([undefined, undefined]);
+  });
+
   it('should answer a tool that throws with an internal error, not a dead server', async () => {
     const broken: ProtocolTool = {
       call: () => Promise.reject(new Error('it broke')),

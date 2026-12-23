@@ -339,13 +339,16 @@ function optionProperty(group: readonly SurfaceOption[]): Property {
   if (valued) {
     const value = defaultOf(valued.default, valued.type, valued.multiple);
     const item = itemSchema(valued.type, valued.choiceValues);
-    const one: JsonSchema = valued.multiple ? { items: item, type: 'array' } : item;
+    // a required option that names a default is filled when it is left out,
+    // so it is not one a caller has to give
+    const required = valued.required && value === undefined;
+    const one: JsonSchema = valued.multiple
+      ? { items: item, type: 'array', ...(required ? { minItems: 1 } : {}) }
+      : item;
     const negated = group.some((opt) => opt !== valued && opt.negate);
 
     return {
-      // a required option that names a default is filled when it is left out,
-      // so it is not one a caller has to give
-      required: valued.required && value === undefined,
+      required,
       schema: annotate(negated ? { anyOf: [one, { const: false }] } : one, valued.desc, value),
     };
   }
