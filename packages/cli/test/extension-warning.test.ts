@@ -162,3 +162,30 @@ export default {
     expect([source.stderr, bundled.stderr]).toEqual(['', '']);
   }, 60_000);
 });
+
+/**
+ * A package name with no `baseDir` (SIG-1415): an app run inside somebody else's directory
+ * runs that directory's package of the name.
+ */
+describe('a package name with no baseDir', () => {
+  /** A copy of the fixture that mounts the package `acme-auth` and sets no `baseDir`. */
+  function appWithPackage(): string {
+    const app = appWith("'acme-auth'");
+    const file = join(app, 'index.js');
+    writeFileSync(
+      file,
+      readFileSync(file, 'utf-8').replace('  baseDir: import.meta.dirname,\n', '')
+    );
+    return app;
+  }
+
+  it('should be a warning from check and from build, which still builds', async () => {
+    const app = appWithPackage();
+
+    for (const argv of [['check'], ['build', '--quiet']]) {
+      const ran = await run(cli, app, argv);
+      expect(ran.code, ran.stderr).toBe(0);
+      expect(ran.stderr).toContain('the "shout" extension is the package "acme-auth"');
+    }
+  }, 60_000);
+});

@@ -1,5 +1,7 @@
 import { ATTR, DEFAULT_COLOR, palette, rgb } from '../../src/canvas/style.js';
 import { createEmulator, type Emulator } from '../../src/vt/emulator.js';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 
 /** Characters a test cannot type: wide, combining, joining, and a bidi control, by code point. */
@@ -726,6 +728,161 @@ describe('hyperlinks and titles', () => {
       // the next 4,096 new links by, so 100,001 of them are at most 25 sweeps, not 100,001
       expect(sweeps).toBeGreaterThan(0);
       expect(sweeps).toBeLessThanOrEqual(Math.ceil(100_001 / 4096));
+    });
+  });
+
+  describe('a child holding 1 GB through the size of its links', () => {
+    /** The budget, and a target long enough that exactly 1,000 of them fill it. */
+    const BUDGET = 8_000_000;
+    const LONG = 8000;
+    const FIT = BUDGET / LONG;
+
+    const link = (url: string): string => `\x1b]8;;${url}\x1b\\x\x1b]8;;\x1b\\`;
+    const target = (tag: string, i: number): string =>
+      `https://example.com/${tag}/${i}/`.padEnd(LONG, 'a');
+    /** Writes `count` distinct long links, one per cell. */
+    const fill = (vt: Emulator, tag: string, count: number): void => {
+      for (let i = 0; i < count; i++) {
+        vt.write(link(target(tag, i)));
+      }
+    };
+    /** How many cells on the screen have a link. */
+    const linked = (vt: Emulator): number => {
+      let count = 0;
+      for (let y = 0; y < vt.rows; y++) {
+        count += vt.line(y)!.link.filter((index) => index !== 0).length;
+      }
+      return count;
+    };
+    /** A screen with room for more long links than the budget, and no history. */
+    const screen = (): Emulator => make(100, 20, 0);
+    /**
+     * Counts the sweeps from here on: a sweep reads `link` off every line of the
+     * history and the writes to the screen read none of them.
+     */
+    const countSweeps = (vt: Emulator): (() => number) => {
+      const first = vt.line(-vt.scrollbackLength)!;
+      const cells = first.link;
+      let sweeps = 0;
+      Object.defineProperty(first, 'link', {
+        get: () => {
+          sweeps++;
+          return cells;
+        },
+      });
+      return () => sweeps;
+    };
+    /** Overwrites one cell with `count` distinct short links. */
+    const churn = (vt: Emulator, count: number): void => {
+      for (let i = 0; i < count; i += 500) {
+        let chunk = '';
+        for (let j = i; j < Math.min(count, i + 500); j++) {
+          chunk += '\r' + link(`https://example.com/short/${j}`);
+        }
+        vt.write(chunk);
+      }
+    };
+
+    it('should draw the text without its link once the targets reach the budget', () => {
+      const vt = screen();
+      fill(vt, 'a', FIT + 100);
+
+      expect(linked(vt)).toBe(FIT);
+      expect(rows(vt)[10]).toBe('x'.repeat(100));
+    });
+
+    it('should count a repeated link once', () => {
+      const vt = screen();
+      vt.write(link(target('same', 0)).repeat(1500));
+      vt.write('\x1b[2J\x1b[H' + link(target('same', 0)));
+      fill(vt, 'a', FIT);
+
+      // the repeated one and 999 others
+      expect(linked(vt)).toBe(FIT);
+    });
+
+    it('should subtract exactly what a sweep frees', () => {
+      const vt = screen();
+      // every target dead, which the sweep trims off the end of the table
+      fill(vt, 'a', FIT);
+      vt.write('\x1b[2J\x1b[H');
+      fill(vt, 'b', FIT);
+      expect(linked(vt)).toBe(FIT);
+
+      // the last one live, so the sweep frees the slots under it
+      vt.write('\x1b[H' + ' '.repeat(FIT - 1));
+      expect(linked(vt)).toBe(1);
+      vt.write('\x1b[H');
+      fill(vt, 'c', FIT - 1);
+      expect(linked(vt)).toBe(FIT);
+      vt.write('\x1b[15;1H' + link(target('over', 0)));
+      expect(linked(vt)).toBe(FIT);
+    });
+
+    it('should start the budget again on a reset that leaves no history', () => {
+      const vt = screen();
+      fill(vt, 'a', FIT);
+      const held = vt.line(0)!.link[0]!;
+      // one over, which sweeps, frees nothing and holds the next sweep off
+      fill(vt, 'over', 1);
+      vt.reset();
+
+      expect(vt.link(held)).toBe('');
+      fill(vt, 'b', FIT + 1);
+      expect(linked(vt)).toBe(FIT);
+    });
+
+    it('should keep the links the history holds through a reset', () => {
+      const vt = make(10, 2, 10);
+      vt.write(link('https://example.com/old') + '\r\n\r\n');
+      vt.reset();
+
+      expect(vt.link(vt.line(-1)!.link[0]!)).toBe('https://example.com/old');
+    });
+
+    it('should not sweep once per link when the budget is full', () => {
+      const vt = make(100, 20, 100);
+      fill(vt, 'a', FIT);
+      vt.write('\r\n'.repeat(30));
+      const sweeps = countSweeps(vt);
+      churn(vt, 20_000);
+
+      expect(sweeps()).toBeGreaterThan(0);
+      expect(sweeps()).toBeLessThanOrEqual(Math.ceil(20_000 / 4096));
+    });
+
+    it('should not sweep every few links when the budget is nearly all live', () => {
+      const vt = make(100, 20, 100);
+      // room for one more long target, or a couple of hundred short ones
+      fill(vt, 'a', FIT - 1);
+      vt.write('\r\n'.repeat(30));
+      const sweeps = countSweeps(vt);
+      churn(vt, 20_000);
+
+      expect(sweeps()).toBeGreaterThan(0);
+      expect(sweeps()).toBeLessThanOrEqual(Math.ceil(20_000 / 4096) + 1);
+    });
+
+    it('should not keep the parameters a short target was sent with', () => {
+      // a slice keeps the whole OSC string alive, so what was counted was not what
+      // was kept (Node 26 hides it: its Map lookup happens to drop the parent)
+      setFlagsFromString('--expose-gc');
+      const gc = runInNewContext('gc') as () => void;
+      const used = (): number => {
+        gc();
+        gc();
+        return process.memoryUsage().heapUsed;
+      };
+      const vt = make();
+      const params = 'id=' + 'p'.repeat(8000);
+      const before = used();
+      for (let i = 0; i < 2000; i++) {
+        vt.write(`\x1b]8;${params};https://example.com/${i}\x1b\\x`);
+      }
+
+      // 16 MB of parameters were sent
+      expect(used() - before).toBeLessThan(8_000_000);
+      expect(vt.link(vt.line(vt.cursor.y)!.link[0]!)).toContain('https://example.com/');
     });
   });
 

@@ -6,8 +6,9 @@ import { headingsOf, parseMarkdown } from '../src/lib/markdown-doc.ts';
 import { GUIDE_SLUGS, guideHref } from '../src/lib/nav.ts';
 import { REPO_URL } from '../src/lib/site.ts';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import fs, { readFileSync, readdirSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { basename, join } from 'node:path';
 import { describe, it } from 'node:test';
 
 /**
@@ -46,6 +47,40 @@ describe('the guides', () => {
 
     assert.deepEqual(included, ['agents.md']);
     assert.deepEqual(files, [...GUIDE_SLUGS].toSorted());
+  });
+
+  it('should parse a guide once, and again when it or a file it includes changes (SIG-1427)', (t) => {
+    const slug = 'getting-started';
+    const before = guide(slug)!;
+
+    // the same object, so whoever asks for every guide for each link pays for one parse
+    assert.equal(guide(slug), before);
+    assert.equal(
+      guides().find((it) => it.slug === slug),
+      before
+    );
+
+    const read = fs.readFileSync;
+    let edited = '';
+    t.mock.method(fs, 'readFileSync', (...args: Parameters<typeof read>) => {
+      const text = read(...args);
+      return typeof text === 'string' && basename(String(args[0])) === edited
+        ? `${text}\nAn edit.\n`
+        : text;
+    });
+    syncBuiltinESMExports();
+    t.after(() => {
+      t.mock.restoreAll();
+      syncBuiltinESMExports();
+    });
+
+    for (edited of [`${slug}.md`, 'agents.md']) {
+      const after = guide(slug)!;
+      assert.notEqual(after, before);
+      assert.match(after.source, /An edit\./u);
+    }
+    edited = '';
+    assert.deepEqual(guide(slug), before);
   });
 
   it('should each have a title, a description and sections', () => {

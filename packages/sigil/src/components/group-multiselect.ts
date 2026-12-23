@@ -19,6 +19,7 @@
  */
 
 import { box, type Element, text as textNode } from '../element/index.js';
+import { escapeControls } from '../error-handler-entry.js';
 import { __ } from '../i18n/index.js';
 import { terminal as defaultTerminal } from '../terminal/index.js';
 import {
@@ -222,7 +223,9 @@ export function groupMultiselect<T = string>(opts: GroupMultiselectOptions<T>): 
 
   for (const [label, entries] of groups) {
     if (!Array.isArray(entries)) {
-      return Promise.reject(new PromptError(`"${opts.message}" has a group that is not a list`));
+      return Promise.reject(
+        new PromptError(`"${escapeControls(opts.message)}" has a group that is not a list`)
+      );
     }
 
     const at = rows.length;
@@ -231,7 +234,9 @@ export function groupMultiselect<T = string>(opts: GroupMultiselectOptions<T>): 
     for (const entry of entries) {
       // a type that forbids one does not stop a caller who has no types
       if (typeof entry === 'object' && entry !== null && 'separator' in (entry as object)) {
-        return Promise.reject(new PromptError(`"${opts.message}" has a separator inside a group`));
+        return Promise.reject(
+          new PromptError(`"${escapeControls(opts.message)}" has a separator inside a group`)
+        );
       }
       const choice = promptChoice<T>(entry);
       rows.push({ choice, kind: 'option', offered: !choice.disabled });
@@ -259,7 +264,9 @@ export function groupMultiselect<T = string>(opts: GroupMultiselectOptions<T>): 
   // a list with nothing in it and a list with nothing on offer are the same
   // question to the person at the keyboard
   if (offeredRows.length === 0) {
-    return Promise.reject(new PromptError(`"${opts.message}" has no choices to offer`));
+    return Promise.reject(
+      new PromptError(`"${escapeControls(opts.message)}" has no choices to offer`)
+    );
   }
 
   const bounds = promptCountBounds(opts);

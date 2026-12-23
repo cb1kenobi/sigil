@@ -444,8 +444,10 @@ the seam could carry an edit, and the entries below say what was done when it co
   and a load that fails frees what the grammars before it built and the query the
   failing one had already compiled (`should free what it built when a later grammar does
   not load`, which counts the `delete()` calls).
-- **A parse is not cancellable and has no time limit, and one input was found that needs
-  a bound.** `web-tree-sitter` accepts a progress callback to abandon a parse and this
+- **A parse has no time limit, and one input was found that needs a bound.** (The queries
+  have one: "A call's queries have a deadline" below. The nested brackets measured here
+  stopped at 4,000, short of where their query shows as quadratic.)
+  `web-tree-sitter` accepts a progress callback to abandon a parse and this
   does not use one: a highlighter that gives up answers with no spans, which is a white
   screen where a lexer would have drawn something. Measured instead, on eight shapes
   of hostile value at 500, 1,000, 2,000 and 4,000 repetitions: nested brackets, unclosed
@@ -461,6 +463,71 @@ the seam could carry an edit, and the entries below say what was done when it co
   limit at `Infinity` it fails on the emphasis it was not supposed to draw. The lexers
   have a pathological list at two sizes in `highlight.test.ts`; this package has the one
   shape that was measured to need it and not a list, which is a gap.
+
+### A call's queries have a deadline (SIG-1418)
+
+**A value with thousands of unclosed brackets froze the app that highlighted it.** It
+parses to one error node with thousands of children, and a query that passes through that
+node is quadratic -- `captures()` and `matches()` alike. The window does not help: a query
+asked about 15 characters of such a tree took as long as one asked about all of it
+(2.1 s at 64,000 brackets). The parse is linear, and so is properly closed nesting.
+`highlightCode()` is not affected.
+
+- **One deadline per call, shared by every query in it**, injected ones included: 250 ms
+  for a call of the function or an `edited()` of `lines`. It is tree-sitter's
+  `progressCallback`, which stops `matches()` as it does `captures()`. What was found
+  before it is kept and the rest is plain text. A query with no time left is not started,
+  because the callback is asked only every hundred operations. **Neither figure is a
+  bound**: the deadline is overshot by a step between two asks, which grows with the
+  value. A keystroke in 32,000 brackets on one line took up to 70 ms on a 25 ms budget, and
+  in 256,000 about 250 ms.
+- **Only the queries are timed.** A parse of a large healthy file takes longer than its
+  queries, and counting it would take the color off a file only for being big. What a
+  query costs here includes `web-tree-sitter` turning its answer into objects, which the
+  callback cannot stop. At a load average of about 10 to 15, 62 KB of TypeScript took
+  under 15 ms including the parse, 2.5 MB of this repository's source finished inside the
+  deadline, and 2.5 MB of denser code was cut about halfway. So colors do not depend on
+  the clock for anything an app normally draws, and do past about a megabyte. There is no
+  option to change it: nothing has asked for one.
+- **A deadline alone leaves a text area unusable, so a value that ran out is given 25 ms.**
+  Every keystroke would wait the 250 ms again. A document whose last read was cut short
+  gets 25 ms for the next edit, and the 250 back after a read that is not. It is kept on
+  the function's one session per language and on each `lines` session, and both the
+  function and `edited()` apply it only to an edit that replaces and adds at most 1,024
+  characters: another value is not typing, and gets the whole time.
+- **A read that was long and finished keeps the whole time**, so a value just under the
+  deadline costs most of it on every key: at a load average of about 20, 16,000 brackets
+  in Markdown were 190 ms a keystroke through `lines` and 32,000 in JavaScript 150 ms.
+  The first version also shortened after a read over 100 ms, and a healthy one-line value
+  of 600 KB then appeared in full color and lost half of it at the first key, found in
+  review. Slow is better than a color that depends on history. The same holds for a value
+  whose time goes on turning captures into objects, which is never stopped: 256 KB of
+  `f(` on one line was 370 to 400 ms on every key, linear as it was before.
+- **What it costs, measured through a real `TextArea()`** (Node 26.15, load average
+  18 to 20, so read the ratios):
+
+  | unclosed brackets      | appears, before / after | a keystroke, before / after |
+  | ---------------------- | ----------------------- | --------------------------- |
+  | JSON, 16,000           | 310 / 280 ms            | 170 to 270 / 38 ms          |
+  | JSON, 32,000           | 740 / 280 ms            | 650 / 55 ms                 |
+  | JavaScript, 32,000     | 660 / 280 ms            | 690 / 56 ms                 |
+  | Markdown fence, 32,000 | 650 / 285 ms            | 690 / 58 ms                 |
+
+- **A stretch of an injected language that was cut short is not remembered.** The next
+  read that reaches it asks again. One already remembered is still painted when there is
+  no time left.
+- **What is left plain can stay plain.** An edit re-reads only what it reached, so lines a
+  cut read left without color keep none until an edit reaches them, or, through `lines`,
+  until the value is written again. The function asked about the same value hands back
+  what it kept, so a Markdown fence cut once stays as it was drawn. And a result that
+  ran out depends on the clock, so "what a whole read says, after every edit" holds
+  only for reads that finished.
+- **What it does not cover.** The parse, as above. `Tree.getChangedRanges()`, which is not
+  a query and takes no callback, is quadratic for one edit of such a tree: pasting 16,000
+  brackets near the front of 16,000 took 0.4 s there, 32,000 into 32,000 took 2.3 s, and
+  1,000 into 64,000 took 5 ms. It needs thousands of brackets pasted into thousands.
+- **The tests use a clock of their own** (`test/budget.test.ts`): `performance.now()` moves
+  by a set step each time it is read, so what runs out does not depend on the machine.
 
 ### What a new published package cost, as paid this time (SIG-380)
 

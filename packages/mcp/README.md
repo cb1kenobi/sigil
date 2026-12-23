@@ -58,7 +58,9 @@ Each call runs in **a child process**: the app's own entry, started again as
 `mycli mcp --mcp-call`. The child takes the call over an IPC channel and hands
 the arguments to `main()` as `input`, keyed by destination -- never rebuilt as
 argv, which cannot say a positional that starts with a dash. So a command is
-matched, parsed, validated and run exactly as from a terminal, and:
+matched, parsed, validated and run as from a terminal: an option's or argument's
+`transform` runs on a call's arguments as it does on typed ones, and what it
+throws is the tool's error. And:
 
 | The command              | The tool result                                                  |
 | ------------------------ | ---------------------------------------------------------------- |

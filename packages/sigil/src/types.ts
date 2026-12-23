@@ -68,9 +68,9 @@ export type AppOptions = {
    * What a tool call carries: an MCP server, or anything else that holds the
    * input as JSON, hands it over here instead of turning it back into argv,
    * which loses what argv cannot say -- a positional value starting with a dash
-   * is read as an option. Each value is judged as a typed one is, by
-   * `checkValue()` against the declared type, then by `choices` and the required
-   * checks like anything argv wrote, and a value that fails is the same
+   * is read as an option. Each value is judged as a typed one is: its
+   * declaration's `transform` runs, then the declared type, `choices` and the
+   * required checks apply like to anything argv wrote, and a value that fails is the same
    * `invalid-value` usage error. It outranks argv, the environment and a
    * `default` for its destination. A key no option or argument of the command
    * declares is an `unknown-option` usage error.
@@ -206,7 +206,8 @@ export type ArgDataType = DataType;
 /**
  * A `transform` on an option or an argument: given the value argv wrote and the
  * parse so far, it returns the value that goes on to type coercion. Synchronous or
- * asynchronous, because the parser awaits what it returns.
+ * asynchronous, because the parser awaits what it returns. A value from
+ * `main({ input })` is handed to it in the same form as one argv wrote.
  *
  * The value is the raw input, before `type`, `choices` or `multiple` is applied to it:
  * a string for an option that takes a value, once per use, and for an argument; the
@@ -1077,7 +1078,9 @@ export type ExtensionKind = 'executable' | 'node' | 'sigil';
  *
  * A value starting with `.`, `/`, `\` or `~`, a drive letter, a UNC path, a `file:` URL or a
  * name ending in `.tgz` is a path, relative to `baseDir`; one that is a package name is looked for in `node_modules`
- * from `baseDir` up, so an extension that is a dependency is named and not located.
+ * from `baseDir` up, so an extension that is a dependency is named and not located. Set `baseDir`
+ * when you name one: without it the search starts in the directory the app is run in, so an app run
+ * inside a cloned repository runs the repository's package of that name.
  *
  * The object's `path` holds either: `{ path: '@acme/cli-auth' }` is a package name in a field
  * with an older name, and there is no second property for it. A value is read exactly as written,

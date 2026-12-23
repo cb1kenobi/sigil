@@ -16,7 +16,7 @@ import {
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 /**
  * `app_list`, and what `app_start` may be told to refuse (SIG-1288).
@@ -355,7 +355,7 @@ describe('sigil mcp --allow', () => {
     },
     async () => {
       // an empty `PATH` entry is the working directory, which Windows searches first
-      // whatever `PATH` says: the entry is read when the server starts, and not again
+      // whatever `PATH` says: neither is looked in, for an entry or for a command (SIG-1407)
       const proj = join(sandbox, 'proj');
       mkdirSync(proj, { recursive: true });
       const client = await server(
@@ -365,14 +365,29 @@ describe('sigil mcp --allow', () => {
       );
       const planted = join(proj, process.platform === 'win32' ? 'node.exe' : 'node');
       writeExecutable(planted, '#!/bin/sh\necho planted\n');
-      const message = await refused(client, { args: [where], command: 'node' });
-      expect(message).toContain('not one of the commands');
-      // the file is found as `PATHEXT` spells it, which is not how it was written
-      expect(message.toLowerCase()).toContain(planted.toLowerCase());
+      const answer = await client.call('app_start', { args: [where], command: 'node' });
+      expect(answer.isError, answer.content[0]?.text).toBeUndefined();
+      const [info] = sessionsOf(await client.call('app_list')) as { command: string }[];
+      expect(dirname(info!.command)).toBe(dirname(process.execPath));
       client.close();
       await client.exited;
     }
   );
+
+  it('should not read an entry out of the working directory (SIG-1407)', () => {
+    const dir = join(sandbox, 'entry-cwd');
+    mkdirSync(dir, { recursive: true });
+    const name = 'sigil-planted-entry';
+    writeExecutable(join(dir, process.platform === 'win32' ? `${name}.cmd` : name), '');
+    vi.spyOn(process, 'cwd').mockReturnValue(dir);
+    vi.stubEnv('PATH', '.');
+    try {
+      expect(() => resolveAllow([name])).toThrow('is not a program that can be found');
+    } finally {
+      vi.unstubAllEnvs();
+      vi.restoreAllMocks();
+    }
+  });
 
   it('should not start with a command that is not there', { timeout: SLOW }, async () => {
     const client = new McpClient(['--allow', join(sandbox, 'no-such-program')]);

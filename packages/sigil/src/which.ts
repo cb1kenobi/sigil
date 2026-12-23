@@ -36,7 +36,7 @@
  */
 
 import { accessSync, constants, promises as fs, statSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 
 /** Where to look, when the environment is not the answer. */
 export interface WhichOptions {
@@ -45,6 +45,13 @@ export interface WhichOptions {
    * Defaults to the working directory.
    */
   readonly cwd?: string;
+  /**
+   * Leaves the working directory out: the look Windows gives it first, and every
+   * `PATH` entry that is empty or relative. For a caller that **runs** what it
+   * finds, where a `git` in a cloned repository would otherwise be the one run.
+   * A name that is a path, as `./git` is, still resolves against `cwd`.
+   */
+  readonly excludeCwd?: boolean;
   /** The search path. Defaults to `PATH`. */
   readonly path?: string;
   /** The Windows extension list. Defaults to `PATHEXT`. */
@@ -114,21 +121,33 @@ function extensions(name: string, windows: boolean, pathExt: string | undefined)
  * go through `resolve()` rather than only the empty one being special-cased.
  *
  * Windows differs twice. The working directory is searched *first*, ahead of
- * `PATH`, because that is what the shell does and a caller asking "what would
- * run" has to get the same answer. And an entry may be quoted -- `PATH` holds
+ * `PATH`, because that is what `cmd.exe` does by default. And an entry may be quoted -- `PATH` holds
  * whatever somebody pasted into it, and a `"C:\Program Files\nodejs"` with the
  * quotes left on resolves to a directory that does not exist.
  *
  * @param windows - Whether this is Windows.
  * @param cwd - What a relative entry resolves against.
  * @param path - The override, if any.
+ * @param excludeCwd - Whether to leave the working directory out, and with it
+ *   every entry that means a place relative to it.
  * @returns The directories, in the order to search them.
  */
-function directories(windows: boolean, cwd: string, path: string | undefined): string[] {
-  const raw = (path ?? process.env.PATH ?? '').split(windows ? ';' : ':');
-  const dirs = windows ? [cwd, ...raw] : raw;
+function directories(
+  windows: boolean,
+  cwd: string,
+  path: string | undefined,
+  excludeCwd: boolean
+): string[] {
+  const entries = (path ?? process.env.PATH ?? '')
+    .split(windows ? ';' : ':')
+    .map((dir) => (windows ? dir.replace(/^"|"$/g, '') : dir));
+  const dirs = excludeCwd
+    ? entries.filter((dir) => isAbsolute(dir))
+    : windows
+      ? [cwd, ...entries]
+      : entries;
 
-  return dirs.map((dir) => resolve(cwd, windows ? dir.replace(/^"|"$/g, '') : dir));
+  return dirs.map((dir) => resolve(cwd, dir));
 }
 
 /**
@@ -156,7 +175,9 @@ export function* candidates(name: string, opts: WhichOptions = {}): Generator<st
   // and the extensions still apply because `./build` may be `./build.CMD`
   const bases = isPathLike(name, windows)
     ? [resolve(cwd, name)]
-    : directories(windows, cwd, opts.path).map((dir) => resolve(dir, name));
+    : directories(windows, cwd, opts.path, opts.excludeCwd === true).map((dir) =>
+        resolve(dir, name)
+      );
 
   for (const base of bases) {
     for (const ext of exts) {
@@ -294,6 +315,35 @@ export async function whichAll(name: string, opts: WhichOptions = {}): Promise<s
   }
 
   return [...found];
+}
+
+/**
+ * Where a program that ships with Windows is, under `%SystemRoot%\System32`.
+ *
+ * For running one without a lookup: Windows looks for a bare name in the working
+ * directory before `System32`'s turn on `PATH`, so a `tar.exe` dropped there
+ * would be the one run.
+ *
+ * @param program - The file, or a path under `System32`, one part to an argument.
+ * @returns Its absolute path.
+ */
+export function system32(...program: string[]): string {
+  // `||`: an empty `SystemRoot` would make the answer relative, which is the lookup again
+  const root = process.env.SystemRoot || process.env.SYSTEMROOT || 'C:\\Windows';
+
+  return join(root, 'System32', ...program);
+}
+
+/**
+ * Windows's command interpreter, by its path. Node would look for a bare `cmd.exe` on the
+ * `PATH` it is given, and in a worker thread, where `process.env` is a copy that is not
+ * case-insensitive, it does not even find `ComSpec` (found by the Windows jobs, whose test
+ * `PATH` holds the stubs and nothing else).
+ *
+ * @returns Its path.
+ */
+export function comspec(): string {
+  return process.env.ComSpec ?? process.env.COMSPEC ?? system32('cmd.exe');
 }
 
 /**

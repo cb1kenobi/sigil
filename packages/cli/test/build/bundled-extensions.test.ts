@@ -246,6 +246,7 @@ describe('a package name', () => {
       expect.stringContaining('the "hi" extension is not bundled, because it cannot be read here'),
     ]);
     expect(diagnostics[0]?.message).toContain('mounted from `broken` when the app runs');
+    expect(diagnostics[0]?.message).not.toContain('cloned repository');
   });
 });
 
@@ -294,9 +295,9 @@ describe('what is left a mount made when the app runs', () => {
     expect(diagnostics[0]?.message).toContain('is not in any node_modules');
   });
 
-  it('should leave a package name with no `baseDir` a mount made when the app runs, and say nothing', () => {
+  it('should leave a package name with no `baseDir` a mount made when the app runs, and warn', () => {
     // the working directory of whoever runs the app is where it is looked for, and the build's is not
-    const { bundled, diagnostics, settled } = appOf((root) => {
+    const { app, bundled, diagnostics, settled } = appOf((root) => {
       sigilExtension(join(root, 'node_modules'), 'greeter');
       return "export default { extensions: { hi: 'greeter' } };";
     });
@@ -304,6 +305,9 @@ describe('what is left a mount made when the app runs', () => {
     expect(bundled).toEqual([]);
     expect(diagnostics).toEqual([]);
     expect(settled.size).toBe(0);
+    expect(checkRelativeExtensions(app, [], settled).map((one) => one.message)).toEqual([
+      expect.stringContaining('the "hi" extension is the package "greeter"'),
+    ]);
   });
 
   it.each([
@@ -740,6 +744,46 @@ describe("a command's extensions (SIG-1033)", () => {
     expect(commands.map((one) => one.sites[0]?.bundled[0]?.module)).toEqual([
       join(realpathSync(commandsDir), '..', 'node_modules', 'greeter', 'dist', 'extension.mjs'),
     ]);
+  });
+
+  it('should not warn about a package name it bundles into a command module', () => {
+    const { app, diagnostics, settled, tree } = appWith((ext) => {
+      sigilExtension(join(ext, '..', 'node_modules'), 'greeter');
+      return { 'a.mjs': "export default { extensions: { hi: 'greeter' } };" };
+    });
+
+    // bundled, and not settled by failing to be read
+    expect(diagnostics).toEqual([]);
+    expect(settled.size).toBe(1);
+    expect(checkRelativeExtensions(app, tree, settled)).toEqual([]);
+  });
+
+  it('should warn about a package that is a Node program, which a built app looks for where it is run', () => {
+    const { app, diagnostics, settled, tree } = appWith((ext) => {
+      const dir = join(ext, '..', 'node_modules', 'tool');
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, 'package.json'), JSON.stringify({ bin: './cli.mjs', name: 'tool' }));
+      writeFileSync(join(dir, 'cli.mjs'), '');
+      return { 'a.mjs': "export default { extensions: { hi: 'tool' } };" };
+    });
+
+    expect(diagnostics).toEqual([]);
+    expect(checkRelativeExtensions(app, tree, settled).map((one) => one.message)).toEqual([
+      expect.stringContaining('the "hi" extension is the package "tool"'),
+    ]);
+  });
+
+  it('should say what a command module with no baseDir risks, once, when the package cannot be read', () => {
+    const { app, diagnostics, settled, tree } = appWith(() => ({
+      'a.mjs': "export default { extensions: { hi: 'sigil-1415-not-installed' } };",
+    }));
+
+    expect(diagnostics.map((one) => one.message)).toEqual([
+      expect.stringMatching(
+        /is not bundled.*Also, the command sets no `baseDir`.*cloned repository/u
+      ),
+    ]);
+    expect(checkRelativeExtensions(app, tree, settled)).toEqual([]);
   });
 
   it('should not bundle a package name for a module a load imports, which has no directory of its own', () => {

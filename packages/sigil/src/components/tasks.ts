@@ -4,6 +4,7 @@ import {
   type Element,
   renderToString,
   text as textNode,
+  toDisplayLine,
   toDisplayText,
 } from '../element/index.js';
 import { __, __n } from '../i18n/index.js';
@@ -824,7 +825,10 @@ function createRun(opts: TasksOptions): Run {
     if (mounted || quiet()) {
       return;
     }
-    terminal.write(`${pipeIndent(node)}${node.path}${text}\n`);
+    // the text, and the titles in the path, are made of file and package names,
+    // and this is written past the canvas that would have cleaned them
+    // (SIG-1421)
+    terminal.write(`${pipeIndent(node)}${toDisplayLine(`${node.path}${text}`)}\n`);
   }
 
   /**

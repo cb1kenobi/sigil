@@ -28,6 +28,7 @@
  */
 
 import { box, type Element, text as textNode } from '../element/index.js';
+import { escapeControls } from '../error-handler-entry.js';
 import { __ } from '../i18n/index.js';
 import { onCleanup } from '../renderer/index.js';
 import { terminal as defaultTerminal } from '../terminal/index.js';
@@ -336,18 +337,22 @@ function search<T>(opts: SearchOptions<T>, multi?: Multi): Promise<T | T[]> {
 
   if (source !== undefined && opts.choices !== undefined) {
     return Promise.reject(
-      new PromptError(`"${opts.message}" was given both choices and a source; give one`)
+      new PromptError(
+        `"${escapeControls(opts.message)}" was given both choices and a source; give one`
+      )
     );
   }
   if (source === undefined && opts.choices === undefined) {
     return Promise.reject(
-      new PromptError(`"${opts.message}" needs either choices or a source to offer`)
+      new PromptError(`"${escapeControls(opts.message)}" needs either choices or a source to offer`)
     );
   }
 
   const fixed = opts.choices?.map((choice) => promptChoice<T>(choice)).filter(isOffered);
   if (fixed?.length === 0) {
-    return Promise.reject(new PromptError(`"${opts.message}" has no choices to offer`));
+    return Promise.reject(
+      new PromptError(`"${escapeControls(opts.message)}" has no choices to offer`)
+    );
   }
 
   const terminal = opts.terminal ?? defaultTerminal;

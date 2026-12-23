@@ -8010,6 +8010,34 @@ The demo is `demos/components/43-concurrent-tasks.js`.
   for queued tasks; a declarative `skip` or a function `enabled`; and reporting
   the errors of attempts that a retry recovered from.
 
+### A title or label written past the canvas goes through `toDisplayLine()` (SIG-1421)
+
+A task title or a bar label is usually made of a file or package name, and two
+places wrote one straight to the terminal: `line()` in `tasks.ts` (the pipe form's
+start and message lines, with the titles in an interleaved line's path) and
+`plain()` in `multi-progress.ts` (the pipe form, and the line a finished bar
+leaves above a live frame under `keep: false`). Everything else is drawn by a
+`text`, which drops control characters, so an escape sequence in a name reached
+a CI log, and whatever showed it later, only from these two.
+
+- **Control characters are treated as the spinner treats them, so it is
+  `toDisplayLine()` and not `formatLine()`.** One goes, a tab or a line break is a
+  space, and the rest of a sequence shows as text: a title an app colored on
+  purpose reads `[31mx[39m` in a pipe, as it already does on a spinner, a bar and
+  a task's settled line. It used to arrive colored in a pipe, and on the line
+  `keep: false` leaves above a frame. Stripping the sequence, as `formatLine()`
+  does for cells and chart labels, would have made these lines disagree with the
+  settled line under them.
+- **It is not everything the canvas leaves out.** A bidi override or another
+  format character (`\p{Cf}`) draws as nothing in a cell, so a spinner never
+  emits U+202E, and these two places still do: `toDisplayLine()` removes
+  `\p{Cc}` alone.
+- **The start and message lines are one line each.** A line break in a title or a
+  message is a space on them. The settled line is the spinner's view and still
+  draws it as a break, so a name can still start a line of a log there.
+- **`write()` is not touched**: it is a line the app hands over to be written as
+  it is, as a spinner's is.
+
 ### A multiselect with groups: `groupMultiselect()`
 
 SIG-169. `src/components/group-multiselect.ts` is `multiselect()` over
@@ -11520,7 +11548,13 @@ the answer.
 - **The editor is `editor`, `$VISUAL`, `$EDITOR`, then `vi` -- `notepad` on
   Windows -- and only the last goes through `which()`.** The two variables are the
   user's statement of what to run and are run as written; the platform default is
-  a guess nobody made, so it is offered only if `which()` finds it, and with no
+  a guess nobody made, so it is offered only if `which()` finds it outside the
+  working directory (SIG-1407): Notepad as its quoted path under `System32`,
+  and `vi` by name unless the shell would find another file than a lookup with
+  `excludeCwd` does, where it is the quoted path. On Windows the shell is started
+  with `NoDefaultCurrentDirectoryInExePath`, so a bare `code` in `$EDITOR` is not
+  a `code.cmd` in the working directory either; the editor inherits the variable.
+  With no
   variable and no `vi` the prompt rejects naming the two variables **before
   anything is drawn** -- asking somebody to press Enter to open nothing is the
   wrong order. `vi` because POSIX requires it and it is git's default for that
@@ -11537,7 +11571,7 @@ the answer.
   whitespace and breaks the third. git's reading is the precedent: on POSIX it is
   `sh -c '<editor> "$@"' <editor> <file>`, so the file goes in as `$1` and needs no
   quoting at all, whatever the temp directory is called. On Windows it is
-  `cmd.exe` through `spawn(..., { shell: true })`, with the file double-quoted into
+  `cmd.exe` through `spawn(..., { shell: comspec() })`, with the file double-quoted into
   the line -- a Windows path cannot hold a `"` -- and the shell is not optional
   there: `code` is `code.cmd`, and node refuses to spawn a `.cmd` without one since
   CVE-2024-27980. A tmp path holding `%` would be expanded by `cmd.exe`; that is
@@ -11742,13 +11776,14 @@ nothing already written is moved, erased or coloured.
   pasted was already filtered, by `typedText()` and `pastedLine()`; the prompt's
   own strings were not. The fix is **one place in the engine rather than one per
   site**: `runLine()` writes every string through `shown()`, which is
-  `toDisplayText()` with the breaks spelled `\r\n`, and writes raw only its own
+  `toDisplayText()` with the breaks spelled `\r\n` (and, since SIG-1420, with
+  the invisible set taken out first), and writes raw only its own
   bytes, the break that ends a line and Backspace's `\b \b`. The sites the ticket
   named were six, and every line form outside `prompt.ts` -- the tree, the picker,
   the search, the published `runLinePrompt()` an ejected prompt asks with -- writes
   through the same engine, so a per-site fix was a list somebody would have had to
   keep complete. Through the element's function rather than a second sanitizer, so
-  the two forms of one question cannot come to disagree about what is safe: what
+  the two forms of one question agree about a control character: what
   a sequence introduced is left as the text it is, `]0;pwned`, in both, which says
   something odd was in the label rather than hiding that it was. **The reply is
   not cleaned**, only what is written of it: a Tab completes the ESC of a real
@@ -11758,6 +11793,20 @@ nothing already written is moved, erased or coloured.
   space -- so it is rubbed out as one column. `test/components/prompt-accessible.test.ts`,
   under `a line form writes no control character a prompt was handed`, reads
   every byte; each of its five fails without the fix.
+- **And none of the invisible characters `printable()` marks** (SIG-1420).
+  `toDisplayText()` alone never made the two forms agree: a text keeps a format
+  character and the cell grid then drops it, being a cluster of no width, while a
+  line form writes to the terminal, so U+202E in a file name reversed it in a
+  numbered list. `shown()` takes out what `printable()` would draw as `�`,
+  asked of `printable()` itself so the set has one definition. Not `\p{Cf}`,
+  which breaks joined emoji and Persian, and not every zero-width cluster, since
+  the reply is echoed a piece at a time and a combining accent is one. The two
+  forms still differ at the edges: a line form drops a tag character the grid
+  keeps with its emoji, and drops one of the clustered characters (U+034F, U+115F,
+  U+1160) or a subdivision flag's tag letters **typed a key at a time**, since
+  `printable()` judges those by their cluster and the piece is alone. A paste
+  arrives whole and the reply always holds what was typed. `taskLog()` lines and
+  a failed task's output strip `\p{Cc}` alone and are not this engine's.
 - **What each prompt is as a line.** The six that existed when the ticket was
   written, and the six `prompt.ts` holds.
   - `textPrompt()`: the question, `(default: x)` when there is one -- the key `--help`
@@ -21333,3 +21382,26 @@ pin: a seeded differential against a reference bar that asks for a frame after e
 comparing bytes on a terminal and on a pipe over six option sets, wide characters and an
 injected clock for the rate included. Every part of `sameAppearance()` has its own sabotage
 (the label, the percentage, the cells, the rate) and each fails the differential.
+
+### A prompt's refusal quotes the question escaped (SIG-1419)
+
+- **Every `PromptError` that quotes the question, or a value beside it, writes it
+  through `escapeControls()`.** An app puts a file or branch name in its question,
+  and a run with no terminal prints the refusal on stderr, so the name's escape
+  sequences reached the terminal. That is every refusal of every prompt, the
+  choice labels and keys `selectKey()` refuses, what a remote asker answered, and
+  what `validate` says about that answer. `refusePrompt()` escapes both its
+  arguments, so a reason that quotes a label is covered without the caller.
+- **Not in the `PromptError` constructor, nor in `errorHandler()`.** A `CLIError`
+  an app throws may carry color, which SIG-412 leaves alone; the framework
+  escapes what it echoes, where it echoes it. The cost is that a joined emoji in a
+  question prints as `\u{200D}` between its parts, and that a `validate` message
+  a remote answer is refused with prints its own color escaped.
+- **A source check holds the next prompt to it.** `"${opts.message}"` or
+  `"${message}"` written raw in any module of `src/components` fails
+  `should never write "${message}" into a module without escaping it` in
+  `test/components/prompt-error-escaping.test.ts`, which also drives every prompt
+  there is into each of its refusals.
+- **`editor()` still echoes the command it could not run raw.** `$EDITOR` is
+  the person's own environment, and the two messages that hold it were left
+  alone: they quote no question.

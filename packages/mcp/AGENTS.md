@@ -123,8 +123,8 @@ full.
   they lose what argv cannot say: `--` sends what follows to extra arguments, so
   a positional starting with a dash is read as an option, and with unknown options
   allowed it is accepted as one. `main({ input })` and `parse({ input })` put each
-  value on its destination, judged by `checkValue()`, `choices` and the required
-  checks like a typed value. The test that proves it calls `echo` with `-5`.
+  value on its destination, run through the declaration's `transform` (SIG-1404) and
+  judged by type, `choices` and the required checks like a typed value. The test that proves it calls `echo` with `-5`.
 - **The command's return value is the `value` of what `main()` resolves with.** It
   was read off an `afterRun` hook wrapped around the app's own, because `main()`
   answered with the parse state for a command that returned nothing; since SIG-1227

@@ -281,3 +281,16 @@ A component page's `registry` becomes a `sigil add` command in its Markdown copy
 `spinner`, which is that page's `registry`, so it is a `sigil add` command in the
 `lede`, which both forms show. `test/components.test.ts` fails on an entry that is
 neither a `registry` nor named in a lede.
+
+## A guide is parsed once for each version of its source (SIG-1427)
+
+`docsPage()` reads every page under `/docs/` to find one, and it is asked for each address
+that the links of `llms.txt`, a corpus and a page's `.md` name. Each time, every guide was parsed again: writing
+`llms.txt` alone took 16 s of CPU (2.5 s now), and in `next build` the pages waiting on that worker ran into
+Next's 60-second limit, `/manifest.webmanifest` among them, so a build on a busy machine failed.
+
+`readPage()` in `src/lib/guides.ts` keeps the last page it made from each file. The file and what it
+includes are still read on every call, and the page is parsed again when that text differs, so
+`next dev` sees an edit and there is nothing to clear. A `Guide` is therefore shared between
+callers: read it, do not change it. A module's page (`modulePage()`) is not kept, and is most of
+what is left.

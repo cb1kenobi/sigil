@@ -25,6 +25,7 @@
  */
 
 import { box, text as textNode, toDisplayText } from '../element/index.js';
+import { escapeControls } from '../error-handler-entry.js';
 import { __ } from '../i18n/index.js';
 import { canReadKeys } from '../input/index.js';
 import {
@@ -34,7 +35,7 @@ import {
   type InputStream,
   terminal as defaultTerminal,
 } from '../terminal/index.js';
-import { which } from '../which.js';
+import { comspec, system32, which } from '../which.js';
 import { stringWidth } from '../width/index.js';
 import { wrap } from '../wrap/index.js';
 import { mountLive } from './mount.js';
@@ -98,11 +99,40 @@ export interface EditorOptions extends Omit<PromptOptions, 'router'> {
   value?: string;
 }
 
-/** What the platform falls back to when neither variable names an editor. */
-function fallbackEditor(): string {
+/**
+ * What the platform falls back to when neither variable names an editor, as the
+ * command to run, or `undefined` where it is not there.
+ *
+ * Nobody asked for it, so it must not be one found in the working directory.
+ * Notepad is named by its path under `System32`, since `cmd.exe` looks there
+ * first for a bare name. `vi` is left as the name unless the shell would find
+ * a different one than a lookup without the working directory does, which is a
+ * `PATH` with an empty or relative entry.
+ *
+ * @param env - The environment handed to `resolveEditor()`, which decides where
+ *   `vi` is looked for. Where Notepad is belongs to the machine.
+ */
+async function fallbackEditor(
+  env: Readonly<Record<string, string | undefined>>
+): Promise<string | undefined> {
+  // the environment handed in decides where to look as well as what to run, so
+  // a caller asking about another environment is not answered from this one's
+  // `PATH`. `Path` because a plain object is case-sensitive and `process.env`
+  // on Windows is not
+  const path = env === process.env ? undefined : (env.PATH ?? env.Path ?? '');
+
   // POSIX requires `vi`, and it is git's default for that reason; Windows has no
   // terminal editor that is always there, and Notepad always is
-  return process.platform === 'win32' ? 'notepad' : 'vi';
+  if (process.platform === 'win32') {
+    const notepad = await which(system32('notepad.exe'));
+    return notepad === undefined ? undefined : `"${notepad}"`;
+  }
+
+  const found = await which('vi', { excludeCwd: true, path });
+  if (found === undefined) {
+    return undefined;
+  }
+  return (await which('vi', { path })) === found ? 'vi' : `'${found.replaceAll("'", `'\\''`)}'`;
 }
 
 /**
@@ -112,8 +142,8 @@ function fallbackEditor(): string {
  * not looked up here: `code --wait`, `vim -u NONE` and a quoted path with a
  * space in it are all ordinary values, and splitting one is the shell's job. The
  * platform default is different -- nobody asked for it, so it is only offered if
- * `which()` finds it, and a machine with neither variable and no `vi` gets
- * `undefined` rather than an editor that cannot start.
+ * `which()` finds it outside the working directory, and a machine with neither
+ * variable and no `vi` gets `undefined` rather than an editor that cannot start.
  *
  * A variable that is empty or blank is read as unset, which is the rule the
  * parser keeps for an environment value.
@@ -131,14 +161,7 @@ export async function resolveEditor(
     }
   }
 
-  const fallback = fallbackEditor();
-  // the environment handed in decides where to look as well as what to run, so
-  // a caller asking about another environment is not answered from this one's
-  // `PATH`. `Path` because a plain object is case-sensitive and `process.env`
-  // on Windows is not
-  const path = env === process.env ? undefined : (env.PATH ?? env.Path ?? '');
-  const found = await which(fallback, { path, pathExt: env.PATHEXT });
-  return found === undefined ? undefined : fallback;
+  return fallbackEditor(env);
 }
 
 /** How the editor's process ended. */
@@ -228,7 +251,12 @@ function launch(command: string, file: string): Promise<Exit> {
   const { spawn } = process.getBuiltinModule('node:child_process');
   const child =
     process.platform === 'win32'
-      ? spawn(`${command} "${file}"`, { shell: true, stdio: 'inherit' })
+      ? spawn(`${command} "${file}"`, {
+          // cmd.exe would otherwise look for `code` in the working directory first
+          env: { ...process.env, NoDefaultCurrentDirectoryInExePath: '1' },
+          shell: comspec(),
+          stdio: 'inherit',
+        })
       : spawn('/bin/sh', ['-c', `${command} "$@"`, command, file], { stdio: 'inherit' });
 
   return new Promise((resolve, reject) => {
@@ -509,7 +537,7 @@ export async function editor(opts: EditorOptions): Promise<string> {
     command = opts.editor?.trim() ?? (await resolveEditor());
     if (command === undefined) {
       throw new PromptError(
-        __`Cannot open an editor for "${opts.message}": set $VISUAL or $EDITOR`
+        __`Cannot open an editor for "${escapeControls(opts.message)}": set $VISUAL or $EDITOR`
       );
     }
   }

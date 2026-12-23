@@ -463,7 +463,7 @@ async function fetchedGit(
   root: string,
   limit: number | undefined
 ): Promise<{ bytes?: Buffer; commit: string }> {
-  const git = await which('git');
+  const git = await which('git', { excludeCwd: true });
 
   if (git === undefined) {
     throw new CLIError(

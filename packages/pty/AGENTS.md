@@ -481,9 +481,13 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
   Bun throws an `ENOENT` of its own shape, so `spawn()` asks `whichSync()` first,
   against the `PATH` the child is given, and checks that `cwd` is a directory. The
   error is the one Node's `spawn()` raises: a string `code` and a `syscall`, which
-  sigil's error handler reads as a report. Off Windows the command is passed on as
-  given rather than as the path `whichSync()` found, so a program's `argv[0]` is what
-  was typed, and `execvp()` looks it up on the same `PATH` again. On Windows the path
+  sigil's error handler reads as a report. The lookup passes `excludeCwd` (SIG-1407):
+  a bare name is never found in the child's `cwd`, which may be a cloned repository,
+  through Windows' first look or through an empty or relative `PATH` entry. `./name`
+  still names a file there. Off Windows the command is passed on as given rather than
+  as the path found, so a program's `argv[0]` is what was typed and `execvp()` looks
+  it up on the same `PATH` again -- unless that second lookup, which does read
+  relative entries, would find another file, and then the path found is passed. On Windows the path
   found is what is started: node-pty there resolves a bare name itself, and handing it
   an absolute one is what keeps that from being a second lookup on another `PATH` or
   without `PATHEXT`. A child given no `PATH` is looked up on `/usr/bin:/bin`, the

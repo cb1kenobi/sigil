@@ -192,8 +192,8 @@ keyed by destination -- the keys `argv` holds them under, which are the property
 names of the command's JSON Schema. It is what a tool call carries, and it is how
 [`@ttylabs/mcp`](https://github.com/cb1kenobi/sigil/tree/main/packages/mcp) hands an agent's arguments to a command: argv cannot say
 a positional that starts with a dash, and `input` can. Each value is judged as a
-typed one is -- `checkValue()` against the declared type, then `choices` and the
-required checks -- so one that fails is the same `invalid-value` usage error, and
+typed one is -- the declaration's `transform`, then the declared type, `choices` and
+the required checks -- so one that fails is the same `invalid-value` usage error, and
 a key nothing declares is `unknown-option`. It outranks argv, the environment and
 a `default` for its destination.
 
@@ -496,7 +496,7 @@ The format string carries the name, the aliases, and whether a value is taken:
 | `complete`                        | suggests values for completion, on an option whose format carries a hint; see [Values from live data](#values-from-live-data) |
 | `multiple`                        | repeated uses collect into an array                                                                                           |
 | `required`                        | written out, wins over what `<>`/`[]` implied                                                                                 |
-| `transform`                       | `(value, state) => newValue`, run on the raw argv value before type coercion; argv only                                       |
+| `transform`                       | `(value, state) => newValue`, run on the raw value before type coercion; argv and `input` only                                |
 | `desc`                            | what help prints; a function for a translated one, see [Translating](#translating)                                            |
 | `group`                           | puts the option under its own `<group> options:` heading in help                                                              |
 | `hidden`                          | keep it out of help; it still parses                                                                                          |
@@ -878,7 +878,10 @@ import { main } from '@ttylabs/sigil';
 
 await main({
   name: 'mycli',
+  // where a relative path, and the search for a package name, start from
+  baseDir: import.meta.dirname,
   extensions: {
+    auth: '@acme/cli-auth', // a dependency, by name
     greeter: './tools/greeter', // a directory with a package.json
     lint: { path: './scripts/lint.mjs', desc: 'Lint everything' },
     search: '/usr/local/bin/ripgrep',
@@ -898,8 +901,14 @@ run from source does not run its own entry while mounting:
 A `.cmd` or `.bat` is refused: Windows cannot start one without a shell, and a
 shell reads the arguments again. A bare word is a **package name**, looked for in
 `node_modules` (or `NODE_PATH`, or Yarn Plug'n'Play) and never on `PATH`: `extensions: { auth: '@acme/cli-auth' }` mounts an
-installed dependency (set `baseDir: import.meta.dirname`, or it is looked for from the working
-directory; with one, `sigil build` bundles a sigil extension named this way), and a program is given as a path, as `process.execPath` is.
+installed dependency, and a program is given as a path, as `process.execPath` is.
+
+**Set `baseDir: import.meta.dirname` when you name a package.** Without a `baseDir` the name is
+looked for from the directory the app is **run** in, so an app run inside a cloned repository
+runs whatever package of that name the repository holds. `sigil check`, `sigil build` and
+`sigil package` warn about it. With a `baseDir` the package is the app's own dependency, and
+`sigil build` bundles a sigil extension named this way.
+
 A value is a path when it starts with `.`, `/`, `\` or `~`, is a drive letter, a UNC
 path, a `file:` URL or a name ending in `.tgz` (but not a scoped package name, `@acme/x.tgz`), which is the rule `extensions install` reads a source by --
 `./tools/greeter` is a path and `tools/greeter` is refused.
@@ -971,6 +980,7 @@ import { installedExtensions } from '@ttylabs/sigil/extensions';
 
 await main({
   name: 'mycli',
+  baseDir: import.meta.dirname,
   extensions: { ...installedExtensions(extensionsDir), greeter: './tools/greeter' },
 });
 ```
@@ -3280,7 +3290,7 @@ on the kind of extension, and on which runtime `sigil package` put inside it.
 | A Node.js program   | Supported, on both runtimes, if the machine has a `node` on its `PATH`.               |
 | A sigil app         | Supported, on both runtimes: bundled with a literal path, otherwise loaded from disk. |
 
-**A Node.js program is run by the `node` that `which('node')` finds, never by
+**A Node.js program is run by the `node` that `which('node', { excludeCwd: true })` finds, never by
 `process.execPath`.** In a packaged binary `process.execPath` is the binary itself, so
 spawning it with the program's path runs the app again rather than the program:
 the path arrives as one more argument and, in the probe, the app answered `Unexpected argument` (an app with a root `run` would
@@ -4854,6 +4864,13 @@ but two: the command palette's list of commands and `editor()`'s question are
 drawn as usual, since one is a list of commands rather than a question and the
 other hands the terminal to another program.
 
+A line prompt writes what a drawn one would show, or less: control characters
+are taken out, and so are the invisible characters `printable()` marks, the bidi
+controls and the zero-width space among them, so a file name cannot read as
+another one.
+Joined emoji, combining accents and the joiners Persian is spelled with are
+kept, and the answer is what was typed or chosen, untouched.
+
 #### A date
 
 ```js
@@ -5269,8 +5286,8 @@ answers with what was saved. A `validate` that rejects it shows the reason under
 the question, and Enter reopens the editor on exactly what was saved.
 
 The editor is `editor` if given, then **`$VISUAL`, then `$EDITOR`**, then `vi` --
-`notepad` on Windows -- and the platform default is offered only if `which()` finds
-it. The variables are **shell commands**, run through `sh` (`cmd.exe` on Windows)
+Notepad, by its path under `%SystemRoot%\System32`, on Windows -- and the platform
+default is offered only if it is there outside the working directory. The variables are **shell commands**, run through `sh` (`cmd.exe` on Windows)
 the way git runs them, so `code --wait`, `vim -u NONE` and a quoted path with a
 space in it all work; with none of them and no `vi`, the prompt rejects naming the
 two variables before anything is drawn.
@@ -6305,7 +6322,9 @@ bars.
 Piped, there are no bars and no frame: each bar writes a labelled line of its own
 every `step` percent, so six interleaved downloads can still be followed. `step`
 is read as the single bar reads it: a whole number of percent, a fraction
-rounded, and anything below 1 every percent.
+rounded, and anything below 1 every percent. A label on those lines, and on
+the line `keep: false` writes, has its control characters removed and a tab or a
+line break turned into a space, so a styled one shows its parameters.
 
 ```
 react 0%
@@ -6539,7 +6558,8 @@ await tasks([
 each task ended. A task that returns a string settles on it in place of its
 title; one that returns `skip(reason?)` settles as `ℹ title (skipped: reason)`;
 one that throws leaves `✖ title` on screen, runs nothing after it, and rethrows
-to the caller.
+to the caller. A title or a message is text, not styling: a control character in
+one is not written, so a styled one shows its parameters, piped or not.
 
 ##### Side by side, and subtasks
 
@@ -9962,7 +9982,7 @@ there for a component you write yourself too:
   from the first label cell.
 - `refusePrompt(message, what)`, from `@ttylabs/sigil/components/prompt`,
   rejects with the `PromptError` a prompt gives for an option it cannot use,
-  naming the prompt by its question.
+  naming the prompt by its question, with both written through `escapeControls()`.
 - `writeLine(mounted, opts, line)`, from `@ttylabs/sigil/components/mount`, is a
   lazy component's `write()`: a line above the frame where one is mounted, and
   through the terminal where nothing is -- except under `--quiet`, asked at the
@@ -12977,7 +12997,16 @@ other answer, `EPERM` for somebody else's process included, is `false`. A
 number the system has given out again reads as a process still running.
 
 `which()`, `whichSync()`, `whichAll()` and `whichAllSync()` each take `WhichOptions`:
-`{ cwd?, path?, pathExt? }`.
+`{ cwd?, excludeCwd?, path?, pathExt? }`.
+
+Pass `excludeCwd: true` when you are going to **run** what is found. Without it
+the answer is what `cmd.exe` would run, and on Windows that looks in the working
+directory first, so a `git.exe` in a repository the user cloned would be chosen.
+It also skips every empty or relative `PATH` entry, on every platform. A name
+that is a path, such as `./build`, still resolves against `cwd`.
+
+`system32('tar.exe')` is where a program that ships with Windows is, for running
+one without a lookup, and `comspec()` is `cmd.exe`'s path.
 
 ### `sigil/trash`
 
@@ -13146,11 +13175,14 @@ rewrites the record atomically, then deletes the old version; one that cannot be
 deleted -- Windows, an executable still running -- is swept by the next install of
 that name. The mount name is the package's name with its scope removed, unless
 `name` gives one; a name held by a **different** package is refused unless
-`force` is set, and the same package is an upgrade.
+`force` is set, and the same package is an upgrade. A package from npm has to call itself
+by the name it was asked for in its `package.json`, or it is refused. A URL, a git repository,
+a file and a link have no second name to compare, so what one replaced is reported instead:
+`replaced` on the result, the record that was there, which the commands print.
 
 **The types.** `installExtension()` takes `InstallOptions`, the
 `{ dir, name?, integrity?, force?, registry?, allowScripts?, onScripts?, progress?, cwd? }` above,
-and resolves, as `linkExtension()` does, to an `InstalledExtension`, `{ mount, record, dir, warnings? }`.
+and resolves, as `linkExtension()` does, to an `InstalledExtension`, `{ mount, record, dir, replaced?, warnings? }`.
 `upgradeExtension()` takes `UpgradeOptions`, `{ dir, dryRun? }`, and resolves to an
 `UpgradedExtension`, which is told apart by its `status`: `'current'`, `'skipped'`,
 `'would-upgrade'` or `'upgraded'`, each with the `mount` and the fields that status has -- `version` for
