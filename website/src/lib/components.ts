@@ -426,6 +426,7 @@ export const COMPONENTS: readonly ComponentEntry[] = [
     family: 'output',
     exports: ['createSpinner', 'spinnerView', 'spinnerState'],
     registry: 'spinner',
+    lede: '`sigil add spinner` copies it into your app, and `sigil add spinner-frames` copies in more sets for its `frames` option: dots variants, a star, a triangle, sand and the rest.',
     example: { steps: [{ wait: 400 }] },
   },
   {
@@ -991,6 +992,7 @@ export const HELPERS: Readonly<Record<string, readonly string[]>> = {
     'deleteRange',
     'editLine',
     'insertAt',
+    'isAbort',
     'isControlChar',
     'isSpaceCluster',
     'pastedBlock',

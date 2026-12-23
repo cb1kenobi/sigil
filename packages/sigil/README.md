@@ -10698,6 +10698,10 @@ has `children`, `handlers`, `parent` and `spec`.
 Every prompt asks it, and an app's own key handler can ask it for the same two
 keys.
 
+It is also on `@ttylabs/sigil/components/keys`, beside `decodeKeys(chunk)`, the
+decoder under the router: it turns what a terminal wrote in raw mode into the
+`Key`s it carries, for a program that reads stdin itself.
+
 #### `InputError` and `KeySpecError`
 
 Two classes an app may catch, both plain `Error`s with a `name` of their own, and
