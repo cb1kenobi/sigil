@@ -22,6 +22,15 @@ describe('the highlight seam', () => {
     expect(() => tokensOf('abc', [{ end: 1, start: 0, token: 'a b' }])).toThrow(PromptError);
   });
 
+  // SIG-1419: `JSON.stringify()` leaves DEL, C1 and the bidi controls as they are
+  it('should write the token name it refuses escaped', () => {
+    const token = 'a\u009Bb\u202Ec';
+
+    expect(() => tokensOf('abc', [{ end: 1, start: 0, token }])).toThrow(
+      'no class can carry: "a\\x9Bb\\u{202E}c"'
+    );
+  });
+
   it('should spell a token as sigil-token, its own class, and a role if it has one', () => {
     expect(tokenClasses('keyword')).toBe('sigil-token sigil-token-keyword');
     expect(tokenClasses('keyword', 'accent')).toBe('sigil-token sigil-token-keyword accent');

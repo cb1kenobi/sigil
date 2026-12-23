@@ -21350,7 +21350,7 @@ injected clock for the rate included. Every part of `sameAppearance()` has its o
   a remote answer is refused with prints its own color escaped.
 - **A source check holds the next prompt to it.** `"${opts.message}"` or
   `"${message}"` written raw in any module of `src/components` fails
-  `should not quote a question into a message without escaping it` in
+  `should never write "${message}" into a module without escaping it` in
   `test/components/prompt-error-escaping.test.ts`, which also drives every prompt
   there is into each of its refusals.
 - **`editor()` still echoes the command it could not run raw.** `$EDITOR` is

@@ -177,6 +177,10 @@ const OPTIONS: [string, (opts: ReturnType<typeof terminal>) => Promise<unknown>]
 ];
 
 describe('a prompt error prints what its question holds escaped', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   for (const [name, ask] of NO_TERMINAL) {
     it(`should refuse ${name} without a terminal with the question escaped`, async () => {
       const message = await refusal(() => ask(noTerminal()));
@@ -293,7 +297,7 @@ describe('a prompt error prints what a remote asker answered escaped', () => {
 describe('a new prompt error', () => {
   // what the table above cannot do is notice a prompt nobody added to it: every
   // message that quotes the question has to quote it escaped
-  it('should not quote a question into a message without escaping it', () => {
+  it('should never write "${message}" into a module without escaping it', () => {
     const dir = join(import.meta.dirname, '..', '..', 'src', 'components');
     const raw = readdirSync(dir)
       .filter((file) => file.endsWith('.ts'))

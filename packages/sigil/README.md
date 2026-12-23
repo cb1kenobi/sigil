@@ -9962,7 +9962,7 @@ there for a component you write yourself too:
   from the first label cell.
 - `refusePrompt(message, what)`, from `@ttylabs/sigil/components/prompt`,
   rejects with the `PromptError` a prompt gives for an option it cannot use,
-  naming the prompt by its question.
+  naming the prompt by its question, with both written through `escapeControls()`.
 - `writeLine(mounted, opts, line)`, from `@ttylabs/sigil/components/mount`, is a
   lazy component's `write()`: a line above the frame where one is mounted, and
   through the terminal where nothing is -- except under `--quiet`, asked at the

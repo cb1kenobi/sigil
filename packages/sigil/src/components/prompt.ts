@@ -123,6 +123,9 @@ export {
  * `editor()`, `list()`, `maskedText()`, `number()`, `selectKey()` and `toggle()`
  * -- each with a comment pointing at another one as the precedent.
  *
+ * Both are written through `escapeControls()`, so a `what` that quotes a value
+ * needs no escaping of its own, and color in it prints as text.
+ *
  * @param message - The prompt's question, which is how a reader finds it.
  * @param what - What is wrong with the options.
  * @returns A promise that rejects with a `PromptError`.
