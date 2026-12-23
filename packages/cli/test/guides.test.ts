@@ -244,8 +244,8 @@ for (const guide of GUIDES) {
       } else if (step.kind === 'quote') {
         it(`should quote ${step.path} as it is written`, () => {
           upTo(index);
-          // the file is what an earlier step's toolchain wrote, and a case picked out
-          // with `-t` has not run it
+          // the file is what an earlier step's toolchain wrote, so this case cannot be
+          // picked out alone with `-t`
           expect(existsSync(join(dir, step.path)), `${step.path} was not written`).toBe(true);
           const source = readFileSync(join(dir, step.path), 'utf-8').replace(/\r\n/g, '\n');
           // line by line, since a page shows rows of a table that are not next to each
@@ -327,6 +327,9 @@ for (const guide of GUIDES) {
 /** A tool call in a session transcript: the tool, spaces, and its arguments as JSON. */
 const CALL = /^(app_[a-z]+) +(\{.*\})$/;
 
+/** How long a wait in the session is given: the app's first screen waits for node to start. */
+const BOOT = 30_000;
+
 /** What the lines under a call are indented by: the column its arguments start in. */
 const ANSWER = ' '.repeat(13);
 
@@ -356,17 +359,29 @@ describe.skipIf(process.platform === 'win32')('the session in agent-friendly.md'
       } else {
         // a line that is neither a call nor under one is a line nothing checks
         expect(line.startsWith(ANSWER), line).toBe(true);
-        calls.at(-1)!.shown.push(line.slice(ANSWER.length).replace(/^\.\.\.$/, '...'));
+        calls.at(-1)!.shown.push(line.slice(ANSWER.length));
       }
     }
-    expect(calls.map((call) => call.name)).toEqual(['app_start', 'app_wait', 'app_keys']);
+    expect(calls.map((call) => call.name)).toEqual([
+      'app_start',
+      'app_wait',
+      'app_wait',
+      'app_keys',
+    ]);
 
     expect(existsSync(hello), `${hello} is not built; run pnpm build`).toBe(true);
     const client = new McpClient([], {}, dirname(dirname(hello)));
     await client.initialize();
 
     for (const { args, name, shown } of calls) {
-      let answer = await client.text(name, args);
+      // the page's `node` is the one running this, and a wait is given as long as a
+      // loaded machine takes to start it, which `drive.test.ts` gives it too
+      const sent = {
+        ...args,
+        ...(args.command === 'node' ? { command: process.execPath } : {}),
+        ...(name === 'app_wait' ? { timeout_ms: BOOT } : {}),
+      };
+      let answer = await client.text(name, sent);
       if (name === 'app_keys') {
         // the keys' answer waits for quiet, which a loaded machine can give it before
         // the app has drawn: wait for what the page shows, then read the screen
@@ -374,15 +389,16 @@ describe.skipIf(process.platform === 'win32')('the session in agent-friendly.md'
         await client.text('app_wait', {
           session: args.session,
           text: status.replace(/│/g, '').trim(),
+          timeout_ms: BOOT,
         });
         answer = await client.text('app_screen', { session: args.session });
       }
       if (shown.length > 0) {
-        const read = answer.replace(/\(pid \d+\)/, '(pid 4121)');
+        const read = answer.replace(process.execPath, 'node').replace(/\(pid \d+\)/, '(pid 4121)');
         expect(mismatch(read, shown, { end: true }), read).toBeUndefined();
       }
     }
-  }, 60_000);
+  }, 120_000);
 });
 
 /**

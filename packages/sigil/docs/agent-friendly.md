@@ -315,6 +315,7 @@ A session of the `hello` example, as an agent sees it:
 app_start    { "command": "node", "args": ["dist/hello.mjs"], "cols": 60, "rows": 16 }
              Started s1: node (pid 4121), 60x16. Use app_wait to see its screen.
 app_wait     { "session": "s1", "text": "hello, full screen" }
+app_wait     { "session": "s1" }
 app_keys     { "session": "s1", "keys": "enter down enter" }
              ╭──────────────────────────────────────────────────────────╮
              │ hello, full screen                                       │
