@@ -109,14 +109,14 @@ screenshot writes. SIG-114.
   which review round 1 found.
 
 - **The default is 2^26, and it is a figure about memory (SIG-1423).** It was
-  2^28, where a file of a few hundred kilobytes took gigabytes. Decoding holds
+  2^28, where a file of about a megabyte or less took gigabytes. Decoding holds
   the inflated rows and the RGBA at once: 8 bytes a pixel for 8-bit RGBA and 12
   for 16-bit. Peak RSS of a node 26 child on arm64 macOS, over zeros, from about
   55 MiB at start: 4096x4096 was 191 and 255 MiB, 8192x4096 319 and 447 MiB,
   8192x8192 574 MiB and 831 MiB (8 and 16 bit). At 2^28, extrapolated and
   not run, that is about 2 GiB and 3 GiB. 2^26 takes an 8K screenshot
-  (33,177,600 pixels) and a 48 MP photo, and not a 100 MP one, which passes
-  `maxPixels`. `image()` and `imageView()` pass it on, and the file manager
+  (33,177,600 pixels) and a 48 MP photo. A 100 MP one is refused unless the
+  caller raises `maxPixels`. `image()` and `imageView()` pass it on, and the file manager
   example sets 2^25.
 
 - **`inflateSync()` is given one buffer the size of the image data.** At its
@@ -124,7 +124,9 @@ screenshot writes. SIG-114.
   twice: the figures above were 12 and 20 bytes a pixel before. `chunkSize` is
   one byte over the size, so a stream that runs long still passes
   `maxOutputLength` and is refused. The buffer is allocated before the data is
-  read, at a size `maxPixels` has already allowed.
+  read, at a size `maxPixels` has already allowed, so a corrupt file of a few
+  bytes can reserve it too. Its untouched pages are not resident on macOS
+  (measured); Windows commits them until they are collected (not measured).
 
 - **`@ttylabs/screenshot` still writes up to 2^28.** It draws the app's own
   frame, so it is not reading somebody else's file, and lowering its cap would

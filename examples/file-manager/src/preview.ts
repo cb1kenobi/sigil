@@ -66,8 +66,9 @@ const MARKDOWN = new Set(['.markdown', '.md', '.mdown', '.mkd']);
  * regular file is read from the start, at most {@link MAX_TEXT_BYTES}: a NUL in
  * what was read makes it binary, `.md` is Markdown, and anything else is text
  * handed to the highlighter with its extension. A `.png` is decoded whole, under
- * {@link MAX_IMAGE_BYTES} and {@link MAX_IMAGE_PIXELS}. Nothing else is opened at all -- a FIFO would block the
- * read for as long as nobody writes to it, and a device is not a document.
+ * {@link MAX_IMAGE_BYTES} and {@link MAX_IMAGE_PIXELS}. Nothing else is opened
+ * at all -- a FIFO would block the read for as long as nobody writes to it, and a
+ * device is not a document.
  *
  * Never throws for a file: one that cannot be read is a note saying why. The one
  * thing that does reject is `signal` firing, with its reason, since nobody is
