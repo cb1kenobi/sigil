@@ -59,7 +59,9 @@ describe('a repeated key', () => {
     expect(() => yaml(path).readSync()).toThrow('Invalid escape sequence');
   });
 
-  it('should be found in a mapping in time linear in its keys', () => {
+  // a timeout of its own, since seven samples of a 16,000 key file can come near
+  // the default on a slow runner under coverage
+  it('should be found in a mapping in time linear in its keys', { timeout: 60_000 }, () => {
     const one = (path: string): void => {
       yaml(path).readSync();
     };

@@ -259,8 +259,9 @@ export function assertReadable(doc: Document, read: ReadShape): void {
   // the source is the config file's rather than ours (SIG-412)
   const first = doc.errors[0];
 
-  // a duplicate key is reported unless the parser met something earlier in the
-  // file, which is the order one list of both would be in
+  // a duplicate key is reported unless the parser's first error is earlier in
+  // the file. For a document with a second fault that is not always the one
+  // `yaml` would have listed first, which AGENTS.md records
   const duplicate = firstDuplicate(doc.contents);
   if (duplicate !== undefined && !(first && first.pos[0] < duplicate)) {
     const { line, col } = read.lines.linePos(duplicate);

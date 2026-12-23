@@ -99,12 +99,14 @@ the diff and the three write refusals, `src/fidelity.ts` is `wouldLose`,
   follows the order `yaml` composes in -- a flow map checks a key after its value,
   a block map before it.
 
-  **A file with a second fault may be told about the other one.** `doc.errors`
-  holds the parser's errors and the duplicate is not among them, so the duplicate
-  is reported unless the first of those is earlier in the file. That is
-  `yaml`'s order for a file read top to bottom, and not for the errors it raises
-  late at an earlier position: `!!set {a: 1, a: 2}` is told its set has values,
-  where it used to be told its keys repeat. Either file is refused either way.
+  **A file with a second fault may be told about a different one of the two than
+  before.** `doc.errors` holds the parser's errors and the duplicate is not among
+  them, so the two are ordered by position: the duplicate is reported unless the
+  parser's first error is earlier in the file. `yaml` ordered them by when it met
+  them, which differs both ways. An error it raises late at an earlier position
+  now wins: `!!set {a: 1, a: 2}` is told its set has values. And one it raised
+  first at the same or a later position now loses: `{a: 1, a: "\q"}` is told its
+  keys repeat, not that the escape is invalid. The file is refused either way.
 
 #### What is refused at read, and the four `yaml` resolves to the wrong thing
 
