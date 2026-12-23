@@ -63,7 +63,7 @@ const fs = vi.hoisted(() => {
       opened.length = 0;
       statted.length = 0;
     },
-    statSync: vi.fn(),
+    statSync: vi.fn((path: string) => stats(path, dirs.get(path)!)),
     statted,
   };
 });
