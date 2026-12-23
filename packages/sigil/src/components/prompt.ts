@@ -2,6 +2,7 @@ import {
   box,
   cellStyle,
   type Element,
+  printable,
   raw,
   text as textNode,
   toDisplayText,
@@ -3579,17 +3580,43 @@ const NEWLINE = '\r\n';
  * The drawn form never wrote one, since a text element takes the control
  * characters out before it measures or paints, and a line form that wrote the
  * same label raw handed the file's author the terminal. `toDisplayText()` is that
- * element's own reading, so the two forms of one question cannot come to disagree
- * about what is safe to write: a tab is a space and every other control character
- * goes, leaving what it introduced as the text it is. The line breaks are what is
- * left, and they are spelled here, after, so a `\r\n` a form wrote and a `\n`
- * in a label both come out as one.
+ * element's own reading of a control character: a tab is a space and every other
+ * one goes, leaving what it introduced as the text it is. What a text keeps but
+ * the grid drops, the invisible format characters, goes first, through the set
+ * `printable()` defines. The line breaks are what is left, and they are spelled
+ * here, after, so a `\r\n` a form wrote and a `\n` in a label both come out as
+ * one.
  *
  * The engine's own bytes -- the break that ends a line, Backspace's `\b \b` --
  * are not text and are written past this.
  */
 function shown(text: string): string {
-  return toDisplayText(text).replaceAll('\n', NEWLINE);
+  return toDisplayText(withoutInvisible(text)).replaceAll('\n', NEWLINE);
+}
+
+/**
+ * Text without what `printable()` would mark: the bidi controls, the zero-width
+ * space and the rest of its set, which draw as nothing and can make a file name
+ * read as another one. The drawn form's grid drops them, and a line form writes
+ * straight to the terminal (SIG-1420).
+ *
+ * `printable()` replaces one code unit with one, so a U+FFFD it put there is told
+ * from one the text already held by the text itself. The joiners and variation
+ * selectors are not in its set, and neither is a combining mark, so what is
+ * echoed a key at a time keeps them.
+ */
+function withoutInvisible(text: string): string {
+  const marked = printable(text, '\n\t');
+  if (marked === text) {
+    return text;
+  }
+  let out = '';
+  for (let i = 0; i < text.length; i++) {
+    if (marked[i] !== '\uFFFD' || text[i] === '\uFFFD') {
+      out += text[i];
+    }
+  }
+  return out;
 }
 
 /** Whether a key is a multiline field's submit key, modifiers and all. */

@@ -11742,13 +11742,14 @@ nothing already written is moved, erased or coloured.
   pasted was already filtered, by `typedText()` and `pastedLine()`; the prompt's
   own strings were not. The fix is **one place in the engine rather than one per
   site**: `runLine()` writes every string through `shown()`, which is
-  `toDisplayText()` with the breaks spelled `\r\n`, and writes raw only its own
+  `toDisplayText()` with the breaks spelled `\r\n` (and, since SIG-1420, with
+  the invisible set taken out first), and writes raw only its own
   bytes, the break that ends a line and Backspace's `\b \b`. The sites the ticket
   named were six, and every line form outside `prompt.ts` -- the tree, the picker,
   the search, the published `runLinePrompt()` an ejected prompt asks with -- writes
   through the same engine, so a per-site fix was a list somebody would have had to
   keep complete. Through the element's function rather than a second sanitizer, so
-  the two forms of one question cannot come to disagree about what is safe: what
+  the two forms of one question agree about a control character: what
   a sequence introduced is left as the text it is, `]0;pwned`, in both, which says
   something odd was in the label rather than hiding that it was. **The reply is
   not cleaned**, only what is written of it: a Tab completes the ESC of a real
@@ -11758,6 +11759,20 @@ nothing already written is moved, erased or coloured.
   space -- so it is rubbed out as one column. `test/components/prompt-accessible.test.ts`,
   under `a line form writes no control character a prompt was handed`, reads
   every byte; each of its five fails without the fix.
+- **And none of the invisible characters `printable()` marks** (SIG-1420).
+  `toDisplayText()` alone never made the two forms agree: a text keeps a format
+  character and the cell grid then drops it, being a cluster of no width, while a
+  line form writes to the terminal, so U+202E in a file name reversed it in a
+  numbered list. `shown()` takes out what `printable()` would draw as `�`,
+  asked of `printable()` itself so the set has one definition. Not `\p{Cf}`,
+  which breaks joined emoji and Persian, and not every zero-width cluster, since
+  the reply is echoed a piece at a time and a combining accent is one. The two
+  forms still differ at the edges: a line form drops a tag character the grid
+  keeps with its emoji, and drops one of the clustered characters (U+115F,
+  U+1160) or a subdivision flag's tag letters **typed a key at a time**, since
+  `printable()` judges those by their cluster and the piece is alone. A paste
+  arrives whole and the reply always holds what was typed. `taskLog()` lines and
+  a failed task's output strip `\p{Cc}` alone and are not this engine's.
 - **What each prompt is as a line.** The six that existed when the ticket was
   written, and the six `prompt.ts` holds.
   - `textPrompt()`: the question, `(default: x)` when there is one -- the key `--help`
