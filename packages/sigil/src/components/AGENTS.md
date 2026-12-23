@@ -11768,7 +11768,7 @@ nothing already written is moved, erased or coloured.
   which breaks joined emoji and Persian, and not every zero-width cluster, since
   the reply is echoed a piece at a time and a combining accent is one. The two
   forms still differ at the edges: a line form drops a tag character the grid
-  keeps with its emoji, and drops one of the clustered characters (U+115F,
+  keeps with its emoji, and drops one of the clustered characters (U+034F, U+115F,
   U+1160) or a subdivision flag's tag letters **typed a key at a time**, since
   `printable()` judges those by their cluster and the piece is alone. A paste
   arrives whole and the reply always holds what was typed. `taskLog()` lines and
