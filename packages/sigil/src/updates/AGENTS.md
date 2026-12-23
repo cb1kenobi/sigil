@@ -469,6 +469,37 @@ the entry it belongs to.
   directly with a fixed `now` and once through `check()` against a local
   listener that counts connections.
 
+- **The cache is written beside itself and renamed over, and nothing of the old
+  one is read (SIG-1416).** `writeFileSync()` followed a link at the cache's
+  name, so root running an app over another user's cache directory overwrote
+  whatever that user had pointed it at. `cacheResponse()` now opens a random
+  `.tmp` name in the same directory `wx` and renames it over the cache, which
+  replaces a symlink or a hard link and writes through neither. It is written
+  out in the worker rather than imported from `config/atomic.ts`, for the
+  piping rule below. The decisions:
+
+  - **The old contents are not read.** The write used to merge them, to keep
+    "whatever else was in it", and a cache holds only `ts` and `body`, both
+    replaced. Kept with a rename, the merge would be worse than the defect: a
+    link to a root-only JSON file would have its keys copied into a new,
+    readable cache.
+  - **A regular file keeps its mode, and under root its owner**, which is what
+    writing in place did; both are set on the descriptor (SIG-1414's reason). A
+    new cache, or one replacing a link, gets what any new file gets, so root's
+    first write is still root's. A user who made the cache file itself a link
+    loses the link; a linked cache **directory** is followed as before.
+  - **What a rename changes without root** is stated rather than handled: a
+    cache another user owns becomes the writer's, one in a directory the writer
+    cannot write is no longer refreshed, and a read-only one is replaced.
+  - **Windows retries a busy rename**, on `EACCES`, `EBUSY` and `EPERM`, for
+    310 ms in all, since a reader or a second check's rename makes one fail where
+    a write in place did not. Then it throws, and a failed cache write is
+    reported as it always was. Not reproduced on Windows.
+  - **A worker killed between the open and the rename leaves its temporary
+    file.** The cache is disposable and is not flushed to disk.
+  - **The parent still reads the cache through a link.** Reading destroys
+    nothing, and the worker is what writes.
+
 ### What the update check can and cannot survive
 
 Three defects, one mechanism: the worker was a separate file, fed to a

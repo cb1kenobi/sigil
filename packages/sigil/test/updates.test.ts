@@ -14,7 +14,7 @@ import { selfSigned } from './self-signed.js';
 import { tempDir } from './temp.js';
 import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import { createServer, type Socket } from 'node:net';
@@ -213,13 +213,11 @@ describe('updates', () => {
 
       // and it has no relative import, because a piped script cannot resolve
       // one. A type-only import erases, so it does not count.
-      // split on either ending: `.gitattributes` forces LF for a `.js` and
-      // says nothing about a `.ts`, so this file is CRLF on Windows and a
-      // `$` anchor after a `\r` matches nothing
-      for (const line of source.split(/\r?\n/)) {
-        if (/^import\s/.test(line) && !/^import type\s/.test(line)) {
-          expect(line).to.match(/from 'node:[a-z]+';$/);
-        }
+      // whole statements rather than lines, since the formatter wraps a long one
+      const imports = source.match(/^import\s(?!type\s)[^;]*;/gm)!;
+      expect(imports.length).to.be.greaterThan(0);
+      for (const statement of imports) {
+        expect(statement).to.match(/from 'node:[a-z]+';$/);
       }
     });
   });
@@ -1624,5 +1622,52 @@ describe('updates', () => {
         server.close();
       }
     });
+  });
+});
+
+// SIG-1416: the same as `updates-cache-write.test.ts`, through the worker that
+// is piped as text, which is the one most apps run
+describe('a spawned worker writing the cache', () => {
+  it('should not write through a link at the cache name', async () => {
+    const cacheDir = await generateTmpDir();
+    const victim = join(await generateTmpDir(), 'victim');
+    writeFileSync(victim, 'keep');
+    // a hard link, which every platform can make
+    linkSync(victim, join(cacheDir, cacheFileName('linked', 'latest')));
+    const registry = await serveRegistry({ latest: '2.0.0' });
+    try {
+      const result = await check({
+        cacheDir,
+        force: true,
+        packageName: 'linked',
+        packageVersion: '1.0.0',
+        registryURL: registry.registryURL,
+        wait: true,
+      });
+      expect(result.latest).toBe('2.0.0');
+    } finally {
+      await registry.close();
+    }
+    expect(readFileSync(victim, 'utf-8')).toBe('keep');
+  });
+
+  it('should let two checks write one cache at once', async () => {
+    const cacheDir = await generateTmpDir();
+    const registry = await serveRegistry({ latest: '2.0.0' });
+    try {
+      const opts = {
+        cacheDir,
+        force: true,
+        packageName: 'twice',
+        packageVersion: '1.0.0',
+        registryURL: registry.registryURL,
+        wait: true,
+      };
+      const results = await Promise.all([check(opts), check(opts)]);
+      expect(results.map((it) => it.latest)).toEqual(['2.0.0', '2.0.0']);
+    } finally {
+      await registry.close();
+    }
+    expect(readdirSync(cacheDir)).toEqual([cacheFileName('twice', 'latest')]);
   });
 });

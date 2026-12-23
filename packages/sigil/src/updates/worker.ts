@@ -26,7 +26,18 @@
 // **verbatim**: what a worker works out for itself is what nothing else can
 // check, and this one is now left with no judgement to make.
 
-import { readFileSync, writeFileSync } from 'node:fs';
+import {
+  closeSync,
+  fchmodSync,
+  fchownSync,
+  lstatSync,
+  openSync,
+  renameSync,
+  type Stats,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { dirname, join } from 'node:path';
 
 /**
  * What the runtime is told, which is nothing but "read a module from stdin".
@@ -184,7 +195,39 @@ export function fetchJSON(opts: FetchJSONOptions): Promise<unknown> {
 }
 
 /**
- * Writes a response into the cache file, keeping whatever else was in it.
+ * Waits before each retry of a rename Windows refused, in milliseconds: it does
+ * so while another process has the target open, or is renaming over it too.
+ * `renameWithRetrySync()` in `config/atomic.ts` is out of a piped script's reach.
+ */
+const RENAME_BACKOFF_MS: readonly number[] = [10, 20, 40, 80, 160];
+
+function replace(from: string, to: string): void {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      renameSync(from, to);
+      return;
+    } catch (err) {
+      const wait = RENAME_BACKOFF_MS[attempt];
+      const code = (err as { code?: string }).code ?? '';
+      if (
+        wait === undefined ||
+        process.platform !== 'win32' ||
+        !['EACCES', 'EBUSY', 'EPERM'].includes(code)
+      ) {
+        throw err;
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, wait);
+    }
+  }
+}
+
+/**
+ * Writes a response into the cache file.
+ *
+ * A new file is written beside it and renamed over it, so a link planted at the
+ * cache's name is replaced and never written through: root running an app over
+ * somebody else's cache directory is who that matters to (SIG-1416). Nothing of
+ * the old contents is read, for the same reason.
  *
  * The directory is the caller's to create: a spawned worker cannot resolve a
  * relative import, so `mkdirOwnerSync()` is out of its reach and `check()`
@@ -194,16 +237,41 @@ export function fetchJSON(opts: FetchJSONOptions): Promise<unknown> {
  * @param body - The response, as it came back.
  */
 export function cacheResponse(cacheFile: string, body: unknown): void {
-  let cache: UpdateCache = {};
+  // a regular file already there keeps its mode, and under root its owner; a
+  // link is not followed to ask
+  let old: Stats | undefined;
   try {
-    const obj: unknown = JSON.parse(readFileSync(cacheFile, 'utf-8'));
-    if (obj && typeof obj === 'object') {
-      cache = obj as UpdateCache;
-    }
+    old = lstatSync(cacheFile);
   } catch {}
-  cache.ts = Date.now();
-  cache.body = body;
-  writeFileSync(cacheFile, JSON.stringify(cache));
+  const keep = old?.isFile() ? old : undefined;
+
+  // random and opened `wx`, so nothing can be waiting at the name, and not built
+  // from the cache's own name, which may be as long as a name can be
+  const { randomBytes } = process.getBuiltinModule('node:crypto');
+  const temp = join(dirname(cacheFile), `.${randomBytes(8).toString('hex')}.tmp`);
+  const fd = openSync(temp, 'wx', keep ? 0o600 : 0o666);
+
+  try {
+    try {
+      writeFileSync(fd, JSON.stringify({ ts: Date.now(), body } satisfies UpdateCache));
+      // on the descriptor, not the path, which the directory's owner can swap
+      // for a link (SIG-1414)
+      if (keep) {
+        if (process.getuid?.() === 0) {
+          fchownSync(fd, keep.uid, keep.gid);
+        }
+        fchmodSync(fd, keep.mode & 0o777);
+      }
+    } finally {
+      closeSync(fd);
+    }
+    replace(temp, cacheFile);
+  } catch (err) {
+    try {
+      unlinkSync(temp);
+    } catch {}
+    throw err;
+  }
 }
 
 /**
