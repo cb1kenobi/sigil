@@ -4,16 +4,18 @@ import { linkedFixture } from './copy-fixture.ts';
 import { run as spawnNode } from './spawned.ts';
 import { tempDir } from './temp.ts';
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -115,7 +117,8 @@ describe('a built app with the compile cache on', () => {
 
     expect(ran.code, ran.stderr).toBe(0);
     expect(filesUnder(chosen).length).toBeGreaterThan(0);
-    expect(filesUnder(tmp)).toStrictEqual([]);
+    // not so much as the default directory
+    expect(readdirSync(tmp)).toStrictEqual([]);
   });
 
   it('should write nothing under NODE_DISABLE_COMPILE_CACHE, and still run', async () => {
@@ -129,7 +132,169 @@ describe('a built app with the compile cache on', () => {
 
     expect(ran.code, ran.stderr).toBe(0);
     expect(ran.stdout.trim()).not.toBe('');
-    expect(filesUnder(tmp)).toStrictEqual([]);
+    expect(readdirSync(tmp)).toStrictEqual([]);
+  });
+
+  // SIG-1400. Node runs what it finds in the directory and checks no owner and no mode, so on a
+  // shared /tmp the launcher does. Another user cannot be made here: the modes are set on
+  // directories of our own, and another owner is faked in the launched process
+  describe.skipIf(process.platform === 'win32')('the directory it names', () => {
+    /** Runs the app over `tmp` and says what it printed and which files it left there. */
+    async function launch(tmp: string, more: Record<string, string> = {}) {
+      const ran = await spawnNode(onBin, on, ['--version'], cacheEnv(tmp, more));
+
+      expect(ran.code, ran.stderr).toBe(0);
+      expect(ran.stderr).toBe('');
+      expect(ran.stdout.trim()).not.toBe('');
+      return filesUnder(tmp);
+    }
+
+    /** A directory with exactly this mode, whatever the umask. */
+    function directory(path: string, mode: number): string {
+      mkdirSync(path, { recursive: true });
+      chmodSync(path, mode);
+      return path;
+    }
+
+    const parentOf = (tmp: string) => join(tmp, 'node-compile-cache');
+
+    /** A `tmp` whose cache holds Node's own subdirectory, emptied, with its name. */
+    async function filled() {
+      const tmp = tempDir('sigil-cache-filled-');
+
+      expect((await launch(tmp)).length).toBeGreaterThan(0);
+      const [name] = readdirSync(parentOf(tmp));
+      const sub = join(parentOf(tmp), name!);
+      for (const file of readdirSync(sub)) {
+        rmSync(join(sub, file));
+      }
+      return { sub, tmp };
+    }
+
+    /** Makes the launched process see `path` as owned by somebody else. */
+    function owned(path: string): Record<string, string> {
+      const preload = join(tempDir('sigil-cache-owner-'), 'owner.mjs');
+      writeFileSync(
+        preload,
+        `const fs = process.getBuiltinModule('node:fs');
+for (const name of ['statSync', 'lstatSync']) {
+  const real = fs[name];
+  fs[name] = (path, ...rest) => {
+    const stats = real(path, ...rest);
+    if (path === ${JSON.stringify(path)}) stats.uid += 1;
+    return stats;
+  };
+}
+`
+      );
+      return { NODE_OPTIONS: `--import=${pathToFileURL(preload).href}` };
+    }
+
+    it('should create it for this user alone', async () => {
+      const tmp = tempDir('sigil-cache-create-');
+
+      expect((await launch(tmp)).length).toBeGreaterThan(0);
+      expect(statSync(parentOf(tmp)).mode & 0o777).toBe(0o700);
+    });
+
+    it('should use one others can read but not write', async () => {
+      const tmp = tempDir('sigil-cache-readable-');
+      directory(parentOf(tmp), 0o755);
+
+      expect((await launch(tmp)).length).toBeGreaterThan(0);
+    });
+
+    it.each([0o777, 0o775, 0o757])('should use no cache in one of mode %s', async (mode) => {
+      const tmp = tempDir('sigil-cache-writable-');
+      directory(parentOf(tmp), mode);
+
+      expect(await launch(tmp)).toStrictEqual([]);
+    });
+
+    it('should use no cache through a link', async () => {
+      const tmp = tempDir('sigil-cache-link-');
+      const elsewhere = tempDir('sigil-cache-target-');
+      symlinkSync(elsewhere, parentOf(tmp));
+
+      expect(await launch(tmp)).toStrictEqual([]);
+      expect(readdirSync(elsewhere)).toStrictEqual([]);
+    });
+
+    it('should use no cache in one somebody else owns', async () => {
+      const tmp = tempDir('sigil-cache-theirs-');
+      directory(parentOf(tmp), 0o755);
+
+      expect(await launch(tmp, owned(parentOf(tmp)))).toStrictEqual([]);
+    });
+
+    it('should use no cache where others can write the subdirectory Node uses', async () => {
+      const { sub, tmp } = await filled();
+      chmodSync(parentOf(tmp), 0o755);
+      chmodSync(sub, 0o777);
+
+      expect(await launch(tmp)).toStrictEqual([]);
+    });
+
+    it('should use no cache where the group can write that subdirectory and enter', async () => {
+      const { sub, tmp } = await filled();
+      chmodSync(parentOf(tmp), 0o755);
+      chmodSync(sub, 0o775);
+
+      expect(await launch(tmp)).toStrictEqual([]);
+    });
+
+    it("should not judge an entry that is another user's", async () => {
+      const { sub, tmp } = await filled();
+      // a link, which would turn the cache off under this user's own id. Not to a directory
+      // above it: `filesUnder()` follows links, and would go around until the path is too long
+      const theirs = basename(sub).replace(/\d+$/, (uid) => String(Number(uid) + 1));
+      symlinkSync(tempDir('sigil-cache-another-'), join(parentOf(tmp), theirs));
+
+      expect((await launch(tmp)).length).toBeGreaterThan(0);
+    });
+
+    it('should use no cache where somebody else owns that subdirectory', async () => {
+      const { sub, tmp } = await filled();
+
+      expect(await launch(tmp, owned(sub))).toStrictEqual([]);
+    });
+
+    it('should use no cache where that subdirectory is a link', async () => {
+      const { sub, tmp } = await filled();
+      const elsewhere = tempDir('sigil-cache-sub-target-');
+      rmSync(sub, { recursive: true });
+      symlinkSync(elsewhere, sub);
+
+      expect(await launch(tmp)).toStrictEqual([]);
+      expect(readdirSync(elsewhere)).toStrictEqual([]);
+    });
+
+    it('should use a group-writable subdirectory of a directory nobody else can enter', async () => {
+      // what Node makes under a umask of 002, which is the default on several Linux systems
+      const { sub, tmp } = await filled();
+      chmodSync(sub, 0o775);
+
+      expect((await launch(tmp)).length).toBeGreaterThan(0);
+    });
+
+    it('should use no cache under a temporary directory others can write and rename in', async () => {
+      const tmp = directory(join(tempDir('sigil-cache-open-'), 'tmp'), 0o777);
+
+      expect(await launch(tmp)).toStrictEqual([]);
+      expect(existsSync(parentOf(tmp))).toBe(false);
+    });
+
+    it('should use one under a sticky temporary directory, as /tmp is', async () => {
+      const tmp = directory(join(tempDir('sigil-cache-sticky-'), 'tmp'), 0o1777);
+
+      expect((await launch(tmp)).length).toBeGreaterThan(0);
+    });
+
+    it('should use no cache under a temporary directory somebody else owns', async () => {
+      const tmp = tempDir('sigil-cache-above-');
+
+      expect(await launch(tmp, owned(tmp))).toStrictEqual([]);
+    });
   });
 
   it('should answer what the app without it answers', async () => {
@@ -179,12 +344,17 @@ describe('the launcher', () => {
     );
   });
 
-  it('should call for no directory and not read the status', () => {
+  it('should name a directory only where it checked one, and not read the status', () => {
     const source = generateLauncher('tool.app.mjs');
+    const calls = [...source.matchAll(/enableCompileCache(?:\?\.)?\(([^)]*)\)/g)].map(
+      (it) => it[1]
+    );
 
-    expect(source).toContain('module.enableCompileCache?.();');
-    expect(source).not.toMatch(/enableCompileCache\?\.\(\s*[^\s)]/);
+    // Node's own choice for Windows and for NODE_COMPILE_CACHE, and the checked directory
+    expect(calls).toStrictEqual(['', 'dir']);
     expect(source).not.toMatch(/=\s*module\.enableCompileCache/);
+    // no import but the one there always was: the launcher runs at every start of the app
+    expect(source.match(/^import /gm)).toHaveLength(1);
   });
 });
 

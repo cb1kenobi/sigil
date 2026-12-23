@@ -223,8 +223,8 @@ export interface SigilConfig {
    * time `main()` runs the app's own bundle has been compiled. So the build writes a launcher
    * as the executable, which makes the call and then imports the bundle, and the bundle is
    * written beside it as `<name>.app.mjs`. The cache is Node's own, in its default directory
-   * (`NODE_COMPILE_CACHE` and `NODE_DISABLE_COMPILE_CACHE` keep working), and sigil neither
-   * names a directory nor removes anything from it.
+   * (`NODE_COMPILE_CACHE` and `NODE_DISABLE_COMPILE_CACHE` keep working), which the launcher
+   * uses on POSIX only if nobody else could have written it. sigil removes nothing from it.
    *
    * `sigil package` ignores it: a compiled binary has its own runtime, and a Node single
    * executable embeds one script rather than importing a second.

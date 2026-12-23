@@ -12797,9 +12797,9 @@ entry's `.d.mts`, its JSDoc, and the sections of the README and `docs/` that sho
 ### The compile cache is the build's launcher, off by default (SIG-1347)
 
 `"compileCache": true` in `sigil.json` makes `sigil build` write a launcher as the
-executable, one that turns on Node's on-disk compile cache. It is `src/build/launcher.ts`, and what it writes is
-three statements: `module.enableCompileCache?.()`, then `await import()` of the bundle,
-which is written beside it as `<name>.app.mjs`. The setting is read by `src/config.ts`,
+executable, one that turns on Node's on-disk compile cache. It is `src/build/launcher.ts`, and what it writes
+calls `module.enableCompileCache?.()`, with a directory it has checked on POSIX, then `await import()`s
+the bundle, which is written beside it as `<name>.app.mjs`. The setting is read by `src/config.ts`,
 passed by `sigil build` only, and acted on by `bundleOnce()`.
 
 - **It is the build's and not a `Settings` flag.** `enableCompileCache()` caches the
@@ -12817,19 +12817,50 @@ passed by `sigil build` only, and acted on by `bundleOnce()`.
   build, so a refused build leaves none. `compile-cache-launcher.test.ts` builds an app
   with the key absent and with `false` into one directory and compares them, and the same
   app was compared to a `main` build by hand (identical, map included).
-- **The call names no directory.** Node then picks `os.tmpdir()/node-compile-cache` with a
-  per-user subdirectory, reads `NODE_COMPILE_CACHE` and `NODE_DISABLE_COMPILE_CACHE`, and
-  npm 11 and pnpm 12 make the same call. An explicit path would override
-  `NODE_COMPILE_CACHE`, and under `sudo -E` could leave root-owned files in the user's
-  cache. An XDG cache directory was the other candidate, refused on three counts: Node
-  never prunes its cache (this machine holds the trees of three Node versions side by
-  side), so an XDG location would want a sweeper that understands Node's layout; the
-  launcher would have to resolve the directory before the cache is on, which loads
-  `paths.ts` uncached; and the temporary directory is at least one some systems sweep. No
-  cleanup code is written, deliberately.
+- **The location is Node's default, and on POSIX it is checked before it is named (SIG-1400).**
+  Node checks no owner and no mode on `os.tmpdir()/node-compile-cache`, and validates an entry with
+  unkeyed CRC32s. The uid is only part of a subdirectory's name. So on a shared `/tmp` another user
+  could create the directory first and plant bytecode that runs as whoever runs the app, root
+  included. This entry used to say the call names no directory, a reason that did not consider a
+  second local user. With `NODE_COMPILE_CACHE` unset, the launcher now creates the directory with
+  mode 0700 if it is absent and passes it to `enableCompileCache()`, so what was checked is what is
+  used, only if all of these hold. Otherwise the app runs without a cache, and says nothing.
+  - `os.tmpdir()` belongs to this user or to root, and nobody else can write it unless it is
+    sticky. Whoever owns it, or can write it without the sticky bit, can rename ours away.
+  - The directory is a real directory (`lstat`, so not a link), this user owns it, and neither group
+    nor others can write it.
+  - Every entry in it whose name ends in `-<uid>`, which is what Node will use, is a real directory
+    this user owns. Node's name for it holds a hash of V8's that nothing exports, and
+    `enableCompileCache()` returns the parent and cannot be undone, so every such entry is read
+    rather than the one. Its mode counts only where group or others can get into the parent: a umask
+    of 002, the default on several Linux systems, makes Node create it 0775, and refusing that inside
+    a 0700 parent would give those users a cache that is written once and never read.
+- **What the check costs and does not cover.** A median of 0.3 to 0.4 ms for the check itself and
+  about 0.2 to 0.3 ms on a whole start (Node 24.18.0 and 26.15.1, 300 interleaved rounds, load 14 to
+  31 on 18 cores). The two builtins are taken with `process.getBuiltinModule()`, so the launcher has
+  no import it did not have. A second user on the machine gets no cache. Nor does a user with a
+  umask of 002 whose directory npm, pnpm or an app built before this created first: Node makes it
+  0775, the launcher refuses it, and it stays so until the temporary directory is swept. Tightening
+  its mode would trust what is already in it, and a directory name of sigil's own would give up
+  Node's default location. Not covered: a directory above `os.tmpdir()` or a
+  link `TMPDIR` goes through that somebody else can change, ACLs, files left in a subdirectory that
+  was writable by others and has since been tightened, and a directory named by
+  `NODE_COMPILE_CACHE`, which is the person's own choice and is left to Node. An app built before
+  this keeps its old launcher until it is built again. Windows names no directory, as before: its
+  temporary directory is in the user's profile. Another user was never made to test it: the tests
+  set modes on their own directories and fake the owner inside the launched process.
+- **The default location is kept.** `NODE_COMPILE_CACHE` and `NODE_DISABLE_COMPILE_CACHE` keep
+  working, and npm 11 and pnpm 12 use the same directory. An explicit path is passed only when the
+  first is unset, since it would override it. Under `sudo -E` with the user's `TMPDIR`, root now
+  uses no cache rather than leaving root-owned files in it. An XDG cache directory was the other
+  candidate, refused on three counts: Node never prunes its cache (this machine holds the trees of
+  three Node versions side by side), so an XDG location would want a sweeper that understands Node's
+  layout; the launcher would have to resolve the directory before the cache is on, which loads
+  `paths.ts` uncached; and the temporary directory is at least one some systems sweep. No cleanup
+  code is written, deliberately.
 - **A `FAILED` status is not looked at.** An unwritable directory is an app that starts
   as it did, and `?.` is for a Node without the function (`engines` says 22.19, which has
-  it). The call does not throw without an argument.
+  it). The call does not throw.
 - **`sigil package` ignores it.** A binary has its own runtime and a Node single
   executable embeds one script and cannot `import()` a second, so the packaged bundle is
   built as it always was. It is not an error to have it set in a package's `sigil.json`,
