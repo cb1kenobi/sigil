@@ -1541,6 +1541,16 @@ it. An empty `Map` is refused and an empty typed array with it, which is the one
 place the answer depends on the data: a `Map` is `{}` whether or not it has
 entries, where a typed array with bytes in it is written as an object of indices.
 
+### Control and bidi characters are escaped
+
+`JSON.stringify` leaves `DEL`, the C1 controls and the bidi controls raw, and a
+file name in a result can hold one: U+009B starts an escape sequence on some
+terminals, and U+202E reverses the text drawn after it. The built-in `json`
+writes U+007F to U+009F and U+061C, U+200E, U+200F, U+202A to U+202E and U+2066
+to U+2069 as `\uXXXX` escapes, in keys as well as values, so what a program
+parses is the same. Everything else stays as it is: a joined emoji prints whole,
+and so do U+2028 and U+2029. An app's own serializer writes what it writes.
+
 ### Both spellings, and why
 
 `--json` is sugar for `--format json`. Two spellings of one thing is something
