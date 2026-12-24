@@ -1,0 +1,11 @@
+{
+  "name": "startup-app",
+  "version": "2.3.4",
+  "bin": {
+    "startup-app": "./dist/startup-app.mjs"
+  },
+  "type": "module",
+  "dependencies": {
+    "@ttylabs/sigil": "*"
+  }
+}

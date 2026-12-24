@@ -73,6 +73,7 @@ import {
   type Shaker,
   type UnparsedFile,
 } from './shake.ts';
+import { isRuntimeImportWarning, startupGroup } from './startup-chunk.ts';
 import { TAG_MODULE } from './templates.ts';
 import type { ResolvedTree } from './tree.ts';
 import { importsCheckFunction, updateCheckDefine, UPDATE_CHECK_SPECIFIER } from './update-check.ts';
@@ -849,6 +850,13 @@ async function bundleOnce(options: BundleOptions): Promise<BundleResult> {
         return;
       }
 
+      // the start-up chunk holds the runtime's parser beside the modules it also
+      // `import()`s, which rolldown reports as an `import()` that moves nothing (SIG-1380).
+      // Only where every file named is the runtime's: an app's own is still said
+      if (log.code === 'INEFFECTIVE_DYNAMIC_IMPORT' && isRuntimeImportWarning(log)) {
+        return;
+      }
+
       // every other log is rolldown's to print, and rolldown prints the file
       // it is about and its message as they stand: a module at
       // `h<ESC>]0;T<BEL>d/helper.js` that calls `eval` wrote the retitle to
@@ -1225,7 +1233,13 @@ async function bundleOnce(options: BundleOptions): Promise<BundleResult> {
     const written = await bundle
       .generate({
         chunkFileNames: 'chunks/[name]-[hash].mjs',
-        ...(cjs && { codeSplitting: false }),
+        // a single-file build has nowhere to put a chunk. The others keep the modules every run
+        // loads together, so that a `--version` reads a few files and not two dozen (SIG-1380);
+        // an app that writes an extension does not, since the two entries would share the chunk
+        // and a host that imports the extension would load the whole parser with it
+        ...(cjs
+          ? { codeSplitting: false }
+          : !generated?.extension && { codeSplitting: { groups: [startupGroup()] } }),
         dir: out,
         // one name for one entry, and the two names for two: the extension is
         // written as `EXTENSION_FILE` whatever the executable is called

@@ -13206,3 +13206,73 @@ reference lists flags only -- so a setting that is not a flag was on no page of 
   not list every flag of a command, which the reference does, only the flags that beat a key and the
   two places where a flag cannot (`--out` against its own default, and the off-only pair
   `--no-shake` and `--no-sourcemap`).
+
+### Where a built app's start goes, and the parser's graph as one chunk (SIG-1380)
+
+Measured on the `startup` suite's 60-command app, on an arm64 Mac with node
+26.15.1 at load 3, as of this change. The ticket's figures are x64 Linux and are
+not these; nothing here re-records the baseline. Medians of 40 spawns, in
+milliseconds, of the build as it was before this change, with `source` the routed
+app run from `node_modules`:
+
+| run                 | node's start | loading the static graph | `main()` | exit | total |
+| ------------------- | -----------: | -----------------------: | -------: | ---: | ----: |
+| empty `.mjs`        |         20.4 |                      0.4 |        - |  1.3 |  22.0 |
+| `--version`         |         20.2 |                      4.1 |      5.3 |  1.8 |  31.6 |
+| a leaf command      |         20.9 |                      4.3 |      7.3 |  1.7 |  34.2 |
+| `--help`            |         21.7 |                      4.5 |     17.5 |  1.9 |  46.1 |
+| an unknown command  |         19.8 |                      4.2 |      5.5 |  1.7 |  31.3 |
+| source, `--version` |         20.4 |                      5.7 |      5.5 |  1.6 |  33.4 |
+
+"Node's start" is from `spawn()` to node's `bootstrapComplete`, and "loading" from
+there to the first statement of the entry's body, so it is resolving, reading,
+compiling, linking and evaluating. `main()` held a second load, of the parser's
+graph behind its `import()`. A CPU profile of `--version` put about 2.6 ms in
+compiling ES modules, 0.8 ms in compiling node's own builtins, and the rest in
+code run once, cold. Reading the routed directory was one `readdir`, 0.04 ms:
+what source costs over built is its 43 files, not the walk. `--version` and an
+unknown command load no help screen, completion entries or update check.
+
+- **The parser's static graph is one `startup` chunk** (`src/build/startup-chunk.ts`).
+  Every run loads it, and left to itself the bundler wrote it as two dozen files.
+  The test app's `--version` went from 24 files (108,398 B) to 3 (103,415 B), and
+  the examples' from 28-38 to 7-15, with a few kB fewer each time. Loading plus
+  `main()` went from 9.4 to 7.3 ms. Interleaved A/B, 75 spawns each:
+
+  | run                | before | after |
+  | ------------------ | -----: | ----: |
+  | `--version`        |   30.1 |  28.1 |
+  | a leaf command     |   32.9 |  30.7 |
+  | a leaf's `--help`  |   42.4 |  40.2 |
+  | `--help`           |   43.4 |  41.3 |
+  | an unknown command |   30.6 |  28.6 |
+
+  Node alone was 21.0 to 22.3. The modules now evaluate before the app's entry
+  rather than inside `main()`; loading them reads no environment variable of the
+  app's and adds no global or `process` listener.
+
+- **The chunk is found by the file name the runtime's build gives the parser**,
+  `parse-<hash>.mjs` in a `dist/` beside a manifest named `@ttylabs/sigil`. The
+  package exports no subpath for the parser to ask about. A rename would quietly
+  bring the two dozen files back, so `startup-chunk.test.ts` fails on it.
+- **A build that writes an extension is not grouped.** The two entries share the
+  runtime's small modules, so the group put the parser where `extension.mjs`
+  imports it: a host importing the extension read 98 kB in 3 files where it had
+  read 14 kB in 6. Such an app keeps the two dozen files. `entriesAware` was
+  tried and cut the graph into more pieces than no group at all.
+- **One warning is dropped.** With the runtime's `import('./settings.js')` and the
+  module in one chunk, rolldown reports `INEFFECTIVE_DYNAMIC_IMPORT`, which an
+  app cannot act on. It is dropped only where the module and every importer are
+  the runtime's.
+
+Measured and not taken. **A named import from `node:fs`** makes node load
+`fs/promises`, `readline` and more behind the ESM facade; rewriting the built
+chunk to `process.getBuiltinModule()` saved about 0.6 ms more. Tests replace
+`node:fs` with `vi.mock()`, which that call walks past (see "What each entry loads
+at import"), and a command that imports `node:fs` pays it anyway.
+**`node:console` and `node:stream`** stay for SIG-328's reason. **`--help`** is
+10 ms more than a leaf, in a 156 kB `theme` chunk compiled and run cold, which
+SIG-1340 measured and left. **The compile cache** would add 1.3 ms on
+`--version` (28.6 to 27.3) and 3.3 ms on `--help` (39.9 to 36.6), and stays off.
+**From source** the runtime's published `dist/` is still a file per module, and
+grouping it is a change to the shape of the package, whose entries have ceilings.
