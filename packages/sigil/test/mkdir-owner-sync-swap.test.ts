@@ -203,3 +203,104 @@ describe.skipIf(process.platform === 'win32' || other === undefined)(
     });
   }
 );
+
+// the group stands in for the owner, being the half an ordinary user can change
+describe.skipIf(process.platform === 'win32' || other === undefined)(
+  'mkdirOwnerSync() as root through a link inherits from where the link leads (SIG-1437)',
+  () => {
+    let getuid: typeof process.getuid;
+    let home: string;
+    let elsewhere: string;
+
+    beforeEach(() => {
+      const root = tempDir('sigil-mkdir-linked-');
+      home = join(root, 'home');
+      elsewhere = join(root, 'elsewhere');
+      fs.mkdirSync(home);
+      fs.mkdirSync(elsewhere);
+      getuid = process.getuid;
+      process.getuid = () => 0;
+    });
+
+    afterEach(() => {
+      swap.before = undefined;
+      process.getuid = getuid;
+    });
+
+    const chgrp = (path: string, gid: number) => fs.chownSync(path, getuid!(), gid);
+    const gidOf = (...path: string[]) => fs.lstatSync(join(...path)).gid;
+
+    // a `~/.config` linked to a folder of the same user's
+    it('should give what it makes to the owner of the folder a link points at', () => {
+      chgrp(elsewhere, other!);
+      fs.symlinkSync(elsewhere, join(home, 'config'));
+      const link = gidOf(home, 'config');
+
+      mkdirOwnerSync(join(home, 'config', 'app', 'cache'));
+
+      expect(gidOf(elsewhere, 'app')).to.equal(other);
+      expect(gidOf(elsewhere, 'app', 'cache')).to.equal(other);
+      expect(gidOf(home, 'config')).to.equal(link);
+    });
+
+    it('should not give what a planted link leads to the owner of the link', () => {
+      chgrp(home, other!);
+      const { gid } = fs.statSync(elsewhere);
+      fs.symlinkSync(elsewhere, join(home, 'config'));
+
+      mkdirOwnerSync(join(home, 'config', 'app', 'cache'));
+
+      expect(gidOf(elsewhere, 'app')).to.equal(gid);
+      expect(gidOf(elsewhere, 'app', 'cache')).to.equal(gid);
+    });
+
+    // the same for a link that was planted after the walk up to an owner
+    it('should inherit from where a link leads that appeared under it', () => {
+      chgrp(home, other!);
+      const { gid } = fs.statSync(elsewhere);
+      let planted = false;
+      swap.before = (call, path) => {
+        if (call === 'mkdir' && path === join(home, 'config') && !planted) {
+          planted = true;
+          fs.symlinkSync(elsewhere, join(home, 'config'));
+        }
+      };
+
+      mkdirOwnerSync(join(home, 'config', 'app'));
+
+      expect(planted).to.equal(true);
+      expect(gidOf(elsewhere, 'app')).to.equal(gid);
+    });
+
+    // the link is as it was and what it leads to is not
+    it('should not give away what was made where a link leads once that has moved', () => {
+      const config = join(home, 'config');
+      chgrp(elsewhere, other!);
+      fs.symlinkSync(elsewhere, config);
+      fs.mkdirSync(join(home, 'victim'));
+      fs.mkdirSync(join(home, 'victim', 'app'));
+      const { gid } = fs.statSync(join(home, 'victim', 'app'));
+      let swapped = false;
+      swap.before = (call, path) => {
+        if (call === 'open' && path === join(config, 'app') && !swapped) {
+          swapped = true;
+          fs.renameSync(elsewhere, join(home, 'aside'));
+          fs.renameSync(join(home, 'victim'), elsewhere);
+        }
+      };
+
+      mkdirOwnerSync(join(config, 'app'));
+
+      expect(swapped).to.equal(true);
+      expect(gidOf(elsewhere, 'app')).to.equal(gid);
+    });
+
+    it('should give a linked folder the owner the caller named', () => {
+      fs.symlinkSync(elsewhere, join(home, 'config'));
+
+      mkdirOwnerSync(join(home, 'config', 'app'), { gid: other!, uid: getuid!() });
+
+      expect(gidOf(elsewhere, 'app')).to.equal(other);
+    });
+  }
+);

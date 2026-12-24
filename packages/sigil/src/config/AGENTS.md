@@ -1282,10 +1282,10 @@ hold, and `Config.save()` is the one caller of all four.
   opens each one it made with `O_DIRECTORY | O_NOFOLLOW`, and sets the owner with
   `fchown()`. Node has no `openat()`, so the open can still be led through a
   link, and what it opened is given away only if the directory the walk started
-  from and every level between are the same ones by device and inode, and if it
-  is owned by root. Once that fails, the rest are still made and stay root's. A
-  level `mkdir()` found already there is not this call's to give away, so a link
-  or a directory somebody else made is left alone.
+  from and every level between still lead to the same ones by device and inode,
+  and if it is owned by root. Once that fails, the rest are still made and stay
+  root's. A level `mkdir()` found already there is not this call's to give away,
+  so a link or a directory somebody else made is left alone.
 
   **What this does not cover.** The check is by path too, so somebody who moves
   a directory above away after the `mkdir()` and puts it back before the check,
@@ -1295,12 +1295,26 @@ hold, and `Config.save()` is the one caller of all four.
   the directory a new level is in can rename another root-owned directory of
   theirs to that name before the open and be given it, with no rename back. A
   directory made through a link that replaced a level this call had made stays,
-  empty and root's. And a link that was there when the `mkdir()` found it,
-  whether before the call or since the walk, is followed, as a linked
-  `~/.config` has to be: what is made through it gets the owner of the last real
-  directory above the link, wherever the link points. Closing the first would
-  take `openat()`, which is `/proc/self/fd` on Linux only, or
-  `process.chdir()` or `seteuid()`, which change the whole process.
+  empty and root's. The first of these holds for a link too: one pointed
+  somewhere else before the `mkdir()`, and back again once the open has gone
+  through it, reads as unmoved. Closing the first would take `openat()`, which is
+  `/proc/self/fd` on Linux only, or `process.chdir()` or `seteuid()`, which
+  change the whole process.
+
+- **The inherited owner is the one of where a link leads (SIG-1437).** A link
+  that was there when `mkdir()` found it, whether before the call or since the
+  walk, is followed, as a linked `~/.config` has to be. The owner and group the
+  caller left out came from the walk up, which asks `lstat()` and so passes over
+  such a link to the directory the link is in: somebody who planted one into a
+  directory they could not write was given what root made there. They are read
+  now with `stat()` at each level found already there, so from the nearest
+  directory above the new one that this call did not make, links followed: the
+  one that what this call made is physically under. A link to the user's own
+  folder behaves as it did, and one into a root-owned directory leaves the new
+  one root's. An owner the caller named is applied as before, wherever the link leads, and
+  nothing at or above the directory the walk found is ever given away.
+  `physicalPath()` in `atomic.ts` is not used for this: `stat()` already follows
+  the link, and `atomic.ts` imports this module.
 
 - **It flushes the file and not the directory.** Without an `fsync()` the rename
   can be visible after a power loss while the data behind it is not, which is the
