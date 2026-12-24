@@ -67,6 +67,8 @@ afterEach(async () => {
   for (const child of children) {
     closes.delete(child);
   }
+  // and they come off two turns after that, so that a late signal is not lost (SIG-1449)
+  await twoTurns();
   // a Windows grandchild is not in a group `kill()` signals, since there is none there, so it runs to
   // the end of its own life, which is `CHATTER_MS` for the longest, and `close` waits for it: one test pays
   // the whole of it (SIG-833)
