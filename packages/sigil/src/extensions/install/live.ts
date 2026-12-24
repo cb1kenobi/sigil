@@ -1,8 +1,10 @@
+import { holdSuspend } from '../../util/suspend.js';
+
 /**
  * What a package manager that is running lets the process do about the signals it is sent.
  *
  * The signals are the process's and not an install's: there is one `SIGTERM` listener list,
- * one `SIGTSTP`, and a listener count that says whether somebody **else** is listening. A
+ * one of each, and a listener count that says whether somebody **else** is listening. A
  * listener per install made each count the other's as a host's, so two installs at once
  * (SIG-1078) were each told a host had the signal and neither stopped anything. So the
  * listeners are the module's -- one per signal, however many installs are running -- and
@@ -23,6 +25,8 @@ export interface Live {
 }
 
 const live = new Set<Live>();
+/** What lets go of each install's hold on a stop, taken with it. */
+const holds = new Map<Live, (atOnce?: boolean) => void>();
 const handlers = new Map<string, () => void>();
 let attached = new Set<string>();
 
@@ -43,8 +47,7 @@ function handler(signal: NodeJS.Signals): () => void {
   let found = handlers.get(signal);
 
   if (found === undefined) {
-    found =
-      signal === 'SIGTSTP' ? suspend : signal === 'SIGCONT' ? resume : (): void => forward(signal);
+    found = (): void => forward(signal);
     handlers.set(signal, found);
   }
 
@@ -82,52 +85,12 @@ function forward(signal: NodeJS.Signals): void {
   // Nothing is tracked after it: the process is ending, and an install that finished before
   // that did would otherwise put the listeners back
   live.clear();
+  for (const release of holds.values()) {
+    release(true);
+  }
+  holds.clear();
   sync();
   process.kill(process.pid, signal);
-}
-
-/**
- * Ctrl-Z (SIG-1070). The terminal stops its foreground group, and the manager is not in it,
- * so the installer stopped and the manager ran on until a `fg` resumed an installer that
- * had never waited. It is `SIGSTOP` the manager's group is sent and not `SIGTSTP`: a group
- * of its own is an orphaned one -- the installer is in another session -- and the kernel
- * discards a `SIGTSTP` whose default action is to stop an orphaned group (measured on
- * macOS: `Ss` after `SIGTSTP`, `Ts` after `SIGSTOP`). The installer then stops itself with
- * the one that cannot be caught, because listening for `SIGTSTP` took the default away.
- */
-function suspend(): void {
-  // a host that listens for it has its own idea of Ctrl-Z, and what that does to a
-  // manager it did not start is its to say: it may carry on, which a stop must not prevent
-  if (process.listenerCount('SIGTSTP') > 1) {
-    return;
-  }
-
-  for (const install of live) {
-    // the line is the terminal's, and the shell prints its prompt over it; and the time a
-    // stop takes is not time the manager was given to run in (SIG-1078)
-    install.hold();
-
-    if (install.grouped) {
-      install.end('SIGSTOP');
-    }
-  }
-
-  process.kill(process.pid, 'SIGSTOP');
-}
-
-/**
- * `fg`, or anything else that continues the installer: every group follows, and what was
- * held goes again. A group that was not stopped is not harmed by it, and an install that was
- * not held is not started twice.
- */
-function resume(): void {
-  for (const install of live) {
-    if (install.grouped) {
-      install.end('SIGCONT');
-    }
-
-    install.unhold();
-  }
 }
 
 /** Makes the process's listeners be the ones the installs running now need, and no others. */
@@ -137,12 +100,6 @@ function sync(): void {
   if (live.size > 0) {
     for (const signal of endings()) {
       wanted.add(signal);
-    }
-
-    // `grouped` is never so on Windows, which has neither signal
-    if ([...live].some((install) => install.grouped)) {
-      wanted.add('SIGTSTP');
-      wanted.add('SIGCONT');
     }
   }
 
@@ -169,9 +126,47 @@ function sync(): void {
 export function track(install: Live): () => void {
   live.add(install);
   sync();
+  // Ctrl-Z (SIG-1070). The terminal stops its foreground group, and the manager is not in
+  // it, so the installer stopped and the manager ran on until a `fg` resumed an installer
+  // that had never waited. It is `SIGSTOP` the manager's group is sent and not `SIGTSTP`: a
+  // group of its own is an orphaned one -- the installer is in another session -- and the
+  // kernel discards a `SIGTSTP` whose default action is to stop an orphaned group
+  // (measured on macOS: `Ss` after `SIGTSTP`, `Ts` after `SIGSTOP`). `util/suspend.ts` then
+  // stops the installer, with the same signal while there is a group to keep in step
+  holds.set(
+    install,
+    holdSuspend(
+      {
+        // `grouped` is never so on Windows, which has neither signal
+        hard: install.grouped,
+        suspend: (): void => {
+          // the line is the terminal's, and the shell prints its prompt over it; and the
+          // time a stop takes is not time the manager was given to run in (SIG-1078)
+          install.hold();
+
+          if (install.grouped) {
+            install.end('SIGSTOP');
+          }
+        },
+        // `fg`, or anything else that continues the installer: every group follows, and
+        // what was held goes again. A group that was not stopped is not harmed by it,
+        // and an install that was not held is not started twice
+        resume: (): void => {
+          if (install.grouped) {
+            install.end('SIGCONT');
+          }
+
+          install.unhold();
+        },
+      },
+      process
+    )
+  );
 
   return () => {
     live.delete(install);
+    holds.get(install)?.(true);
+    holds.delete(install);
     sync();
   };
 }

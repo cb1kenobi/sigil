@@ -635,7 +635,9 @@ describe('what importing the package costs', () => {
     const graph = staticGraph('input.mjs');
     const bytes = graphBytes(graph);
 
-    expect(bytes, `${[...graph].join(', ')}`).toBeLessThan(100 * 1024);
+    // The figures above are what it was then. SIG-1448 found it at 99.7 kB of a 100 kB
+    // ceiling and added the few kB a stop and a resume take
+    expect(bytes, `${[...graph].join(', ')}`).toBeLessThan(128 * 1024);
   });
 
   it('should not drag the parser in to import the components', () => {

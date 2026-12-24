@@ -116,6 +116,35 @@ export function createLiveRegion(opts: LiveRegionOptions = {}): LiveRegion {
   // number it cannot trust
   let stale = false;
 
+  // while the process is stopped: nothing is drawn, and the last frame asked for is what
+  // `resume` draws
+  let paused = false;
+  let owed: string | undefined;
+
+  const pause = {
+    suspend(): void {
+      owed = frame;
+      // forgets the frame as well, so that `resume` draws the same text again
+      erase();
+      paused = true;
+    },
+    resume(): void {
+      if (!paused) {
+        return;
+      }
+      paused = false;
+      // the old frame was erased, so there is nothing to walk up over, and the shell has
+      // written below it since
+      stale = false;
+      height = 0;
+      const next = owed;
+      owed = undefined;
+      if (next !== undefined) {
+        region.render(next);
+      }
+    },
+  };
+
   const isLive = () => terminal.isTTY && !terminal.closed;
 
   function begin(): boolean {
@@ -133,7 +162,8 @@ export function createLiveRegion(opts: LiveRegionOptions = {}): LiveRegion {
         erase();
         finish();
       },
-      (text) => region.write(text, 'stderr')
+      (text) => region.write(text, 'stderr'),
+      pause
     );
 
     offResize = terminal.onResize(() => {
@@ -164,6 +194,8 @@ export function createLiveRegion(opts: LiveRegionOptions = {}): LiveRegion {
     frame = undefined;
     plainWritten = undefined;
     height = 0;
+    paused = false;
+    owed = undefined;
   }
 
   /** The sequence that puts the cursor at the top of the region and clears it. */
@@ -180,7 +212,8 @@ export function createLiveRegion(opts: LiveRegionOptions = {}): LiveRegion {
   }
 
   function erase(): void {
-    if (!isLive()) {
+    // nothing of this region's is on screen while paused, and what is there is the shell's
+    if (!isLive() || paused) {
       return;
     }
 
@@ -210,6 +243,9 @@ export function createLiveRegion(opts: LiveRegionOptions = {}): LiveRegion {
       }
 
       if (claim.active) {
+        // a program that is running after all draws what it asked to leave
+        pause.resume();
+
         if (final !== undefined) {
           this.render(final);
         }
@@ -243,6 +279,11 @@ export function createLiveRegion(opts: LiveRegionOptions = {}): LiveRegion {
           plainWritten = line;
           terminal.write(line.endsWith('\n') ? line : `${line}\n`);
         }
+        return;
+      }
+
+      if (paused) {
+        owed = next;
         return;
       }
 

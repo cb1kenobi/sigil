@@ -643,3 +643,47 @@ is the vocabulary and the probe, the framing that makes a reply recognisable is
   three. All that is lost is the `128 + n`.
 
   Covered by `test/late-signals.test.ts`.
+
+- **A stop with `SIGTSTP` gives the screen back, and `SIGCONT` takes it again (SIG-1448).**
+  Ctrl-Z stays an ordinary key in raw mode (Chris, on the ticket), so this is spinners,
+  bars and what else draws outside it, and `kill -TSTP` for the rest. The listeners are in
+  `src/util/suspend.ts`, on only while a terminal has something to restore (a process
+  with no `kill`, `pid` or `listenerCount` gets none, since a listener that cannot stop
+  would make Ctrl-Z do nothing). One `SIGTSTP` and one `SIGCONT` listener serve every holder
+  in the process, under a `Symbol.for` key: two copies of the runtime each listening would
+  take each other for a host's listener, and neither would stop anything.
+  - **Stopping is removing the listener and raising `SIGTSTP` again**, not `SIGSTOP`, so
+    that the shell sees the stop it asked for, and so that an orphaned process group,
+    where the kernel discards it, is left running and not stopped with nothing to continue
+    it. `kill()` on oneself can return before the stop lands (measured on macOS, node and
+    bun), so nothing is taken back there: `SIGCONT` does it, and a 100 ms timer does it
+    where the stop was discarded. A second `SIGTSTP` while the listener is off takes the
+    default, with the screen already given back.
+  - **A host with its own `SIGTSTP` listener gets the whole of it.** Nothing is given back,
+    since a host that carries on must not be left with its screen gone.
+  - **The terminal keeps its record of what is held** and writes it off and on again. What
+    is asked for in between is recorded and not written, so that a `restore()` while
+    stopped (a `SIGTERM` sent to a stopped job) writes nothing: a second `?1049l` puts the
+    cursor back where it was saved, over the shell's lines.
+  - **The claim's holder takes part** through `claimLive()`'s third argument, `LiveSuspend`.
+    The live region and the inline canvas erase what they drew and draw it again at the
+    cursor, never walking up, so no line of the shell's is erased; the full-screen canvas
+    repaints every cell after the terminal enters the screen again. A frame asked for in
+    between is kept. `stdout._refreshSize()` is called first, since a `SIGWINCH` sent
+    while the job was in the background never reached it.
+  - **The pty tests run under `bash` with job control** (`suspend-pty.test.ts`). A pty's
+    direct child leads its session, so its group is orphaned and the stop is discarded.
+  - **What it leaves alone.** `editorPrompt()` and a mounted extension hold nothing while
+    their program has the terminal, so both stop with their parent by the default. An
+    emulator's child is not stopped by a `kill -TSTP` of its host alone: it runs on, and
+    what it writes waits in the pipe.
+  - **Limits.** `SIGSTOP` cannot be caught: nothing is given back, and a `SIGCONT` with no
+    stop before it writes nothing. `bg` continues the program in the background, where it
+    takes the screen again and draws over the shell; node cannot ask which group is in the
+    foreground. A raw-mode program sent there is stopped again by the kernel as it sets the
+    mode. A stop that arrives during synchronous work happens when the work ends. A spinner's
+    and an animation's clocks count the time stopped. What claims the screen between the
+    give-back and the stop landing draws there unpaused. A program started with `SIGTSTP`
+    ignored stops while something is held, since node cannot read what it was started
+    with. The installer's `SIGSTOP` has no timer behind it, as before: where it does not
+    stop the process (PID 1 in a container) the manager's group stays stopped.

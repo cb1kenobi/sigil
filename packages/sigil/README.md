@@ -4415,6 +4415,11 @@ claim.active; // false once something else claims it
 claim.release();
 ```
 
+A holder that draws in place passes two more arguments: how to put a line above what it
+drew, and a `LiveSuspend` for a stop with Ctrl-Z, whose `suspend()` erases it and draws
+nothing more and whose `resume()` draws it again. `createLiveRegion()` and the canvases
+behind every built-in component do this.
+
 Nothing is installed on the process until there is something to put back, so
 importing this does not give every CLI a signal handler.
 
@@ -4450,6 +4455,20 @@ listener that was just handed the signal, once it has come off. It also takes of
 replacement still there, so a listener that ignores a signal calls it too, right after
 `process.on()`: nothing is raised while that listener is on, and a signal that arrives
 late is not raised once it has gone. `proc` is `process` unless given.
+
+**Ctrl-Z.** While a terminal holds something, a stop with `SIGTSTP` puts it all back
+first: the cursor, raw mode, the mouse, bracketed paste, the keyboard mode and the
+alternate screen. What was drawn in place is erased. `fg` takes them all again and
+draws below whatever the shell wrote, at the window's size then. That covers a
+spinner, a progress bar and anything else drawn outside raw mode, where Ctrl-Z
+sends the signal. A prompt or a full-screen app reads in raw mode, where Ctrl-Z is an
+ordinary key, and is stopped only by a signal from elsewhere, such as `kill -TSTP`.
+
+A spinner carries on from where it was. Its clock and an animation's are the wall's,
+so a time shown counts the stop. A listener of your own on `SIGTSTP` takes the whole
+of it over: sigil then gives nothing back and does not stop the process. A stop with
+`SIGSTOP` cannot be caught, and `bg` lets a program that is still drawing draw over
+the shell. Windows has no `SIGTSTP`.
 
 The other modes the terminal switches on are the same shape as `hideCursor()` and
 `setRawMode()`: `enterAltScreen()`, `enableBracketedPaste()`, `enableMouse({ motion? })`
