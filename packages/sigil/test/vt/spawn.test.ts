@@ -2,6 +2,7 @@ import { createEmulator, type Emulator } from '../../src/vt/emulator.js';
 import { type EmulatorChild, spawnInEmulator } from '../../src/vt/spawn.js';
 import { whichSync } from '../../src/which.js';
 import { bunPty } from '../bun-pty.js';
+import { twoTurns } from '../turns.js';
 import { floodParent, seenExit } from './flood.js';
 import { HOLDS_PIPES } from './grandchild.js';
 import { stallScenario } from './stall-host.js';
@@ -832,6 +833,7 @@ describe.skipIf(process.platform === 'win32')(
         }
       }
       await closes.get(child);
+      await twoTurns();
 
       expect(events.map((event) => process.listenerCount(event))).toEqual(before);
     });
@@ -846,6 +848,7 @@ describe.skipIf(process.platform === 'win32')(
       expect(events.map((event) => process.listenerCount(event))).not.toEqual(before);
       child.kill();
       await child.exited;
+      await twoTurns();
 
       expect(events.map((event) => process.listenerCount(event))).toEqual(before);
     });

@@ -2,11 +2,12 @@ import { readExtension } from '../../src/extensions/manifest.js';
 import { runProgram } from '../../src/extensions/spawn.js';
 import { main } from '../../src/index.js';
 import { isCLIError } from '../../src/util/cli-error.js';
+import { twoTurns } from '../turns.js';
 import { until } from '../until.js';
 import { tree } from './fixtures.js';
 import { chmodSync, existsSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 afterEach(() => {
   // what a spawned child set is the process's, and the next test starts clean
@@ -172,6 +173,9 @@ describe('an executable', () => {
 });
 
 describe('the signals around a child', () => {
+  // whatever an earlier run left for a late signal is gone before a test counts listeners
+  beforeEach(twoTurns);
+
   /**
    * Waits for a file, which is how a test hears from a child without a stream. It was 400 looks 25 ms
    * apart, a count that load stretches past, and it went on to the assertions when the count ran out
@@ -208,6 +212,7 @@ describe('the signals around a child', () => {
 
     writeFileSync(join(dir, 'go'), 'x');
     await running;
+    await twoTurns();
 
     expect(process.listenerCount('SIGINT')).toBe(before.SIGINT);
     expect(process.listenerCount('SIGTERM')).toBe(before.SIGTERM);

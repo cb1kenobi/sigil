@@ -3,6 +3,7 @@ import { PromptError } from '../../src/components/prompt.js';
 import { loadCatalog } from '../../src/i18n/index.js';
 import { createInput as createRouter } from '../../src/input/index.js';
 import { HIDE_CURSOR, SHOW_CURSOR } from '../../src/terminal/index.js';
+import { twoTurns } from '../turns.js';
 import { type ScreenHarness, screenSetup, tick, until } from './helpers.js';
 import {
   chmodSync,
@@ -472,6 +473,8 @@ describe('editor()', () => {
       const app = (): void => {};
       process.on('SIGTERM', app);
       try {
+        // whatever an earlier test's editor or terminal left for a late signal is gone
+        await twoTurns();
         const before = new Set(process.listeners('SIGTERM'));
         const answer = settle(open(ui, ed));
 

@@ -609,7 +609,9 @@ handed `state.passthrough`.
   to the whole foreground group, so both ends get it: the parent holds a **no-op**
   listener while the child runs -- with none the default action ends it, which is
   the one thing it must not do -- and SIGTERM and SIGHUP, which go to the parent
-  alone, are forwarded. All three come off whichever way the child ends.
+  alone, are forwarded. All three come off whichever way the child ends, and a `SIGTERM` or
+  `SIGHUP` heard of only after it did ends the parent (SIG-1449, in
+  `../terminal/AGENTS.md`).
 - **The exit is the child's.** A code becomes `process.exitCode`, so `main()`
   finishes -- hooks, the update notice -- and the process ends the way any command's
   does. A child a signal killed is mirrored: `process.exitCode` is set to `128 + n`
