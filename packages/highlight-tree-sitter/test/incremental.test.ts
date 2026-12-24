@@ -1,20 +1,11 @@
 import { advance, cutLines, editBetween, shiftEdit, splice } from '../src/edit.js';
 import { type BuiltInLanguage, treeSitterHighlighter } from '../src/index.js';
-import { everything, said } from './helpers.js';
+import { everything, holdClock, said } from './helpers.js';
 import type { HighlightSpan } from '@ttylabs/sigil/components';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Parser, Query } from 'web-tree-sitter';
 
-// The queries of one call have a deadline, and a read that reaches it says less than
-// a whole read does. A loaded machine can pause one for that long, so the clock stands
-// still here (SIG-1443). `budget.test.ts` is what holds the deadline.
-beforeEach(() => {
-  vi.spyOn(performance, 'now').mockReturnValue(0);
-});
-
-afterEach(() => {
-  vi.restoreAllMocks();
-});
+holdClock();
 
 /** A deterministic stream of numbers in [0, 1), so a failure is one that can be run again. */
 function random(seed: number): () => number {
