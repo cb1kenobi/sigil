@@ -48,7 +48,7 @@ const fake = vi.hoisted(() => ({
     const restore = (e: unknown): never => {
       const error = e as Record<string, string>;
       for (const [index, path] of paths.entries()) {
-        for (const key of ['message', 'path', 'dest']) {
+        for (const key of ['message', 'stack', 'path', 'dest']) {
           error[key] &&= error[key]!.replaceAll(found[index]!, path);
         }
       }
@@ -455,6 +455,57 @@ describe.skipIf(platform === 'win32' || other === undefined).each(Object.keys(wa
           expect(fs.readFileSync(join(root, 'aside', 'config.json'), 'utf8')).to.equal('new');
         }
       );
+
+      // the directory held is the victim, and the path leads back to the user's
+      // while the owner is read. Read by path, either half of it would be theirs
+      it.runIf(held).each([
+        ['the directory', () => {}, false],
+        ['the target', existing, true],
+      ] as const)(
+        `should read %s through the directory held (${how})`,
+        async (_what, seed, again) => {
+          seed();
+          fs.writeFileSync(join(victim, 'config.json'), 'VICTIM');
+          // as the save names it: resolved where the file is there
+          const named = again ? fs.realpathSync.native(dir) : dir;
+          let step = 0;
+          swap.before = (call, path) => {
+            if (step === 0 && call === 'open' && path === named) {
+              step = 1;
+              toVictim();
+            } else if (step === 1 && call === 'fstat') {
+              step = 2;
+              back();
+            } else if (step === 2 && again && call === 'open' && isTemp(path)) {
+              // away again, so that the path leads to what is held when asked
+              step = 3;
+              toVictim();
+            }
+          };
+
+          const saving = write(join(dir, 'config.json'), 'new');
+          if (again) {
+            await saving;
+          } else {
+            await expect(saving).rejects.toMatchObject({ code: 'ESTALE' });
+          }
+
+          expect(step).to.equal(again ? 3 : 2);
+          expect(given()).to.deep.equal([]);
+        }
+      );
+
+      it.runIf(held)(`should remove the temp file from the directory held (${how})`, async () => {
+        // refused by the rename, with the directory no longer at its path
+        fs.mkdirSync(join(dir, 'config.json'));
+        swap.between = toVictim;
+
+        await expect(write(join(dir, 'config.json'), 'new')).rejects.toMatchObject({
+          code: 'EISDIR',
+        });
+
+        expect(fs.readdirSync(join(root, 'aside'))).to.deep.equal(['config.json']);
+      });
 
       it.runIf(held).each(['missing', 'another'] as const)(
         `should save by path where /proc is %s (${how})`,

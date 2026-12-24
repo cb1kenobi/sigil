@@ -1298,8 +1298,8 @@ hold, and `Config.save()` is the one caller of all four.
   save as root but the one on Linux that SIG-1453 below describes. Somebody who
   swaps before the open, puts the directory back before it is asked about, and
   swaps again before the temp name is asked about gets through, and so does
-  somebody who swaps before `keepOf()` looks at the target, back for that look
-  and away again before the open. The first is three moves in order, between
+  somebody who swaps before the directory is read, back for the look at the
+  target and away again before the open. The first is three moves in order, between
   system calls. The second is two during the save where the directory swapped to
   has no file of the config's name, since the first swap can then be made at any
   time before, and three where it has one. And the `rename()` looks up its two
@@ -1323,6 +1323,10 @@ hold, and `Config.save()` is the one caller of all four.
   in the open directory whatever its path leads to. Node has no `openat()`, and
   this is as near as it gets without `process.chdir()` or `seteuid()`, which
   change the whole process.
+
+  Every caller of the two writers has it, not only a config save: the
+  completion installer, the extension records, the REPL's history and a config
+  store of another package.
 
   Decided with it:
 

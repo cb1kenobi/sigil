@@ -586,12 +586,16 @@ function placeOf(real: string): Place {
 function withOwnPath(e: unknown, name: string, real: string): unknown {
   if (name !== real && typeof e === 'object' && e !== null) {
     const error = e as Record<string, unknown>;
-    for (const key of ['message', 'stack', 'path', 'dest']) {
-      const value = error[key];
-      if (typeof value === 'string') {
-        // a function, so that a `$` in the path is not read as a pattern
-        error[key] = value.replaceAll(name, () => real);
+    try {
+      for (const key of ['message', 'stack', 'path', 'dest']) {
+        const value = error[key];
+        if (typeof value === 'string') {
+          // a function, so that a `$` in the path is not read as a pattern
+          error[key] = value.replaceAll(name, () => real);
+        }
       }
+    } catch {
+      // a frozen error keeps what it said, and is still thrown
     }
   }
   return e;
@@ -785,8 +789,9 @@ export function renameWithRetrySync(from: string, to: string): void {
  * @param path - The file.
  * @param text - What it should hold.
  * @throws What the file system raised, with a message that holds no control
- * character; `code`, `errno`, `syscall` and `path` are as it set them. As
- * root, an `ESTALE` where the directory changed during the write.
+ * character; `code`, `errno` and `syscall` are as it set them, and `path` is
+ * the file's own however it was named. As root, an `ESTALE` where the
+ * directory changed during the write.
  */
 export async function writeAtomic(path: string, text: string): Promise<void> {
   try {
