@@ -107,6 +107,10 @@ function createProc() {
       return true;
     },
 
+    removeAll(event: string) {
+      listeners.delete(event);
+    },
+
     emit(event: string) {
       // as above: the restore handler removes its own siblings as it runs
       // eslint-disable-next-line unicorn/no-useless-spread
@@ -116,6 +120,10 @@ function createProc() {
     },
   };
 }
+
+/** Two turns of the loop, which is how long a released terminal's listener stays. */
+const twoTurns = (): Promise<unknown> =>
+  new Promise((resolve) => setImmediate(() => setImmediate(resolve)));
 
 function setup(streamOpts: Parameters<typeof createStream>[0] = {}) {
   const stdout = createStream({ isTTY: true, ...streamOpts });
@@ -150,15 +158,18 @@ describe('createTerminal()', () => {
       expect(proc.listenerCount('SIGINT')).to.equal(1);
     });
 
-    it('should stand down once there is nothing left to restore', () => {
+    it('should stand down once there is nothing left to restore', async () => {
       const { proc, term } = setup();
 
       term.hideCursor();
       expect(proc.listenerCount('SIGINT')).to.equal(1);
 
       term.showCursor();
-      expect(proc.listenerCount('SIGINT')).to.equal(0);
       expect(proc.listenerCount('exit')).to.equal(0);
+      await twoTurns();
+      expect(proc.listenerCount('SIGINT')).to.equal(0);
+      expect(proc.listenerCount('SIGTERM')).to.equal(0);
+      expect(proc.listenerCount('SIGHUP')).to.equal(0);
     });
 
     it('should not subscribe to resize until somebody is listening', () => {
@@ -171,6 +182,114 @@ describe('createTerminal()', () => {
 
       off();
       expect(stdout.listenerCount('resize')).to.equal(0);
+    });
+  });
+
+  // Node hands a signal to its listeners on a later turn than the one it was caught on,
+  // and drops it when the last one has gone by then (SIG-1447)
+  describe('a signal dropped by a terminal that stopped listening at once', () => {
+    it('should raise a signal delivered after there is nothing left to restore', () => {
+      const { proc, stdout, term } = setup();
+
+      term.hideCursor();
+      term.showCursor();
+      stdout.written.length = 0;
+      proc.emit('SIGINT');
+
+      expect(proc.killed).to.deep.equal(['SIGINT']);
+      expect(proc.listenerCount('SIGINT')).to.equal(0);
+      expect(stdout.output).to.equal('');
+    });
+
+    it('should leave one listener behind for any number of terminals', async () => {
+      const { proc, stdout } = setup();
+
+      for (let i = 0; i < 20; i++) {
+        const term = createTerminal({
+          env: {},
+          proc: proc as unknown as ProcessLike,
+          stdout: stdout as unknown as OutputStream,
+        });
+        term.hideCursor();
+        term.showCursor();
+      }
+
+      expect(proc.listenerCount('SIGINT')).to.equal(1);
+      await twoTurns();
+      expect(proc.listenerCount('SIGINT')).to.equal(0);
+    });
+
+    it('should start the two turns over at each release', async () => {
+      const { proc, term } = setup();
+
+      term.hideCursor();
+      term.showCursor();
+      await new Promise((resolve) => setImmediate(resolve));
+      term.hideCursor();
+      term.showCursor();
+      await new Promise((resolve) => setImmediate(resolve));
+
+      expect(proc.listenerCount('SIGINT')).to.equal(1);
+    });
+
+    it('should raise once, and keep one listener, when hidden again during the wait', async () => {
+      const { proc, term } = setup();
+
+      term.hideCursor();
+      term.showCursor();
+      term.hideCursor();
+      await twoTurns();
+      expect(proc.listenerCount('SIGINT')).to.equal(1);
+      expect(proc.listenerCount('exit')).to.equal(1);
+
+      term.showCursor();
+      term.hideCursor();
+      proc.emit('SIGINT');
+
+      expect(proc.killed).to.deep.equal(['SIGINT']);
+      expect(proc.listenerCount('SIGINT')).to.equal(0);
+    });
+
+    it('should listen again after something else took every listener off', () => {
+      const { proc, term } = setup();
+
+      term.hideCursor();
+      term.showCursor();
+      proc.removeAll('SIGINT');
+      term.hideCursor();
+      term.showCursor();
+      proc.emit('SIGINT');
+
+      expect(proc.killed).to.deep.equal(['SIGINT']);
+    });
+
+    it('should add nothing where somebody else is listening', () => {
+      const { proc, term } = setup();
+      const host = (): void => {};
+      proc.on('SIGINT', host);
+
+      term.hideCursor();
+      term.showCursor();
+
+      expect(proc.listenerCount('SIGINT')).to.equal(1);
+      proc.emit('SIGINT');
+      expect(proc.killed).to.deep.equal([]);
+    });
+
+    // a `once` listener is gone before it runs, so the terminal looks like the last one
+    // while the signal is being delivered
+    it('should still raise when a host releases the terminal from its own listener', () => {
+      const { proc, term } = setup();
+      const host = (): void => {
+        proc.removeListener('SIGINT', host);
+        term.showCursor();
+      };
+      proc.on('SIGINT', host);
+      term.hideCursor();
+
+      proc.emit('SIGINT');
+
+      expect(proc.killed).to.deep.equal(['SIGINT']);
     });
   });
 

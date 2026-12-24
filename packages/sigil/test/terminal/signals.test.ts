@@ -2,7 +2,7 @@ import { tempDir } from '../temp.js';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 
 /**
@@ -84,6 +84,114 @@ function run(
   });
 }
 
+/**
+ * Runs a child that blocks itself until it has been sent the signal, so that the signal
+ * is caught during synchronous work and delivered after it, whatever the machine's load.
+ *
+ * The body calls `block()` where the signal should arrive, and `carryOn()` where a
+ * program that lost it would go on.
+ *
+ * @param name - The fixture's file name.
+ * @param body - What the child does.
+ * @param signal - What it is sent while blocked.
+ * @returns How it ended, and what it said on stderr.
+ */
+function interrupt(
+  name: string,
+  body: string,
+  signal: NodeJS.Signals
+): Promise<{ code: number | null; signal: NodeJS.Signals | null; stderr: string }> {
+  const marker = join(dir, `${name}.sent`);
+  const file = fixture(
+    `${name}.mjs`,
+    `
+    import { existsSync, writeSync } from 'node:fs';
+    import { PassThrough } from 'node:stream';
+    import { createTerminal } from <TERMINAL>;
+    import * as components from ${JSON.stringify(pathToFileURL(join(root, 'dist', 'components.mjs')))};
+    import { runApp, useApp } from ${JSON.stringify(pathToFileURL(join(root, 'dist', 'app.mjs')))};
+    import { text } from ${JSON.stringify(pathToFileURL(join(root, 'dist', 'element.mjs')))};
+
+    const stdin = new PassThrough();
+    stdin.isTTY = true;
+    stdin.setRawMode = () => {};
+    const terminal = createTerminal({ isTTY: true, stdin });
+    const block = () => {
+      writeSync(2, 'blocked\\n');
+      const end = Date.now() + 20000;
+      while (!existsSync(${JSON.stringify(marker)})) {
+        if (Date.now() > end) throw new Error('never signalled');
+      }
+    };
+    // turns of the loop and not a time, which a loaded machine could let run out before
+    // the loop had read the signal
+    const carryOn = (turns = 5) => {
+      if (turns > 0) return setImmediate(carryOn, turns - 1);
+      writeSync(2, 'carried on');
+      process.exit(0);
+    };
+    ${body}
+    `
+  );
+
+  return new Promise((resolvePromise, reject) => {
+    const child = spawn(process.execPath, [file], { stdio: ['ignore', 'ignore', 'pipe'] });
+    let stderr = '';
+    let sent = false;
+    child.stderr.on('data', (d) => {
+      stderr += d;
+      if (!sent && stderr.includes('blocked')) {
+        sent = true;
+        child.kill(signal);
+        writeFileSync(marker, '');
+      }
+    });
+    child.on('error', reject);
+    child.on('close', (code, died) => resolvePromise({ code, signal: died, stderr }));
+  });
+}
+
+const spinner = `const s = components.createSpinner({ terminal }); s.start('x');`;
+
+/** Everything that draws through a terminal and gives it back, blocked while it holds it. */
+const USERS: [string, string][] = [
+  ['spinner', `${spinner} block(); s.stop(); carryOn();`],
+  [
+    'progress',
+    `const p = components.createProgress({ terminal, total: 2 }); p.tick(); block(); p.done(); carryOn();`,
+  ],
+  [
+    'tasks',
+    `await components.tasks([{ title: 'a', task: () => block() }], { terminal }); carryOn();`,
+  ],
+  [
+    'multi-progress',
+    `const m = components.createMultiProgress({ terminal }); m.add({ total: 2 }); block(); m.done(); carryOn();`,
+  ],
+  [
+    'prompt',
+    `setImmediate(() => stdin.write('a\\r'));
+    await components.textPrompt({ message: 'q', terminal, validate: () => { block(); } });
+    carryOn();`,
+  ],
+  [
+    'runApp',
+    `await runApp(() => {
+      const app = useApp();
+      setTimeout(() => { block(); app.exit(0); }, 10);
+      return text('x');
+    }, { terminal }).exited;
+    carryOn();`,
+  ],
+  // released while the loop is reading, where one turn comes before the next read
+  [
+    'a file read callback',
+    `const { readFile } = await import('node:fs');
+    readFile(process.argv[1], () => { terminal.hideCursor(); block(); terminal.showCursor(); carryOn(); });`,
+  ],
+  ['createTerminal', `terminal.setRawMode(true); block(); terminal.setRawMode(false); carryOn();`],
+];
+
 const SHOW = '\u001b[?25h';
 const HIDE = '\u001b[?25l';
 
@@ -130,6 +238,62 @@ describe.skipIf(windows)('restoring in a real process', () => {
     },
     30000
   );
+
+  describe.each<NodeJS.Signals>(['SIGINT', 'SIGTERM', 'SIGHUP'])(
+    'a %s caught during synchronous work and dropped by the teardown after it',
+    (signal) => {
+      it.each(USERS)(
+        'should still end a program using %s',
+        async (name, body) => {
+          const ended = await interrupt(`${name}-${signal}`, body, signal);
+
+          expect(ended.stderr).to.not.contain('carried on');
+          expect(ended.signal).to.equal(signal);
+        },
+        30000
+      );
+    }
+  );
+
+  // nothing is left for the loop to do, so only the wait itself gives the signal a turn
+  it('should die of a signal when the program ends right after the spinner stops', async () => {
+    const ended = await interrupt('natural', `${spinner} block(); s.stop();`, 'SIGINT');
+
+    expect(ended.signal).to.equal('SIGINT');
+  }, 30000);
+
+  it('should leave a signal to a host that listens for it', async () => {
+    const ended = await interrupt(
+      'host',
+      `process.on('SIGINT', () => writeSync(2, 'host heard '));
+      ${spinner} block(); s.stop(); carryOn();`,
+      'SIGINT'
+    );
+
+    expect(ended.stderr).to.contain('host heard carried on');
+    expect(ended.code).to.equal(0);
+  }, 30000);
+
+  // a referenced `setImmediate` set from `beforeExit` brings `beforeExit` round again
+  it('should let a program end whose beforeExit listener draws', async () => {
+    const file = fixture(
+      'before-exit.mjs',
+      `
+      import { createTerminal } from <TERMINAL>;
+      const terminal = createTerminal({ isTTY: true });
+      let rounds = 0;
+      process.on('beforeExit', () => {
+        if (++rounds > 5) process.exit(9);
+        terminal.hideCursor();
+        terminal.showCursor();
+      });
+      `
+    );
+
+    const { code } = await run(file);
+
+    expect(code).to.equal(0);
+  }, 30000);
 
   it('should leave raw mode behind on a signal', async () => {
     const file = fixture(

@@ -560,3 +560,41 @@ is the vocabulary and the probe, the framing that makes a reply recognisable is
   `terminal.height` answers with no terminal to ask. `isStreamGone()` is also exported
   from `./output`, where it stays (SIG-1115, decision 8), so its existing paragraph under
   `sigil/terminal` is SIG-1226's to move and was left as it was.
+
+- **The signal listeners come off two turns of the loop after the last thing is restored,
+  and not at once (SIG-1447).** Node catches a signal as it arrives and hands it to the
+  listeners on a later turn. One that has none by then is dropped, and the default action
+  is already replaced, so a `SIGINT`, `SIGTERM` or `SIGHUP` that came during the
+  synchronous work in front of a `spinner.stop()` did nothing at all. `progress()`,
+  `tasks()`, multi-progress, a prompt (from its `validate`) and `runApp()` were reproduced
+  the same way, since all of them end in `syncRestore()` or `restore()`; raw mode only
+  keeps a typed Ctrl-C from being a signal, not a `kill`. The API is synchronous, so
+  nothing can be awaited. Where a terminal's listener is the last one on a signal it is
+  replaced, before it comes off, by one that restores nothing and only raises the signal
+  again, and that one is dropped two `setImmediate` turns later. Two, since one set while
+  the loop is reading I/O runs before it has read again, and each release starts them
+  over. It is one per process and signal rather than the terminal's own left on, so that
+  terminals made and released in a loop do not pile up to Node's ten-listener warning.
+  Nothing is added where somebody else listens: Node has somebody to deliver to, and the
+  host decides as before. `exit` still comes off at once. `onSignal()` drops the
+  replacement before it counts listeners, or a host that released the terminal from its
+  own `once` listener would leave a re-raise that never happens.
+
+  **What this does not close.** `process.exit()` leaves no turn, so a signal caught before
+  it is lost. The wait's `setImmediate` is referenced, so that a program ending right after
+  `stop()` still takes the turns and dies of the signal, **except** where the process has a
+  `beforeExit` listener: a referenced one set from there brings `beforeExit` round again,
+  so a listener that draws would never let the process end, and with one present the wait
+  is unreferenced and a program with nothing else to do ends without it. A signal that
+  arrives **after** `stop()`, in the same synchronous stretch, is now answered when the
+  stretch ends rather than at once: that is the price of listening at all, and it is what
+  happens while the spinner is up: an `execSync()`, a `spawnSync()` or a long loop right
+  after `stop()` is deaf to Ctrl-C and `kill` until it returns, and one that never returns
+  takes a `SIGKILL`. An unreferenced wait does not wake the loop either, so with a
+  `beforeExit` listener the two turns are the next two things that wake it, and the
+  replacement can stay a long while in an idle program. It only raises the signal again,
+  so what that costs is the count. And a listener a host adds during the two turns counts
+  one more than it did. `editorPrompt()`'s and `spawnInEmulator()`'s own listeners have the
+  shape this had and are not changed here. Covered by `a signal dropped by a terminal that
+  stopped listening at once` in `test/terminal/terminal.test.ts` and, in real processes
+  blocked until the signal has been sent, by `test/terminal/signals.test.ts`.

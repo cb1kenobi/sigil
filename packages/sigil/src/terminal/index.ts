@@ -62,6 +62,98 @@ export const DEFAULT_HEIGHT: number = 24;
 /** The signals a terminal restores itself on. */
 const SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
 
+/**
+ * The listeners that stay on one process's signals for two turns of the event loop after
+ * the last terminal's own has come off.
+ *
+ * Node catches a signal as it arrives and hands it to the listeners on a later turn, and
+ * one that has none by then is dropped, with the default action already replaced. So a
+ * terminal that stops listening at once loses a Ctrl-C that came during the synchronous
+ * work in front of a `spinner.stop()`, and the program carries on (SIG-1447).
+ *
+ * Held for the process rather than by the terminal, so that any number of terminals
+ * released in one turn leave one listener a signal behind and not one each.
+ */
+interface Held {
+  readonly handlers: Map<string, () => void>;
+  wait?: ReturnType<typeof setImmediate>;
+}
+
+const held = new WeakMap<ProcessLike, Held>();
+
+/** Raises a signal again when nothing is listening for it, so that its default happens. */
+function reraise(proc: ProcessLike, signal: string): void {
+  if (proc.listenerCount?.(signal) === 0) {
+    proc.kill?.(proc.pid as number, signal);
+  }
+}
+
+/** Takes the process's held listener off a signal, if there is one. */
+function dropHeld(proc: ProcessLike, signal: string): void {
+  const handlers = held.get(proc)?.handlers;
+  const handler = handlers?.get(signal);
+  if (handler) {
+    handlers?.delete(signal);
+    proc.removeListener(signal, handler);
+  }
+}
+
+/**
+ * Listens for a signal in a terminal's place, restoring nothing.
+ *
+ * Only called where the terminal's listener is the one there is, so an entry already
+ * here is one something else took off the process, and is written over.
+ */
+function holdSignal(proc: ProcessLike, signal: string): void {
+  let state = held.get(proc);
+  if (!state) {
+    held.set(proc, (state = { handlers: new Map() }));
+  }
+  const handlers = state.handlers;
+  const handler = (): void => {
+    // dropped by a terminal that was handed the same signal first, which decided
+    if (handlers.get(signal) === handler) {
+      dropHeld(proc, signal);
+      reraise(proc, signal);
+    }
+  };
+  handlers.set(signal, handler);
+  proc.on(signal, handler);
+}
+
+/**
+ * Starts the two turns over, after which the held listeners come off.
+ *
+ * Two, because a `setImmediate` set while the loop is reading I/O runs before the loop
+ * has read again. Each release starts them over, since a signal may have come since the
+ * one before.
+ */
+function releaseHeld(proc: ProcessLike): void {
+  const state = held.get(proc);
+  if (!state || state.handlers.size === 0) {
+    return;
+  }
+
+  const turn = (then: () => void): void => {
+    state.wait = setImmediate(then);
+    // a referenced one lets a program that is about to run out of work take a last turn,
+    // and die of the signal. It would also bring `beforeExit` round again, so a listener
+    // there that draws something would never let the process end
+    if ((proc.listenerCount?.('beforeExit') ?? 0) > 0) {
+      state.wait.unref?.();
+    }
+  };
+
+  clearImmediate(state.wait);
+  turn(() =>
+    turn(() => {
+      for (const signal of state.handlers.keys()) {
+        dropHeld(proc, signal);
+      }
+    })
+  );
+}
+
 /** Only what a terminal actually asks of an output stream. */
 export interface OutputStream {
   columns?: number;
@@ -326,7 +418,9 @@ export interface Terminal {
  * should not acquire signal handlers by importing a module, so the `exit` and
  * signal listeners are attached the first time there is something to put back --
  * a hidden cursor, raw mode, a live claim -- and removed again once there is
- * not.
+ * not. A signal nothing else listens for keeps one listener for two turns of the
+ * event loop after that, so that one which arrived during synchronous work still
+ * ends the process. `process.exit()` leaves no turn, and loses it.
  *
  * @param opts - The streams to wrap and where to read the size from.
  * @returns The terminal.
@@ -462,9 +556,9 @@ export function createTerminal(opts: TerminalOptions = {}): Terminal {
     // have: our own listeners are gone by now, so if nothing else is waiting on
     // it, re-raising gets the default
     detachRestore();
-    if (proc.listenerCount?.(signal) === 0) {
-      proc.kill?.(proc.pid as number, signal);
-    }
+    // the listener left behind for a later turn would read as somebody else's
+    dropHeld(proc, signal);
+    reraise(proc, signal);
   }
 
   const signalHandlers = new Map<string, () => void>();
@@ -491,9 +585,16 @@ export function createTerminal(opts: TerminalOptions = {}): Terminal {
 
     proc.removeListener('exit', onExit);
     for (const [signal, handler] of signalHandlers) {
+      // the replacement goes on before ours comes off: with no listener even for a
+      // moment, Node discards what it has caught. Where somebody else listens there
+      // is nothing to replace
+      if (proc.listenerCount?.(signal) === 1) {
+        holdSignal(proc, signal);
+      }
       proc.removeListener(signal, handler);
     }
     signalHandlers.clear();
+    releaseHeld(proc);
   }
 
   /**
