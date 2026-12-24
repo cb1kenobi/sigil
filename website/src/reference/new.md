@@ -18,19 +18,22 @@ sigil new [options] [project-name]
 
 | Argument | Type | Description |
 | --- | --- | --- |
-| `[project-name]` | `string` | The directory to create, which is also the app name |
+| `[project-name]` | `string` | The package name, which may be scoped; the directory and executable are named after it |
 
 ## Options
 
 | Option | Type | Description |
 | --- | --- | --- |
-| `--cwd [dir]` | `string` | Where to create it, defaulting to the working directory |
+| `--bin [name]` | `string` | What the executable is called, defaulting to the name without its scope |
+| `--cwd [dir]` | `string` | The directory to create it in, defaulting to the working directory |
+| `--dir [path]` | `string` | Exactly the directory to create it in |
 | `--lang [js\|ts]` | `string` | Which language the app is written in |
 | `--linter [oxlint\|eslint\|biome\|none]` | `string` | Which linter to set up |
 | `--no-git` | `bool` | Do not run git init |
-| `--pm [pnpm\|vlt\|npm]` | `string` | Which package manager to set the app up with |
+| `--pm [pnpm\|vlt\|npm\|bun\|yarn]` | `string` | Which package manager to set the app up with |
 | `--no-install` | `bool` | Do not install dependencies |
 | `--layout [single\|multi]` | `string` | One command (single) or a commands directory (multi) |
+| `--no-workspace` | `bool` | Make a standalone project, even inside a monorepo |
 | `--syntax [jsx\|ui]` | `string` | Which template syntax the full-screen app is written in: jsx, or ui for the Sigil UI template |
 | `--no-tui` | `bool` | Do not include a full-screen app, and do not ask |
 | `--tui` | `bool` | Include a full-screen app, launched from the app itself |

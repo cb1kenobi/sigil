@@ -20,7 +20,7 @@
  *
  * The walk **stops at a boundary, inclusive**: the nearest directory that holds a `.git` (a
  * directory, or the file a worktree or a submodule has), a `pnpm-workspace.yaml`, or a
- * `package.json` with `workspaces` -- a repository's top, or a workspace's root, which is
+ * `package.json` with `workspaces`, or a `vlt.json` with them -- a repository's top, or a workspace's root, which is
  * where the lockfile of everything under it is. A `.git` with a workspace root above it is
  * **not** a boundary, because a submodule or a clone checked into a workspace is a member of it
  * and its lockfile is at that root: the walk goes on to the workspace root and stops there. It
@@ -130,23 +130,41 @@ function declared(manifest: Record<string, unknown> | undefined): Installer | un
   return typeof field === 'string' ? known(field.split('@')[0]) : undefined;
 }
 
-/** What the lockfiles in a directory say, or its `pnpm-workspace.yaml` when there is none. */
+/** The `workspaces` of a directory's `vlt.json`, or `undefined`: vlt's own workspace file. */
+export function vltWorkspaces(directory: string): unknown {
+  try {
+    const config: unknown = JSON.parse(readFileSync(join(directory, 'vlt.json'), 'utf8'));
+    return (config as { workspaces?: unknown } | null)?.workspaces ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * What the lockfiles in a directory say, or, when there is none, the file only one manager
+ * writes: vlt's `vlt.json` with workspaces, or a `pnpm-workspace.yaml`.
+ */
 function locked(directory: string): Installer | undefined {
   return (
     LOCKFILES.find(([file]) => isFile(join(directory, file)))?.[1] ??
-    // no lockfile yet: a workspace that has not been installed is still pnpm's
-    (isFile(join(directory, 'pnpm-workspace.yaml')) ? 'pnpm' : undefined)
+    // no lockfile yet: a workspace that has not been installed still says whose it is
+    (vltWorkspaces(directory) !== undefined
+      ? 'vlt'
+      : isFile(join(directory, 'pnpm-workspace.yaml'))
+        ? 'pnpm'
+        : undefined)
   );
 }
 
 /** Whether a directory is a workspace's root, which is where the lockfile of every member is. */
-function isWorkspaceRoot(
+export function isWorkspaceRoot(
   directory: string,
-  manifest: Record<string, unknown> | undefined
+  manifest: Record<string, unknown> | undefined = manifestOf(directory)
 ): boolean {
   return (
     isFile(join(directory, 'pnpm-workspace.yaml')) ||
-    (manifest?.workspaces !== undefined && manifest.workspaces !== null)
+    (manifest?.workspaces !== undefined && manifest.workspaces !== null) ||
+    vltWorkspaces(directory) !== undefined
   );
 }
 
@@ -189,21 +207,11 @@ function same(dir: string, home: string): boolean {
 }
 
 /**
- * The directories an app's package manager is read from: the app's own, then each one above it
- * up to a boundary (inclusive) or short of the home directory, whichever is nearer -- except that
- * an app in the home directory reads it and stops there. A workspace root is a boundary, and so
- * is a `.git` with no workspace root above it short of the home directory. The file system root
- * is among them when it is a workspace root or holds a `.git`, and is left out when it is
- * neither, unless it is the app's own directory.
- *
- * @param app - The app.
- * @returns Each directory with its manifest, which the boundary check had to read anyway.
+ * The part of an app's ancestors that is below the home directory: the home directory is kept
+ * only when it is the app's own, and ends the list.
  */
-function* managedDirectories(
-  app: AppRoot
-): Generator<{ dir: string; manifest: Record<string, unknown> | undefined }> {
+function belowHome(dirs: readonly string[]): string[] {
   const home = homeDirectory();
-  const dirs = [...ancestorsOf(app)];
   // home's kernel path, once: same() asks again for each ancestor, and home does not change
   const homeKey =
     home === undefined
@@ -214,7 +222,36 @@ function* managedDirectories(
   // the home directory, by its index, which only the app's own directory may be and be read.
   // asked before the root, so a root that is home is not probed
   const end = homeKey === undefined ? -1 : dirs.findIndex((dir) => same(dir, homeKey));
-  const within = end === -1 ? dirs : dirs.slice(0, Math.max(end, 1));
+  return end === -1 ? [...dirs] : dirs.slice(0, Math.max(end, 1));
+}
+
+/**
+ * Whether a directory is inside a git repository: it or one above it holds a `.git`, short of
+ * the home directory, so a dotfiles repository there does not count.
+ *
+ * @param app - The directory.
+ * @returns Whether there is one.
+ */
+export function inRepository(app: AppRoot): boolean {
+  return belowHome([...ancestorsOf(app)]).some((dir) => existsSync(join(dir, '.git')));
+}
+
+/**
+ * The directories an app's package manager is read from: the app's own, then each one above it
+ * up to a boundary (inclusive) or short of the home directory, whichever is nearer -- except that
+ * an app in the home directory reads it and stops there. A workspace root is a boundary, and so
+ * is a `.git` with no workspace root above it short of the home directory. The file system root
+ * is among them when it is a workspace root or holds a `.git`, and is left out when it is
+ * neither, unless it is the app's own directory.
+ *
+ * @param app - The app.
+ * @returns Each directory with its manifest, which the boundary check had to read anyway.
+ */
+export function* managedDirectories(
+  app: AppRoot
+): Generator<{ dir: string; manifest: Record<string, unknown> | undefined }> {
+  const dirs = [...ancestorsOf(app)];
+  const within = belowHome(dirs);
 
   for (const [index, dir] of within.entries()) {
     const manifest = manifestOf(dir);

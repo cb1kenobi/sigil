@@ -185,6 +185,30 @@ bytes are copied as they are and never signed again, so an addon keeps whatever 
 shipped with. The cache is never cleaned: the files are small, and removing one that another
 copy of your app is loading is the worse bug.
 
+### Running as root over another user's cache
+
+The hash is checked first and the file is loaded by its path afterwards, so whoever can write
+to the cache directory can swap the file in between. Normally that is the user running the
+binary, who could change the program's behavior anyway. It matters when one user runs the
+binary over another's cache, such as `root` with that user's `HOME`: **doing that trusts
+that user**, who can get their own code loaded as root.
+
+`sudo` can keep your `HOME`, as the default setup on macOS does, and the binary then uses
+your cache. To keep it out, set `XDG_CACHE_HOME` to a directory that only root can write
+to, which wins over `HOME`:
+
+```sh
+sudo env XDG_CACHE_HOME=/var/cache/mycli mycli
+```
+
+It has to be an absolute path, since a relative one is ignored. `sudo -H` sets `HOME` to
+root's own, which is enough only when `XDG_CACHE_HOME` is not also carried into the root
+environment, as `sudo -E` carries it.
+
+On Windows an elevated run by your own account uses the same `%LOCALAPPDATA%` as the rest of
+your programs, so any of them can reach the file it loads. Setting `XDG_CACHE_HOME` to a
+directory that only administrators can write to avoids that too.
+
 ### Package for another target
 
 A package manager installs the optional dependencies of the machine it runs on and skips the

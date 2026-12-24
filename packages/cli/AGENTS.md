@@ -6181,8 +6181,8 @@ people's software and will move.
   writes depends on the exact version -- see the entry on a linter being run, below.
 - **Where it goes and what it is called are two questions, so they are two
   inputs.** The argument is validated as an npm package name -- it is the app's
-  name and its `bin` as well as its directory -- so it can never hold a
-  separator, which made `sigil new ~/projects/my-cli` an error rather than a
+  name, and without its scope its `bin` and its directory -- so it can never be a
+  path, which made `sigil new ~/projects/my-cli` an error rather than a
   location. It also left an `isAbsolute(name)` branch that could not be reached,
   because the name check runs first and refuses every absolute path: a branch
   that reads as support for a feature and cannot run is the same failure a
@@ -6401,8 +6401,9 @@ people's software and will move.
   and installed on purpose. **Run by `create`, the manager that ran it comes
   first** (SIG-1431): `@ttylabs/create-sigil` passes it in, so `npm create`
   preselects npm over pnpm. `sigil new` itself still does not read the variable.
-  A single installed manager outranks it, and `--pm` beats all of it, which is
-  also what makes the rule testable: the suite owns `PATH` and hands the command a directory of
+  A single installed manager outranks it, and `--pm` beats all of it outside a
+  workspace (inside one see "`sigil new` in a monorepo"), which is also what makes
+  the rule testable: the suite owns `PATH` and hands the command a directory of
   fakes, because asking the machine would make the answer depend on what happens
   to be installed on it -- different on every laptop and on each of CI's nine
   combinations.
@@ -6911,6 +6912,74 @@ people's software and will move.
   `package.runtime` above records: the workflow names `--runtime bun` on its own
   command line, because CI cannot be asked. The `package` script's comment in the
   manifest said the same wrong thing and was corrected with it.
+
+### `sigil new` in a monorepo (SIG-1430)
+
+Run in a workspace, `new` makes a package of it. The root is found by the walk
+`package-manager.ts` already has, shared and not copied, so `new`, the install
+line `checkRuntime()` prints and the build agree on where a workspace starts.
+That made a `vlt.json` with `workspaces` a workspace root for all of them. Any
+`pnpm-workspace.yaml` is one too, one holding only settings included;
+`--no-workspace` is the way past. Outside a workspace the same answers write the
+same bytes and print the same summary as before this, except that nothing runs
+`git init` inside a repository.
+
+**The member globs were measured, not recalled** (pnpm 12.29, npm 12.2.3, Bun
+1.5.0, vlt 1.10.1). All four ignore a trailing `/` and a leading `./`, and a
+wildcard names no dot directory and no `node_modules`. A `!` glob excludes
+wherever it stands, except that npm, Bun and vlt let a later glob naming the
+directory itself put it back. vlt's `**` stops at a package. Braces and classes
+are not evaluated: membership is then "unknown", which is said, and the file is
+not edited. vlt reads `vlt.json`, then `package.json`, then
+`pnpm-workspace.yaml`, and `vlt install` may itself move `package.json`'s list
+into `vlt.json`.
+
+**`pnpm-workspace.yaml` is edited by adding one line, and there is no YAML
+parser here.** `yaml` is a devDependency only, and re-printing a document risks
+its comments. The reader takes a block list, reads but does not edit a list on
+one line, and refuses anchors, aliases, tags, merge and explicit keys, two
+documents, lone carriage returns and anything indented further; what it does not edit is printed as the line to add.
+The tests check each edit against `yaml`. The edit is atomic, read back, and
+undone if the directory is still not covered. It happens after the files are
+written, so a scaffold that fails never has a workspace file to restore, and
+everything that can be refused is refused before either.
+
+**Nothing is guessed without a terminal.** `--yes` takes a directory the globs
+cover, or the only place a `dir/*` or `dir/**` glob offers when run at the root
+or inside a package, and never `cli/`. Without `--yes` a run with no terminal
+does not edit the workspace file. npm, Bun and Yarn
+are refused where `package.json` has no `workspaces`: the root is another
+manager's, and adding the list would give the repository a second one. A manager
+nothing names is asked about, and
+under `--yes` refused when several are installed. A directory a `!` glob
+excludes is refused as soon as it is known, before the other questions, and at
+the prompt when it is typed there, and is never one of the places offered; the
+glob is not removed. `--dir` and `--cwd` are taken
+at their word, inside another package included; only the offered places avoid
+that. `--pm` accepts `bun` and `yarn` only to name what a workspace uses.
+
+**Three names.** The package name may be scoped. The directory and the bin are
+it without the scope, and `--bin` changes the bin, which is asked about only
+when it would be `cli`. The bin names everything a user types or a file is
+called after (the schema, `dist/<bin>.mjs`, tests, config); the package name is
+the manifest's `name` and the titles of `README.md` and `AGENTS.md`. The reserved
+`extension` names are a rule about the bin.
+
+**What a member is not given.** No repository, no `packageManager`, no
+`.github/`, which GitHub reads only at the root, and no linter setup when the
+root has a linter's or a formatter's config, unless `--linter` was typed. A
+typed `biome` under a root `biome.json` or `biome.jsonc` gets `"root": false`,
+whatever other linter's config is beside it.
+
+**The install is one, at the root.** Yarn is never run, so its commands are
+unmeasured, and Plug'n'Play is refused. A package that did not become a member
+is not installed. A standalone project inside a workspace needs help from two
+managers: pnpm installs with `--ignore-workspace`, and vlt installs the outer
+root unless the project has a `vlt.json` of its own, so it is given `{}`.
+
+The four real managers were run by hand against packed tarballs: install, dev,
+type-check, test, build and a `workspace:` dependency on a sibling. The suite
+needs no network and no manager: `new-workspace.test.ts`.
 
 ### The registry: what `sigil add` copies
 
@@ -9544,6 +9613,25 @@ about what a valid app is would be the worse half of the feature.
   directory gets a `CLIError` naming the addon, because a fresh temp directory
   per run is the thing the ticket ruled out and a shared one is a place another
   user can plant a file.
+
+  **The check and the load are two steps, and that is an accepted limit
+  (SIG-1417).** `extractAddon()` hashes a file already in the cache, or writes
+  the embedded bytes there, and `loadAddon()` then hands the path to
+  `process.dlopen()`, which takes a path and nothing else, so whoever can
+  write to the cache directory can swap the file in between. That is ordinarily
+  the user running the binary, who needs no race. It crosses a boundary only
+  when one user runs the binary over another's cache, such as root with that
+  user's `HOME`, and then root trusts that user: in the review that found it, a
+  swapped library loaded in 39 of 60 starts. Chris's call is to accept and
+  document it, with no change to how an addon is extracted or loaded. The way
+  out the ticket offered was to extract to a private directory for that run
+  when root meets a cache root does not own, which departs from the rule above
+  against a temporary directory and fails where `/tmp` is mounted `noexec`.
+  What a user does about it is in `packages/sigil/docs/native-addons.md`: an
+  `XDG_CACHE_HOME` only root can write to. **Do not "fix" this** with a second
+  check after the load, which runs after the library's own code has, or with an
+  owner test that refuses the directory, which changes how an addon is loaded
+  and would stop a plain `sudo` wherever `sudo` keeps `HOME`.
 
   **What is decided and not measured everywhere.** The bytes are copied
   verbatim, never re-signed: an addon that ships signed keeps its signature, an

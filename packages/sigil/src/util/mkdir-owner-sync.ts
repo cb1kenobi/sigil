@@ -19,31 +19,31 @@ interface MkdirOwnerOptions extends MakeDirectoryOptions {
 export function mkdirOwnerSync(dest: string, opts: MkdirOwnerOptions = {}): void {
   dest = resolve(dest);
 
-  let { gid, uid } = opts;
+  const { gid, uid } = opts;
   const applyOwner = !!process.getuid && process.getuid() === 0;
   let origin: string | undefined;
   let originStats: Stats | undefined;
 
   if (applyOwner) {
     // the deepest directory that already exists is the last one this call did not
-    // make, so it is both where an owner is read from when the caller named none
-    // and where what is given away has to stop. It was only looked for in the
-    // first case; the second was given the file system root instead, which is no
-    // ceiling at all -- that pass climbed until it met a directory already owned
-    // by the target, so `mkdirOwnerSync('/var/lib/app/cache', { uid, gid })` run
-    // as root handed `/var` away along with what it had just made
+    // make, so it is where what is given away has to stop, and where an owner is
+    // read from when the caller named none and nothing below it turns out to be
+    // there already. It was once only looked for to read an owner; a named one was
+    // given the file system root instead, which is no ceiling at all -- that pass
+    // climbed until it met a directory already owned by the target, so
+    // `mkdirOwnerSync('/var/lib/app/cache', { uid, gid })` run as root handed `/var`
+    // away along with what it had just made
     //
     // `0` is root's uid and gid, and it is falsy: `uid && gid` read a caller
     // asking for group `0` -- `wheel`, and the group of every ancestor under
     // `/var` -- as a caller who asked for nothing, and `gid ||= st.gid` then put
     // the same `0` back. Whether an owner was given is a question about
-    // `undefined`, so that is what is asked
+    // `undefined`, so `makeOwned()` asks it with `??`
     for (origin = dest; ;) {
       try {
+        // a link is passed over here and followed by `makeOwned()`
         const st = lstatSync(origin);
         if (st.isDirectory()) {
-          gid ??= st.gid;
-          uid ??= st.uid;
           originStats = st;
           break;
         }
@@ -69,7 +69,7 @@ export function mkdirOwnerSync(dest: string, opts: MkdirOwnerOptions = {}): void
   // The umask still applies, and a caller's own `mode` replaces this one
   const options = { mode: 0o777, recursive: true, ...opts };
 
-  if (originStats && uid !== undefined && gid !== undefined) {
+  if (originStats) {
     makeOwned(dest, { path: origin!, stats: originStats }, { gid, uid }, options);
   } else {
     mkdirSync(dest, options);
@@ -84,7 +84,10 @@ interface Level {
 
 /**
  * Makes each missing directory below `origin` and gives the ones this call made
- * to the owner.
+ * to the owner: the one the caller named, and for what the caller left out, the
+ * one of the nearest directory above that this call did not make. A link found on
+ * the way is followed, so that is the directory the new one is physically in and
+ * not the one the link is in (SIG-1437).
  *
  * The owner is set on an open descriptor, never by path: whoever owns a directory
  * on the way can replace it with a symlink, and a `chown` by path follows one in
@@ -96,7 +99,7 @@ interface Level {
 function makeOwned(
   dest: string,
   origin: Level,
-  owner: { gid: number; uid: number },
+  owner: { gid?: number; uid?: number },
   options: MakeDirectoryOptions
 ): void {
   const paths: string[] = [];
@@ -107,7 +110,9 @@ function makeOwned(
   const above = [origin];
   // every descriptor is closed, whether or not what it names is given away
   const opened: number[] = [];
-  const made: { fd: number; stats: Stats }[] = [];
+  const made: { fd: number; stats: Stats; gid: number; uid: number }[] = [];
+  // the deepest directory on the way that was there already
+  let from = origin.stats;
   let intact = true;
 
   try {
@@ -133,7 +138,8 @@ function makeOwned(
 
       try {
         if (!isNew) {
-          above.push({ path, stats: lstatSync(path) });
+          from = statSync(path);
+          above.push({ path, stats: from });
           continue;
         }
 
@@ -145,7 +151,7 @@ function makeOwned(
         const stats = fstatSync(fd);
         intact = above.every(isUnmoved) && stats.uid === (process.geteuid?.() ?? 0);
         if (intact) {
-          made.push({ fd, stats });
+          made.push({ fd, stats, gid: owner.gid ?? from.gid, uid: owner.uid ?? from.uid });
           above.push({ path, stats });
         }
       } catch {
@@ -155,10 +161,10 @@ function makeOwned(
 
     // the group is asked about as well as the owner: a directory just made as
     // root is root's, so `{ uid: 0, gid: 1000 }` matches on `uid` alone
-    for (const { fd, stats } of made) {
-      if (stats.uid !== owner.uid || stats.gid !== owner.gid) {
+    for (const { fd, stats, gid, uid } of made) {
+      if (stats.uid !== uid || stats.gid !== gid) {
         try {
-          fchownSync(fd, owner.uid, owner.gid);
+          fchownSync(fd, uid, gid);
         } catch {
           break;
         }
@@ -171,8 +177,8 @@ function makeOwned(
   }
 }
 
-/** Whether a path still names the directory it did. */
+/** Whether a path still leads to the directory it did, through any link. */
 function isUnmoved({ path, stats }: Level): boolean {
-  const now = lstatSync(path);
+  const now = statSync(path);
   return now.dev === stats.dev && now.ino === stats.ino;
 }

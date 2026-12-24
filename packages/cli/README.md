@@ -21,6 +21,30 @@ npm i -D @ttylabs/cli                      # add the toolchain to an existing on
 Both give you the `sigil` command. `sigil new` takes the directory to create as its
 argument and asks about the rest; [Getting started](https://github.com/cb1kenobi/sigil/blob/main/packages/sigil/docs/getting-started.md) walks through what it writes.
 
+## Add a CLI to a monorepo
+
+Run `sigil new` anywhere in a pnpm, npm, vlt, Bun or Yarn workspace and the app is made as a
+package of it:
+
+```sh
+sigil new @acme/cli                              # asks where, and what the executable is called
+sigil new @acme/cli --dir apps/cli --bin acme --yes
+```
+
+- **Where.** A directory the member globs cover is used as it is. From the root, or from inside
+  another package, you choose among the places the globs name; `--yes` takes the only one.
+  `--dir` names the directory outright, relative to where you are, and `--cwd` names its parent.
+- **Three names.** The package is the argument, which may be scoped. The directory is the name
+  without its scope, and so is the executable unless `--bin` says otherwise.
+- **The workspace file.** If the globs do not cover the directory, it is added to `packages` in
+  `pnpm-workspace.yaml` or `workspaces` in `package.json` or `vlt.json`, after asking (`--yes`
+  allows it). A list this cannot edit safely is left alone and the line to add is printed.
+- **What the root already does.** The package gets no repository, `packageManager` or GitHub
+  workflows of its own, and no linter setup when the root has one (`--linter` overrides that).
+- **Install** runs once, at the root, with the workspace's manager. Yarn is never run: the command
+  is printed. Yarn Plug'n'Play is not supported.
+- `--no-workspace` makes a standalone project instead.
+
 ## Commands
 
 | Command                    | What it does                                                                                                                                                     |

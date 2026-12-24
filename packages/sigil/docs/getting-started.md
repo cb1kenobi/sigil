@@ -61,6 +61,10 @@ With pnpm, the lines above read `pnpm run dev --help`, and the commands below
 that use `npm run` are `pnpm run` too, without the `--` before the arguments.
 Pass `--pm npm` to see exactly the output shown here.
 
+In a monorepo the same command adds a package to the workspace instead: it uses the workspace's
+package manager, installs from the root, and leaves to the root what belongs there. See
+[Add a CLI to a monorepo](https://github.com/cb1kenobi/sigil/blob/main/packages/cli/README.md#add-a-cli-to-a-monorepo).
+
 ## What you got
 
 ```
