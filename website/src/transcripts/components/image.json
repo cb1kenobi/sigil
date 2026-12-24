@@ -16,6 +16,12 @@
         "type": "number"
       },
       {
+        "description": "The most pixels a PNG may declare, passed to `decodePng()`, which refuses a larger one before decoding it and defaults to 2^26. It bounds the decode of bytes only: RGBA is already in memory and is not checked.",
+        "name": "maxPixels",
+        "optional": true,
+        "type": "number"
+      },
+      {
         "description": "How many columns to draw it in. With no `height`, the height follows from the picture's proportions. Defaults to the picture's own width in pixels, or to the room it was offered where that is less.",
         "default": "the picture's own width in pixels",
         "name": "width",

@@ -1541,6 +1541,16 @@ it. An empty `Map` is refused and an empty typed array with it, which is the one
 place the answer depends on the data: a `Map` is `{}` whether or not it has
 entries, where a typed array with bytes in it is written as an object of indices.
 
+### Control and bidi characters are escaped
+
+`JSON.stringify` leaves `DEL`, the C1 controls and the bidi controls raw, and a
+file name in a result can hold one: U+009B starts an escape sequence on some
+terminals, and U+202E reverses the text drawn after it. The built-in `json`
+writes U+007F to U+009F and U+061C, U+200E, U+200F, U+202A to U+202E and U+2066
+to U+2069 as `\uXXXX` escapes, in keys as well as values, so what a program
+parses is the same. Everything else stays as it is: a joined emoji prints whole,
+and so do U+2028 and U+2029. An app's own serializer writes what it writes.
+
 ### Both spellings, and why
 
 `--json` is sugar for `--format json`. Two spellings of one thing is something
@@ -3066,7 +3076,9 @@ root-owned config in somebody's home directory. Both are set on the open file
 rather than on its path, so a link swapped in at the temporary name is not
 followed. A config file that is **itself** a symlink is followed, as it is
 without `sudo`: whoever controls that directory can have a `sudo` run write the
-config over the file the link names.
+config over the file the link names. Under `sudo`, a save also fails with
+`ESTALE`, writing nothing, where the directory is moved or re-linked while it is
+being written.
 
 The directory is created if it is not there, with the same
 parent-directory-owner rule.
@@ -7918,6 +7930,9 @@ with a picture fitted into it.
   else, a JPEG included, is the caller's decoder's: hand over
   `{ width, height, data }` with `data` as `width * height * 4` bytes of RGBA. A
   bad file throws when the view is built, not in a frame.
+- **`maxPixels` limits the PNG it will decode.** It goes to `decodePng()`, and
+  so defaults to 2^26 pixels; lower it for a file somebody else supplied. RGBA
+  you pass in is already in memory and is not checked.
 - **It is sized by layout and resampled to the box it got.** It asks for a column
   per pixel across and a row per two pixels down, or for the room offered at the
   picture's proportions where that is less. `width` and `height` ask for a size
@@ -7945,7 +7960,7 @@ class on the element.
 
 `ImageSource` is what `image()` draws: PNG bytes, or the `RgbaImage` a decoder makes.
 `ImageOptions` is its `ImageViewOptions` -- `width`, `height` and `fit`, an `ImageFit` of
-`'contain'`, `'cover'` or `'fill'` -- and the styled options; `imageView()` takes the
+`'contain'`, `'cover'` or `'fill'` -- `maxPixels`, and the styled options; `imageView()` takes the
 `ImageViewOptions` alone.
 
 #### A treemap
@@ -13331,13 +13346,18 @@ A file it cannot read in full throws an `Error` that says why, such as
 get part of an image. The size in IHDR caps how much the image data may
 inflate to, so a small file cannot claim an image that fills the machine's
 memory. An image larger than `maxPixels` is refused before any work is done.
-The default is `MAX_PIXELS`, 2^28 pixels, a 16384 by 16384 image:
+The default is `MAX_PIXELS`, 2^26 pixels, an 8192 by 8192 image. That takes a
+4K or 8K screenshot and a 48-megapixel photo, and refuses a 100-megapixel one.
+Decoding holds about 8 bytes a pixel, and 12 for a 16-bit RGBA file, so an image
+at the default holds about 512 MiB, or 768 MiB. Pass a lower limit for a
+file you did not write:
 
 ```js
 decodePng(bytes, { maxPixels: 4096 * 4096 });
 ```
 
 That object is `DecodePngOptions`, and `maxPixels` is the one option it has.
+`image()` and `imageView()` take it too.
 
 `encodePng()` writes a palette when the image has 256 colours or fewer, using
 the smallest bit depth that fits, with a `tRNS` chunk when any of those colours

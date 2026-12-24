@@ -25,8 +25,12 @@ const { log } = debug('sigil:parser:load-command');
  * command out, which is what a command that is not there is.
  */
 export class GatedOffError extends UsageError {
-  constructor(message: string) {
+  /** The command that was being loaded, as its parent's registry holds it. */
+  readonly command: InternalCommand;
+
+  constructor(message: string, command: InternalCommand) {
     super(message, 'unexpected-argument');
+    this.command = command;
   }
 }
 
@@ -442,7 +446,7 @@ async function loadInChain(
     if (loaded.feature !== undefined) {
       const shown = escapeControls(cmd.name);
       if (gatedOff(loaded.feature, () => `the "${shown}" command`)) {
-        throw new GatedOffError(__`Unexpected argument "${shown}"`);
+        throw new GatedOffError(__`Unexpected argument "${shown}"`, cmd);
       }
     }
 

@@ -11233,10 +11233,11 @@ two packages is one definition in the package both depend on.
   hidden default child is printed there rather than an empty list; no note is printed,
   since the path in the entry says which command it is. The rule is read off the
   `default` entries of the surface, which parses nothing, so a child added by a
-  `parse` hook, or one the walk leaves out (a name nothing can type, a command object
-  a second parent already recorded, or a module that declares a feature which is off),
-  leaves its parent listed. `mcp` refuses
-  such a call in its child; the printed document cannot know. `inputSchema()` still
+  `parse` hook, or one the walk leaves out (a name nothing can type, or a command object
+  a second parent already recorded), leaves its parent listed. `mcp` refuses
+  such a call in its child; the printed document cannot know. A default whose module
+  declares a feature that is off is not one of these: the parse gives it up too
+  (SIG-1441), so naming the parent runs the parent, and its entry is right. `inputSchema()` still
   describes whatever one command it is handed. `sigil reference --skill` lists the
   commands this document lists, so its "Running it" column cannot describe a parent
   whose default child is what runs.

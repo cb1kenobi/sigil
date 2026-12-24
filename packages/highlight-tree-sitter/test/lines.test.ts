@@ -1,5 +1,5 @@
 import { treeSitterHighlighter, type TreeSitterHighlighter } from '../src/index.js';
-import { everything } from './helpers.js';
+import { everything, holdClock } from './helpers.js';
 import { TextArea, type TextAreaCaret } from '@ttylabs/sigil/components';
 import type { Highlighter, HighlightSpan, LineLexer } from '@ttylabs/sigil/components';
 import { box, renderToLines } from '@ttylabs/sigil/element';
@@ -7,7 +7,7 @@ import { createInput } from '@ttylabs/sigil/input';
 import { flush, State } from '@ttylabs/sigil/signals';
 import { createTestTerminal, ctrl, KEYS } from '@ttylabs/sigil/testing';
 import { themedCascade, TOKEN_ROLE } from '@ttylabs/sigil/theme';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Parser, Query } from 'web-tree-sitter';
 
 /**
@@ -17,9 +17,7 @@ import { Parser, Query } from 'web-tree-sitter';
  * through a real area, and what is held to is what it draws and what the parser is asked.
  */
 
-afterEach(() => {
-  vi.restoreAllMocks();
-});
+holdClock();
 
 const WIDTH = 70;
 const ROWS = 40;

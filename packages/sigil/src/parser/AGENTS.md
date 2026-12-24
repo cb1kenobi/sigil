@@ -49,6 +49,19 @@ detection, and the serialized error is `renderError()`'s third form.
   which is also the better answer: a serializer that did I/O could fail half way
   through writing an answer it had already begun.
 
+- **The built-in `json` escapes what acts or reorders, and nothing else**
+  (SIG-1411). `JSON.stringify` leaves `DEL`, C1 and the bidi controls
+  (`\p{Bidi_Control}`: U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to
+  U+2069) raw, so `escapeReorderingJson()` writes them as `\u` escapes over the
+  finished document, keys included, and the parsed value is the same. Chris's
+  call is that joiners, variation selectors and the other invisible characters
+  stay raw, so a joined emoji prints unchanged, which is why it is not
+  `escapeUnsafeJson()`: that one is for a printed schema and escapes all of
+  them. **U+2028 and U+2029 stay raw** for the same rule: they are neither
+  control characters nor bidi controls, and JSON and JavaScript both accept them
+  in a string. An app's own serializer, a `json` of its own included, is not
+  touched.
+
 - **`json` ships and nothing else does.** `JSON.stringify` is free, so the
   zero-dependency constraint is untouched, and `yaml`, `xml`, `csv` and `tsv` are
   the app's to register -- the same division the config stores draw. An entry
@@ -4706,6 +4719,22 @@ every declaration.
   `commandSurface()` catch it and skip the command -- but it is listed until then, and
   `sigil check` and `sigil build` say so. A gated parent gates its subtree; a gated
   `default` command is not dispatched and the root's `run` or help answers.
+- **A `default` gated only by its module is given up after it loads (SIG-1441).** The pass
+  that dispatches it has already chosen it, so `dispatchDefaultCommand()` catches the
+  `GatedOffError` naming that command and takes it back out of `state.contexts`, `state.cmd`
+  and its parent's registry (`CommandRegistry.remove()`), so what runs and what help lists are
+  what an inline gated default gives. No argv token is consumed for it, since a default joins
+  after the walk, and neither a `parse` nor a `subcommandLoaded` hook fires. Its module's
+  `init` hook does run, as it does for an inline declaration, which is built before the gate is
+  asked. The error carries the command so that a gate raised by something a load ran (a hook
+  that calls `main()`) is not taken for the default's. The `adopted` map is left alone: the
+  walk ends there. A spelling the placeholder had taken from a sibling is not handed back; argv
+  has been read by then. The REPL's completer removes a command the same way once its load says
+  it is gated, default or not. Named outright it is still `Unexpected argument`. The `help`
+  command dispatches no default, so where the schema declares features it loads the default of
+  the command it describes and gives it up the same way; `help` then fails over a default
+  module that will not load, as `--help` does. A gated child that is not the default is still
+  listed until it loads, by either.
 - **`sigil build` keeps gated declarations and records their gates, unless it was told to
   settle one.** The tree it bakes carries `feature` for a placeholder or an entry (the ninth
   key of `PLACEHOLDER_KEYS`); the app decides at run time which are on. `sigil check` also

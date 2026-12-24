@@ -136,7 +136,43 @@ export function withoutUnsafe(value: string): string {
  * @returns The same JSON, with nothing in it a terminal acts on or hides.
  */
 export function escapeUnsafeJson(json: string): string {
-  return json.replaceAll(UNSAFE, (char) =>
+  return escapeInJson(json, UNSAFE);
+}
+
+/**
+ * What `--json` may not write raw: the control characters `JSON.stringify()`
+ * leaves alone, `DEL` and C1, and the characters that reorder the text around
+ * them. `\p{Cc}` takes in C0 too, which in serialized JSON is only the line
+ * breaks of its indentation. `\p{Bidi_Control}` is Unicode's own name for the
+ * twelve bidi controls.
+ */
+const REORDERS = /[\p{Cc}\p{Bidi_Control}]/gu;
+
+/**
+ * Serialized JSON with its control and bidi characters written as `\u` escapes
+ * (SIG-1411), for the built-in `json` format.
+ *
+ * Narrower than `escapeUnsafeJson()` on purpose: this is a command's own data,
+ * read by programs and people, so joiners, variation selectors, U+2028 and
+ * U+2029 stay as they are and a joined emoji prints unchanged.
+ *
+ * @param json - Text `JSON.stringify()` wrote.
+ * @returns The same JSON value, with no raw control or bidi character in it.
+ */
+export function escapeReorderingJson(json: string): string {
+  return escapeInJson(json, REORDERS);
+}
+
+/**
+ * Writes every match of a class as a JSON `\u` escape, one per UTF-16 unit,
+ * and hands back the newlines, which are the document's own structure.
+ *
+ * @param json - Text `JSON.stringify()` wrote.
+ * @param unsafe - A global pattern naming what to escape.
+ * @returns The same JSON value.
+ */
+function escapeInJson(json: string, unsafe: RegExp): string {
+  return json.replaceAll(unsafe, (char) =>
     char === '\n'
       ? char
       : Array.from(

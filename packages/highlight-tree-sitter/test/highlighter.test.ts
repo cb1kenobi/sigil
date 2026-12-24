@@ -1,8 +1,10 @@
 import { ERASE, treeSitterHighlighter } from '../src/index.js';
-import { everything, said } from './helpers.js';
+import { everything, holdClock, said } from './helpers.js';
 import { getWasmPath } from 'tree-sitter-wasm';
 import { describe, expect, it, vi } from 'vitest';
 import { Language, Parser, Query } from 'web-tree-sitter';
+
+holdClock();
 
 describe('the highlighter', () => {
   it('should be a synchronous Highlighter once it has resolved', async () => {
@@ -133,9 +135,10 @@ describe('the highlighter', () => {
     // 12,000 characters of unclosed emphasis took 1.8 seconds to read as inline Markdown
     const doc = `# Title\n\n${'*a '.repeat(4000)}\n`;
 
-    const before = performance.now();
+    // `performance.now()` is held, and with it the deadline that would hide a slow read
+    const before = Date.now();
     const tokens = said(doc, highlight(doc, 'md'));
-    const took = performance.now() - before;
+    const took = Date.now() - before;
 
     expect(tokens).toContainEqual(['Title', 'heading']);
     expect(tokens.map(([, token]) => token)).not.toContain('emphasis');

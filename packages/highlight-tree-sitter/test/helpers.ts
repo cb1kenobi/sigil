@@ -1,5 +1,6 @@
 import { treeSitterHighlighter, type TreeSitterHighlighter } from '../src/index.js';
 import type { HighlightSpan } from '@ttylabs/sigil/components';
+import { afterEach, beforeEach, vi } from 'vitest';
 
 let shared: Promise<TreeSitterHighlighter> | undefined;
 
@@ -27,4 +28,21 @@ export function perCharacter(
     out.fill(span.token, span.start, span.end);
   }
   return out;
+}
+
+/**
+ * Holds the clock still in every test of the file that calls it.
+ *
+ * The queries of one call have a deadline, and a read that reaches it says less than a
+ * whole read does. A loaded machine can pause one for that long, so a test of what a
+ * read says has none (SIG-1443). `budget.test.ts` is what holds the deadline.
+ */
+export function holdClock(): void {
+  beforeEach(() => {
+    vi.spyOn(performance, 'now').mockReturnValue(0);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
 }

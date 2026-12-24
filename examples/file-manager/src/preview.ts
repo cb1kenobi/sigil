@@ -45,6 +45,12 @@ export const MAX_TEXT_LINES: number = 1000;
 /** A PNG larger than this is not decoded for a preview. */
 export const MAX_IMAGE_BYTES: number = 8 * 1024 * 1024;
 
+/**
+ * And one of more pixels than this is not decoded either, since a few kilobytes
+ * can declare a very large picture. An 8K screenshot fits.
+ */
+export const MAX_IMAGE_PIXELS: number = 2 ** 25;
+
 /** How many names of a directory the preview lists. */
 export const MAX_LISTED: number = 500;
 
@@ -60,8 +66,9 @@ const MARKDOWN = new Set(['.markdown', '.md', '.mdown', '.mkd']);
  * regular file is read from the start, at most {@link MAX_TEXT_BYTES}: a NUL in
  * what was read makes it binary, `.md` is Markdown, and anything else is text
  * handed to the highlighter with its extension. A `.png` is decoded whole, under
- * {@link MAX_IMAGE_BYTES}. Nothing else is opened at all -- a FIFO would block the
- * read for as long as nobody writes to it, and a device is not a document.
+ * {@link MAX_IMAGE_BYTES} and {@link MAX_IMAGE_PIXELS}. Nothing else is opened
+ * at all -- a FIFO would block the read for as long as nobody writes to it, and a
+ * device is not a document.
  *
  * Never throws for a file: one that cannot be read is a note saying why. The one
  * thing that does reject is `signal` firing, with its reason, since nobody is
@@ -126,7 +133,7 @@ export async function readPreview(
       // decoding a picture is the expensive half and cannot be stopped part way
       signal?.throwIfAborted();
       try {
-        const image = decodePng(bytes);
+        const image = decodePng(bytes, { maxPixels: MAX_IMAGE_PIXELS });
         return {
           about: `${image.width}x${image.height} PNG, ${size}`,
           path,

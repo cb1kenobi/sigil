@@ -77,7 +77,7 @@ import { __ } from './i18n/index.js';
 import { Internal, type InternalCommand, type OutputFormat, type Schema } from './types.js';
 import { isArrayIndex } from './util/array-index.js';
 import { diagnostic } from './util/diagnostic.js';
-import { escapeControls } from './util/escape-controls.js';
+import { escapeControls, escapeReorderingJson } from './util/escape-controls.js';
 import { UsageError } from './util/usage-error.js';
 
 export type { SerializedError } from './types.js';
@@ -367,6 +367,10 @@ function unwritten(value: object): string | undefined {
  * key holding a quote or a newline came out of a bare interpolation unreadable.
  * Both found by a review round's own probe.
  *
+ * `JSON.stringify` leaves `DEL`, C1 and the bidi controls raw, so a file name in
+ * a result could act on the terminal or reorder the line. They are written as
+ * `\u` escapes, in keys as well as values, which parse back to the same string.
+ *
  * @param value - What the command returned, or the error payload.
  * @returns The JSON text.
  * @throws If JSON would silently change what it was given.
@@ -374,7 +378,7 @@ function unwritten(value: object): string | undefined {
 function json(value: unknown): string {
   const at = new WeakMap<object, readonly string[]>();
 
-  return JSON.stringify(
+  const text = JSON.stringify(
     value,
     function (this: unknown, key: string, it: unknown): unknown {
       // the one call with no recorded holder is the root: its `this` is the
@@ -401,6 +405,8 @@ function json(value: unknown): string {
     },
     2
   );
+
+  return escapeReorderingJson(text);
 }
 
 /**

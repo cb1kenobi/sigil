@@ -1,7 +1,9 @@
-import { everything, perCharacter } from './helpers.js';
+import { everything, holdClock, perCharacter } from './helpers.js';
 import { highlightCode } from '@ttylabs/sigil/components/highlight';
 import { TOKEN_ROLE } from '@ttylabs/sigil/theme';
 import { describe, expect, it } from 'vitest';
+
+holdClock();
 
 /**
  * What the lexer and the grammar both read, one sample a language. Each is code a

@@ -90,6 +90,13 @@ const schema: Schema = {
       readOnly: true,
       run: () => 'grown',
     },
+    flood: {
+      // more than a pipe holds, so the child is still flushing once it has answered
+      hidden: true,
+      run() {
+        process.stdout.write('x'.repeat(4_000_000));
+      },
+    },
     hidden: { hidden: true, run() {} },
     read: {
       // a check written in a `transform` (SIG-1404)
@@ -141,6 +148,25 @@ const schema: Schema = {
       options: { '--pidfile <file>': {} },
       run({ argv }) {
         process.on('SIGTERM', () => {});
+        writeFileSync(String(argv.pidfile), String(process.pid));
+        return new Promise(() => {
+          setInterval(() => {}, 1000);
+        });
+      },
+    },
+    tidy: {
+      // cleans up when asked to end, reporting as it goes
+      hidden: true,
+      options: { '--pidfile <file>': {} },
+      run({ argv }) {
+        const bar = createProgress({ text: 'tidying', total: 2 });
+        process.on('SIGTERM', () => {
+          bar.tick();
+          setTimeout(() => {
+            writeFileSync(`${argv.pidfile}.done`, 'done');
+            process.exit();
+          }, 100);
+        });
         writeFileSync(String(argv.pidfile), String(process.pid));
         return new Promise(() => {
           setInterval(() => {}, 1000);

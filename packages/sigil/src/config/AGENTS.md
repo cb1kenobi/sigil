@@ -1266,12 +1266,49 @@ hold, and `Config.save()` is the one caller of all four.
   **What this does not cover.** The `rename()` is by name, so the directory's
   owner can still have something of theirs moved over the config, which is a
   directory they could already write anything in. The owner and mode to keep are
-  still **read** by path, in `keepOf()`: a link swapped in just before that read
+  still **read** by path, in `keepOf()` (the directory they are read in is what
+  SIG-1435 below holds the temp file to): a link swapped in just before that read
   gives the new config the owner and permission bits of the file it names, and
   changes nothing about that file. And a config file that is
   already a symlink is followed on purpose, as `realPathOf()` says, so under
   `sudo` the app's text can be written over the file it
   points at, which keeps its own owner and mode.
+
+- **The temp file is given away only in the directory the owner was read from
+  (SIG-1435).** Node has no `openat()`, so a directory swapped for a symlink
+  between `keepOf()` and the exclusive open had root create the temp file in a
+  directory the user named and `fchown()` it to them, and the rename then
+  replaced the file of the config's name there. Swapped and swapped back, the
+  rename failed and left the user's file behind. Both reproduced on macOS in both
+  writers, with the swap staged by the test; a swap after the open gave nothing
+  away. Now, as root, `keepOf()` records the directory by device and inode
+  before it reads the target's owner, and after the open both writers ask that
+  the directory is still that one (`isUnmoved()`, which `mkdirOwnerSync()` asks
+  too) and then that the temp name in it is the opened file with no second name.
+  It is asked before anything is written, so what is left behind where the path
+  no longer leads is empty and root's.
+
+  **A save where the check fails is an error**, `ESTALE`, and not one that keeps
+  the file root's: the rename is by path, so going on would have root write into
+  wherever the path now leads. It is shaped as a system error so that it prints
+  as a report, and so it costs no import. A save as root also fails this way
+  where somebody re-links the directory during it for no bad reason.
+
+  **What this does not cover.** Every question is still asked by path. Somebody
+  who swaps before the open, puts the directory back before it is asked about,
+  and swaps again before the temp name is asked about gets through, and so does
+  somebody who swaps before `keepOf()` looks at the directory, back for its look
+  at the target and away again before the open. The first is three moves in
+  order, between system calls. The second is two during the save where the
+  directory swapped to has no file of the config's name, since the first swap can
+  then be made at any time before, and three where it has one. Closing them would
+  take `openat()`, which is `/proc/self/fd` on Linux only, or `process.chdir()`
+  or `seteuid()`, which change the whole process. A directory swapped before
+  `keepOf()` and left there is the one the owner is read from, and is written
+  into as any linked directory is. And a file system that does not keep a
+  directory's or a file's inode steady, or gives a new file a link count other
+  than one, would fail every save made as root: none is known, and overlayfs and
+  network mounts have not been tried as root.
 
 - **A directory made as root is given away through a descriptor (SIG-1426).**
   `mkdirOwnerSync()` made the tree and then ran `lchown()` on each new level by

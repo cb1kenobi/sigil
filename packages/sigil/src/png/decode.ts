@@ -39,14 +39,15 @@ import { constants } from 'node:buffer';
 export interface DecodePngOptions {
   /**
    * The most pixels an image may declare, checked against IHDR before anything
-   * is inflated or allocated. Defaults to 2^28 -- a 16384 by 16384 image, whose
-   * RGBA output is 1 GiB.
+   * is inflated or allocated. Defaults to `MAX_PIXELS`, 2^26 -- an 8192 by 8192
+   * image, whose RGBA output is 256 MiB. Decoding holds about 8 bytes a pixel,
+   * and 12 for a 16-bit RGBA file.
    */
   maxPixels?: number;
 }
 
 /** The default `maxPixels`. */
-export const MAX_PIXELS: number = 2 ** 28;
+export const MAX_PIXELS: number = 2 ** 26;
 
 interface Header {
   width: number;
@@ -220,7 +221,7 @@ function readHeader(body: Uint8Array, maxPixels: number): Header {
   }
   if (width * height > maxPixels) {
     throw new Error(
-      __`PNG too large: ${width}x${height} pixels is more than the ${maxPixels} allowed`
+      __`PNG too large: ${width}x${height} pixels is more than the ${maxPixels} that maxPixels allows`
     );
   }
 
@@ -316,7 +317,13 @@ function inflate(chunks: Uint8Array[], header: Header): Uint8Array {
   const stream = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks);
   let raw: Uint8Array;
   try {
-    raw = zlib().inflateSync(stream, { maxOutputLength: expected });
+    // one output buffer the size of the image data: at the default 16 KiB zlib
+    // collects its chunks and joins them, holding the whole of it twice. The
+    // byte over is what a stream that runs long is caught by
+    raw = zlib().inflateSync(stream, {
+      chunkSize: Math.max(64, expected + 1),
+      maxOutputLength: expected,
+    });
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ERR_BUFFER_TOO_LARGE') {
       throw new Error(

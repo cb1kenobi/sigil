@@ -77,6 +77,13 @@ child's, and nothing process-wide -- the exit code, the quiet axis, the locale,
 the working directory -- carries from one call into the next. A cancelled call
 is killed and not answered.
 
+A call whose server has gone, however it went, `SIGKILL` included, ends itself
+the same way: sent `SIGTERM`, then killed a second later if it is still there.
+A command that never yields its event loop cannot notice, and is left running.
+A process the command itself started is not signalled, on a cancelled call
+either. On Windows the command gets no signal to clean up on, and what it started
+without `detached` ends with it.
+
 A single executable built by `sigil package` starts itself the same way, with
 no script argument; a Bun-compiled binary is recognized by its virtual
 `/$bunfs/` entry.

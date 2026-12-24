@@ -34,7 +34,7 @@ Where a feature is not on, the declaration is not registered. With `newShip` off
 
 Nothing an end user can read names a feature, and a feature that is on shows exactly as it would with no gate.
 
-A gated parent gates everything under it. A gated `default` command leaves the root's `run`, or help, to answer a bare argv.
+A gated parent gates everything under it. A gated `default` command leaves its parent's `run`, or help, to answer (the root's for a bare argv), wherever the gate is written, the command's own module included.
 
 ### A routed command
 

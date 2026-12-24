@@ -167,6 +167,10 @@ reports a terminal's font reliably, so a different one is an option; CFF fonts
 `{ width, height, data }` as 8-bit RGBA — for a test that wants to assert on
 pixels.
 
+A PNG is refused above 2^28 pixels. `decodePng()` from `@ttylabs/sigil/png`
+reads one of up to 2^26 pixels unless told otherwise, so a larger screenshot
+takes `decodePng(bytes, { maxPixels: 2 ** 28 })` to read back.
+
 ## Deterministic
 
 The same frame and options produce the same SVG string and the same pixels on
