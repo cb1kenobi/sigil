@@ -1266,7 +1266,7 @@ hold, and `Config.save()` is the one caller of all four.
   **What this does not cover.** The `rename()` is by name, so the directory's
   owner can still have something of theirs moved over the config, which is a
   directory they could already write anything in. The owner and mode to keep are
-  still **read** by path, in `keepOf()` (the directory they are read in is what
+  still **read** by name, in `keepOf()` (the directory they are read in is what
   SIG-1435 below holds the temp file to): a link swapped in just before that read
   gives the new config the owner and permission bits of the file it names, and
   changes nothing about that file. And a config file that is
@@ -1294,21 +1294,64 @@ hold, and `Config.save()` is the one caller of all four.
   as a report, and so it costs no import. A save as root also fails this way
   where somebody re-links the directory during it for no bad reason.
 
-  **What this does not cover.** Every question is still asked by path. Somebody
-  who swaps before the open, puts the directory back before it is asked about,
-  and swaps again before the temp name is asked about gets through, and so does
-  somebody who swaps before `keepOf()` looks at the directory, back for its look
-  at the target and away again before the open. The first is three moves in
-  order, between system calls. The second is two during the save where the
-  directory swapped to has no file of the config's name, since the first swap can
-  then be made at any time before, and three where it has one. Closing them would
-  take `openat()`, which is `/proc/self/fd` on Linux only, or `process.chdir()`
-  or `seteuid()`, which change the whole process. A directory swapped before
-  `keepOf()` and left there is the one the owner is read from, and is written
-  into as any linked directory is. And a file system that does not keep a
-  directory's or a file's inode steady, or gives a new file a link count other
-  than one, would fail every save made as root: none is known, and overlayfs and
-  network mounts have not been tried as root.
+  **What this does not cover.** This is the save made by path, which is every
+  save as root but the one on Linux that SIG-1453 below describes. Somebody who
+  swaps before the open, puts the directory back before it is asked about, and
+  swaps again before the temp name is asked about gets through, and so does
+  somebody who swaps before `keepOf()` looks at the target, back for that look
+  and away again before the open. The first is three moves in order, between
+  system calls. The second is two during the save where the directory swapped to
+  has no file of the config's name, since the first swap can then be made at any
+  time before, and three where it has one. And the `rename()` looks up its two
+  paths one after the other, so a single swap between those lookups moves a temp
+  file made in the right directory, and by then the user's, into the other one.
+  No check before the call can see it. A directory swapped before the owner is
+  read and left there is the one it is read from, and is written into as any
+  linked directory is. And a file system that does not keep a directory's or a
+  file's inode steady, or gives a new file a link count other than one, would
+  fail every save made as root: none is known, and overlayfs and network mounts
+  have not been tried as root.
+
+- **On Linux, root holds the directory open for the whole save (SIG-1453).** With
+  real root on Ubuntu, a process swapping the config's directory for a link while
+  root saved got a file of its own into a directory only root can write 181 times
+  in 2,011,070 saves: 178 times the temp file was made there and passed the check
+  above, and 3 times it was made in the right directory and the `rename()` moved
+  it. Now `holdDirectory()` opens `dirname(real)` once, the owner is read from
+  that descriptor, and the target's stat, the temp file, both sides of the rename
+  and the unlink are named `/proc/self/fd/<n>/<name>`, which the kernel looks up
+  in the open directory whatever its path leads to. Node has no `openat()`, and
+  this is as near as it gets without `process.chdir()` or `seteuid()`, which
+  change the whole process.
+
+  Decided with it:
+
+  - **The check of SIG-1435 is kept**, so a save whose directory is elsewhere by
+    the time the temp file is open is still an `ESTALE` rather than a success
+    at a path that does not hold it. It is now about reporting: a move after the
+    check succeeds, into the directory held. A directory swapped and swapped back
+    before the check saves, where by path it failed.
+  - **`/proc` is asked, not assumed.** `stat()` of the descriptor's name has to
+    answer with the device and inode of what was opened, or the save is made by
+    path as before. That covers a chroot with no `/proc` and a `/proc` that is
+    something else.
+  - **A directory that cannot be opened fails the save** rather than falling back,
+    since somebody who can take it away for a moment would otherwise choose the
+    way the save is made. So root without `CAP_DAC_READ_SEARCH` saving into a
+    directory it may write and not read now fails where it succeeded.
+  - **An error names the config's own path.** `withOwnPath()` puts it back into
+    the message, the stack, `path` and `dest`.
+  - **Which way is asked of `process.platform` per call**, as `isBusy()` does, so
+    `atomic-owner-swap.test.ts` runs every case both ways on any POSIX machine,
+    standing in for `/proc` where there is none. The real one is tested by the
+    Linux jobs, and Bun's by a test that runs only there.
+
+  **What stays open.** `realPathOf()` and `mkdirOwnerSync()` run before the open,
+  by path. A directory swapped before it is the one held, and its owner is the
+  one used, which is the linked directory case. `mkdirOwnerSync()`'s own gaps are
+  as SIG-1426 records them. The name of the target in the held directory is still
+  whatever whoever can write there put at it, as above. macOS, and Linux with no
+  usable `/proc`, save by path, with everything the paragraph above lists.
 
 - **A directory made as root is given away through a descriptor (SIG-1426).**
   `mkdirOwnerSync()` made the tree and then ran `lchown()` on each new level by
