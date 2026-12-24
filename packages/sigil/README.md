@@ -2207,7 +2207,9 @@ A property is named after the `argv` key `run()` reads, and a command's schema
 holds the options of every command above it, since those reach it too. Naming a
 command resolves it the way `help <command>` does, aliases, a `topicSeparator`
 and the "did you mean" included, and a hidden command is printed when it is
-named. What the mapping says and leaves out is under
+named. A command with a `default` subcommand is left out, since naming it runs
+the subcommand, which is listed under its own path, so `mycli schema db` prints
+that one even when it is hidden. What the mapping says and leaves out is under
 [`sigil/reference`](#sigilreference), and `sigil reference --json-schema` prints
 the same document from the toolchain.
 
@@ -12796,7 +12798,10 @@ than complete** — whatever it accepts, the parser takes — and the gaps are
 deliberate: a string where a type has a typed form, a `date` whose day does not
 exist (`2024-02-30` has the right shape), undeclared options
 (`additionalProperties` is `false`), and hidden commands and options unless
-`{ hidden: true }` is passed. `json` takes any value but a string, because a
+`{ hidden: true }` is passed. A command with a `default` subcommand has no entry
+at all, the root among them: naming it runs the subcommand, so the entry would
+describe a call that does something else. In a chain of defaults only the last
+link has one. `json` takes any value but a string, because a
 string sent to one is read as JSON text. The `--format` and `--json` a `format`
 declaration adds are left out, since they never reach `argv`.
 [`sigil reference --json-schema`](https://github.com/cb1kenobi/sigil/tree/main/packages/cli#the-command-reference-and-the-surface-snapshot)

@@ -78,6 +78,13 @@ export interface UpdateCache {
  */
 export const MAX_BODY_BYTES: number = 16 * 1024 * 1024;
 
+/**
+ * The most a cache file may hold, in bytes: the largest body and the stamp
+ * around it. The writer refuses to write more and the parent to read more, so
+ * no cache is written that would be fetched again on every run for its size.
+ */
+export const MAX_CACHE_BYTES: number = MAX_BODY_BYTES + 1024;
+
 /** What `fetchJSON()` is given. */
 export interface FetchJSONOptions {
   /** Request headers. */
@@ -234,6 +241,9 @@ function replace(from: string, to: string): void {
  * @param body - The response, as it came back.
  * @param ownsProcess - Whether this process does nothing but the write, so its
  * working directory may be moved, and is left there. Only the spawned worker.
+ * @throws If the cache would be over `MAX_CACHE_BYTES`, which a body within
+ * `MAX_BODY_BYTES` can be once written out again (`1e20` comes back as 21
+ * digits).
  */
 export function cacheResponse(cacheFile: string, body: unknown, ownsProcess = false): void {
   const enter = ownsProcess && process.getuid?.() === 0;
@@ -245,12 +255,16 @@ export function cacheResponse(cacheFile: string, body: unknown, ownsProcess = fa
   const temp = join(dir, `.${randomBytes(8).toString('hex')}.tmp`);
   const target = join(dir, basename(cacheFile));
   const cache: UpdateCache = { ts: Date.now(), body };
+  const text = JSON.stringify(cache);
+  if (Buffer.byteLength(text) > MAX_CACHE_BYTES) {
+    throw new Error(`Update check cache exceeded ${MAX_CACHE_BYTES} bytes`);
+  }
 
   if (enter) {
     process.chdir(dirname(cacheFile));
   }
   try {
-    writeFileSync(temp, JSON.stringify(cache), { flag: 'wx' });
+    writeFileSync(temp, text, { flag: 'wx' });
     replace(temp, target);
   } catch (err) {
     try {

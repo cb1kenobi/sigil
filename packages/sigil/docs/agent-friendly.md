@@ -162,7 +162,9 @@ $ my-cli schema deploy
 }
 ```
 
-`my-cli schema` with no command prints all of them. An option's `choices` become
+`my-cli schema` with no command prints all of them. A command with a `default`
+subcommand is left out, since naming it runs the subcommand, which is listed
+under its own path. An option's `choices` become
 an `enum`, a type becomes a JSON type, and a required option or argument is
 listed in `required`. `schema: false` on the app's schema turns the command off.
 `sigil reference --json-schema` prints the same document from the toolchain, for
