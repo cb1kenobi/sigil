@@ -12302,7 +12302,9 @@ signal handling around `serveTools()`.
   not at all once the program has ended. A deadline that falls inside a frame waits for its
   end, a second more at most, so `timeout_ms` can be overrun by that; a cancelled wait is not
   held. A program whose writes always end partway into the next frame is never seen between
-  two, and is answered as the screen stands. `app_screen` and `settle_ms: 0` do not wait, and
+  two: its quiet is never met, so a wait for one (the settle after a key included) ends a
+  second past its deadline, as `timeout`. The per-frame count is kept, since counting from the
+  last whole screen would answer a new frame that had only just begun. `app_screen` and `settle_ms: 0` do not wait, and
   say what is there. **For a program that marks nothing this changes nothing**, sigil's own
   renderer included: a longer quiet would only move the odds and slow every call, so none was
   raised, and the description tells the agent to wait for text that belongs in what is

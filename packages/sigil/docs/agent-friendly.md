@@ -361,7 +361,8 @@ app_keys     { "session": "s1", "keys": "enter down enter" }
   goes quiet; a timeout is a result that says so, not an error.
 - **A screen can be answered half drawn.** Output arrives in pieces. No wait answers inside
   a frame marked with synchronized output (DECSET 2026) until it ends, has been open a
-  second or the program ends, but a sigil app marks none: where part of a screen is
+  second or the program ends (and a wait ends a second past its `timeout_ms` whatever the
+  frame is), but a sigil app marks none: where part of a screen is
   missing, wait for text that belongs in it.
 - **A program that ended with "output may be incomplete" on its footer is not one that
   printed nothing.** On macOS a program that writes and exits before the server has read its
