@@ -35,8 +35,15 @@ if (process.env.SIGIL_TEST_FORCE_WIN32) {
 
 if (selfSignal) {
   // repeated, because the listeners are put on a moment after the program is started and an
-  // event nobody listens to is dropped. Unreferenced, so it never keeps the host alive
-  setInterval(() => process.emit('SIGTERM'), 100).unref();
+  // event nobody listens to is dropped. Only until one is heard: a second that came as the
+  // program ended would be a late signal, which ends the host (SIG-1449). Unreferenced, so it
+  // never keeps the host alive
+  const timer = setInterval(() => {
+    if (process.emit('SIGTERM')) {
+      clearInterval(timer);
+    }
+  }, 100);
+  timer.unref();
 }
 
 await main({
