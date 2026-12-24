@@ -73,6 +73,7 @@ import {
   type Shaker,
   type UnparsedFile,
 } from './shake.ts';
+import { startupChunk } from './startup-chunk.ts';
 import { TAG_MODULE } from './templates.ts';
 import type { ResolvedTree } from './tree.ts';
 import { importsCheckFunction, updateCheckDefine, UPDATE_CHECK_SPECIFIER } from './update-check.ts';
@@ -698,6 +699,13 @@ async function bundleOnce(options: BundleOptions): Promise<BundleResult> {
 
   const generated = bin ? undefined : entryLocation(app, out, extension);
   const input = bin ?? generated!.file;
+  // a single-file build has nowhere to put a chunk. The others keep the modules every run
+  // loads together, so that a `--version` reads a few files and not two dozen (SIG-1380). Not
+  // for a `bin` of the app's own, which may answer without calling `main()`, and not for an
+  // app that writes an extension, since the two entries would share the chunk and a host that
+  // imports the extension would load the whole parser with it
+  const startup =
+    !cjs && generated && !generated.extension ? startupChunk(RUNTIME, generated.file) : undefined;
   // every module rolldown is pointed at, named. One entry is a path; two are a
   // record, so that each is written under the name it is asked for
   const inputs: Record<string, string> | string = shared
@@ -849,6 +857,13 @@ async function bundleOnce(options: BundleOptions): Promise<BundleResult> {
         return;
       }
 
+      // the start-up chunk holds the runtime's parser beside the modules it also
+      // `import()`s, which rolldown reports as an `import()` that moves nothing (SIG-1380).
+      // Only where every file named is the runtime's: an app's own is still said
+      if (log.code === 'INEFFECTIVE_DYNAMIC_IMPORT' && startup?.isImportWarning(log)) {
+        return;
+      }
+
       // every other log is rolldown's to print, and rolldown prints the file
       // it is about and its message as they stand: a module at
       // `h<ESC>]0;T<BEL>d/helper.js` that calls `eval` wrote the retitle to
@@ -873,6 +888,7 @@ async function bundleOnce(options: BundleOptions): Promise<BundleResult> {
     platform: 'node',
     plugins: [
       carrying.plugin,
+      ...(startup ? [startup.plugin] : []),
       ...(scopes.length && generated ? [sharedRuntime(scopes, generated.file)] : []),
       {
         name: 'sigil:update-check',
@@ -1226,6 +1242,7 @@ async function bundleOnce(options: BundleOptions): Promise<BundleResult> {
       .generate({
         chunkFileNames: 'chunks/[name]-[hash].mjs',
         ...(cjs && { codeSplitting: false }),
+        ...(startup && { codeSplitting: { groups: [startup.group] } }),
         dir: out,
         // one name for one entry, and the two names for two: the extension is
         // written as `EXTENSION_FILE` whatever the executable is called
