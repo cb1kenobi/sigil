@@ -12315,6 +12315,28 @@ signal handling around `serveTools()`.
   it was still arriving, and `0 presses` was asserted against half a box. Each write of a key
   also moves the quiet clock, so `settle_ms` is measured from the press and not from the
   last time the screen changed, which may be ten seconds ago.
+- **No wait answers inside a frame the program marked, and an unmarked one may be half
+  drawn (SIG-1445).** A frame is one write to the program and several reads to the server --
+  `examples/hello`'s first is 2,832 bytes and arrived on macOS in reads of at most 1,024 --
+  so on a loaded machine a wait's quiet could fall between two of them. `Session.wait()` now
+  holds while the emulator's `modes.syncOutput` (DECSET 2026) is set, for a text and for a
+  quiet alike, and so does the settle after a key, text or a resize, which is a wait. A frame
+  is held for a second at most (`SYNC_HOLD_MS`, what `TerminalView` gives one), counted from
+  its own beginning -- `syncFrames`, since one write can end a frame and begin the next -- and
+  not at all once the program has ended. A deadline that falls inside a frame waits for its
+  end, a second more at most, so `timeout_ms` can be overrun by that; a cancelled wait is not
+  held. A program whose writes always end partway into the next frame is never seen between
+  two: its quiet is never met, so a wait for one (the settle after a key included) ends a
+  second past its deadline, as `timeout`. The per-frame count is kept, since counting from the
+  last whole screen would answer a new frame that had only just begun. `app_screen` and `settle_ms: 0` do not wait, and
+  say what is there. **For a program that marks nothing this changes nothing**, sigil's own
+  renderer included: a longer quiet would only move the odds and slow every call, so none was
+  raised, and the description tells the agent to wait for text that belongs in what is
+  missing. Whether the renderer should write the mode is a change to what every app sends to
+  every terminal and is not decided here. `test/drive-frame.test.ts` splits frames over a
+  fake pty and a fake clock, and `drive-frame-pty.test.ts` over a real one; the latter is
+  skipped on Windows, where ConPTY redraws a program's output and whether it keeps the
+  markers in place has not been measured.
 - **A pty has one output stream, so there is no stderr to return.** The ticket asked
   `app_stop` for the exit code and stderr; a program on a terminal writes both to the same
   place and the kernel keeps no record of which. `app_stop` returns how it ended and **two

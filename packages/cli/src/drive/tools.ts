@@ -24,7 +24,10 @@ const MAX_TIMEOUT_MS = 600_000;
 /** How long output has to be quiet after a key for the screen to be read. */
 const DEFAULT_SETTLE_MS = 100;
 
-/** The longest a key waits for the screen to settle, which a spinner never lets it do. */
+/**
+ * The longest a key waits for the screen to settle, which a spinner never lets it do.
+ * A frame of synchronized output still open then has up to a second more.
+ */
 const SETTLE_CAP_MS = 2000;
 
 /** How long output has to be quiet for `app_wait` with nothing else to wait for. */
@@ -505,7 +508,7 @@ export function driveTools(sessions: Sessions): ProtocolTool[] {
         openWorldHint: false,
         readOnlyHint: true,
       },
-      description: `Wait until the screen shows text, goes quiet for idle_ms, or the program ends -- whichever comes first -- or timeout_ms passes, and return the screen. With nothing to wait for, it waits for ${DEFAULT_IDLE_MS} ms of quiet. A program that animates never goes quiet, so wait for its text instead. A timeout is not an error: the result says why the wait ended.`,
+      description: `Wait until the screen shows text, goes quiet for idle_ms, or the program ends -- whichever comes first -- or timeout_ms passes, and return the screen. With nothing to wait for, it waits for ${DEFAULT_IDLE_MS} ms of quiet. A program that animates never goes quiet, so wait for its text instead. A timeout is not an error: the result says why the wait ended. No wait, here or after keys, text or a resize, answers inside a frame a program marked as one (synchronized output, DECSET 2026) until it ends, has been open for a second or the program ends; that can run up to a second past timeout_ms, after which the screen is answered as it stands. A program that marks none, sigil apps among them, can be answered with part of a frame: output arrives in pieces. Where part of a screen is missing, wait for text that belongs in it, or read it again with app_screen.`,
       inputSchema: {
         additionalProperties: false,
         properties: {
