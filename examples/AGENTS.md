@@ -3235,6 +3235,19 @@ example's, which is the claim SIG-712 makes and `cloud-shell` already made once.
   height unknown; the shift taken out fails it at step 23) and `should stay on the message
   the reader was on when a long conversation is made narrower` (the anchor applied at once
   fails it), and `test/transcript.test.ts` for the arithmetic.
+- **The long conversation tests are not typed, except one (SIG-1451).** Their group ran close
+  to the 20 s limit on macOS CI, and the time was in building the conversation: about 180 ms a
+  message on an Apple M5 Pro, the same for the fortieth as for the first, so it was the tests and
+  not the app or the renderer. Under 40% of it was `view.frame()`; the rest was a settle after
+  every key and a 15 ms wait between looks at a screen that had to be the same three times.
+  `exchange()` in `test/app.test.ts` sends the line and its Enter in one read, and a `vi.mock` of
+  `src/assistant.ts` hands over the same pieces with no wait between them, so the example's source
+  has nothing in it for a test. `exchange()` also asserts that the line was sent, that the reply
+  is finished, and that each of three more frames draws the same screen. The last stands in for
+  the old wait, which timed out when the window never settled; it uses no clock, so it would not
+  see a change that a timer made later.
+  `should finish a reply that is out of the window` still types its fourteen messages a key at
+  a time over the real assistant, so that path stays covered.
 - **Not done:** a general windowed column component for `@ttylabs/sigil`, which this would
   be the first caller of; a reply that is rendered as it is cut rather than rebuilt (which is
   also what would make a piece cheaper inside the window, where it is now 0.6 ms); and a
