@@ -88,12 +88,16 @@ describe('sigil mcp', () => {
         rows: 16,
       });
 
-      // the first frame, and then the app has had its moment to take the keyboard
+      // the first frame, and then the app has had its moment to take the keyboard.
+      // A frame is painted top to bottom and can reach a slow reader in pieces, so
+      // what is waited for is the last thing in it, the bottom of the border
+      // (SIG-1443)
       const first = await client.text('app_wait', {
         session: id,
-        text: 'hello, full screen',
+        text: '╯',
         timeout_ms: BOOT,
       });
+      expect(first).toContain('hello, full screen');
       expect(first).toContain('0 presses');
       expect(first).toContain('╭');
       expect(first).toMatch(/-- 60x16 \| .*running \| waited \d+ ms: the text appeared/);

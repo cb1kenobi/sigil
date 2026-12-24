@@ -1,13 +1,11 @@
 import { advance, cutLines, editBetween, shiftEdit, splice } from '../src/edit.js';
 import { type BuiltInLanguage, treeSitterHighlighter } from '../src/index.js';
-import { everything, said } from './helpers.js';
+import { everything, holdClock, said } from './helpers.js';
 import type { HighlightSpan } from '@ttylabs/sigil/components';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Parser, Query } from 'web-tree-sitter';
 
-afterEach(() => {
-  vi.restoreAllMocks();
-});
+holdClock();
 
 /** A deterministic stream of numbers in [0, 1), so a failure is one that can be run again. */
 function random(seed: number): () => number {

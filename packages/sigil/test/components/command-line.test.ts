@@ -179,7 +179,17 @@ describe('commandLine()', () => {
       join(dir, 'commands', 'deploy.mjs'),
       "export default { desc: 'Ship a build', options: { '--force': {} }, run() {} };\n"
     );
+    // the module is held here: it is asked for 80 ms after the word names it, which a
+    // loaded machine can take to draw the first picture (SIG-1443)
+    let land: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      land = resolve;
+    });
     const line = await commandLine({
+      importModule: async (url) => {
+        await held;
+        return import(url);
+      },
       schema: {
         baseDir: dir,
         commands: './commands',
@@ -210,6 +220,7 @@ describe('commandLine()', () => {
     // nothing to say until the module is read
     expect(picture()).toEqual(['> deploy']);
 
+    land();
     await vi.waitFor(
       async () => {
         await settle();
