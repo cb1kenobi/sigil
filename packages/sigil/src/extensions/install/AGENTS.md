@@ -1194,8 +1194,8 @@ scripts it will not run are something a caller has to be told; they arrive as
   the manager, because the manager's stdout and stderr are piped and tailed, not inherited:
   what it said is in the error if it failed and nowhere if it did not. **Stopped on every way
   out**: the `finally` of `installDependencies()` covers the end, a failure and a timeout;
-  the signal listeners (`live.ts`, SIG-1078) and `run()`'s `exit` listener end the spinner first, before they decide whether to
-  re-raise, and are attached whenever there is a spinner, group or not (on Windows a `^C`
+  the signal listeners (`live.ts`, SIG-1078) end the spinner first, before they decide whether to
+  re-raise, and they and an `exit` listener are attached whenever there is a spinner, group or not (on Windows a `^C`
   ends the process without asking anything to restore the cursor). `end()` is for good: a
   host that handled the signal and carried on does not get the spinner back. The terminal
   the spinner draws on is given a process that holds nothing, so that it attaches no
@@ -1205,6 +1205,27 @@ scripts it will not run are something a caller has to be told; they arrive as
   stderr is a pipe with `isTTY` set: the last write is the cursor shown again. It was
   sabotaged by taking `end()` out of the signal listener, and builds `dist/` first like
   its siblings.
+- **The listeners are on before there is anything for a signal to leave behind (SIG-1444).**
+  A signal is handled by whatever was listening when it **arrived**, and a listener attached
+  one statement later is too late: the default action has ended the process. `run()` attached
+  its listeners after `spawn()` returned, so a `SIGTERM` there left the manager, in a group of
+  its own, running; and the spinner was drawn before that, over an `await`, and stayed on the
+  screen with no listener once the manager closed, through `verify()` and `scan()`, so a signal
+  there left the cursor hidden. So `run()` calls `track()` before it starts the manager, and
+  `startProgress()` tracks the spinner for as long as it lives, as an entry of `live.ts` with
+  no manager. Its `finish` ends the spinner and does **not** untrack it: `live.ts` counts the
+  listeners after `finish` to see whether a host has one, and its own has to still be there.
+- **The spinner's listeners come off two turns of the loop after it ends, and not at once.**
+  Most of what runs between the managers is synchronous, so a signal there is caught and not
+  yet handed to a listener, and Node drops it when the last one is taken off first: the
+  install carried on over a `^C` and succeeded. `close()` waits for two `setImmediate`s, since
+  one set from the loop's poll phase runs before the loop polls again. The price of listening
+  at all is that such a signal is answered when the synchronous stretch ends rather than
+  during it. Both are tested by a host that blocks itself at the point in question until the
+  test has sent the signal, so neither depends on timing. The one failure in CI had the output
+  these give and was not reproduced by chance: the gap after `spawn()` is the only one of the
+  three the failing test could reach, and it needs the installer to be preempted for as long
+  as two `node` processes take to start.
 - **A host test reads what the host said once its stdio has closed, never on its exit
   (SIG-1101).** `dependencies.test.ts` runs a host in a process of its own and reads its
   stderr after it ends. `exit` is the process being gone and node documents its stdio as

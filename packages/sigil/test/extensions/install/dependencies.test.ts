@@ -2085,6 +2085,122 @@ try {
     60_000
   );
 
+  /**
+   * Host code that stops the installer where a test needs a signal to reach it: `held()`
+   * blocks until the test has written `sent`, so the signal is there before the installer
+   * takes another step, however loaded the machine is. A stretch that blocks is where the
+   * signal's listeners have to be already, since none can be attached in the middle of it.
+   */
+  function stall(wraps: string, drawn = true): string {
+    const sent = JSON.stringify(join(box, 'sent'));
+
+    return `process.stderr.isTTY = ${drawn};
+import cp from 'node:child_process';
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+const { existsSync } = fs;
+const spawn = cp.spawn;
+const held = () => {
+  const until = Date.now() + ${READY_WITHIN};
+  while (!existsSync(${sent}) && Date.now() < until) {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+  }
+};
+${wraps}
+syncBuiltinESMExports();`;
+  }
+
+  it.skipIf(process.platform === 'win32').each([
+    { drawn: true, what: 'a terminal' },
+    // with no spinner nothing else is listening, so only the manager's own listeners can
+    { drawn: false, what: 'a pipe' },
+  ])(
+    'should not leave the cursor hidden or the manager running when stopped as the manager is being started, on $what',
+    async ({ drawn }) => {
+      // the listeners were attached after `spawn()` returned: a `SIGTERM` in between took
+      // the default action, with the cursor hidden and the manager, in a group of its own,
+      // left running (SIG-1444)
+      const { ended, host, pids, said } = await hostInstalling(
+        stall(
+          'cp.spawn = (...args) => { const child = spawn(...args); held(); return child; };',
+          drawn
+        )
+      );
+
+      try {
+        host.kill('SIGTERM');
+        writeFileSync(join(box, 'sent'), '');
+
+        expect((await ended).signal).toBe('SIGTERM');
+        if (drawn) {
+          expect(said()).toContain(HIDE_CURSOR);
+          expect(said().lastIndexOf(SHOW_CURSOR)).toBeGreaterThan(said().lastIndexOf(HIDE_CURSOR));
+        }
+
+        await expectGone(pids[0]!, 'manager');
+        await expectGone(pids[1]!, 'grandchild');
+      } finally {
+        reap(host, pids);
+      }
+    },
+    60_000
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'should not leave the cursor hidden, or lose the signal, when stopped after the manager has ended',
+    async () => {
+      // the listeners came off when the manager closed, and the spinner stayed on the screen
+      // while the tree was verified and scanned: a `SIGTERM` there left the cursor hidden
+      // (SIG-1444). The stretch is synchronous, so the signal is not handed to a listener
+      // until after it, and a listener taken off first would lose it: the install would
+      // carry on and succeed
+      const script = join(box, 'install-verify.mjs');
+      const built = pathToFileURL(
+        join(import.meta.dirname, '..', '..', '..', 'dist', 'extensions', 'install.mjs')
+      ).href;
+      const stalled = join(box, 'stalled');
+      // the first look at the disk after the manager has closed is the verification
+      const wraps = `let closed = false;
+cp.spawn = (...args) => { const child = spawn(...args); child.once('close', () => { closed = true; }); return child; };
+fs.existsSync = (path) => {
+  if (closed) {
+    closed = false;
+    fs.writeFileSync(${JSON.stringify(stalled)}, '');
+    held();
+  }
+  return existsSync(path);
+};`;
+
+      writeFileSync(
+        script,
+        `${stall(wraps)}\nimport { installExtension } from ${JSON.stringify(built)};\nawait installExtension(${JSON.stringify(pack())}, { dir: ${JSON.stringify(dir)}, progress: true });\n`
+      );
+      onPath(manager('npm'));
+
+      const host = spawn(process.execPath, [script], {
+        cwd: box,
+        env: process.env,
+        stdio: ['ignore', 'ignore', 'pipe'],
+      });
+      const { ended, gone, said } = watchHost(host);
+
+      try {
+        await waitFor(() => existsSync(stalled) || gone() !== undefined);
+        expect(existsSync(stalled), gone() ?? 'the installer never got there').toBe(true);
+
+        host.kill('SIGTERM');
+        writeFileSync(join(box, 'sent'), '');
+
+        expect((await ended).signal).toBe('SIGTERM');
+        expect(said()).toContain(HIDE_CURSOR);
+        expect(said().lastIndexOf(SHOW_CURSOR)).toBeGreaterThan(said().lastIndexOf(HIDE_CURSOR));
+      } finally {
+        reap(host, []);
+      }
+    },
+    60_000
+  );
+
   it.skipIf(process.platform === 'win32')(
     'should not throw when a process exits between the check that it is running and the signal that ends it',
     async () => {
