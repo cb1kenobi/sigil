@@ -57,6 +57,9 @@
  * jobs the first two leave, the same set as the rows. It is not `--platform-silent` and is
  * refused with it, and `--top`, `--sort` and `--files` mean nothing to it.
  *
+ * A file that is not JSON, or is not what the reporter writes anywhere a table reads it, is named
+ * on stderr and left out whole, and the rest are reported; the exit code stays 0.
+ *
  * The summary line of every table counts the jobs `--os` and `--node` kept, and not every file
  * read, so that it says what the rows under it are over. A job that `--file` or `--test`
  * leave no row of still counts, here and under `--notes`: those two narrow the cases and not the jobs.
@@ -91,7 +94,8 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { parseArgs } from 'node:util';
 
-const OS_NAMES = { win32: 'Windows', linux: 'Linux', darwin: 'macOS' };
+// no prototype: a file's `platform` is looked up here, and `constructor` is not a name of an OS
+const OS_NAMES = { __proto__: null, win32: 'Windows', linux: 'Linux', darwin: 'macOS' };
 const SORTS = ['max', 'p99', 'median', 'n'];
 /** What `matrix.os` in `test.yml` begins with, to the name `runner.os` gives the artifact. */
 const MATRIX_OS = [
@@ -108,6 +112,50 @@ const MATRIX_OS = [
  */
 function printable(text) {
   return escapeControls(String(text).replace(/\s+/g, ' '));
+}
+
+/**
+ * Where a parsed file is not what the reporter writes, or `undefined` where it is all of what
+ * the tables read. It is asked once, as a file is read, so that no table meets a value it
+ * throws on: an artifact is written by whatever ran in its job, on any branch, and one bad
+ * entry is that file skipped and not the whole report (SIG-1440).
+ *
+ * Asked for is only what every version of the reporter wrote. `notes`, `runner`,
+ * `runnerEnvironment` and a case's fifth element came later and may be missing, and what is
+ * in them is judged by whoever reads it.
+ *
+ * @returns {string | undefined}
+ */
+function faultIn(data) {
+  const text = (value) => typeof value === 'string';
+  if (!Array.isArray(data?.modules)) {
+    return 'modules';
+  }
+  for (const key of ['platform', 'node']) {
+    if (!text(data[key])) {
+      return key;
+    }
+  }
+  if (data.reason !== undefined && !text(data.reason)) {
+    return 'reason';
+  }
+  for (const [i, module] of data.modules.entries()) {
+    if (
+      !text(module?.project) ||
+      !text(module.file) ||
+      !Number.isFinite(module.ms) ||
+      !Array.isArray(module.tests)
+    ) {
+      return `modules[${i}]`;
+    }
+    const bad = module.tests.findIndex(
+      (test) =>
+        !Array.isArray(test) || !text(test[0]) || !text(test[1]) || !Number.isFinite(test[2])
+    );
+    if (bad !== -1) {
+      return `modules[${i}].tests[${bad}]`;
+    }
+  }
 }
 
 /** The nearest-rank percentile of an ascending list. */
@@ -275,12 +323,17 @@ function runnersOf(dir, run) {
     return runners;
   }
   for (const job of Array.isArray(jobs) ? jobs : []) {
-    const match = /^Test on node (\d+) and (\S+)$/.exec(job?.name ?? '');
+    // an entry that is not what `fetchJobs()` keeps names no runner: a run's one artifact is
+    // downloaded into `dir/<run>` itself, so this file is not certain to be the script's own
+    if (typeof job?.name !== 'string' || !Number.isInteger(job.attempt)) {
+      continue;
+    }
+    const match = /^Test on node (\d+) and (\S+)$/.exec(job.name);
     const os = MATRIX_OS.find(([prefix]) => match?.[2].startsWith(prefix))?.[1];
     if (match && os) {
       runners.set(
         `${match[1]}\t${os}\t${job.attempt}`,
-        job.hosted ? 'github-hosted' : String(job.runner || '?')
+        job.hosted ? 'github-hosted' : (typeof job.runner === 'string' && job.runner) || '?'
       );
     }
   }
@@ -396,7 +449,7 @@ function collectNotes(artifacts, runners, filter) {
       if (filter.file && !`${module.project} ${module.file}`.toLowerCase().includes(filter.file)) {
         continue;
       }
-      for (const [test, state, , , notes] of module.tests ?? []) {
+      for (const [test, state, , , notes] of module.tests) {
         if (filter.test && !test.toLowerCase().includes(filter.test)) {
           continue;
         }
@@ -614,8 +667,9 @@ function main() {
     for (const file of files) {
       try {
         const data = JSON.parse(readFileSync(file, 'utf8'));
-        if (!Array.isArray(data.modules)) {
-          throw new Error('not a test durations file');
+        const fault = faultIn(data);
+        if (fault) {
+          throw new Error(`not a test durations file: bad \`${fault}\``);
         }
         artifacts.push({ run, name: basename(dirname(file)), data });
       } catch (error) {

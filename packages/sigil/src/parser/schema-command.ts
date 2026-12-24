@@ -6,7 +6,8 @@
  * what an agent, an MCP server or a tool definition reads to call the app
  * without parsing its help. `mycli schema db migrate` prints that command and
  * what is under it, so an agent that knows which command it wants reads one
- * schema rather than all of them.
+ * schema rather than all of them. A command with a `default` subcommand is not
+ * printed, and naming one prints what it runs (see `inputSchemas()`).
  *
  * ## Why the framework owns it
  *

@@ -18,6 +18,13 @@
  * description for a caller to write to, and `"8080"` for a port is a spelling a
  * caller has no reason to choose.
  *
+ * ## A command that runs its default subcommand has no entry (SIG-1439)
+ *
+ * Naming a command that has a `default` subcommand runs the subcommand, so its
+ * own handler and inputs cannot be reached by its path, and an entry for it would
+ * describe a call that does something else. It is left out, `hidden` default
+ * child or not, and the child is listed under its own path.
+ *
  * ## It is sound rather than complete
  *
  * Whatever a schema here accepts, the parser accepts too: `checkValue()` takes
@@ -94,7 +101,8 @@ export interface InputSchemaOptions {
    * Only the command at this argv path and the commands below it, by each
    * segment's canonical name. The command it names is included even when it is
    * hidden, because naming one is asking for it -- the rule `help <command>`
-   * already follows. `inputSchemas()` alone reads it.
+   * already follows. So is the chain of default subcommands below it, which is
+   * what naming it runs. `inputSchemas()` alone reads it.
    */
   readonly under?: readonly string[];
 }
@@ -131,9 +139,9 @@ export interface CommandInputSchema {
   readonly path: readonly string[];
 }
 
-/** Every runnable command of an app, and what each one takes. */
+/** Every command of an app that a path calls, and what each one takes. */
 export interface InputSchemaDocument {
-  /** Each runnable command, in the surface's order. */
+  /** Each command, in the surface's order. */
   readonly commands: readonly CommandInputSchema[];
   /** What the program is called. */
   readonly program: string;
@@ -492,11 +500,15 @@ function annotationsOf(cmd: SurfaceCommand): { annotations?: ToolAnnotations } {
 }
 
 /**
- * Every runnable command of an app, and the input each one takes.
+ * Every command of an app that a path calls, and the input each one takes.
  *
  * A command with no handler is left out, since there is nothing to call: a
  * namespace lists what is under it and exits. So is a hidden command, unless
  * asked for. The root is included when the schema itself declares a `run`.
+ *
+ * A command with a `default` subcommand is left out too, the root among them,
+ * because naming it runs the subcommand. In a chain of defaults only the last
+ * link has an entry.
  *
  * @param surface - The app's surface, from `commandSurface()`.
  * @param opts - What to include.
@@ -509,12 +521,31 @@ export function inputSchemas(
   const under = opts.under ?? [];
   const below = (cmd: SurfaceCommand): boolean =>
     under.every((segment, i) => cmd.path[i] === segment);
-  const named = (cmd: SurfaceCommand): boolean =>
-    under.length > 0 && cmd.path.length === under.length && below(cmd);
+
+  // by the path of the command that runs one, the default subcommand it runs.
+  // Read off every command, since a hidden one is dispatched like any other
+  const key = (path: readonly string[]): string => JSON.stringify(path);
+  const defaults = new Map(
+    surface.commands
+      .filter((cmd) => cmd.default)
+      .map((cmd) => [key(cmd.path.slice(0, -1)), cmd.path])
+  );
+
+  // what naming `under` asks for: that command, and whatever it runs in its place
+  const named = new Set<string>();
+  for (let path = under.length > 0 ? under : undefined; path; path = defaults.get(key(path))) {
+    named.add(key(path));
+  }
 
   return {
     commands: surface.commands
-      .filter((cmd) => cmd.runnable && below(cmd) && (!cmd.hidden || opts.hidden || named(cmd)))
+      .filter(
+        (cmd) =>
+          cmd.runnable &&
+          below(cmd) &&
+          !defaults.has(key(cmd.path)) &&
+          (!cmd.hidden || opts.hidden || named.has(key(cmd.path)))
+      )
       .map((cmd) => ({
         ...annotationsOf(cmd),
         ...(cmd.desc ? { description: cmd.desc } : {}),

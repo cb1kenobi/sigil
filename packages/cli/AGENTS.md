@@ -9637,6 +9637,25 @@ about what a valid app is would be the worse half of the feature.
   per run is the thing the ticket ruled out and a shared one is a place another
   user can plant a file.
 
+  **The check and the load are two steps, and that is an accepted limit
+  (SIG-1417).** `extractAddon()` hashes a file already in the cache, or writes
+  the embedded bytes there, and `loadAddon()` then hands the path to
+  `process.dlopen()`, which takes a path and nothing else, so whoever can
+  write to the cache directory can swap the file in between. That is ordinarily
+  the user running the binary, who needs no race. It crosses a boundary only
+  when one user runs the binary over another's cache, such as root with that
+  user's `HOME`, and then root trusts that user: in the review that found it, a
+  swapped library loaded in 39 of 60 starts. Chris's call is to accept and
+  document it, with no change to how an addon is extracted or loaded. The way
+  out the ticket offered was to extract to a private directory for that run
+  when root meets a cache root does not own, which departs from the rule above
+  against a temporary directory and fails where `/tmp` is mounted `noexec`.
+  What a user does about it is in `packages/sigil/docs/native-addons.md`: an
+  `XDG_CACHE_HOME` only root can write to. **Do not "fix" this** with a second
+  check after the load, which runs after the library's own code has, or with an
+  owner test that refuses the directory, which changes how an addon is loaded
+  and would stop a plain `sudo` wherever `sudo` keeps `HOME`.
+
   **What is decided and not measured everywhere.** The bytes are copied
   verbatim, never re-signed: an addon that ships signed keeps its signature, an
   unsigned one on Apple silicon is the package's problem exactly as it is with
@@ -11203,6 +11222,24 @@ two packages is one definition in the package both depend on.
   `choiceValues`, `selectsFormat` and an argument's `default` for it. None of them
   is in the snapshot or the markdown, which pick their fields by name, so no
   committed snapshot moved.
+- **A command with a `default` subcommand has no entry (SIG-1439).** Naming it runs
+  the subcommand, hidden or not, so its own `run` and inputs cannot be reached and an
+  entry would promise a call that does something else; a root `run` beside a
+  `default` command is the same, and a chain of defaults lists only its last link.
+  Leaving it out is the whole rule: the child is listed under its own path, and
+  describing the child under the parent's path would give one command two names.
+  `@ttylabs/mcp` takes it from here (SIG-1405) and has no filter of its own.
+  `schema <parent>` counts what naming the parent runs as named, down the chain, so a
+  hidden default child is printed there rather than an empty list; no note is printed,
+  since the path in the entry says which command it is. The rule is read off the
+  `default` entries of the surface, which parses nothing, so a child added by a
+  `parse` hook, or one the walk leaves out (a name nothing can type, a command object
+  a second parent already recorded, or a module that declares a feature which is off),
+  leaves its parent listed. `mcp` refuses
+  such a call in its child; the printed document cannot know. `inputSchema()` still
+  describes whatever one command it is handed. `sigil reference --skill` lists the
+  commands this document lists, so its "Running it" column cannot describe a parent
+  whose default child is what runs.
 - **The chain is flattened here, where the snapshot deliberately does not.** A
   caller cannot know that a root `--config` reaches `db migrate`, so each
   command's schema holds every ancestor's options, nearest winning, and none of an

@@ -159,7 +159,8 @@ full.
   the child under the parent's annotations and schema: a hidden `destructive` child
   behind `readOnlyHint: true`. The parent's own `run` cannot be reached anyway, so
   nothing is lost; a visible default child is a tool under its own name, and a chain
-  of defaults leaves out each link but the last. The root is the same: a `run` on the
+  of defaults leaves out each link but the last. The rule is `inputSchemas()`'s since
+  SIG-1439, so that `mycli schema` and the tool list cannot differ about it. The root is the same: a `run` on the
   schema beside a `default` command is not a tool. A mounted extension cannot be a
   default child (`default` is dropped from its schema and its declaration has none).
   **The call's child checks what the list cannot see.** The list is read
