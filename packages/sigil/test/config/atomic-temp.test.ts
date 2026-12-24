@@ -52,7 +52,8 @@ let swapFor: string | undefined;
 
 /** Does the swap `swapFor` asks for. */
 function swapAt(path: string, real: typeof import('node:fs')): void {
-  if (swapFor !== undefined) {
+  // the temp file alone: as root on Linux the directory is open too
+  if (swapFor !== undefined && path.endsWith('.tmp')) {
     real.unlinkSync(path);
     real.symlinkSync(swapFor, path);
   }
@@ -266,9 +267,12 @@ afterEach(() => {
   rmSync(root, { force: true, recursive: true });
 });
 
-/** The path the one `open` was given. */
+/**
+ * The path the temp file's `open` was given. As root on Linux it is a name under
+ * `/proc/self/fd`, and the directory is opened before it (SIG-1453).
+ */
 function opened(): string {
-  const call = calls.find((it) => it.startsWith('open '));
+  const call = calls.find((it) => it.startsWith('open ') && it.endsWith('.tmp'));
   return call === undefined ? '' : call.slice('open '.length);
 }
 
@@ -357,7 +361,7 @@ describe('the mode and the owner of the temp file', () => {
   function settled(): string[] {
     const temp = opened();
     return calls
-      .filter((it) => /^(?:f|l)?ch(?:mod|own) |^close |^rename /.test(it))
+      .filter((it) => /^(?:f|l)?ch(?:mod|own) |^close .*\.tmp$|^rename /.test(it))
       .map((it) => it.split(' ').slice(0, 2).join(' ').replace(temp, 'TEMP'));
   }
 

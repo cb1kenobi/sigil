@@ -3078,7 +3078,9 @@ followed. A config file that is **itself** a symlink is followed, as it is
 without `sudo`: whoever controls that directory can have a `sudo` run write the
 config over the file the link names. Under `sudo`, a save also fails with
 `ESTALE`, writing nothing, where the directory is moved or re-linked while it is
-being written.
+being written. On Linux, where `/proc` is mounted, that save holds the directory
+open, so what it writes and renames stays in the directory it took the owner
+from whatever the path leads to meanwhile.
 
 The directory is created if it is not there, with the same
 parent-directory-owner rule.

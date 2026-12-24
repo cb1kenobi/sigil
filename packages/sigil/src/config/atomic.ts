@@ -3,6 +3,7 @@ import { isUnmoved, mkdirOwnerSync } from '../util/mkdir-owner-sync.js';
 import { sleepSync } from '../util/sleep-sync.js';
 import {
   closeSync,
+  constants,
   fchmodSync,
   fchownSync,
   fstatSync,
@@ -76,6 +77,13 @@ import { basename, dirname, isAbsolute, join, sep } from 'node:path';
  * is not fails, rather than keeping the file root's and renaming it into
  * wherever the path now leads (SIG-1435).
  *
+ * ## On Linux the directory is held open
+ *
+ * `rename()` looks up its two paths one after the other, so no check before it
+ * holds for both. As root on Linux the directory is opened once, and the
+ * target, the temp file and both sides of the rename are named through that
+ * descriptor, as `/proc/self/fd/<n>/<name>` (SIG-1453). See `holdDirectory()`.
+ *
  * ## It flushes, and it does not flush the directory
  *
  * Without an `fsync()` the rename can be visible after a power loss while the
@@ -101,8 +109,16 @@ interface Keep {
   gid?: number;
   mode?: number;
   uid?: number;
-  /** The directory written into, as it was before the owner was read. */
+}
+
+/** Where a save does its work. */
+interface Place {
+  /** The target, as everything from the read of its owner on names it. */
+  name: string;
+  /** The directory written into, as it was before the owner was read. As root only. */
   directory?: Stats;
+  /** The descriptor `name` goes through, where the directory is held open. */
+  fd?: number;
 }
 
 /**
@@ -502,29 +518,110 @@ function statOf(path: string): { gid: number; mode: number; uid: number } | unde
 }
 
 /**
+ * Holds a directory open, so that names in it can be reached through the
+ * descriptor. Linux only, and only where `/proc` leads back to what was opened.
+ *
+ * A name under `/proc/self/fd/<n>` is looked up in the open directory, whatever
+ * its path leads to by then, which is as near as Node gets to `openat()`.
+ *
+ * A directory that cannot be opened is an error rather than a reason to fall
+ * back: somebody who can take the directory away for a moment would otherwise
+ * choose which of the two ways the save is made.
+ *
+ * @param directory - The directory, as the path to it.
+ * @returns The descriptor, what it is open on and the path through it, or
+ * nothing where names have to be looked up by path.
+ * @throws What `open()` raised.
+ */
+export function holdDirectory(
+  directory: string
+): { at: string; fd: number; stats: Stats } | undefined {
+  // read per call, as `isBusy()` does, so that both ways can be tested anywhere
+  if (process.platform !== 'linux') {
+    return undefined;
+  }
+  const fd = openSync(directory, constants.O_RDONLY | constants.O_DIRECTORY);
+  try {
+    const stats = fstatSync(fd);
+    const at = `/proc/self/fd/${fd}`;
+    // no `/proc`, or one that is something else: asked, not assumed
+    const there = statSync(at);
+    if (there.dev === stats.dev && there.ino === stats.ino) {
+      return { at, fd, stats };
+    }
+  } catch {
+    // by path, below
+  }
+  closeSync(fd);
+  return undefined;
+}
+
+/**
+ * The directory a save is made in, and the name the target has in it.
+ *
+ * @param real - The target.
+ * @returns The name to use and, as root, what the directory was.
+ * @throws What the open or the stat of the directory raised.
+ */
+function placeOf(real: string): Place {
+  if (!isRoot()) {
+    return { name: real };
+  }
+  const held = holdDirectory(dirname(real));
+  return held === undefined
+    ? { name: real, directory: statSync(dirname(real)) }
+    : { name: `${held.at}/${basename(real)}`, directory: held.stats, fd: held.fd };
+}
+
+/**
+ * Puts the target's own path back into an error raised over a name under
+ * `/proc`, which means nothing to whoever reads it. The temp file's name starts
+ * with the target's, so it comes out as it would by path.
+ *
+ * @param e - What the save raised.
+ * @param name - The name the target was reached by.
+ * @param real - The target.
+ * @returns The same error.
+ */
+function withOwnPath(e: unknown, name: string, real: string): unknown {
+  if (name !== real && typeof e === 'object' && e !== null) {
+    const error = e as Record<string, unknown>;
+    try {
+      for (const key of ['message', 'stack', 'path', 'dest']) {
+        const value = error[key];
+        if (typeof value === 'string') {
+          // a function, so that a `$` in the path is not read as a pattern
+          error[key] = value.replaceAll(name, () => real);
+        }
+      }
+    } catch {
+      // a frozen error keeps what it said, and is still thrown
+    }
+  }
+  return e;
+}
+
+/**
  * What to carry over from the file being replaced.
  *
- * @param path - The target.
+ * @param place - Where the save is made. Its directory was read first, so that
+ * the target's owner is read from none older than that.
  * @returns The mode and, under sudo, the owner.
  */
-function keepOf(path: string): Keep {
+function keepOf({ name, directory }: Place): Keep {
   const keep: Keep = {};
-  // first, so that the target's owner is read from no directory older than this
-  if (isRoot()) {
-    keep.directory = statSync(dirname(path));
-  }
-  const target = statOf(path);
+  const target = statOf(name);
 
   if (target !== undefined) {
     // the permission bits and not the setuid ones, for the reason above
     keep.mode = target.mode & 0o777;
   }
 
-  if (isRoot()) {
+  if (directory !== undefined) {
     // the target's own owner, or the directory's for a file that is new --
     // which is the only thing there is to go on, and is what the directory this
     // is writing into was itself given
-    const owner = target ?? keep.directory!;
+    const owner = target ?? directory;
     keep.gid = owner.gid;
     keep.uid = owner.uid;
   }
@@ -540,17 +637,24 @@ function keepOf(path: string): Keep {
  * is the one it was, and only the temp name is missing from it.
  *
  * @param path - The file being saved, for the message.
+ * @param parent - The path to the directory written into.
  * @param temp - The temp file's name.
  * @param opened - What the open returned a descriptor to.
  * @param directory - The directory, as it was before the owner was read.
  * @throws An `ESTALE` error, if either is not what it was.
  */
-function assertStayed(path: string, temp: string, opened: Stats, directory: Stats): void {
+function assertStayed(
+  path: string,
+  parent: string,
+  temp: string,
+  opened: Stats,
+  directory: Stats
+): void {
   let stayed: boolean;
   try {
     // the directory first: asked after the name, one swap back between the two
     // would pass both
-    stayed = isUnmoved({ path: dirname(temp), stats: directory });
+    stayed = isUnmoved({ path: parent, stats: directory });
     const at = lstatSync(temp);
     // one name, so that what is here is not a link to a file made elsewhere
     stayed &&= at.dev === opened.dev && at.ino === opened.ino && at.nlink === 1;
@@ -685,8 +789,9 @@ export function renameWithRetrySync(from: string, to: string): void {
  * @param path - The file.
  * @param text - What it should hold.
  * @throws What the file system raised, with a message that holds no control
- * character; `code`, `errno`, `syscall` and `path` are as it set them. As
- * root, an `ESTALE` where the directory changed during the write.
+ * character; `code`, `errno` and `syscall` are as it set them, and `path` is
+ * the file's own however it was named. As root, an `ESTALE` where the
+ * directory changed during the write.
  */
 export async function writeAtomic(path: string, text: string): Promise<void> {
   try {
@@ -708,16 +813,30 @@ async function save(path: string, text: string): Promise<void> {
   // already uses it. One directory creation per save is one `mkdir` syscall
   mkdirOwnerSync(dirname(real));
 
-  const keep = keepOf(real);
-  const { handle, temp } = await openTemp(real, keep.mode ?? 0o666);
+  const place = placeOf(real);
+  try {
+    await replace(path, real, place, text);
+  } catch (e: unknown) {
+    throw withOwnPath(e, place.name, real);
+  } finally {
+    if (place.fd !== undefined) {
+      closeSync(place.fd);
+    }
+  }
+}
+
+/** Writes a temp file in the place a save is made and renames it over the target. */
+async function replace(path: string, real: string, place: Place, text: string): Promise<void> {
+  const keep = keepOf(place);
+  const { handle, temp } = await openTemp(place.name, keep.mode ?? 0o666);
 
   // one bracket around everything the temp file exists for, so that whatever
   // fails there is no temp file left behind -- which is the rule
   // `bundleApp()`'s own `finally` keeps about a handle it opened
   try {
     try {
-      if (keep.directory !== undefined) {
-        assertStayed(path, temp, await handle.stat(), keep.directory);
+      if (place.directory !== undefined) {
+        assertStayed(path, dirname(real), temp, await handle.stat(), place.directory);
       }
       // `writeFile` rather than one `write`, because a `write` may be short
       // and a config half written into the temp file is the thing this is for
@@ -743,7 +862,7 @@ async function save(path: string, text: string): Promise<void> {
       await handle.close();
     }
 
-    await renameWithRetry(temp, real);
+    await renameWithRetry(temp, place.name);
   } catch (e: unknown) {
     await unlink(temp).catch(() => undefined);
     throw e;
@@ -776,13 +895,27 @@ function saveSync(path: string, text: string): void {
 
   mkdirOwnerSync(dirname(real));
 
-  const keep = keepOf(real);
-  const { fd, temp } = openTempSync(real, keep.mode ?? 0o666);
+  const place = placeOf(real);
+  try {
+    replaceSync(path, real, place, text);
+  } catch (e: unknown) {
+    throw withOwnPath(e, place.name, real);
+  } finally {
+    if (place.fd !== undefined) {
+      closeSync(place.fd);
+    }
+  }
+}
+
+/** `replace()` without awaiting. */
+function replaceSync(path: string, real: string, place: Place, text: string): void {
+  const keep = keepOf(place);
+  const { fd, temp } = openTempSync(place.name, keep.mode ?? 0o666);
 
   try {
     try {
-      if (keep.directory !== undefined) {
-        assertStayed(path, temp, fstatSync(fd), keep.directory);
+      if (place.directory !== undefined) {
+        assertStayed(path, dirname(real), temp, fstatSync(fd), place.directory);
       }
       writeFileSync(fd, text);
       // on the descriptor, for the reason `save()` gives
@@ -803,7 +936,7 @@ function saveSync(path: string, text: string): void {
       closeSync(fd);
     }
 
-    renameWithRetrySync(temp, real);
+    renameWithRetrySync(temp, place.name);
   } catch (e: unknown) {
     try {
       unlinkSync(temp);
