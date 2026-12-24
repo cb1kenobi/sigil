@@ -628,6 +628,10 @@ layout, colour and alignment (a screen over 20,000 cells is refused, and it take
 - **Wait before the first key.** A program can draw before it reads the keyboard:
   `app_wait` with its `text`, then once more with nothing, which waits for a quiet
   moment. A program that animates never goes quiet, so wait on its text.
+- **A screen can be answered half drawn.** Output arrives in pieces, and a wait holds for
+  the whole of a frame only where the program marks it with synchronized output (DECSET
+  2026), which a sigil app does not. Where part of a screen is missing, `app_wait` for text
+  that belongs in that part, or read it again with `app_screen`.
 - **A timeout is a result, not an error.** `app_wait` says why it ended: the text
   appeared, the screen went quiet, the program ended or it timed out.
 - **A program that ended with "output may be incomplete" on its footer is not one that

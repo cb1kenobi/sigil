@@ -62,6 +62,13 @@ const MAX_SIZE = 1000;
  */
 const TEXT_SETTLE_MS = 50;
 
+/**
+ * The longest a wait is held for one frame of synchronized output (DECSET 2026): a
+ * program that never ends the one it began must not be a screen nobody can read. A
+ * second is what `TerminalView` and the terminals that honor the mode give a frame.
+ */
+const SYNC_HOLD_MS = 1000;
+
 /** How long after a program ended its process group is still swept for what it left. */
 const SWEEP_WINDOW_MS = 60_000;
 
@@ -115,6 +122,9 @@ export class Session {
    */
   #started = false;
   #exitedAt = 0;
+  /** The last frame of synchronized output seen begun, and when. */
+  #syncFrame = 0;
+  #syncAt = 0;
 
   readonly #child: EmulatorPty;
   readonly #listeners = new Set<() => void>();
@@ -128,6 +138,11 @@ export class Session {
       // asked only until it is true, so a program that redraws pays for it once
       this.#started ||= emulator.text().some((line) => line.trim() !== '');
       this.lastChange = Date.now();
+      // per frame, not per hold: one write can end a frame and begin the next
+      if (emulator.syncFrames !== this.#syncFrame) {
+        this.#syncFrame = emulator.syncFrames;
+        this.#syncAt = this.lastChange;
+      }
       this.#notify();
     });
     void child.exited.then((exit) => {
@@ -172,6 +187,17 @@ export class Session {
   /** The program's process id, or `undefined` where the pty could not name one. */
   get pid(): number | undefined {
     return this.#child.pty.pid;
+  }
+
+  /**
+   * How much longer the screen is a frame the program has said is not whole, in
+   * milliseconds, and `0` when it is not. A program that has ended will not finish
+   * one, so its screen is as whole as it gets.
+   */
+  #syncHeld(): number {
+    return this.emulator.modes.syncOutput && this.exit === undefined
+      ? Math.max(0, this.#syncAt + SYNC_HOLD_MS - Date.now())
+      : 0;
   }
 
   #notify(): void {
@@ -240,6 +266,10 @@ export class Session {
    * Text is asked first, so a program that printed what was waited for and
    * exited reports the text.
    *
+   * No answer is given inside a frame marked with synchronized output until it
+   * ends, has been open a second, or the program ends -- at the deadline too, so
+   * a wait can run up to a second past `timeoutMs`. An aborted wait answers at once.
+   *
    * @param opts - What to wait for, and how long.
    * @returns Why it ended, and how long it took.
    */
@@ -247,9 +277,14 @@ export class Session {
     const started = Date.now();
     return new Promise((resolve) => {
       let idle: NodeJS.Timeout | undefined;
+      // set when the deadline fell inside a frame: the next whole screen answers
+      let overdue: NodeJS.Timeout | undefined;
+      const onScreen = (): boolean =>
+        opts.text !== undefined && this.emulator.text().join('\n').includes(opts.text);
       const finish = (reason: WaitReason): void => {
         clearTimeout(idle);
         clearTimeout(deadline);
+        clearTimeout(overdue);
         this.#listeners.delete(check);
         opts.signal?.removeEventListener('abort', onAbort);
         resolve({ reason, waitedMs: Date.now() - started });
@@ -262,8 +297,19 @@ export class Session {
           Math.max(0, this.lastChange + quietMs - Date.now())
         );
       };
+      // the text on the screen at the deadline is the text found: a program that
+      // redraws every few milliseconds never gives the quiet the settle asks for
+      const expire = (): void =>
+        finish(onScreen() ? 'text' : this.exit === undefined ? 'timeout' : 'exit');
       const check = (): void => {
-        if (opts.text !== undefined && this.emulator.text().join('\n').includes(opts.text)) {
+        const held = this.#syncHeld();
+        if (held > 0) {
+          // asked again when the frame has been open too long, should nothing arrive
+          clearTimeout(idle);
+          idle = setTimeout(check, held);
+        } else if (overdue !== undefined) {
+          expire();
+        } else if (onScreen()) {
           // a frame arrives in pieces, and the text can be in the first of them:
           // what was waited for is on the screen, and the rest of the frame is
           // not yet, until the output has been quiet for a moment
@@ -277,17 +323,15 @@ export class Session {
         }
       };
       const onAbort = (): void => finish('timeout');
-      // the text on the screen at the deadline is the text found: a program that
-      // redraws every few milliseconds never gives the quiet the settle asks for
-      const deadline = setTimeout(
-        () =>
-          finish(
-            opts.text !== undefined && this.emulator.text().join('\n').includes(opts.text)
-              ? 'text'
-              : 'timeout'
-          ),
-        opts.timeoutMs
-      );
+      const deadline = setTimeout(() => {
+        if (this.#syncHeld() === 0) {
+          expire();
+          return;
+        }
+        // bounded on its own: a program that begins the next frame in every write
+        // is never seen between two
+        overdue = setTimeout(expire, SYNC_HOLD_MS);
+      }, opts.timeoutMs);
       opts.signal?.addEventListener('abort', onAbort, { once: true });
       this.#listeners.add(check);
       check();
