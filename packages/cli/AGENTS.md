@@ -13235,7 +13235,7 @@ unknown command load no help screen, completion entries or update check.
 
 - **The parser's static graph is one `startup` chunk** (`src/build/startup-chunk.ts`).
   Every run loads it, and left to itself the bundler wrote it as two dozen files.
-  The test app's `--version` went from 24 files (108,398 B) to 3 (103,415 B), and
+  The suite's app's `--version` went from 24 files (108,398 B) to 3 (103,415 B), and
   the examples' from 28-38 to 7-15, with a few kB fewer each time. Loading plus
   `main()` went from 9.4 to 7.3 ms. Interleaved A/B, 75 spawns each:
 
@@ -13252,9 +13252,14 @@ unknown command load no help screen, completion entries or update check.
   app's and adds no global or `process` listener.
 
 - **The chunk is found by the file name the runtime's build gives the parser**,
-  `parse-<hash>.mjs` in a `dist/` beside a manifest named `@ttylabs/sigil`. The
-  package exports no subpath for the parser to ask about. A rename would quietly
-  bring the two dozen files back, so `startup-chunk.test.ts` fails on it.
+  `parse-<hash>.mjs` in the directory `@ttylabs/sigil` resolves to from the
+  generated entry. The package exports no subpath for the parser to ask about. A
+  rename would quietly bring the two dozen files back, so
+  `startup-chunk.test.ts` fails on it. Only that copy: with any copy's parser
+  matched, a dependency carrying a second runtime had both loaded before
+  anything, 186 kB for a `--version` that reads 101 kB ungrouped.
+- **A `--bin` build is not grouped.** Its entry is the app's own and may answer
+  without `main()`: one that did read 106 kB where it had read 17 kB.
 - **A build that writes an extension is not grouped.** The two entries share the
   runtime's small modules, so the group put the parser where `extension.mjs`
   imports it: a host importing the extension read 98 kB in 3 files where it had
@@ -13272,7 +13277,8 @@ chunk to `process.getBuiltinModule()` saved about 0.6 ms more. Tests replace
 at import"), and a command that imports `node:fs` pays it anyway.
 **`node:console` and `node:stream`** stay for SIG-328's reason. **`--help`** is
 10 ms more than a leaf, in a 156 kB `theme` chunk compiled and run cold, which
-SIG-1340 measured and left. **The compile cache** would add 1.3 ms on
-`--version` (28.6 to 27.3) and 3.3 ms on `--help` (39.9 to 36.6), and stays off.
+SIG-1340 measured and left. **The compile cache** would save a further
+1.3 ms on `--version` (28.6 to 27.3) and 3.3 ms on `--help` (39.9 to 36.6), and
+stays off.
 **From source** the runtime's published `dist/` is still a file per module, and
 grouping it is a change to the shape of the package, whose entries have ceilings.

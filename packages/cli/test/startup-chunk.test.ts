@@ -2,7 +2,16 @@ import { isRuntimeImportWarning, isRuntimeParser } from '../src/build/startup-ch
 import { linkedFixture } from './copy-fixture.ts';
 import { run as spawnNode } from './spawned.ts';
 import { tempDir } from './temp.js';
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -12,7 +21,7 @@ const cli = resolve(here, '../src/sigil.ts');
 const fixture = resolve(here, 'fixtures', 'startup-app');
 /** The chunk the build names `startup`, by its hash: the app's own entry is called `startup-app.mjs`. */
 const STARTUP = /^startup-[\w-]{8}\.mjs$/;
-const runtimeDist = resolve(here, '..', '..', 'sigil', 'dist');
+const runtimeRoot = resolve(here, '..', '..', 'sigil');
 
 /** A preload that records every module node loads from a file, one URL per line. */
 const recorder = `import { registerHooks } from 'node:module';
@@ -82,7 +91,7 @@ describe('the files a built app reads for a run that prints one line', () => {
     // the entry, the runtime's start-up chunk, and the small file that re-exports the
     // parser out of it: three, where it was twenty-four
     expect(files.filter((file) => STARTUP.test(file))).toHaveLength(1);
-    expect(files.length).toBeLessThanOrEqual(4);
+    expect(files).toHaveLength(3);
   });
 
   it('should read no more than a command module and its group for a command', async () => {
@@ -91,7 +100,7 @@ describe('the files a built app reads for a run that prints one line', () => {
     expect(stdout).toBe('migrated\n');
     expect(files.filter((file) => STARTUP.test(file))).toHaveLength(1);
     // the entry, the start-up chunk and its facade, and the command's own chunk
-    expect(files.length).toBeLessThanOrEqual(5);
+    expect(files).toHaveLength(4);
   });
 
   it('should not warn about the runtime modules it put in one chunk', () => {
@@ -114,6 +123,67 @@ describe('the files a built app reads for a run that prints one line', () => {
 
     expect(stdout).toContain('Usage: startup-app');
     expect(files.some((file) => file.startsWith('help-'))).toBe(true);
+  });
+});
+
+describe('an app with a second copy of the runtime in a dependency', () => {
+  const app = linkedFixture(fixture, 'sigil-startup-copies-');
+  const lib = join(app, 'node_modules', 'second');
+  const startupBytes = (): number => {
+    const chunks = join(app, 'dist', 'chunks');
+    const [file] = readdirSync(chunks).filter((name) => STARTUP.test(name));
+    return statSync(join(chunks, file!)).size;
+  };
+  let alone = 0;
+
+  beforeAll(async () => {
+    const first = await spawnNode(cli, app, ['build']);
+    expect(first.code, first.stderr).toBe(0);
+    alone = startupBytes();
+
+    const copy = join(lib, 'node_modules', '@ttylabs', 'sigil');
+    mkdirSync(copy, { recursive: true });
+    cpSync(join(runtimeRoot, 'package.json'), join(copy, 'package.json'));
+    cpSync(join(runtimeRoot, 'dist'), join(copy, 'dist'), { recursive: true });
+    writeFileSync(
+      join(lib, 'package.json'),
+      '{ "name": "second", "type": "module", "main": "index.js" }'
+    );
+    writeFileSync(
+      join(lib, 'index.js'),
+      "import { main } from '@ttylabs/sigil';\nexport const run = () => main;\n"
+    );
+    writeFileSync(
+      join(app, 'src', 'commands', 'hello.js'),
+      "import { run } from 'second';\nexport default { desc: 'Uses a library', run };\n"
+    );
+    const second = await spawnNode(cli, app, ['build']);
+    expect(second.code, second.stderr).toBe(0);
+  }, 60_000);
+
+  it("should put only the app's own parser in the start-up chunk", () => {
+    expect(startupBytes()).toBeLessThan(alone * 1.2);
+  });
+});
+
+describe('a build of an executable of its own', () => {
+  const app = linkedFixture(fixture, 'sigil-startup-bin-');
+
+  beforeAll(async () => {
+    // --bin refuses a routed directory, and this app is only its own entry
+    rmSync(join(app, 'src', 'commands'), { recursive: true });
+    writeFileSync(join(app, 'src', 'index.js'), "export default { name: 'own', commands: {} };\n");
+    writeFileSync(
+      join(app, 'bin.js'),
+      "if (process.argv[2] !== '--ping') {\n  const { main } = await import('@ttylabs/sigil');\n  await main({ schema: { name: 'own' } });\n}\n"
+    );
+    const ran = await spawnNode(cli, app, ['build', '--bin', 'bin.js']);
+    expect(ran.code, ran.stderr).toBe(0);
+  }, 60_000);
+
+  it('should not group the parser into what every run loads', () => {
+    const chunks = readdirSync(join(app, 'dist', 'chunks'));
+    expect(chunks.filter((name) => STARTUP.test(name))).toEqual([]);
   });
 });
 
@@ -161,75 +231,45 @@ describe('what a host reads when it imports an extension', () => {
 });
 
 describe('the chunk the build groups on', () => {
-  const manifest = JSON.stringify({ name: '@ttylabs/sigil' });
-  const read = (): string => manifest;
+  const dist = join('app', 'node_modules', '@ttylabs', 'sigil', 'dist');
 
-  it.each([
-    [
-      'a package installed beside the app',
-      '/app/node_modules/@ttylabs/sigil/dist/parse-1a2b3c4d.mjs',
-    ],
-    ['a workspace link, which is the real path', '/repo/packages/sigil/dist/parse-0123abcd.mjs'],
-    ['a Windows path', 'C:\\app\\node_modules\\@ttylabs\\sigil\\dist\\parse-1a2b3c4d.mjs'],
-  ])('should recognize the runtime parser in %s', (_where, id) => {
-    expect(isRuntimeParser(id, read)).toBe(true);
+  it("should recognize the parser of the app's own runtime", () => {
+    expect(isRuntimeParser(join(dist, 'parse-1a2b3c4d.mjs'), dist)).toBe(true);
   });
 
   it.each([
-    ['a different chunk of the runtime', '/app/node_modules/@ttylabs/sigil/dist/help-1a2b3c4d.mjs'],
+    ['a different chunk of the runtime', join(dist, 'help-1a2b3c4d.mjs')],
+    ['a name that only starts like it', join(dist, 'parse-ffe770ea-extra.mjs')],
+    ['a source file', join(dist, 'parse.mjs')],
     [
-      'a name that only starts like it',
-      '/app/node_modules/@ttylabs/sigil/dist/parse-ffe770ea-extra.mjs',
+      'a second copy of the runtime',
+      join('app', 'node_modules', 'lib', 'dist', 'parse-1a2b3c4d.mjs'),
     ],
-    ['a source file', '/app/node_modules/@ttylabs/sigil/dist/parse.mjs'],
-    ['a directory that is not dist', '/app/node_modules/@ttylabs/sigil/lib/parse-1a2b3c4d.mjs'],
   ])('should not recognize %s', (_what, id) => {
-    expect(isRuntimeParser(id, read)).toBe(false);
+    expect(isRuntimeParser(id, dist)).toBe(false);
   });
 
-  it("should not recognize an app's own file of that name", () => {
-    const other = (): string => JSON.stringify({ name: 'somebody-elses' });
-
-    expect(isRuntimeParser('/app/dist/parse-1a2b3c4d.mjs', other)).toBe(false);
-  });
-
-  it('should not recognize a file whose package has no readable manifest', () => {
-    const missing = (): string => {
-      throw Object.assign(new Error('no manifest'), { code: 'ENOENT' });
-    };
-
-    expect(isRuntimeParser('/app/dist/parse-1a2b3c4d.mjs', missing)).toBe(false);
-    expect(isRuntimeParser('/app/dist/parse-1a2b3c4d.mjs', () => 'not json')).toBe(false);
-    expect(isRuntimeParser('/app/dist/parse-1a2b3c4d.mjs', () => 'null')).toBe(false);
-  });
-
-  it('should find exactly one parser chunk in the runtime it is built against', () => {
-    // if the package's build names the chunk something else, the group matches nothing and a
-    // build quietly goes back to two dozen files: this is the place that says so
-    const found = readdirSync(runtimeDist).filter((name) =>
-      isRuntimeParser(join(runtimeDist, name))
-    );
-
-    expect(found).toHaveLength(1);
+  it('should recognize nothing where the runtime was not resolved', () => {
+    expect(isRuntimeParser(join(dist, 'parse-1a2b3c4d.mjs'), undefined)).toBe(false);
   });
 });
 
 describe('the warning about an import that moves nothing', () => {
-  const read = (file: string): string =>
-    JSON.stringify({ name: file.includes('sigil') ? '@ttylabs/sigil' : 'somebody-elses' });
-  const runtime = '/app/node_modules/@ttylabs/sigil/dist/settings-1a2b3c4d.mjs';
-  const parser = '/app/node_modules/@ttylabs/sigil/dist/parse-1a2b3c4d.mjs';
+  const dist = join('app', 'node_modules', '@ttylabs', 'sigil', 'dist');
+  const runtime = join(dist, 'settings-1a2b3c4d.mjs');
+  const parser = join(dist, 'parse-1a2b3c4d.mjs');
+  const own = join('app', 'dist', 'lazy.mjs');
 
   it('should be dropped where every file is the runtime', () => {
-    expect(isRuntimeImportWarning({ id: runtime, ids: [parser] }, read)).toBe(true);
+    expect(isRuntimeImportWarning({ id: runtime, ids: [parser] }, dist)).toBe(true);
   });
 
   it.each([
-    ['an importer is the app', { id: runtime, ids: [parser, '/app/dist/index.mjs'] }],
-    ['the module is the app', { id: '/app/dist/lazy.mjs', ids: [parser] }],
+    ['an importer is the app', { id: runtime, ids: [parser, own] }],
+    ['the module is the app', { id: own, ids: [parser] }],
     ['no importer is named', { id: runtime, ids: [] }],
     ['no module is named', { ids: [parser] }],
   ])('should be said where %s', (_what, log) => {
-    expect(isRuntimeImportWarning(log, read)).toBe(false);
+    expect(isRuntimeImportWarning(log, dist)).toBe(false);
   });
 });
