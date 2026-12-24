@@ -27,7 +27,12 @@
 import { referenceDocument } from './markdown.ts';
 import type { UsageErrorCode } from '@ttylabs/sigil';
 import { descriptionLine } from '@ttylabs/sigil/internal/toolchain';
-import { byCodeUnit, type CommandSurface, type SurfaceCommand } from '@ttylabs/sigil/reference';
+import {
+  byCodeUnit,
+  type CommandSurface,
+  inputSchemas,
+  type SurfaceCommand,
+} from '@ttylabs/sigil/reference';
 
 /** One file of a skill, relative to the skill's own directory. */
 export interface SkillFile {
@@ -145,11 +150,11 @@ export interface SkillOptions {
 export function skillFiles(surface: CommandSurface, opts: SkillOptions = {}): SkillFile[] {
   const { program } = surface;
   const root = surface.commands.find((cmd) => cmd.path.length === 0);
-  // what an agent can run: a command with a handler, listed or not hidden. A
-  // namespace lists what is under it and does nothing, and a hidden command is
-  // one the author chose not to offer
+  // what an agent can run is what the input schemas list, so the two cannot differ: not
+  // a namespace, a hidden command, or one naming which runs its default subcommand
+  const listed = new Set(inputSchemas(surface).commands.map((it) => JSON.stringify(it.path)));
   const runnable = surface.commands
-    .filter((cmd) => cmd.runnable && !cmd.hidden)
+    .filter((cmd) => listed.has(JSON.stringify(cmd.path)))
     .toSorted((a, b) => byCodeUnit(a.path.join(' '), b.path.join(' ')));
   const json = runnable.some((cmd) => cmd.options.some((opt) => opt.selectsFormat));
   // the app's own `schema` takes the word, as an app's own `completion` does

@@ -1,5 +1,6 @@
 import config from '../tsdown.config.js';
 import { dist, shippedModules, staticGraph } from './static-graph.js';
+import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -169,42 +170,60 @@ describe('a subpath per component, as built', () => {
     expect(existsSync(join(dist, 'components', `${name}.d.mts`)), `${name}.d.mts`).toBe(true);
   });
 
-  it('should export from the barrel the very bindings the subpaths export, or none', async () => {
+  it('should export from the barrel the very bindings the subpaths export, or none', () => {
     // the property "shared, not copied" comes down to for an app: one module
     // instance behind both spellings, so a `PromptError` thrown by a prompt
     // imported one way is `instanceof` the class imported the other, and a
     // live region mounted through a subpath is the one the barrel's components
     // evict. A copy of a component in each would pass every name check and
     // fail this
-    const barrel = (await import(pathToFileURL(join(dist, 'components.mjs')).href)) as Record<
-      string,
-      unknown
-    >;
-    const reached = new Set<string>();
-
-    for (const name of subpaths) {
-      const sub = (await import(
-        pathToFileURL(join(dist, 'components', `${name}.mjs`)).href
-      )) as Record<string, unknown>;
-      for (const [key, value] of Object.entries(sub)) {
-        reached.add(key);
-        if (NOT_ON_BARREL[key] === name) {
-          continue;
-        }
-        // the barrel keeps to what an app calls (SIG-1266), so a name may be missing from it
-        // and is never a different binding
-        if (key in barrel) {
-          expect(barrel[key], `${key} from components/${name}`).toBe(value);
+    //
+    // Imported by a plain node, as an app does it. An `import()` in here sends each
+    // built file through vitest's own process to be transformed, which took 6 to 13 s
+    // on a loaded macOS runner where node reads them all in well under one (SIG-1442)
+    const script = `
+      const barrel = await import(${JSON.stringify(pathToFileURL(join(dist, 'components.mjs')).href)});
+      const exported = {};
+      const differ = [];
+      for (const [name, url] of ${JSON.stringify(
+        subpaths.map((name) => [name, pathToFileURL(join(dist, 'components', `${name}.mjs`)).href])
+      )}) {
+        const sub = await import(url);
+        exported[name] = Object.keys(sub);
+        for (const key of exported[name]) {
+          // the barrel keeps to what an app calls (SIG-1266), so a name may be missing from it
+          // and is never a different binding
+          if (key in barrel && barrel[key] !== sub[key]) {
+            differ.push(key + ' from components/' + name);
+          }
         }
       }
-    }
+      console.log(JSON.stringify({ barrel: Object.keys(barrel), differ, exported }));
+    `;
+    const { error, status, stderr, stdout } = spawnSync(process.execPath, ['--input-type=module'], {
+      encoding: 'utf-8',
+      input: script,
+      // vitest's own timeout cannot fire while this blocks, so a component that keeps the
+      // child alive once it is loaded is ended here, before that timeout is due
+      killSignal: 'SIGKILL',
+      timeout: 8_000,
+    });
+    expect(status, error?.message ?? stderr).toBe(0);
+    const { barrel, differ, exported } = JSON.parse(stdout) as {
+      barrel: string[];
+      differ: string[];
+      exported: Record<string, string[]>;
+    };
 
+    expect(Object.keys(exported)).toEqual(subpaths);
+    expect(differ).toEqual([]);
     // and the barrel has nothing else
-    const rest = Object.keys(barrel).filter((key) => !reached.has(key));
-    expect(rest).toEqual([]);
-    for (const key of Object.keys(NOT_ON_BARREL)) {
-      expect(barrel, `${key} is on the barrel`).not.toHaveProperty(key);
-      expect(reached.has(key), `${key} is on no subpath either`).toBe(true);
+    const reached = new Set(Object.values(exported).flat());
+    expect(barrel.length).toBeGreaterThan(0);
+    expect(barrel.filter((key) => !reached.has(key))).toEqual([]);
+    for (const [key, name] of Object.entries(NOT_ON_BARREL)) {
+      expect(barrel, `${key} is on the barrel`).not.toContain(key);
+      expect(exported[name], `${key} is not on components/${name}`).toContain(key);
     }
   });
 
