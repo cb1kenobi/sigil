@@ -76,6 +76,21 @@ describe('the schema command', () => {
     ]);
   });
 
+  it('should print what naming a command with a default subcommand runs', async () => {
+    const commands = {
+      db: {
+        commands: { up: { args: ['<target>'], default: true, hidden: true, run() {} } },
+        run() {},
+      },
+    };
+
+    const ran = await runCommand({ argv: ['schema', 'db'], schema: app({ commands }) });
+
+    expect(ran.code, ran.err).toBe(0);
+    expect(printed(ran.out)).toEqual(['db up']);
+    expect(JSON.parse(ran.out).commands[0].inputSchema.required).toEqual(['target']);
+  });
+
   it('should find a command by an alias, and by a topic path', async () => {
     expect(printed((await runCommand({ argv: ['schema', 'ship'], schema: app() })).out)).toEqual([
       'deploy',
