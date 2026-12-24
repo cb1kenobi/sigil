@@ -645,6 +645,17 @@ scripts it will not run are something a caller has to be told; they arrive as
   a name held by another extension is refused before the minutes, and again under the lock.
   On Windows a `.cmd` is started through a shell, with the path quoted and the
   arguments the fixed ones above, because node will not start one without.
+- **A stop is the shared one's, and the two-turn wait is not (SIG-1448).** The `SIGTSTP` and
+  `SIGCONT` listeners are `src/util/suspend.ts`'s: `track()` registers every install there,
+  manager or not, which closes the case of a spinner drawn between managers, and keeps an
+  app's own spinner and an install from taking each other for a host. An install with a
+  group is a `hard` holder, so the installer still stops itself with `SIGSTOP`; with none it
+  stops by `SIGTSTP`. It lets go `atOnce`, as it took its listeners off before, and
+  `SIGCONT` still reaches every group, stopped by it or not. `close()`'s two turns stay
+  here and are not `removeSignalListener()`: `close()` must not resolve until a signal that
+  arrived has been handled, and a listener left behind would let the install resolve and its
+  caller carry on first. Where the text below says the process listens or stops itself, it
+  is through that module.
 - **Ctrl-Z stops the manager's group, with `SIGSTOP` (SIG-1070).** The terminal stops its
   foreground group and the manager is not in it, so the installer stopped and the manager ran
   on, and a later `fg` resumed an installer that had never waited. While a manager runs
@@ -1228,9 +1239,8 @@ scripts it will not run are something a caller has to be told; they arrive as
   timing. The one failure in CI had the output these give and was not reproduced by chance.
   The failing test waits for the manager to be running, so of the three gaps it could only
   reach the one between `spawn()` and the listeners, which needs the installer to be
-  preempted for as long as two `node` processes take to start. **A limit:** Ctrl-Z while no
-  manager is running still takes its default, with the cursor hidden: `SIGTSTP` is listened
-  for only while there is a group to stop.
+  preempted for as long as two `node` processes take to start. Ctrl-Z while no manager
+  was running took its default, with the cursor hidden, until SIG-1448.
 - **A host test reads what the host said once its stdio has closed, never on its exit
   (SIG-1101).** `dependencies.test.ts` runs a host in a process of its own and reads its
   stderr after it ends. `exit` is the process being gone and node documents its stdio as

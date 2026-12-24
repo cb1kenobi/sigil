@@ -1,6 +1,7 @@
 import type { ColorLevel } from '../ansi/index.js';
 import { isStreamGone } from '../output.js';
 import { raiseSignal, removeSignalListener } from '../util/held-signal.js';
+import { holdSuspend } from '../util/suspend.js';
 import { DEFAULT_WIDTH, terminalWidth } from '../wrap/index.js';
 import {
   DISABLE_MOUSE_BUTTONS,
@@ -128,6 +129,23 @@ export interface LiveClaim {
 }
 
 /**
+ * What the holder of the live region does about a stop with `SIGTSTP`, which it has to
+ * take part in because only it knows what it drew.
+ */
+export interface LiveSuspend {
+  /**
+   * The process is about to stop: erases what was drawn, and draws nothing until
+   * `resume()`. What the program paints meanwhile is kept for then.
+   */
+  suspend(): void;
+  /**
+   * The process is running again, with the terminal's modes back on: draws again, below
+   * whatever was written while it was stopped.
+   */
+  resume(): void;
+}
+
+/**
  * The terminal a program writes to: its size, its streams, the cursor, and the modes it has
  * switched on, which it puts back on exit.
  */
@@ -164,9 +182,10 @@ export interface Terminal {
    *   in place has to take part, because only it knows how to get out of the
    *   way and back; one that does not say gets the line written straight
    *   through.
+   * @param pause - How to get off the screen while the process is stopped, and back.
    * @returns The claim.
    */
-  claimLive(onEvict?: () => void, above?: (text: string) => void): LiveClaim;
+  claimLive(onEvict?: () => void, above?: (text: string) => void, pause?: LiveSuspend): LiveClaim;
   /** Whether the far end has gone away, after which writes do nothing. */
   readonly closed: boolean;
   /**
@@ -329,7 +348,8 @@ export interface Terminal {
  * should not acquire signal handlers by importing a module, so the `exit` and
  * signal listeners are attached the first time there is something to put back --
  * a hidden cursor, raw mode, a live claim -- and removed again once there is
- * not. A signal nothing else listens for keeps one listener for two turns of the
+ * not. While they are on, a stop with `SIGTSTP` gives everything back first and
+ * `SIGCONT` takes it again. A signal nothing else listens for keeps one listener for two turns of the
  * event loop after that, so that one which arrived during synchronous work still
  * ends the process. `process.exit()` leaves no turn, and loses it.
  *
@@ -371,7 +391,15 @@ export function createTerminal(opts: TerminalOptions = {}): Terminal {
   interface InternalClaim extends LiveClaim {
     above?: (text: string) => void;
     evict(): void;
+    pause?: LiveSuspend;
   }
+
+  /**
+   * Whether the screen has been given back for a stop. What is asked for meanwhile is
+   * recorded and not written, and `resume()` writes it.
+   */
+  let suspended = false;
+  let releaseSuspend: (() => void) | undefined;
 
   function width(): number {
     // `max: Infinity` because the cap `terminalWidth()` applies by default is a
@@ -454,6 +482,89 @@ export function createTerminal(opts: TerminalOptions = {}): Terminal {
     guards.clear();
   }
 
+  /** Writes a mode, unless the screen has been given back for a stop. */
+  function writeMode(chunk: string): void {
+    if (!suspended) {
+      writeTo(stdout, chunk);
+    }
+  }
+
+  /**
+   * Gives everything back before the process stops, keeping the record of what was held.
+   * In the order `restore()` uses.
+   */
+  function suspend(): void {
+    if (suspended) {
+      return;
+    }
+    // the holder first, while the screen it drew on is still up
+    claim?.pause?.suspend();
+    suspended = true;
+
+    if (rawMode) {
+      stdin?.setRawMode?.(false);
+    }
+    let out = '';
+    if (mouse) {
+      out +=
+        (mouse === 'motion' ? DISABLE_MOUSE_MOTION : DISABLE_MOUSE_BUTTONS) + DISABLE_MOUSE_SGR;
+    }
+    if (bracketedPaste) {
+      out += DISABLE_PASTE;
+    }
+    if (pushed.alt) {
+      out += POP_KEYBOARD_FLAGS;
+    }
+    if (altScreen) {
+      out += LEAVE_ALT_SCREEN;
+    }
+    if (pushed.main) {
+      out += POP_KEYBOARD_FLAGS;
+    }
+    if (cursorHidden) {
+      out += SHOW_CURSOR;
+    }
+    writeTo(stdout, out);
+  }
+
+  /** Takes everything again after a stop, and has the holder draw. */
+  function resume(): void {
+    if (!suspended) {
+      return;
+    }
+
+    // a resize while the process was stopped went to whoever was in the foreground, so
+    // the stream is asked to look again. Before anything is taken, so that what redraws
+    // on a resize is still paused
+    (stdout as { _refreshSize?: () => void })._refreshSize?.();
+    suspended = false;
+
+    if (rawMode) {
+      stdin?.setRawMode?.(true);
+    }
+    let out = '';
+    if (pushed.main) {
+      out += PUSH_KEYBOARD_FLAGS;
+    }
+    if (altScreen) {
+      out += ENTER_ALT_SCREEN;
+    }
+    if (pushed.alt) {
+      out += PUSH_KEYBOARD_FLAGS;
+    }
+    if (bracketedPaste) {
+      out += ENABLE_PASTE;
+    }
+    if (mouse) {
+      out += ENABLE_MOUSE_SGR + (mouse === 'motion' ? ENABLE_MOUSE_MOTION : ENABLE_MOUSE_BUTTONS);
+    }
+    if (cursorHidden) {
+      out += HIDE_CURSOR;
+    }
+    writeTo(stdout, out);
+    claim?.pause?.resume();
+  }
+
   function onExit(): void {
     restore();
   }
@@ -484,6 +595,7 @@ export function createTerminal(opts: TerminalOptions = {}): Terminal {
       signalHandlers.set(signal, handler);
       proc.on(signal, handler);
     }
+    releaseSuspend = holdSuspend({ resume, suspend }, proc);
   }
 
   function detachRestore(): void {
@@ -497,6 +609,11 @@ export function createTerminal(opts: TerminalOptions = {}): Terminal {
       removeSignalListener(signal, handler, proc);
     }
     signalHandlers.clear();
+
+    releaseSuspend?.();
+    releaseSuspend = undefined;
+    // nothing is held, so there is nothing for a `SIGCONT` to take again
+    suspended = false;
   }
 
   /**
@@ -572,8 +689,7 @@ export function createTerminal(opts: TerminalOptions = {}): Terminal {
     }
     const was = mouse;
     mouse = undefined;
-    writeTo(
-      stdout,
+    writeMode(
       (was === 'motion' ? DISABLE_MOUSE_MOTION : DISABLE_MOUSE_BUTTONS) + DISABLE_MOUSE_SGR
     );
     return true;
@@ -597,7 +713,7 @@ export function createTerminal(opts: TerminalOptions = {}): Terminal {
     if (keyboard) {
       attachRestore();
     }
-    writeTo(stdout, keyboard ? PUSH_KEYBOARD_FLAGS : POP_KEYBOARD_FLAGS);
+    writeMode(keyboard ? PUSH_KEYBOARD_FLAGS : POP_KEYBOARD_FLAGS);
     return true;
   }
 
@@ -608,7 +724,10 @@ export function createTerminal(opts: TerminalOptions = {}): Terminal {
 
     if (rawMode) {
       rawMode = false;
-      stdin?.setRawMode?.(false);
+      // already off where the screen was given back for a stop
+      if (!suspended) {
+        stdin?.setRawMode?.(false);
+      }
     }
 
     // before the paste markers and for the same reason, only more so: a shell
@@ -618,7 +737,7 @@ export function createTerminal(opts: TerminalOptions = {}): Terminal {
 
     if (bracketedPaste) {
       bracketedPaste = false;
-      writeTo(stdout, DISABLE_PASTE);
+      writeMode(DISABLE_PASTE);
     }
 
     // a mode pushed on the alternate screen is popped before it is left, and one
@@ -630,14 +749,14 @@ export function createTerminal(opts: TerminalOptions = {}): Terminal {
     // up is shown again on the screen that is about to be looked at
     if (altScreen) {
       altScreen = false;
-      writeTo(stdout, LEAVE_ALT_SCREEN);
+      writeMode(LEAVE_ALT_SCREEN);
     }
 
     syncKeyboard();
 
     if (cursorHidden) {
       cursorHidden = false;
-      writeTo(stdout, SHOW_CURSOR);
+      writeMode(SHOW_CURSOR);
     }
 
     detachRestore();
@@ -653,13 +772,18 @@ export function createTerminal(opts: TerminalOptions = {}): Terminal {
   return {
     colorLevel: opts.colorLevel,
 
-    claimLive(onEvict?: () => void, above?: (text: string) => void): LiveClaim {
+    claimLive(
+      onEvict?: () => void,
+      above?: (text: string) => void,
+      pause?: LiveSuspend
+    ): LiveClaim {
       const previous = claim;
       previous?.evict();
 
       let active = true;
       const it: InternalClaim = {
         above,
+        pause,
         get active() {
           return active;
         },
@@ -698,7 +822,7 @@ export function createTerminal(opts: TerminalOptions = {}): Terminal {
     disableBracketedPaste(): void {
       if (bracketedPaste) {
         bracketedPaste = false;
-        writeTo(stdout, DISABLE_PASTE);
+        writeMode(DISABLE_PASTE);
         syncRestore();
       }
     },
@@ -723,7 +847,7 @@ export function createTerminal(opts: TerminalOptions = {}): Terminal {
       }
       bracketedPaste = true;
       attachRestore();
-      writeTo(stdout, ENABLE_PASTE);
+      writeMode(ENABLE_PASTE);
       return true;
     },
 
@@ -742,8 +866,7 @@ export function createTerminal(opts: TerminalOptions = {}): Terminal {
       }
       mouse = mouseOpts.motion === true ? 'motion' : 'buttons';
       attachRestore();
-      writeTo(
-        stdout,
+      writeMode(
         ENABLE_MOUSE_SGR + (mouse === 'motion' ? ENABLE_MOUSE_MOTION : ENABLE_MOUSE_BUTTONS)
       );
       return true;
@@ -755,7 +878,7 @@ export function createTerminal(opts: TerminalOptions = {}): Terminal {
       }
       altScreen = true;
       attachRestore();
-      writeTo(stdout, ENTER_ALT_SCREEN);
+      writeMode(ENTER_ALT_SCREEN);
       // a stack that is empty is what the new screen starts with, so what was asked
       // for is pushed onto it
       syncKeyboard();
@@ -772,7 +895,7 @@ export function createTerminal(opts: TerminalOptions = {}): Terminal {
       }
       cursorHidden = true;
       attachRestore();
-      writeTo(stdout, HIDE_CURSOR);
+      writeMode(HIDE_CURSOR);
       return true;
     },
 
@@ -793,7 +916,7 @@ export function createTerminal(opts: TerminalOptions = {}): Terminal {
         syncKeyboard();
         keyboard = asked;
         altScreen = false;
-        writeTo(stdout, LEAVE_ALT_SCREEN);
+        writeMode(LEAVE_ALT_SCREEN);
         if (!keyboard) {
           syncKeyboard();
         }
@@ -818,7 +941,9 @@ export function createTerminal(opts: TerminalOptions = {}): Terminal {
         return false;
       }
       rawMode = raw;
-      stdin.setRawMode(raw);
+      if (!suspended) {
+        stdin.setRawMode(raw);
+      }
       syncRestore();
       return true;
     },
@@ -826,7 +951,7 @@ export function createTerminal(opts: TerminalOptions = {}): Terminal {
     showCursor(): void {
       if (cursorHidden) {
         cursorHidden = false;
-        writeTo(stdout, SHOW_CURSOR);
+        writeMode(SHOW_CURSOR);
         syncRestore();
       }
     },

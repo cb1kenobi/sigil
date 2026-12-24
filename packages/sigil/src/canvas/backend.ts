@@ -32,6 +32,7 @@ import {
   ERASE_DOWN,
   HIDE_CURSOR,
   type LiveClaim,
+  type LiveSuspend,
   SHOW_CURSOR,
   type Terminal,
   terminal as defaultTerminal,
@@ -342,9 +343,16 @@ function createHardwareCursor() {
  *
  * @param terminal - The terminal to draw through.
  * @param onEvict - What to do when something else claims the region.
+ * @param above - How a status line gets above the region.
+ * @param pause - How the backend gets off the screen for a stop, and back.
  * @returns The shared state and its helpers.
  */
-function createClaim(terminal: Terminal, onEvict: () => void, above?: (text: string) => void) {
+function createClaim(
+  terminal: Terminal,
+  onEvict: () => void,
+  above: (text: string) => void,
+  pause: LiveSuspend
+) {
   let claim: LiveClaim | undefined;
   let hidCursor = false;
   const hardware = createHardwareCursor();
@@ -368,7 +376,7 @@ function createClaim(terminal: Terminal, onEvict: () => void, above?: (text: str
         return false;
       }
 
-      claim = terminal.claimLive(onEvict, above);
+      claim = terminal.claimLive(onEvict, above, pause);
 
       // only if this is the call that hid it: an app that hid the cursor
       // itself is still hiding it when this stops, and showing it anyway
@@ -385,12 +393,17 @@ function createClaim(terminal: Terminal, onEvict: () => void, above?: (text: str
     /** The terminal's own cursor, which a frame may ask to be put somewhere. */
     cursor: hardware,
 
-    /** Lets go of the cursor and the claim, drawing nothing. */
-    finish(): void {
+    /** Gives back the cursor's shape and place, for a stop or for good. */
+    letCursorGo(): void {
       const given = hardware.release(hidCursor);
       if (given !== '' && terminal.isTTY && !terminal.closed) {
         terminal.write(given);
       }
+    },
+
+    /** Lets go of the cursor and the claim, drawing nothing. */
+    finish(): void {
+      this.letCursorGo();
       if (hidCursor) {
         hidCursor = false;
         terminal.showCursor();
@@ -449,7 +462,33 @@ export function createInlineCanvas(opts: InlineCanvasOptions = {}): CanvasBacken
    */
   let generation = 0;
 
+  /** While the process is stopped: a present draws nothing, and `resume` draws the canvas. */
+  let paused = false;
+  /** Whether there was a frame on screen to draw again. */
+  let owed = false;
+
   const isLive = (): boolean => terminal.isTTY && !terminal.closed;
+
+  const pause: LiveSuspend = {
+    suspend(): void {
+      if (!isLive()) {
+        return;
+      }
+      owed = anchored;
+      erase();
+      claim.letCursorGo();
+      paused = true;
+    },
+    resume(): void {
+      if (!paused) {
+        return;
+      }
+      paused = false;
+      if (owed) {
+        backend.present({ full: true });
+      }
+    },
+  };
 
   const claim = createClaim(
     terminal,
@@ -458,7 +497,8 @@ export function createInlineCanvas(opts: InlineCanvasOptions = {}): CanvasBacken
       erase();
       claim.finish();
     },
-    (text) => backend.write(text, 'stderr')
+    (text) => backend.write(text, 'stderr'),
+    pause
   );
 
   /** Puts the cursor at the canvas's top-left and clears from there down. */
@@ -516,6 +556,11 @@ export function createInlineCanvas(opts: InlineCanvasOptions = {}): CanvasBacken
         return;
       }
 
+      // a program that is running after all leaves what it asked to
+      if (claim.active) {
+        pause.resume();
+      }
+
       // the frame stays, so the cursor has to come off the end of it --
       // otherwise the next thing written lands on the last row of the frame
       if (claim.active && isLive() && anchored) {
@@ -564,6 +609,12 @@ export function createInlineCanvas(opts: InlineCanvasOptions = {}): CanvasBacken
 
     present(presentOpts = {}): void {
       if (!claim.begin()) {
+        return;
+      }
+
+      if (paused) {
+        // the cells keep what was painted
+        owed = true;
         return;
       }
 
@@ -739,7 +790,29 @@ export function createFullscreenCanvas(opts: FullscreenCanvasOptions = {}): Canv
   let entered = false;
   let plainWritten: string | undefined;
 
+  /** While the process is stopped: a present draws nothing, and `resume` draws the canvas. */
+  let paused = false;
+
   const isLive = (): boolean => terminal.isTTY && !terminal.closed;
+
+  // the terminal leaves the alternate screen and enters it again, which clears it
+  const pause: LiveSuspend = {
+    suspend(): void {
+      if (isLive()) {
+        claim.letCursorGo();
+        paused = true;
+      }
+    },
+    resume(): void {
+      if (!paused) {
+        return;
+      }
+      paused = false;
+      if (entered) {
+        backend.present({ full: true });
+      }
+    },
+  };
 
   const claim = createClaim(
     terminal,
@@ -750,7 +823,8 @@ export function createFullscreenCanvas(opts: FullscreenCanvasOptions = {}): Canv
       leave();
       claim.finish();
     },
-    (text) => backend.write(text, 'stderr')
+    (text) => backend.write(text, 'stderr'),
+    pause
   );
 
   function leave(): void {
@@ -810,7 +884,7 @@ export function createFullscreenCanvas(opts: FullscreenCanvasOptions = {}): Canv
     },
 
     present(presentOpts = {}): void {
-      if (!claim.begin()) {
+      if (!claim.begin() || paused) {
         return;
       }
 
