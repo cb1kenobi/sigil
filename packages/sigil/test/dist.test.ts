@@ -635,8 +635,8 @@ describe('what importing the package costs', () => {
     const graph = staticGraph('input.mjs');
     const bytes = graphBytes(graph);
 
-    // SIG-1448 found it at 100 kB of a 100 kB ceiling, grown by use of what was already
-    // on it, and added the few kB a stop and a resume take
+    // The figures above are what it was then. SIG-1448 found it at 99.7 kB of a 100 kB
+    // ceiling and added the few kB a stop and a resume take
     expect(bytes, `${[...graph].join(', ')}`).toBeLessThan(128 * 1024);
   });
 

@@ -211,7 +211,8 @@ export function createLiveRegion(opts: LiveRegionOptions = {}): LiveRegion {
   }
 
   function erase(): void {
-    if (!isLive()) {
+    // nothing of this region's is on screen while paused, and what is there is the shell's
+    if (!isLive() || paused) {
       return;
     }
 

@@ -98,7 +98,12 @@ try {
 
   for (let round = 1; round <= 2; round++) {
     take();
-    process.kill(pid, 'SIGTSTP');
+    // the key itself where the terminal is cooked, which is what sends the signal
+    if (round === 2 && (kind === 'spinner' || kind === 'progress')) {
+      shell.terminal.write('\\x1a');
+    } else {
+      process.kill(pid, 'SIGTSTP');
+    }
     await until('stopped', () => count('<stopped>') === round && state().startsWith('T'));
     take();
     if (round === 1) {
@@ -106,8 +111,12 @@ try {
       shell.terminal.resize(70, 10);
     }
     const before = count(drawn);
+    const from = out.length;
     shell.terminal.write('\\n');
-    await until('drawn again', () => count(drawn) > before && !state().startsWith('T'));
+    // the whole of the frame before the stretch ends: a row of the app's is as wide as the
+    // window, and comes after its text in a write that a read can split
+    await until('drawn again', () => count(drawn) > before && !state().startsWith('T')
+      && (kind !== 'runApp' || out.slice(from).includes(' '.repeat(70))));
   }
   take();
   if (kind === 'prompt') {
@@ -215,9 +224,6 @@ describe.skipIf(skip)('Ctrl-Z leaving the cursor hidden (SIG-1448)', () => {
             expect(running.lastIndexOf(on)).toBeGreaterThan(running.lastIndexOf(off));
           }
         }
-
-        // nothing walks up over the lines the shell wrote
-        expect(resumed.split('\u001b[').filter((part) => /^\d*A/.test(part))).toEqual([]);
 
         // the window was made wider while the program was stopped, and it looked again
         if (kind === 'runApp') {

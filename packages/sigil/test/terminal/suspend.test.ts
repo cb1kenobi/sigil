@@ -346,6 +346,27 @@ describe.skipIf(process.platform === 'win32')('a stop with SIGTSTP (SIG-1448)', 
       region.stop();
     });
 
+    it('should erase nothing of the shell when restored after a resize while stopped', () => {
+      const { proc, stdout, terminal } = setup();
+      let resized = (): void => {};
+      Object.assign(stdout, {
+        on: (event: string, fn: () => void) => {
+          if (event === 'resize') {
+            resized = fn;
+          }
+        },
+      });
+      const region = createLiveRegion({ terminal });
+      region.render('working');
+      proc.emit('SIGTSTP');
+      resized();
+      stdout.take();
+
+      proc.emit('SIGTERM');
+
+      expect(stdout.take()).toBe('');
+    });
+
     it('should leave its last frame when it finishes while paused', () => {
       const { proc, stdout, terminal } = setup();
       const region = createLiveRegion({ terminal });

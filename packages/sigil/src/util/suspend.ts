@@ -40,6 +40,8 @@ const DISCARDED_AFTER = 100;
 /**
  * The registry, shared by every copy of the runtime in the process: two copies each with a
  * listener of their own would take the other's for a host's, and Ctrl-Z would do nothing.
+ * Copies of different versions share what is stored here, so `State` and `Suspendable`
+ * only ever gain optional members, or the key is renamed.
  */
 const REGISTRY = Symbol.for('@ttylabs/sigil.suspend');
 

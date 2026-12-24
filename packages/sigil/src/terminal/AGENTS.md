@@ -682,4 +682,8 @@ is the vocabulary and the probe, the framing that makes a reply recognisable is
     takes the screen again and draws over the shell; node cannot ask which group is in the
     foreground. A raw-mode program sent there is stopped again by the kernel as it sets the
     mode. A stop that arrives during synchronous work happens when the work ends. A spinner's
-    and an animation's clocks count the time stopped.
+    and an animation's clocks count the time stopped. What claims the screen between the
+    give-back and the stop landing draws there unpaused. A program started with `SIGTSTP`
+    ignored stops while something is held, since node cannot read what it was started
+    with. The installer's `SIGSTOP` has no timer behind it, as before: where it does not
+    stop the process (PID 1 in a container) the manager's group stays stopped.
