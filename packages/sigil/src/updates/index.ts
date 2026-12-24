@@ -5,8 +5,15 @@ import { bakedConfig, compiledHost } from './host.js';
 import { cacheFileName } from './registry.js';
 import { isFreshStamp } from './stamp.js';
 import { workerSource } from './worker-source.js';
-import { cacheResponse, fetchJSON, WORKER_ARGV, WORKER_ENTRY, type UpdateCache } from './worker.js';
-import { readFileSync } from 'node:fs';
+import {
+  cacheResponse,
+  fetchJSON,
+  MAX_CACHE_BYTES,
+  WORKER_ARGV,
+  WORKER_ENTRY,
+  type UpdateCache,
+} from './worker.js';
+import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 const { log } = debug('sigil:updates');
@@ -161,9 +168,7 @@ export async function check(
   let cache: UpdateCache | undefined;
   if (cacheFile) {
     log(`Cache file: ${cacheFile}`);
-    try {
-      cache = JSON.parse(readFileSync(cacheFile, 'utf-8')) as UpdateCache;
-    } catch {}
+    cache = readCache(cacheFile);
   }
 
   // A cache is stale when it is old **or when this checker cannot read a
@@ -214,6 +219,46 @@ export async function check(
     current: packageVersion,
     latest,
   };
+}
+
+/**
+ * Reads the cache, if what is at its name is one.
+ *
+ * The name may be in a directory somebody else can write, so it is opened
+ * without blocking (a FIFO with no writer would hold the app for ever), only a
+ * regular file is read, as asked of the descriptor rather than of the path, and
+ * at most `MAX_CACHE_BYTES` of it, counted as they are read: a size is what the
+ * filesystem claims. A link to a regular file is read.
+ *
+ * @param cacheFile - Where the cache lives.
+ * @returns What it holds, or `undefined` for anything that is not a cache.
+ */
+function readCache(cacheFile: string): UpdateCache | undefined {
+  try {
+    // Windows has no `O_NONBLOCK`, and no FIFO at a path to need it
+    const fd = openSync(cacheFile, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+    try {
+      if (!fstatSync(fd).isFile()) {
+        return undefined;
+      }
+      const buffer = Buffer.allocUnsafe(65536);
+      const chunks: Buffer[] = [];
+      let size = 0;
+      let read: number;
+      while ((read = readSync(fd, buffer, 0, buffer.length, null)) > 0) {
+        size += read;
+        if (size > MAX_CACHE_BYTES) {
+          return undefined;
+        }
+        chunks.push(Buffer.from(buffer.subarray(0, read)));
+      }
+      return JSON.parse(Buffer.concat(chunks).toString('utf8')) as UpdateCache;
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -377,9 +422,7 @@ async function checkInWorker(opts: RunOptions): Promise<UpdateCache | undefined>
     await prom;
     log('Update worker finished successfully');
     if (cacheFile) {
-      try {
-        cache = JSON.parse(readFileSync(cacheFile, 'utf-8')) as UpdateCache;
-      } catch {}
+      cache = readCache(cacheFile) ?? cache;
     } else {
       cache = { body: JSON.parse(stdout) as unknown, ts: Date.now() };
     }
