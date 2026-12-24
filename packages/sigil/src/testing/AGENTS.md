@@ -1865,6 +1865,19 @@ times it failed. Its header says the rest of what a number is.
   different number. Sabotaged: the percentile's rank, a state mapped wrong, and
   the config's list each fail one test.
 
+- **A file is judged once, as it is read, and a bad one is left out whole (SIG-1440).** One
+  `null` in `modules` used to end all of the tables with no name of the file. `faultIn()`
+  in `test-durations.mjs` asks for what a table reads and every version of the reporter
+  wrote: `platform` and `node` as text, `reason` as text where there is one, and per module
+  `project`, `file`, a finite `ms` and `tests`, per case a name, a state and a finite `ms`.
+  What came later (`notes`, `runner`, `runnerEnvironment`, a case's fifth element) is not
+  asked for and is ignored where it is not what it should be. The file is named on stderr,
+  escaped, with the first bad key, and the exit code stays 0, as for a file that is not
+  JSON. A bad entry is not dropped by itself, because a job with some of its cases missing
+  reads as a job that did not run them, and its count of excused checks as too low. A bad
+  entry of `.jobs.json` is silent and names no runner, as an unreadable file is. **A new
+  value a table reads is added to `faultIn()`**, unless its reader already takes anything.
+
 #### The durations file keeps what a test said about itself (SIG-1305)
 
 A case has a fifth element, a list of strings, **only when it has something to say**: the

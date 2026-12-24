@@ -100,6 +100,22 @@ describe('an app skill', () => {
       );
     });
 
+    it('should not list a command whose default subcommand runs in its place', async () => {
+      const body = await skillOf({
+        commands: {
+          db: {
+            commands: { drop: { default: true, destructive: true, hidden: true, run() {} } },
+            readOnly: true,
+            run() {},
+          },
+          go: { run() {} },
+        },
+      });
+
+      expect(body).toContain('| `mycli go` |');
+      expect(body).not.toContain('| `mycli db` |');
+    });
+
     it('should say how to get JSON only where a command offers it', async () => {
       const plain = await skillOf({ commands: { go: { run() {} } } });
       const json = await skillOf({ commands: { go: { format: true, run() {} } } });
