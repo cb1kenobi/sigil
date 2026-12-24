@@ -27,6 +27,30 @@ the entry it belongs to.
   all three fail with `self-signed certificate`, so the trust is what is being
   used. This also makes the "verified by hand against the real endpoint, never
   from the suite" entry above literally true again.
+- **The test that runs the worker waits for `exit`, and reads its stderr from a
+  file (SIG-1450).** `runWorker()` in `test/updates.test.ts` piped all three
+  streams and resolved on `close`. On a Windows runner it was still waiting 15.9
+  s after it started, and the `[timed-out test]` line at 10 s named no child
+  process, though it names every one still running: the worker had exited and
+  `close` had not come. `close` waits for the end of the output pipes, which is
+  when every copy of their write ends is closed. The likely holder, read out of
+  libuv's `src/win` at v1.51.0 and not reproduced on Windows: `uv_spawn` creates inheritable
+  child handles and calls `CreateProcessW` with `bInheritHandles`, with no handle
+  list and no lock, so a process started at the same moment from another thread
+  takes a copy, and this package's test files are threads of one process. The
+  stderr file can be inherited the same way. Nothing waits on it, though a
+  holder that outlives the file could make its temp directory fail to be
+  removed on Windows, which has not been seen. Which
+  process held the pipe is not in the log. The regression test has the worker leave a
+  process behind holding its stdout and stderr, which gives the same
+  `[timed-out test]` line on macOS against the old helper.
+
+  `check()` itself still pipes and waits for `close`, on purpose: an app has to
+  spawn from a second thread at the same moment to meet this, and the
+  default path waits for nothing. With `wait: true` the timer bounds the wait
+  unless `timeout` is `0`, and it then rejects with `Update worker timed out`
+  although the worker may have finished and written its cache.
+
 - **A package name is percent-encoded into the registry URL and out of the cache
   filename.** It is one path segment and it is not a filename, and a scoped name
   -- which is what this framework publishes under -- was wrong as both.
