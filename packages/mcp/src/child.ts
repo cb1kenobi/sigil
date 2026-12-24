@@ -7,9 +7,13 @@
  * positional starting with a dash is read as an option, and with unknown options
  * allowed -- the default -- it would be accepted as one and the command would run
  * with the wrong input and nothing said.
+ *
+ * The same channel says when the server has gone (SIG-1438): it holds its end for
+ * as long as this process runs, so a disconnect before the answer is the server
+ * dying, `SIGKILL` included, and nothing else is left to end this process.
  */
 
-import type { Answer, FromChild, ToChild } from './server.js';
+import { type Answer, type FromChild, KILL_GRACE_MS, type ToChild } from './server.js';
 import { listFeatures, main, type ParseState } from '@ttylabs/sigil';
 import type { RemoteAnswer, RemoteQuestion } from '@ttylabs/sigil/components/prompt';
 import { observeProgress } from '@ttylabs/sigil/output';
@@ -52,6 +56,16 @@ function described(err: unknown): Extract<Answer, { ok: false }>['error'] {
 }
 
 /**
+ * Ends this process as the server ends the child of a cancelled call: asked first,
+ * and killed if it is still here after the grace. The timer holds nothing open, so
+ * a command that ends itself is not kept waiting for it.
+ */
+function orphaned(): void {
+  process.kill(process.pid, 'SIGTERM');
+  setTimeout(() => process.kill(process.pid, 'SIGKILL'), KILL_GRACE_MS).unref();
+}
+
+/**
  * Answers the one call the server hands this process.
  *
  * The command runs through a nested `main()` with the app's own schema, so it is
@@ -71,6 +85,19 @@ export async function answerCall(state: ParseState): Promise<void> {
     );
   }
 
+  // gone already, while the app was loading, or gone later
+  if (process.connected) {
+    process.once('disconnect', orphaned);
+  } else {
+    orphaned();
+  }
+  // a message sent while the command runs. With no callback, one sent after the
+  // server has gone is an `error` event on `process`, which would end a command
+  // in the middle of its own cleanup
+  const post = (message: FromChild): void => {
+    send(message, () => {});
+  };
+
   // the call first, and after it the answers to whatever the command asked
   const waiting = new Map<number, (answer: RemoteAnswer) => void>();
   const call = await new Promise<Call>((resolve) => {
@@ -89,9 +116,7 @@ export async function answerCall(state: ParseState): Promise<void> {
   // module is loaded only then, because most calls never ask anything
   const stops: (() => void)[] = [];
   if (call.progress) {
-    stops.push(
-      observeProgress((update) => send({ type: 'progress', ...update } satisfies FromChild))
-    );
+    stops.push(observeProgress((update) => post({ type: 'progress', ...update })));
   }
   if (call.elicit !== false) {
     const version = call.elicit;
@@ -103,7 +128,7 @@ export async function answerCall(state: ParseState): Promise<void> {
           return undefined;
         }
         const id = ++asked;
-        send({ id, question, type: 'elicit' } satisfies FromChild);
+        post({ id, question, type: 'elicit' });
         return new Promise((resolve) => waiting.set(id, resolve));
       })
     );
@@ -152,6 +177,9 @@ export async function answerCall(state: ParseState): Promise<void> {
   for (const stop of stops) {
     stop();
   }
+  // the command is done: what is left is sending the answer and flushing what it
+  // printed, which a closing channel must not cut short
+  process.off('disconnect', orphaned);
 
   await new Promise<void>((resolve) => {
     try {
