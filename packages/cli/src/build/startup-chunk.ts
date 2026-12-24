@@ -5,7 +5,7 @@ import type { CodeSplittingGroup, Plugin } from 'rolldown';
  * The runtime's parser, as the file the package's build names it.
  *
  * `main()` imports it with `import('./parser/parse.js')`, and the chunk is named after its
- * first module and a hash of the content: `parse-1a2b3c4d.mjs`. Everything `main()` needs to
+ * first module and a hash: `parse-1a2b3c4d.mjs`. Everything `main()` needs to
  * answer `--version` is that module's static graph, which is why it is the one to ask about;
  * `startup-chunk.test.ts` fails if the package ever names it something else, so a rename is
  * a test failure and not a build that quietly stops grouping.

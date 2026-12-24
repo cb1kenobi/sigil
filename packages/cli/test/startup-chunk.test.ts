@@ -1,9 +1,9 @@
 import { isRuntimeImportWarning, isRuntimeParser } from '../src/build/startup-chunk.ts';
-import { linkedFixture } from './copy-fixture.ts';
+import { copyFixture, linkedFixture } from './copy-fixture.ts';
 import { run as spawnNode } from './spawned.ts';
 import { tempDir } from './temp.js';
 import {
-  cpSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -143,8 +143,8 @@ describe('an app with a second copy of the runtime in a dependency', () => {
 
     const copy = join(lib, 'node_modules', '@ttylabs', 'sigil');
     mkdirSync(copy, { recursive: true });
-    cpSync(join(runtimeRoot, 'package.json'), join(copy, 'package.json'));
-    cpSync(join(runtimeRoot, 'dist'), join(copy, 'dist'), { recursive: true });
+    copyFileSync(join(runtimeRoot, 'package.json'), join(copy, 'package.json'));
+    copyFixture(join(runtimeRoot, 'dist'), join(copy, 'dist'));
     writeFileSync(
       join(lib, 'package.json'),
       '{ "name": "second", "type": "module", "main": "index.js" }'
