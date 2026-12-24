@@ -124,6 +124,7 @@ export function createLiveRegion(opts: LiveRegionOptions = {}): LiveRegion {
   const pause = {
     suspend(): void {
       owed = frame;
+      // forgets the frame as well, so that `resume` draws the same text again
       erase();
       paused = true;
     },

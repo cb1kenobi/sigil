@@ -346,6 +346,46 @@ describe.skipIf(process.platform === 'win32')('a stop with SIGTSTP (SIG-1448)', 
       region.stop();
     });
 
+    it('should draw the same frame again when nothing was rendered while stopped', () => {
+      const { proc, stdout, terminal } = setup();
+      const region = createLiveRegion({ terminal });
+      region.render('working');
+      proc.emit('SIGTSTP');
+      stdout.take();
+
+      proc.emit('SIGCONT');
+
+      expect(stdout.take()).toBe(HIDE_CURSOR + 'working');
+      region.stop();
+    });
+
+    it('should leave the frame it had when it finishes with no text while paused', () => {
+      const { proc, stdout, terminal } = setup();
+      const region = createLiveRegion({ terminal });
+      region.render('working');
+      proc.emit('SIGTSTP');
+      stdout.take();
+
+      region.done();
+
+      expect(stdout.take()).toContain('working\n');
+    });
+
+    it('should draw the newest frame after a line was written while stopped', () => {
+      const { proc, stdout, terminal } = setup();
+      const region = createLiveRegion({ terminal });
+      region.render('old');
+      proc.emit('SIGTSTP');
+      region.render('new');
+      region.write('a line');
+      stdout.take();
+
+      proc.emit('SIGCONT');
+
+      expect(stdout.take()).toBe(HIDE_CURSOR + 'new');
+      region.stop();
+    });
+
     it('should erase nothing of the shell when restored after a resize while stopped', () => {
       const { proc, stdout, terminal } = setup();
       let resized = (): void => {};
