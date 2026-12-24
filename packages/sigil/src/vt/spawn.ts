@@ -18,6 +18,7 @@
  * ```
  */
 
+import { raiseSignal, removeSignalListener } from '../util/held-signal.js';
 import { whichSync } from '../which.js';
 import type { Emulator } from './emulator.js';
 import { type ChildProcess, spawn } from 'node:child_process';
@@ -95,7 +96,9 @@ function hangUpAll(): void {
  * listener never raises it, so `SIGINT`, `SIGTERM` and `SIGHUP` are heard too, and
  * stand down the way `createTerminal()`'s do: a listener replaces the default
  * action, so once the groups are taken down this one is removed and the signal is
- * raised again if nothing else is listening to it. What none of it can reach is
+ * raised again if nothing else is listening to it -- as it is where one arrives as the
+ * last child's pipes close, for which `removeSignalListener()` leaves a listener behind for two
+ * turns of the loop. What none of it can reach is
  * `SIGKILL`, or a host that crashes outright: the group lives on. The hooks are on
  * the process only while there is a group to take down.
  */
@@ -108,7 +111,7 @@ function hold(pid: number): void {
   const stop = (): void => {
     process.removeListener('exit', hangUpAll);
     for (const [signal, handler] of handlers) {
-      process.removeListener(signal, handler);
+      removeSignalListener(signal, handler);
     }
     detach = undefined;
   };
@@ -118,9 +121,7 @@ function hold(pid: number): void {
       hangUpAll();
       groups.clear();
       stop();
-      if (process.listenerCount(signal) === 0) {
-        process.kill(process.pid, signal);
-      }
+      raiseSignal(signal);
     };
     handlers.set(signal, handler);
     process.on(signal, handler);

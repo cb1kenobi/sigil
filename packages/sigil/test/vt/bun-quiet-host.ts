@@ -1,5 +1,6 @@
 import type { Emulator } from '../../src/vt/emulator.js';
 import { spawnInEmulator } from '../../src/vt/spawn.js';
+import { twoTurns } from '../turns.js';
 import { floodParent, seenExit } from './flood.js';
 
 /**
@@ -59,6 +60,8 @@ child.kill();
 const hooks = (): number =>
   ['exit', 'SIGINT', 'SIGTERM', 'SIGHUP'].reduce((n, e) => n + process.listenerCount(e), 0);
 const didClose = await closed;
+// a signal listener stays for two turns after the last group is let go
+await twoTurns();
 const runtime = 'Bun' in globalThis ? 'bun' : 'node';
 const result = {
   runtime,

@@ -33,6 +33,8 @@ import {
   cursorUp,
   ERASE_DOWN,
   type InputStream,
+  raiseSignal,
+  removeSignalListener,
   terminal as defaultTerminal,
 } from '../terminal/index.js';
 import { comspec, system32, which } from '../which.js';
@@ -287,6 +289,10 @@ const FATAL = ['SIGHUP', 'SIGTERM'] as const;
  * that stopped dying on SIGTERM because a prompt was open is a worse bug than a
  * file left in the temp directory. `exit` covers `process.exit()` from anywhere.
  *
+ * One that arrives as the editor closes is heard of after the editor is, so the two
+ * are not dropped at once: `removeSignalListener()` leaves a listener that raises it again for
+ * two turns of the loop. SIGINT is dropped, as it is while the editor runs.
+ *
  * @param dir - The directory to remove.
  * @returns Removes the directory and every listener. Safe to call twice.
  */
@@ -297,9 +303,7 @@ function hold(dir: string): () => void {
   const fatal = FATAL.map((signal) => {
     const handler = (): void => {
       release();
-      if (process.listenerCount(signal) === 0) {
-        process.kill(process.pid, signal);
-      }
+      raiseSignal(signal);
     };
     return [signal, handler] as const;
   });
@@ -312,13 +316,17 @@ function hold(dir: string): () => void {
     process.removeListener('exit', remove);
     process.removeListener('SIGINT', ignore);
     for (const [signal, handler] of fatal) {
-      process.removeListener(signal, handler);
+      removeSignalListener(signal, handler);
     }
     remove();
   }
 
   process.on('exit', remove);
   process.on('SIGINT', ignore);
+  // a terminal that has only just let go, the prompt's own for one, has a listener left
+  // on that would raise a late Ctrl-C once `ignore` is off. This takes it off, and
+  // raises nothing while `ignore` listens
+  raiseSignal('SIGINT');
   for (const [signal, handler] of fatal) {
     process.on(signal, handler);
   }

@@ -3,6 +3,7 @@ import { type EmulatorChild, spawnInEmulator } from '../../src/vt/spawn.js';
 import { whichSync } from '../../src/which.js';
 import { bunPty } from '../bun-pty.js';
 import { copyExecutable, writeExecutable } from '../executable.js';
+import { twoTurns } from '../turns.js';
 import { floodParent, seenExit } from './flood.js';
 import { HOLDS_PIPES } from './grandchild.js';
 import { stallScenario } from './stall-host.js';
@@ -66,6 +67,8 @@ afterEach(async () => {
   for (const child of children) {
     closes.delete(child);
   }
+  // and they come off two turns after that, so that a late signal is not lost (SIG-1449)
+  await twoTurns();
   // a Windows grandchild is not in a group `kill()` signals, since there is none there, so it runs to
   // the end of its own life, which is `CHATTER_MS` for the longest, and `close` waits for it: one test pays
   // the whole of it (SIG-833)
@@ -852,6 +855,7 @@ describe.skipIf(process.platform === 'win32')(
         }
       }
       await closes.get(child);
+      await twoTurns();
 
       expect(events.map((event) => process.listenerCount(event))).toEqual(before);
     });
@@ -866,6 +870,7 @@ describe.skipIf(process.platform === 'win32')(
       expect(events.map((event) => process.listenerCount(event))).not.toEqual(before);
       child.kill();
       await child.exited;
+      await twoTurns();
 
       expect(events.map((event) => process.listenerCount(event))).toEqual(before);
     });

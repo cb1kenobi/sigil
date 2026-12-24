@@ -1,4 +1,5 @@
 import { escapeControls } from '../util/escape-controls.js';
+import { dropHeld, removeSignalListener } from '../util/held-signal.js';
 import { whichSync } from '../which.js';
 import { ExtensionError } from './error.js';
 import type { ExtensionInfo } from './manifest.js';
@@ -20,7 +21,9 @@ import type { ChildProcess } from 'node:child_process';
  * - **Ctrl-C is the child's.** The terminal sends SIGINT to the whole foreground
  *   process group, so both ends get it; the parent ignores it while the child runs and
  *   lets the child decide what it means. SIGTERM and SIGHUP are sent to the parent
- *   alone, so they are forwarded.
+ *   alone, so they are forwarded. One that arrives as the child ends, and is heard of
+ *   after it, has no child to go to and ends the parent; a SIGINT that late is dropped,
+ *   as one is while the child runs.
  * - **The exit is the child's.** Its code becomes `process.exitCode`, and a child a
  *   signal killed is mirrored: the parent re-raises that signal on itself once its
  *   listeners are off, so a shell watching it sees what it would have seen from the
@@ -59,6 +62,9 @@ export async function runProgram(info: ExtensionInfo, args: readonly string[]): 
   );
 
   process.on('SIGINT', ignore);
+  // a terminal that has only just let go, a spinner's for one, has a listener left on
+  // that would raise a late Ctrl-C once `ignore` is off
+  dropHeld(process, 'SIGINT');
   for (const [signal, listener] of forwarded) {
     process.on(signal, listener);
   }
@@ -74,7 +80,7 @@ export async function runProgram(info: ExtensionInfo, args: readonly string[]): 
   } finally {
     process.off('SIGINT', ignore);
     for (const [signal, listener] of forwarded) {
-      process.off(signal, listener);
+      removeSignalListener(signal, listener);
     }
   }
 
@@ -84,6 +90,9 @@ export async function runProgram(info: ExtensionInfo, args: readonly string[]): 
     // not on Windows, where `process.kill()` ends the process whatever listeners it has, which
     // would skip everything `main()` does after the command -- the exit code above is the answer
     if (process.platform !== 'win32') {
+      // one left to hear a late signal would hear this one, a turn too late for a
+      // host that exits first
+      dropHeld(process, ended.signal);
       process.kill(process.pid, ended.signal);
     }
     return;

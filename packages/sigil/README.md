@@ -4425,6 +4425,32 @@ that a Ctrl-C pressed before a spinner's `stop()` still ends the program.
 `process.exit()` leaves no turn, and a program that has a `beforeExit` listener
 and runs out of work right after `stop()` takes none either.
 
+`editor()`, `spawnInEmulator()` and a mounted extension stop listening the same way
+when their program ends. A listener of your own that is there only while something is
+held has the same need, and two functions answer it:
+
+```js
+import { raiseSignal, removeSignalListener } from '@ttylabs/sigil/terminal';
+
+const onTerm = () => {
+  release();
+  raiseSignal('SIGTERM'); // dies of it, unless somebody else is listening
+};
+function release() {
+  removeSignalListener('SIGTERM', onTerm); // instead of process.off()
+}
+process.on('SIGTERM', onTerm);
+```
+
+`removeSignalListener(signal, listener, proc?)` takes the listener off and, where it
+was the only one, leaves another for two turns that raises the signal again, so one
+that had already arrived is not dropped; a listener that is not on the signal is left
+alone. `raiseSignal(signal, proc?)` is for the
+listener that was just handed the signal, once it has come off. It also takes off a
+replacement still there, so a listener that ignores a signal calls it too, right after
+`process.on()`: nothing is raised while that listener is on, and a signal that arrives
+late is not raised once it has gone. `proc` is `process` unless given.
+
 The other modes the terminal switches on are the same shape as `hideCursor()` and
 `setRawMode()`: `enterAltScreen()`, `enableBracketedPaste()`, `enableMouse({ motion? })`
 and `enableKeyboardProtocol()` each write their sequence, register its partner

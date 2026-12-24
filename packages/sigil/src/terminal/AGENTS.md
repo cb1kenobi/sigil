@@ -594,7 +594,52 @@ is the vocabulary and the probe, the framing that makes a reply recognisable is
   `beforeExit` listener the two turns are the next two things that wake it, and the
   replacement can stay a long while in an idle program. It only raises the signal again,
   so what that costs is the count. And a listener a host adds during the two turns counts
-  one more than it did. `editorPrompt()`'s and `spawnInEmulator()`'s own listeners have the
-  shape this had and are not changed here. Covered by `a signal dropped by a terminal that
+  one more than it did. Covered by `a signal dropped by a terminal that
   stopped listening at once` in `test/terminal/terminal.test.ts` and, in real processes
   blocked until the signal has been sent, by `test/terminal/signals.test.ts`.
+
+- **Everything that listens only while it holds something lets go the same way
+  (SIG-1449).** `editor()`, `spawnInEmulator()` and the extension runner took their
+  listeners off when their program ended, and a signal caught by then and not yet
+  delivered was dropped. All three were reproduced with a host blocked while the program
+  ended and signalled after. The mechanism above moved to `src/util/held-signal.ts` as
+  `removeSignalListener()` and `raiseSignal()`, and the terminal and these three use it,
+  so any number of them leave one listener a signal behind and raise it once. The
+  extension installer is the other holder, and waits two turns of its own before it lets
+  go (SIG-1444, `../extensions/install/AGENTS.md`). `removeSignalListener()` leaves
+  nothing for a listener that is not on the signal: a second release used to add a second
+  replacement beside the first, which then stayed for good and swallowed the signal. The two are exported from
+  `./terminal` because `editor()` can be ejected with `sigil add`, and a component in an
+  app can only import what the package exports.
+
+  `SIGINT` is taken off at once by the editor and the extension runner, which ignore it
+  on purpose: one that late is the Ctrl-C meant for their program, and leaving a listener
+  that raises it again would end the host. A late `SIGHUP` or `SIGTERM` ends the host in
+  all three, as it does while the program runs for the editor and the emulator. For an
+  extension it was to be forwarded, and there is nobody to forward it to, so the parent,
+  which is what was asked to end, ends. The runner drops the listener left behind before
+  it re-raises the signal that killed its child, which must land at once and not two
+  turns later, after a `process.exit()`.
+
+  Taking their own listener off at once is not enough for `SIGINT`. A terminal that had
+  let go within the two turns before, the editor prompt's own or a spinner's, still had
+  its replacement on, which raised a late one and ended the host: CI did it on a loaded
+  Linux runner, where the editor was up within those turns. So a runner drops the
+  replacement as it starts ignoring the signal, the extension runner with `dropHeld()`
+  and the editor, which can only import what the package exports, with `raiseSignal()`,
+  which raises nothing while its listener is on. Nothing is lost by it, since a
+  replacement never raises while another listener is on. The one exception is an editor
+  whose file cannot be written, which lets go in the same stretch: a Ctrl-C caught just
+  before it is then dropped. A terminal that still holds something when the program ends
+  hears a late `SIGINT` as it always did.
+
+  The emulator stops listening on the child's `close`, after the loop's poll phase, so a
+  signal already caught is delivered first: the window there is only synchronous work
+  in that turn, such as an app's own `close` listener.
+
+  `sigil mcp` (`packages/cli/src/drive/server.ts`) drops a late signal too and is left
+  alone. Its listeners come off only after stdin has closed and every session has ended,
+  so the server is already ending, and was measured to end with status 0 on each of the
+  three. All that is lost is the `128 + n`.
+
+  Covered by `test/late-signals.test.ts`.
