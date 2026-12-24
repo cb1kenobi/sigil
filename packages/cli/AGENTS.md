@@ -6202,6 +6202,14 @@ people's software and will move.
   language, and one command versus several have no defensible default for a
   project that does not exist; a linter is a preference and a config file nobody
   enjoys writing twice. Git is just done.
+- **What `sigil new` starts is told not to look in the working directory** (SIG-1425). `git`,
+  the version asked of pnpm or vlt, and the install are each started by a bare name, through
+  `cmd.exe` on Windows, which looks in the working directory first. Each gets
+  `NoDefaultCurrentDirectoryInExePath=1` (`spawnEnv()`), on every platform, since nothing else
+  reads it. Setting a variable rather than resolving the name with `which()` keeps the shell
+  that a `.cmd` needs without quoting a path into it, and covers a shim's own lookup of
+  `node`. The cost is that the install's scripts inherit it, so one that runs a file in its own
+  directory by bare name is not found on Windows. Not run on Windows before CI.
 - **The release workflow keeps the repository token away from code nobody
   reviewed, and it does it without a second job (SIG-418).** It used `@v7`-style
   tags and one job that installs the app's devDependencies and runs them, so a

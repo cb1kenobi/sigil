@@ -19,8 +19,11 @@
  */
 
 import { raiseSignal, removeSignalListener } from '../util/held-signal.js';
+import { whichSync } from '../which.js';
 import type { Emulator } from './emulator.js';
 import { type ChildProcess, spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { basename, join, parse } from 'node:path';
 
 /**
  * A function that turns each bare line feed in a stream into a carriage return and a line feed.
@@ -223,6 +226,47 @@ export interface EmulatorChild {
 }
 
 /**
+ * What to start for a command that is not a shell line: the file a bare name is on the
+ * child's `PATH`, never one in its working directory, or `undefined` when there is none.
+ * On Windows the working directory is otherwise looked in first, so a `git.exe` in a
+ * cloned repository would be the one run.
+ */
+function programFor(
+  command: string,
+  env: Record<string, string | undefined>,
+  cwd: string | undefined
+): string | undefined {
+  // a path names its file and is not looked up; the empty string is Node's to refuse
+  if (command === '' || basename(command) !== command) {
+    return command;
+  }
+  const windows = process.platform === 'win32';
+  // of two spellings, Node hands a Windows child the first in sorted order
+  const key = windows
+    ? Object.keys(env)
+        .sort()
+        .find((name) => name.toUpperCase() === 'PATH')
+    : 'PATH';
+  const path = key === undefined ? undefined : env[key];
+  // a POSIX child with no PATH is searched for in the system's default, which has no
+  // relative entry. A Windows one is searched for on the parent's, as `which` does
+  if (path === undefined && !windows) {
+    return command;
+  }
+  // `.com` and `.exe` are all Node's own search tries, and a `.cmd` found ahead of an
+  // `.exe` is one it refuses to start
+  return whichSync(command, { cwd, excludeCwd: true, path, pathExt: '.COM;.EXE' });
+}
+
+/**
+ * A directory there is none of, under a root: a `TMPDIR` that is a file or is too long would
+ * make `spawn()` throw.
+ */
+function missingDirectory(): string {
+  return join(parse(process.execPath).root, `sigil-none-${randomUUID()}`);
+}
+
+/**
  * Starts a program with its output going to an emulator.
  *
  * What the emulator says back -- a cursor position report, a device report -- is
@@ -230,7 +274,9 @@ export interface EmulatorChild {
  * is answered rather than left waiting.
  *
  * @param emulator - Where the child's output goes.
- * @param command - What to run. Not a shell command line: `spawn()`'s own rule.
+ * @param command - What to run: a name looked up on the child's `PATH`, never in its
+ *   working directory, or a path. Not a shell command line, unless `shell` says so, and
+ *   then the shell looks its names up as it always does.
  * @param args - Its arguments.
  * @param options - Where it runs and what it sees.
  * @returns The child, as a pty would give it.
@@ -256,15 +302,23 @@ export function spawnInEmulator(
     }
   }
 
-  const child = spawn(command, [...args], {
-    cwd: options.cwd,
+  const program = options.shell ? command : programFor(command, env, options.cwd);
+  const settings = {
+    // the name as it was given, not the path it was found at
+    argv0: options.shell ? undefined : command,
     shell: options.shell,
     env: env as NodeJS.ProcessEnv,
     // a group of its own, on a platform that has them, so `kill()` can reach what the
     // child started; it is a session of its own too, which is what `hold()` is for
     detached: process.platform !== 'win32',
-    stdio: ['pipe', 'pipe', 'pipe'],
     windowsHide: true,
+  };
+  // a name that was not found is spawned in a directory there is none of, which fails as
+  // Node fails a missing program, on every platform, and can start nothing
+  const child = spawn(program ?? command, [...args], {
+    ...settings,
+    cwd: program === undefined ? missingDirectory() : options.cwd,
+    stdio: ['pipe', 'pipe', 'pipe'],
   });
   /** The child's process group, which may have members until every pipe it held has closed. */
   const pid = process.platform !== 'win32' ? child.pid : undefined;
@@ -414,6 +468,11 @@ export function spawnInEmulator(
   return {
     exited,
     kill() {
+      // a child that was never started has no pid, and Node 22, and 24 as far as 24.18,
+      // signal the host's own process group for one that is asked before the failure is reported
+      if (child.pid === undefined) {
+        return;
+      }
       if (process.platform === 'win32') {
         child.kill();
         return;
@@ -430,7 +489,7 @@ export function spawnInEmulator(
     },
     process: child,
     resize() {
-      if (process.platform !== 'win32' && child.exitCode === null) {
+      if (process.platform !== 'win32' && child.pid !== undefined && child.exitCode === null) {
         child.kill('SIGWINCH');
       }
     },

@@ -1474,11 +1474,9 @@ These look like bugs and are not. Each is intentional and covered by tests.
   `which-callers.test.ts` in `packages/cli/test` fails on a call without it.
   A program that ships with Windows is not looked up at all but named by
   `system32()`, which `tar`, `taskkill`, `cmd.exe`, `powershell.exe` and
-  `notepad` go through. What it does not cover is a program started by a bare
-  name with no lookup of ours, which Windows may look for in the child's
-  directory: `spawnInEmulator()` hands its command to Node's `spawn()` as it
-  was given, and `sigil new` runs `git` and the package manager by name, in the
-  empty directory it just scaffolded into and in the temp directory. Nor what a
+  `notepad` go through. `spawnInEmulator()` looks a bare name up the same way, and `sigil new` starts
+  what it runs with `NoDefaultCurrentDirectoryInExePath` set (SIG-1425). What is
+  not covered is a `shell: true` line, whose names the shell looks up, and what a
   started program looks up itself: a relative `PATH` entry is still in the
   environment a child gets.
 - **A name with a separator in it is a path and is never searched for.**
