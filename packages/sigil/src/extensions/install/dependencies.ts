@@ -308,7 +308,7 @@ export async function installDependencies(
 
     return [];
   } finally {
-    progress?.end();
+    await progress?.close();
   }
 }
 
@@ -394,6 +394,8 @@ export interface DependencyOptions {
  */
 interface Progress {
   begin(text: string): void;
+  /** Ends it, and lets go of the signals and `exit`: what the install does when it is over. */
+  close(): Promise<void>;
   end(): void;
   pause(): void;
   /** Draws what was paused again: the line a stop with Ctrl-Z put away (SIG-1078). */
@@ -403,12 +405,18 @@ interface Progress {
 /**
  * A spinner on `stream`, if `stream` is a terminal, and nothing if it is not.
  *
- * The terminal it draws on is given a process that holds nothing: `run()` listens for the
- * signals and for `exit` while a manager is running, and has to end the spinner **before**
- * it decides whether to re-raise the signal, and a second set of listeners that restored
- * the screen in an order of their own would make that decision depend on which was
- * attached first. Both are loaded when there is a terminal to draw on, so a piped install
- * has not imported a renderer.
+ * The terminal it draws on is given a process that holds nothing: what listens for the
+ * signals is `live.ts`, which has to end the spinner **before** it decides whether to
+ * re-raise the signal, and a second set of listeners that restored the screen in an order
+ * of their own would make that decision depend on which was attached first.
+ *
+ * The spinner is tracked there, and listens for `exit`, from before it is first drawn until
+ * `close()`, and not only while a manager runs: it is on the screen, with the cursor hidden,
+ * while the next one is being started and while the tree is verified and scanned, and a
+ * `SIGTERM` then left the cursor hidden (SIG-1444).
+ *
+ * Both are loaded when there is a terminal to draw on, so a piped install has not imported
+ * a renderer.
  */
 async function startProgress(stream: OutputStream | undefined): Promise<Progress | undefined> {
   if (stream === undefined || stream.isTTY !== true) {
@@ -432,6 +440,34 @@ async function startProgress(stream: OutputStream | undefined): Promise<Progress
   let shown: string | undefined;
   let paused = false;
 
+  const end = (): void => {
+    ended = true;
+    spinner.stop();
+    // takes off the `error` guard the terminal put on the stream, which nothing else will
+    terminal.restore();
+  };
+  const pause = (): void => {
+    paused = shown !== undefined;
+    spinner.stop();
+  };
+  const resume = (): void => {
+    if (paused && !ended && shown !== undefined) {
+      paused = false;
+      spinner.start(shown);
+    }
+  };
+  // there is no manager of its own to signal. `finish` must not untrack: the signal's
+  // listener would be gone before `live.ts` counted the listeners to see whether a host has one
+  const untrack = track({
+    end: () => {},
+    finish: end,
+    grouped: false,
+    hold: pause,
+    unhold: resume,
+  });
+
+  process.once('exit', end);
+
   return {
     begin: (text) => {
       if (!ended) {
@@ -440,22 +476,23 @@ async function startProgress(stream: OutputStream | undefined): Promise<Progress
         spinner.start(text);
       }
     },
-    end: () => {
-      ended = true;
-      spinner.stop();
-      // takes off the `error` guard the terminal put on the stream, which nothing else will
-      terminal.restore();
-    },
-    pause: () => {
-      paused = shown !== undefined;
-      spinner.stop();
-    },
-    resume: () => {
-      if (paused && !ended && shown !== undefined) {
-        paused = false;
-        spinner.start(shown);
+    close: async () => {
+      try {
+        end();
+        // a signal that came during a synchronous stretch has been caught and not yet handed to
+        // its listener, and one that is taken off first loses it: the install would carry on
+        // over a `^C`. Two turns, since a `setImmediate` set from the loop's poll phase runs
+        // before the loop has polled again
+        await new Promise((done) => setImmediate(() => setImmediate(done)));
+      } finally {
+        // a stream that throws as the spinner is erased must not leave the listeners on
+        untrack();
+        process.off('exit', end);
       }
     },
+    end,
+    pause,
+    resume,
   };
 }
 
@@ -748,34 +785,8 @@ async function run(
 
   const ended = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(
     (resolve, reject) => {
-      let child: ChildProcess;
-
-      try {
-        // through a shell the arguments are the fixed ones above, joined into the
-        // command: an argument array with `shell` set is DEP0190 on current node.
-        // `NoDefaultCurrentDirectoryInExePath` is cmd.exe's: without it a bare `node`
-        // in a shim is looked for in the package's directory before `PATH`
-        child = spawn(
-          shell ? [`"${manager.path}"`, ...args].join(' ') : manager.path,
-          shell ? [] : [...args],
-          {
-            cwd: dir,
-            detached: grouped,
-            env: childEnv(given.registry, given.env),
-            shell: shell ? comspec() : false,
-            stdio: ['ignore', 'pipe', 'pipe'],
-            windowsHide: true,
-          }
-        );
-      } catch (error) {
-        reject(
-          new CLIError(
-            `Could not run ${manager.name} to ${doing}: ${escapeControls((error as Error).message)}`
-          )
-        );
-
-        return;
-      }
+      // not there until it is started below, which is after what a signal reaches it through
+      let child: ChildProcess | undefined;
 
       // once the group is known to be empty its number is nobody's: a pipe held by a child
       // that left the group keeps `close` waiting, and a number that is free can be taken
@@ -783,7 +794,7 @@ async function run(
 
       /** Signals the group, or the manager alone where there is none or it is already gone. */
       const end = (signal: NodeJS.Signals): void => {
-        if (grouped && child.pid !== undefined && !emptied) {
+        if (grouped && child?.pid !== undefined && !emptied) {
           try {
             process.kill(-child.pid, signal);
 
@@ -794,7 +805,7 @@ async function run(
           }
         }
 
-        child.kill(signal);
+        child?.kill(signal);
       };
 
       // the signals are the process's, and are handled for every install running at once
@@ -832,11 +843,11 @@ async function run(
         // on Windows the tree is ended with `taskkill`, since there is no group (see
         // `endTree()`); and only then is the child itself killed, because taskkill finds the
         // tree through it
-        if (process.platform === 'win32' && child.pid !== undefined) {
+        if (process.platform === 'win32' && child?.pid !== undefined) {
           tree = endTree(spawn, child.pid);
           void tree.then((left) => {
             treeSaid = left;
-            child.kill();
+            child?.kill();
           });
         } else {
           end('SIGTERM');
@@ -850,8 +861,8 @@ async function run(
         escalate.unref();
         giveUp = setTimeout(() => {
           gaveUp = true;
-          child.stdout?.destroy();
-          child.stderr?.destroy();
+          child?.stdout?.destroy();
+          child?.stderr?.destroy();
           release();
           const open = 'its output was still open ten seconds after it was stopped';
 
@@ -863,9 +874,9 @@ async function run(
       // stopped with Ctrl-Z neither it nor its manager is running, and a stop longer than the
       // timeout is not an install that took too long. Monotonic, since a clock that is set
       // back while stopped must not give or take time
-      let timer: NodeJS.Timeout | undefined = setTimeout(expire, timeout);
+      let timer: NodeJS.Timeout | undefined;
       let left = timeout;
-      let since = performance.now();
+      let since = 0;
       let held = false;
       const hold = (): void => {
         // a timer that has gone off is the stop, and what it is waiting on is not paused
@@ -894,6 +905,40 @@ async function run(
         untrack = track({ end, finish: () => progress?.end(), grouped, hold, unhold });
         process.once('exit', exiting);
       }
+
+      // started only now, with the listeners on: a signal is handed to them on a later turn
+      // of the loop, by when there is a child to pass it to. Attached after `spawn()`, a
+      // `SIGTERM` between the two ended this process and left the manager running (SIG-1444)
+      try {
+        // through a shell the arguments are the fixed ones above, joined into the
+        // command: an argument array with `shell` set is DEP0190 on current node.
+        // `NoDefaultCurrentDirectoryInExePath` is cmd.exe's: without it a bare `node`
+        // in a shim is looked for in the package's directory before `PATH`
+        child = spawn(
+          shell ? [`"${manager.path}"`, ...args].join(' ') : manager.path,
+          shell ? [] : [...args],
+          {
+            cwd: dir,
+            detached: grouped,
+            env: childEnv(given.registry, given.env),
+            shell: shell ? comspec() : false,
+            stdio: ['ignore', 'pipe', 'pipe'],
+            windowsHide: true,
+          }
+        );
+      } catch (error) {
+        release();
+        reject(
+          new CLIError(
+            `Could not run ${manager.name} to ${doing}: ${escapeControls((error as Error).message)}`
+          )
+        );
+
+        return;
+      }
+
+      since = performance.now();
+      timer = setTimeout(expire, timeout);
 
       child.stdout?.setEncoding('utf-8');
       child.stderr?.setEncoding('utf-8');
