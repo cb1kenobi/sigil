@@ -477,14 +477,18 @@ async function startProgress(stream: OutputStream | undefined): Promise<Progress
       }
     },
     close: async () => {
-      end();
-      // a signal that came during a synchronous stretch has been caught and not yet handed to
-      // its listener, and one that is taken off first loses it: the install would carry on
-      // over a `^C`. Two turns, since a `setImmediate` set from the loop's poll phase runs
-      // before the loop has polled again
-      await new Promise((done) => setImmediate(() => setImmediate(done)));
-      untrack();
-      process.off('exit', end);
+      try {
+        end();
+        // a signal that came during a synchronous stretch has been caught and not yet handed to
+        // its listener, and one that is taken off first loses it: the install would carry on
+        // over a `^C`. Two turns, since a `setImmediate` set from the loop's poll phase runs
+        // before the loop has polled again
+        await new Promise((done) => setImmediate(() => setImmediate(done)));
+      } finally {
+        // a stream that throws as the spinner is erased must not leave the listeners on
+        untrack();
+        process.off('exit', end);
+      }
     },
     end,
     pause,

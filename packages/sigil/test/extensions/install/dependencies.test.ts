@@ -2101,6 +2101,8 @@ import { syncBuiltinESMExports } from 'node:module';
 const { existsSync } = fs;
 const spawn = cp.spawn;
 const held = () => {
+  // says the installer got here, so a test cannot pass on a signal sent anywhere else
+  fs.writeFileSync(${JSON.stringify(join(box, 'stalled'))}, '');
   const until = Date.now() + ${READY_WITHIN};
   while (!existsSync(${sent}) && Date.now() < until) {
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
@@ -2128,6 +2130,8 @@ syncBuiltinESMExports();`;
       );
 
       try {
+        await waitFor(() => existsSync(join(box, 'stalled')));
+        expect(existsSync(join(box, 'stalled')), 'the installer is held in spawn').toBe(true);
         host.kill('SIGTERM');
         writeFileSync(join(box, 'sent'), '');
 
@@ -2165,7 +2169,6 @@ cp.spawn = (...args) => { const child = spawn(...args); child.once('close', () =
 fs.existsSync = (path) => {
   if (closed) {
     closed = false;
-    fs.writeFileSync(${JSON.stringify(stalled)}, '');
     held();
   }
   return existsSync(path);
@@ -2200,6 +2203,37 @@ fs.existsSync = (path) => {
     },
     60_000
   );
+
+  it('should take its listeners off when the stream throws as the spinner is erased', async () => {
+    // the listeners outlived the install: what erases the spinner writes to a stream that is
+    // the caller's, and a throw there skipped taking them off (SIG-1444)
+    onPath(manager('npm'));
+    mkdirSync(join(box, 'thrown'));
+    writeFileSync(join(box, 'thrown', 'package.json'), '{}');
+
+    const counts = (): number[] =>
+      ['SIGHUP', 'SIGINT', 'SIGTERM', 'exit'].map((name) => process.listenerCount(name));
+    const before = counts();
+    let threw = false;
+    const progress: OutputStream = {
+      isTTY: true,
+      write: (chunk: string) => {
+        if (chunk.includes(SHOW_CURSOR)) {
+          threw = true;
+          throw new Error('the stream broke');
+        }
+
+        return true;
+      },
+    };
+
+    await expect(
+      installDependencies(join(box, 'thrown'), { dependencies: { left: '1' } }, { progress })
+    ).rejects.toThrow();
+
+    expect(threw).toBe(true);
+    expect(counts()).toEqual(before);
+  });
 
   it.skipIf(process.platform === 'win32')(
     'should not throw when a process exits between the check that it is running and the signal that ends it',

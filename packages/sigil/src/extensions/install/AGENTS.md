@@ -609,9 +609,10 @@ scripts it will not run are something a caller has to be told; they arrive as
   skipped there any more and asserts that the manager **and** a child that holds its
   pipes are gone, by pid; it is the only proof, since the `taskkill` was never seen to
   work before. A group of its own costs a terminal's `^C` and a hangup, which no longer
-  reach the manager by themselves, so while it runs the process listens for `SIGINT`,
-  `SIGTERM`, `SIGHUP` and, off Windows, `SIGQUIT` (`^\\`, SIG-1063: the group is
-  why a terminal's `^\\` no longer reaches the manager) and signals the group with the same one. If another listener
+  reach the manager by themselves, so while it runs (and, with a spinner, for as long as
+  that lives: SIG-1444) the process listens for `SIGINT`, `SIGTERM`, `SIGHUP` and, off
+  Windows, `SIGQUIT` (`^\\`, SIG-1063: the group is why a terminal's `^\\` no longer reaches
+  the manager) and signals the group with the same one. If another listener
   exists the host handles the signal: every listener stays, so a later signal is passed on
   too (a host that reloads on `SIGHUP` is still forwarded the `SIGTERM` after it), and
   the host is not sent the signal again. If none does, the listeners come off and the
@@ -1218,14 +1219,18 @@ scripts it will not run are something a caller has to be told; they arrive as
 - **The spinner's listeners come off two turns of the loop after it ends, and not at once.**
   Most of what runs between the managers is synchronous, so a signal there is caught and not
   yet handed to a listener, and Node drops it when the last one is taken off first: the
-  install carried on over a `^C` and succeeded. `close()` waits for two `setImmediate`s, since
-  one set from the loop's poll phase runs before the loop polls again. The price of listening
-  at all is that such a signal is answered when the synchronous stretch ends rather than
-  during it. Both are tested by a host that blocks itself at the point in question until the
-  test has sent the signal, so neither depends on timing. The one failure in CI had the output
-  these give and was not reproduced by chance: the gap after `spawn()` is the only one of the
-  three the failing test could reach, and it needs the installer to be preempted for as long
-  as two `node` processes take to start.
+  install carried on over a `^C` and succeeded. This narrows that and does not close it: a
+  signal that arrives during the wait, after its last poll, is still dropped. `close()`
+  waits for two `setImmediate`s, since one set from the loop's poll phase runs before the
+  loop polls again. The price of listening at all is that such a signal is answered when the
+  synchronous stretch ends rather than during it. Both are tested by a host that blocks
+  itself at the point in question until the test has sent the signal, so neither depends on
+  timing. The one failure in CI had the output these give and was not reproduced by chance.
+  The failing test waits for the manager to be running, so of the three gaps it could only
+  reach the one between `spawn()` and the listeners, which needs the installer to be
+  preempted for as long as two `node` processes take to start. **A limit:** Ctrl-Z while no
+  manager is running still takes its default, with the cursor hidden: `SIGTSTP` is listened
+  for only while there is a group to stop.
 - **A host test reads what the host said once its stdio has closed, never on its exit
   (SIG-1101).** `dependencies.test.ts` runs a host in a process of its own and reads its
   stderr after it ends. `exit` is the process being gone and node documents its stdio as
