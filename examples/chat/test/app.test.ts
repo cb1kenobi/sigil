@@ -36,6 +36,27 @@ const ESC = String.fromCharCode(0x1b);
 // is run on, which on a loaded Windows runner is several times this one
 vi.setConfig({ testTimeout: 20_000 });
 
+/**
+ * Whether the assistant says a reply without waiting between its pieces, which is how a long
+ * conversation is built for a test that is about reading one (SIG-1451). Off, it is the real
+ * simulated assistant, clock and all.
+ */
+const assistant = vi.hoisted(() => ({ atOnce: false }));
+
+vi.mock('../src/assistant.ts', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../src/assistant.ts')>();
+  return {
+    ...real,
+    async *streamReply(...[turns, options]: Parameters<typeof real.streamReply>) {
+      if (assistant.atOnce) {
+        yield* real.pieces(real.replyTo(turns, options.model));
+      } else {
+        yield* real.streamReply(turns, options);
+      }
+    },
+  };
+});
+
 interface Mounted {
   app: App;
   press(...keys: string[]): Promise<void>;
@@ -56,6 +77,7 @@ const mounted: Mounted[] = [];
 const dirs: string[] = [];
 
 afterEach(async () => {
+  assistant.atOnce = false;
   for (const it of mounted.splice(0)) {
     it.app.exit(0);
     await it.app.exited;
@@ -661,14 +683,31 @@ for (const [syntax, root] of [
 
     describe('a long conversation (SIG-857)', () => {
       /**
+       * Sends a message and has it answered before this returns, with no wait on the clock:
+       * the line and its Enter are one read from the terminal, and the reply is all there by the
+       * time the app has drawn. A conversation that is already long is what these tests are
+       * about, and typing one a key at a time was most of their time (SIG-1451).
+       */
+      async function exchange(chat: Mounted, message: string): Promise<void> {
+        assistant.atOnce = true;
+        await chat.press(message + KEYS.enter);
+        assistant.atOnce = false;
+        // the line says it is replying for as long as it is, and a window that could not make
+        // up its mind about what to build would go on drawing another screen every frame
+        const answered = chat.screen();
+        expect(answered, 'the reply is finished').toContain(KEYS_HINT);
+        await chat.settle();
+        expect(chat.screen(), 'the screen is still').toBe(answered);
+      }
+
+      /**
        * A conversation of `replies` messages and the short model's answers to them, each
        * message its own words so that a bubble on screen says which it is.
        */
       async function converse(chat: Mounted, replies: number): Promise<void> {
-        await chat.type('/model sigil-mini');
-        await chat.press(KEYS.enter);
+        await exchange(chat, '/model sigil-mini');
         for (let i = 0; i < replies; i++) {
-          await chat.say(`message ${i}`);
+          await exchange(chat, `message ${i}`);
         }
       }
 
@@ -731,8 +770,14 @@ for (const [syntax, root] of [
       });
 
       it('should finish a reply that is out of the window, and show it whole when it is reached', async () => {
+        // the one conversation here that is typed a key at a time and streamed over the
+        // clock, so that a long one built the way a reader builds it is still covered
         const chat = await mount(root, { pace: 4, rows: 24 });
-        await converse(chat, 14);
+        await chat.type('/model sigil-mini');
+        await chat.press(KEYS.enter);
+        for (let i = 0; i < 14; i++) {
+          await chat.say(`message ${i}`);
+        }
         await chat.type('one more');
         await chat.press(KEYS.enter);
         // read back a long way, so the reply arriving at the end is not built
@@ -789,7 +834,7 @@ for (const [syntax, root] of [
         // replies of code and tables, whose height is not what their source says
         const chat = await mount(root, { columns: 90, rows: 24 });
         for (let i = 0; i < 10; i++) {
-          await chat.say(i % 2 === 0 ? `show me code ${i}` : `compare table ${i}`);
+          await exchange(chat, i % 2 === 0 ? `show me code ${i}` : `compare table ${i}`);
         }
         await chat.press(KEYS.pageUp);
         // every height kept was for the old width, so the messages that scrolling up builds
