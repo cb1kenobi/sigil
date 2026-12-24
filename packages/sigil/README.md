@@ -4418,6 +4418,13 @@ claim.release();
 Nothing is installed on the process until there is something to put back, so
 importing this does not give every CLI a signal handler.
 
+A signal is handed to JavaScript on a turn of the event loop, so one that arrives
+during synchronous work is answered when the work ends. Where nothing else listens,
+the terminal stays listening for two turns after the last thing is put back, so
+that a Ctrl-C pressed before a spinner's `stop()` still ends the program.
+`process.exit()` leaves no turn, and a program that has a `beforeExit` listener
+and runs out of work right after `stop()` takes none either.
+
 The other modes the terminal switches on are the same shape as `hideCursor()` and
 `setRawMode()`: `enterAltScreen()`, `enableBracketedPaste()`, `enableMouse({ motion? })`
 and `enableKeyboardProtocol()` each write their sequence, register its partner
