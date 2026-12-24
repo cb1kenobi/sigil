@@ -3066,7 +3066,9 @@ root-owned config in somebody's home directory. Both are set on the open file
 rather than on its path, so a link swapped in at the temporary name is not
 followed. A config file that is **itself** a symlink is followed, as it is
 without `sudo`: whoever controls that directory can have a `sudo` run write the
-config over the file the link names.
+config over the file the link names. Under `sudo`, a save also fails with
+`ESTALE`, writing nothing, where the directory is moved or re-linked while it is
+being written.
 
 The directory is created if it is not there, with the same
 parent-directory-owner rule.

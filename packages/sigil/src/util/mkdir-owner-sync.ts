@@ -76,8 +76,8 @@ export function mkdirOwnerSync(dest: string, opts: MkdirOwnerOptions = {}): void
   }
 }
 
-/** A directory on the way to the one asked for, and which one it was. */
-interface Level {
+/** A directory, and which one it was when it was looked at. */
+export interface Level {
   path: string;
   stats: Stats;
 }
@@ -178,7 +178,7 @@ function makeOwned(
 }
 
 /** Whether a path still leads to the directory it did, through any link. */
-function isUnmoved({ path, stats }: Level): boolean {
+export function isUnmoved({ path, stats }: Level): boolean {
   const now = statSync(path);
   return now.dev === stats.dev && now.ino === stats.ino;
 }

@@ -1,11 +1,13 @@
 import { escapeControls, inertError } from '../util/escape-controls.js';
-import { mkdirOwnerSync } from '../util/mkdir-owner-sync.js';
+import { isUnmoved, mkdirOwnerSync } from '../util/mkdir-owner-sync.js';
 import { sleepSync } from '../util/sleep-sync.js';
 import {
   closeSync,
   fchmodSync,
   fchownSync,
+  fstatSync,
   fsyncSync,
+  lstatSync,
   openSync,
   readlinkSync,
   realpathSync,
@@ -14,6 +16,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
+import type { Stats } from 'node:fs';
 import { open, rename, unlink, type FileHandle } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, sep } from 'node:path';
 
@@ -63,6 +66,16 @@ import { basename, dirname, isAbsolute, join, sep } from 'node:path';
  * before it is closed: `chown` and `chmod` of the path followed such a link to
  * whatever file it named (SIG-1414).
  *
+ * ## And only in the directory the owner was read from
+ *
+ * Node has no `openat()`, so the directory is looked up by path each time, and
+ * whoever owns one on the way can swap it for a symlink between the read of the
+ * owner and the open of the temp file. So before the temp file is written or
+ * given away, the directory has to be the one it was, by device and inode, and
+ * the temp name in it has to be the file that was opened. A save where either
+ * is not fails, rather than keeping the file root's and renaming it into
+ * wherever the path now leads (SIG-1435).
+ *
  * ## It flushes, and it does not flush the directory
  *
  * Without an `fsync()` the rename can be visible after a power loss while the
@@ -88,6 +101,8 @@ interface Keep {
   gid?: number;
   mode?: number;
   uid?: number;
+  /** The directory written into, as it was before the owner was read. */
+  directory?: Stats;
 }
 
 /**
@@ -493,8 +508,12 @@ function statOf(path: string): { gid: number; mode: number; uid: number } | unde
  * @returns The mode and, under sudo, the owner.
  */
 function keepOf(path: string): Keep {
-  const target = statOf(path);
   const keep: Keep = {};
+  // first, so that the target's owner is read from no directory older than this
+  if (isRoot()) {
+    keep.directory = statSync(dirname(path));
+  }
+  const target = statOf(path);
 
   if (target !== undefined) {
     // the permission bits and not the setuid ones, for the reason above
@@ -505,14 +524,45 @@ function keepOf(path: string): Keep {
     // the target's own owner, or the directory's for a file that is new --
     // which is the only thing there is to go on, and is what the directory this
     // is writing into was itself given
-    const owner = target ?? statOf(dirname(path));
-    if (owner !== undefined) {
-      keep.gid = owner.gid;
-      keep.uid = owner.uid;
-    }
+    const owner = target ?? keep.directory!;
+    keep.gid = owner.gid;
+    keep.uid = owner.uid;
   }
 
   return keep;
+}
+
+/**
+ * Refuses a temp file that may not be in the directory its owner was read from,
+ * before anything is written to it or it is given away.
+ *
+ * Both are asked: a directory swapped for a link before the open and back again
+ * is the one it was, and only the temp name is missing from it.
+ *
+ * @param path - The file being saved, for the message.
+ * @param temp - The temp file's name.
+ * @param opened - What the open returned a descriptor to.
+ * @param directory - The directory, as it was before the owner was read.
+ * @throws An `ESTALE` error, if either is not what it was.
+ */
+function assertStayed(path: string, temp: string, opened: Stats, directory: Stats): void {
+  let stayed: boolean;
+  try {
+    // the directory first: asked after the name, one swap back between the two
+    // would pass both
+    stayed = isUnmoved({ path: dirname(temp), stats: directory });
+    const at = lstatSync(temp);
+    // one name, so that what is here is not a link to a file made elsewhere
+    stayed &&= at.dev === opened.dev && at.ino === opened.ino && at.nlink === 1;
+  } catch {
+    stayed = false;
+  }
+  if (!stayed) {
+    // shaped as a system error is, which the error handler prints as a report
+    // rather than a crash, and which costs this module no import
+    const message = `ESTALE: the directory changed while the file was being written, open '${path}'`;
+    throw Object.assign(new Error(message), { code: 'ESTALE', path, syscall: 'open' });
+  }
 }
 
 /**
@@ -635,7 +685,8 @@ export function renameWithRetrySync(from: string, to: string): void {
  * @param path - The file.
  * @param text - What it should hold.
  * @throws What the file system raised, with a message that holds no control
- * character; `code`, `errno`, `syscall` and `path` are as it set them.
+ * character; `code`, `errno`, `syscall` and `path` are as it set them. As
+ * root, an `ESTALE` where the directory changed during the write.
  */
 export async function writeAtomic(path: string, text: string): Promise<void> {
   try {
@@ -665,6 +716,9 @@ async function save(path: string, text: string): Promise<void> {
   // `bundleApp()`'s own `finally` keeps about a handle it opened
   try {
     try {
+      if (keep.directory !== undefined) {
+        assertStayed(path, temp, await handle.stat(), keep.directory);
+      }
       // `writeFile` rather than one `write`, because a `write` may be short
       // and a config half written into the temp file is the thing this is for
       await handle.writeFile(text, 'utf8');
@@ -727,6 +781,9 @@ function saveSync(path: string, text: string): void {
 
   try {
     try {
+      if (keep.directory !== undefined) {
+        assertStayed(path, temp, fstatSync(fd), keep.directory);
+      }
       writeFileSync(fd, text);
       // on the descriptor, for the reason `save()` gives
       if (keep.uid !== undefined && keep.gid !== undefined) {
