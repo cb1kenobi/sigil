@@ -121,23 +121,25 @@ export const DEFAULTS: {
 };
 
 /**
- * The exact version of the pnpm this machine has, if it answers with one.
+ * The exact version of the manager this machine has, if it answers with one.
  *
- * Asked of the pnpm that will write the lockfile, because the release workflow
- * installs the pnpm that has to read it back: a developer on pnpm 9 who got CI
+ * Asked of the manager that will write the lockfile, because the release workflow
+ * installs the one that has to read it back: a developer on pnpm 9 who got CI
  * on whatever this repository uses could fail a frozen install on a tag, which
- * is the one run nobody gets to redo. Run from the temp directory rather than
+ * is the one run nobody gets to redo. And what a release installs beside a
+ * token that can write to the repository is one version somebody chose, not
+ * whatever is newest that day (SIG-1412). Run from the temp directory rather than
  * from where the app goes, since pnpm reads the `packageManager` of the
  * project it is in and may report a different pnpm than the developer's own.
  *
  * `undefined` for anything that is not a plain version -- a failed spawn, a
- * non-zero exit, a line of banner -- and the scaffold then writes no
- * `packageManager` and installs by major, which is what it did before this.
+ * non-zero exit, a line of banner -- and the scaffold then installs by major.
  *
+ * @param manager - The manager to ask.
  * @returns The version, e.g. `12.21.0`.
  */
-function installedPnpmVersion(): string | undefined {
-  const result = spawnSync('pnpm', ['--version'], {
+function installedVersion(manager: 'pnpm' | 'vlt'): string | undefined {
+  const result = spawnSync(manager, ['--version'], {
     cwd: tmpdir(),
     encoding: 'utf-8',
     shell: process.platform === 'win32',
@@ -373,8 +375,9 @@ const newApp: AnyCommand = command({
       bin,
       member: workspace !== undefined,
       nestedBiome: workspace !== undefined && rootHasBiome(workspace.root),
-      // only a standalone pnpm app reads it, so the others do not pay for a process
-      pnpmVersion: pm === 'pnpm' && !workspace ? installedPnpmVersion() : undefined,
+      // only a standalone pnpm or vlt app reads it, so the others do not pay for a process
+      managerVersion:
+        (pm === 'pnpm' || pm === 'vlt') && !workspace ? installedVersion(pm) : undefined,
       syntax,
       tui,
       version: own.version,

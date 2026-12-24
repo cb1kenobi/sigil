@@ -104,7 +104,7 @@ export type AnyManager = Manager | 'bun' | 'yarn';
 
 /**
  * The pnpm major a pnpm app's release workflow installs when the developer's own
- * pnpm could not be read (`pnpmVersion`), since no runner image has one.
+ * pnpm could not be read (`managerVersion`), since no runner image has one.
  *
  * A major rather than the latest, because the release is the one build nobody
  * gets to redo and a new major is where pnpm changes what a frozen install
@@ -118,14 +118,15 @@ export type AnyManager = Manager | 'bun' | 'yarn';
 export const PNPM_MAJOR = 12;
 
 /**
- * Whether `text` names one exact version, which is the only thing a
- * `packageManager` field takes: `pnpm@12` is not a version pnpm will switch to.
+ * Whether `text` names one exact version, which is what a release workflow
+ * installs and the only thing a `packageManager` field takes: `pnpm@12` is not a
+ * version pnpm will switch to.
  *
  * Prereleases are let through, because a developer on a release candidate has a
- * `pnpm --version` that says so and a CI on the same candidate is the point.
+ * `--version` that says so and a CI on the same candidate is the point.
  * Build metadata is not, since it is not part of what a registry resolves.
  *
- * @param text - What `pnpm --version` printed, trimmed.
+ * @param text - What `--version` printed, trimmed.
  * @returns Whether it is `MAJOR.MINOR.PATCH` with an optional prerelease.
  */
 export function isExactVersion(text: string): boolean {
@@ -167,23 +168,31 @@ export const ACTIONS = {
 } as const;
 
 /**
- * The exact pnpm a scaffold writes, when it is a pnpm app and one was given.
+ * The vlt major a vlt app's release workflow installs when the developer's own
+ * vlt could not be read, for the reason `PNPM_MAJOR` is a major.
+ */
+export const VLT_MAJOR = 1;
+
+/**
+ * The exact manager version a scaffold writes, when one was given for a pnpm or
+ * vlt app.
  *
  * Asked in one place because two files read it -- the manifest's
  * `packageManager` and the workflow's install step -- and two readers of one
  * option disagreeing is how a CI comes to install one pnpm while the manifest
  * names another.
  */
-function pnpmVersionOf(opts: ScaffoldOptions): string | undefined {
-  if (opts.manager !== 'pnpm' || opts.pnpmVersion === undefined) {
+function managerVersionOf(opts: ScaffoldOptions): string | undefined {
+  const { manager, managerVersion } = opts;
+  if ((manager !== 'pnpm' && manager !== 'vlt') || managerVersion === undefined) {
     return undefined;
   }
-  if (!isExactVersion(opts.pnpmVersion)) {
+  if (!isExactVersion(managerVersion)) {
     throw new Error(
-      `Expected an exact pnpm version such as 12.21.0 for packageManager, got "${opts.pnpmVersion}"`
+      `Expected an exact ${manager} version such as ${manager === 'pnpm' ? '12.21.0' : '1.10.1'}, got "${managerVersion}"`
     );
   }
-  return opts.pnpmVersion;
+  return managerVersion;
 }
 
 /** The `uses:` value for a pinned action: the SHA, and the release it is. */
@@ -252,17 +261,17 @@ export interface ScaffoldOptions {
    */
   readonly nestedBiome?: boolean;
   /**
-   * The exact pnpm the developer has, which is what a pnpm app's CI installs.
+   * The exact pnpm or vlt the developer has, which is what a pnpm or vlt app's CI
+   * installs.
    *
-   * Written as the manifest's `packageManager` and into the workflow's install
-   * step, so a release runs the pnpm that wrote `pnpm-lock.yaml` rather than
-   * this repository's. Read by `new.ts` off `pnpm --version`; left out, because
-   * there is no pnpm to ask or it did not answer with a version, the manifest
-   * says nothing and the workflow falls back to `PNPM_MAJOR`. Ignored for a
-   * manager that is not pnpm, and a value that is not an exact version is
-   * refused rather than written into a field pnpm would then fail on.
+   * Written into the workflow's install step, and for pnpm as the manifest's
+   * `packageManager`, so a release runs the manager that wrote the lockfile rather
+   * than whatever is newest. Read by `new.ts` off `--version`; left out, because
+   * there is no manager to ask or it did not answer with a version, the workflow
+   * falls back to `PNPM_MAJOR` or `VLT_MAJOR`. Ignored for npm, and a value that
+   * is not an exact version is refused rather than written.
    */
-  readonly pnpmVersion?: string;
+  readonly managerVersion?: string;
   /**
    * The version to ask for of `@ttylabs/sigil` and `@ttylabs/cli`.
    *
@@ -476,7 +485,8 @@ function ext(language: Language): string {
 function manifest(opts: ScaffoldOptions): string {
   const { language, linter, name, version, versions } = opts;
   const bin = opts.bin ?? unscoped(name);
-  const exactPnpm = opts.member ? undefined : pnpmVersionOf(opts);
+  // only pnpm reads a `packageManager` field: corepack refuses `vlt` there
+  const exactPnpm = opts.member || opts.manager !== 'pnpm' ? undefined : managerVersionOf(opts);
 
   const scripts: Record<string, string> = {
     build: 'sigil build',
@@ -827,7 +837,7 @@ function linterConfig(
  * itself.
  *
  * @param opts - What was chosen: the app's name, which is also its bin, and the
- *   manager and pnpm version its commands are spelled with.
+ *   manager and its version, which its commands are spelled with.
  * @returns The workflow.
  */
 function releaseWorkflow(opts: ScaffoldOptions): string {
@@ -839,8 +849,8 @@ function releaseWorkflow(opts: ScaffoldOptions): string {
   // a token that can write to the repository. vlt has no such flag because it
   // has nothing to turn off -- `vlt install` leaves a package's lifecycle
   // scripts unrun and says `run "vlt build" to complete the install`, measured
-  // on 1.1.1 and again on 1.8.2, the latest `npm install --global vlt` gets, with a
-  // dependency whose `postinstall` writes a file.
+  // on 1.1.1 and again on 1.8.2 with a dependency whose `postinstall` writes a
+  // file.
   const install =
     manager === 'npm'
       ? 'npm ci --ignore-scripts'
@@ -856,24 +866,33 @@ function releaseWorkflow(opts: ScaffoldOptions): string {
   // "Install dependencies" on its first tag, and for pnpm that is the default
   // path. Spelled as a step rather than left to the reader, because this file
   // is what a scaffold is for.
-  const exactPnpm = pnpmVersionOf(opts);
+  const exact = managerVersionOf(opts);
   const pnpmWhy =
-    exactPnpm === undefined
+    exact === undefined
       ? `      # pinned to a major so that a release cannot change pnpm under you; move it
       # when you move the pnpm that writes pnpm-lock.yaml`
       : `      # the pnpm that wrote pnpm-lock.yaml when this was scaffolded, and the one
       # \`packageManager\` in package.json names, so a release cannot change pnpm
       # under you; move both when you move your pnpm`;
+  const vltWhy =
+    exact === undefined
+      ? `      # pinned to a major so that a release cannot change vlt under you; move it
+      # when you move the vlt that writes vlt-lock.json`
+      : `      # the vlt that was on this machine when this was scaffolded, so a release
+      # cannot change vlt under you; move it when you move yours`;
+  // vlt's own package has no install script, so none has to be allowed; pnpm's
+  // does, and is what puts its binary in place
   const step =
     manager === 'vlt'
-      ? `      - name: Install vlt
-        run: npm install --global vlt`
+      ? `${vltWhy}
+      - name: Install vlt
+        run: npm install --global --ignore-scripts vlt@${exact ?? VLT_MAJOR}`
       : manager === 'pnpm'
         ? `${pnpmWhy}
       # \`--allow-scripts\` is what npm 11 wants to be told before it will run
       # pnpm's own install script
       - name: Install pnpm
-        run: npm install --global --allow-scripts=pnpm pnpm@${exactPnpm ?? PNPM_MAJOR}`
+        run: npm install --global --allow-scripts=pnpm pnpm@${exact ?? PNPM_MAJOR}`
         : undefined;
   const setup = step === undefined ? '' : `\n${step}\n`;
   const test = `${manager} run test`;

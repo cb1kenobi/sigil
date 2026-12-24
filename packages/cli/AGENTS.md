@@ -4800,7 +4800,7 @@ other is refused with numbers.
   and changes no result. A real `npm install` (`new-linters.test.ts`) and a real `bun install`
   (`dependencies.test.ts`) do not treat a `yarn.lock` or a `bun.lock` above the temp directory
   as a workspace. Nothing in the suite runs a real `pnpm install` in a temp directory.
-  `installedPnpmVersion()` only asks `pnpm --version`, and the website's package manager is
+  `installedVersion()` only asks `--version`, and the website's package manager is
   browser storage.
 
   **`pnpm add` at a workspace root says `-w`, measured (SIG-1150).** Adding a tarball in a
@@ -6227,7 +6227,7 @@ people's software and will move.
     uses it, in `env`, never in a `run` block and never at job level. vlt takes
     no flag because there is none to take: `vlt install` leaves a dependency's
     lifecycle scripts unrun until `vlt build`, measured on 1.1.1 and again
-    on 1.8.2 (what `npm install --global vlt` installs) with a dependency whose
+    on 1.8.2 (the latest then) with a dependency whose
     `postinstall` writes a file. There is **no `NPM_TOKEN`** in
     this workflow -- the ticket was written about the token the release is made
     with, which is the GitHub one; an app that adds an npm publish step should
@@ -6246,14 +6246,29 @@ people's software and will move.
     lockfile to a minimum release age 9 and 10 never checked. Anything that is not
     a plain `MAJOR.MINOR.PATCH` (a failed spawn, a banner, a range) is treated as
     no answer: no `packageManager`, and the install falls back to `PNPM_MAJOR`,
-    which is what it did before. `scaffold()` refuses a non-exact `pnpmVersion`
+    which is what it did before. `scaffold()` refuses a non-exact `managerVersion`
     rather than write a field pnpm cannot switch to; `isExactVersion()` is the one
     definition. The install is `npm install --global --allow-scripts=pnpm pnpm@...`
-    to silence npm 11's `allowScripts` warning. vlt's install line is untouched.
+    to silence npm 11's `allowScripts` warning.
     Pinned by `what runs with the repository token`, `which pnpm the workflow
     installs`, `the pnpm sigil new reads off the machine` and `the Dependabot
     config` in `new.test.ts`, each sabotaged: an unpinned action, a dropped
     `--ignore-scripts` and a dropped `persist-credentials` each fail one.
+  - **vlt is the developer's vlt, exactly, installed with scripts off (SIG-1412).**
+    The workflow ran `npm install --global vlt`: whatever was newest that day, with
+    install scripts allowed, in the job that holds `contents: write`, where one step
+    can change what a later step runs through `PATH`. `sigil new` asks
+    `vlt --version` the way it asks pnpm's, the workflow installs
+    `vlt@<exact>`, and with no answer it installs `vlt@1` (`VLT_MAJOR`), the
+    fallback pnpm has. A major is not a pin: it still takes a new 1.x release, and
+    is what a machine without vlt gets. `--ignore-scripts` is on because vlt's
+    package has no install script and no dependency (checked on 1.10.1, which was
+    installed with scripts off and ran). pnpm keeps `--allow-scripts=pnpm`: 12's
+    `preinstall` and `postinstall` are what put its binary in place. There is no
+    `packageManager` for vlt, since corepack refuses a manager it does not know,
+    so the comment in the workflow says to move the version by hand. npm installs
+    nothing.
+
 - **This repository's release refuses a partial set of packages, and the check is
   a script (SIG-1103).** `pnpm -r publish` skips a version already on npm without
   saying so, and `publish.yml` compared the tag with the manifests and nothing
@@ -9476,8 +9491,8 @@ about what a valid app is would be the worse half of the feature.
   `not.toContain('--global')` for pnpm, because it encoded the sentence.
 
   So pnpm gets vlt's step, `npm install --global pnpm@12`, pinned to a major
-  where vlt is not, because a major is where pnpm changes what a frozen install
-  accepts. Measured over the app `sigil new --pm pnpm` writes, a lockfile from
+  (vlt's was not, then; SIG-1412), because a major is where pnpm changes what a
+  frozen install accepts. Measured over the app `sigil new --pm pnpm` writes, a lockfile from
   each of pnpm 9.15, 10.34, 11.28 and 12.18 (all `lockfileVersion: '9.0'`) and a
   frozen install by each: 12.18 takes all four, and 9, 10 and 11 take 12's. 12
   **refuses** pnpm 8's `6.0` lockfile (`ERR_PNPM_BROKEN_LOCKFILE`), which is the
