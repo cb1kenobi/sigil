@@ -2,6 +2,7 @@ import { createEmulator, type Emulator } from '../../src/vt/emulator.js';
 import { type EmulatorChild, spawnInEmulator } from '../../src/vt/spawn.js';
 import { whichSync } from '../../src/which.js';
 import { bunPty } from '../bun-pty.js';
+import { copyExecutable, writeExecutable } from '../executable.js';
 import { floodParent, seenExit } from './flood.js';
 import { HOLDS_PIPES } from './grandchild.js';
 import { stallScenario } from './stall-host.js';
@@ -9,10 +10,10 @@ import { execFile, spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { type AddressInfo, createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, delimiter, dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
  * A program run into an emulator over pipes: what it sees, what reaches the
@@ -707,6 +708,25 @@ describe('spawnInEmulator', () => {
     expect(vt.text().join('\n')).toContain('ENOENT');
   });
 
+  it('should take kill(), resize() and write() for a program that was not found', async () => {
+    const vt = createEmulator({ cols: 60, rows: 4 });
+    const child = spawnInEmulator(vt, 'sigil-no-such-program-for-vt');
+    track(child);
+
+    // never let through: on Node 22 and 24 a signal for a child that has no pid
+    // goes to the process group of the one asking, which here is the test run
+    const signalled = vi.spyOn(child.process, 'kill').mockReturnValue(false);
+    child.write('early');
+    child.resize(10, 10);
+    child.kill();
+    expect(await child.exited).toEqual({ code: null, signal: null });
+    child.resize(11, 11);
+    child.kill();
+
+    expect(signalled).not.toHaveBeenCalled();
+    expect(child.process.pid).toBeUndefined();
+  });
+
   it('should take a write to a child that has gone without throwing', async () => {
     const vt = createEmulator();
     const child = spawnInEmulator(vt, process.execPath, ['-e', '0']);
@@ -932,5 +952,93 @@ describe.skipIf(process.platform === 'win32')('a host that ends with a child run
     );
 
     expect(ended).toMatchObject({ code: 71, signal: null });
+  });
+});
+
+describe('spawnInEmulator() and where a name is looked for (SIG-1425)', () => {
+  const windows = process.platform === 'win32';
+  let dir: string;
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'sigil-vt-which-'));
+  });
+
+  afterEach(() => {
+    rmSync(dir, { force: true, maxRetries: 10, recursive: true, retryDelay: 200 });
+  });
+
+  /**
+   * A program in `at` that says it ran: a shell script, or on Windows a copy of node,
+   * which is told what to print by the arguments every case passes.
+   */
+  function plant(at: string, name = 'sigil-planted'): void {
+    if (windows) {
+      copyExecutable(process.execPath, join(at, `${name}.exe`));
+    } else {
+      writeExecutable(join(at, name), '#!/bin/sh\necho planted-ran\n');
+    }
+  }
+
+  async function screenOf(command: string, env: Record<string, string>): Promise<string> {
+    const vt = createEmulator({ cols: 80, rows: 4 });
+    const child = spawnInEmulator(vt, command, ['-e', `console.log('planted-ran')`], {
+      cwd: dir,
+      env,
+    });
+    track(child);
+    await child.exited;
+    return vt.text().join('\n');
+  }
+
+  it('should not run a program in the working directory', async () => {
+    plant(dir);
+
+    // a relative PATH entry is how a POSIX child would reach it; Windows looks there first
+    const screen = await screenOf('sigil-planted', { PATH: '.' });
+
+    expect(screen).toContain('ENOENT');
+    expect(screen).not.toContain('planted-ran');
+  });
+
+  it('should run a program found on the PATH of the child', async () => {
+    plant(dir);
+
+    expect(await screenOf('sigil-planted', { PATH: dir })).toContain('planted-ran');
+  });
+
+  it('should run a name that is a path, from the working directory', async () => {
+    plant(dir);
+
+    expect(await screenOf(`.${sep}sigil-planted`, { PATH: '' })).toContain('planted-ran');
+  });
+
+  // looked up, a file that may not be run would read as one that is not there
+  it.skipIf(windows)('should say why a path could not be run, as Node does', async () => {
+    writeFileSync(join(dir, 'plain'), '', { mode: 0o644 });
+
+    expect(await screenOf(`.${sep}plain`, { PATH: '' })).toContain('EACCES');
+  });
+
+  it('should hand the child the name it was given, not the path it was found at', async () => {
+    const vt = createEmulator({ cols: 200, rows: 4 });
+    const name = basename(process.execPath, '.exe');
+    const child = spawnInEmulator(vt, name, ['-e', 'console.log(process.argv0)'], {
+      env: { PATH: [dirname(process.execPath), dir].join(delimiter) },
+    });
+    track(child);
+    await child.exited;
+
+    expect(vt.text()[0]).toBe(name);
+  });
+
+  // a batch file is one Node refuses to start, and its own search does not try the name
+  it.runIf(windows)('should run an .exe past a .cmd earlier on the PATH', async () => {
+    const shims = mkdtempSync(join(dir, 'shims-'));
+    writeFileSync(join(shims, 'sigil-planted.cmd'), '@echo shim-ran\r\n');
+    plant(dir);
+
+    expect(await screenOf('sigil-planted', { PATH: [shims, dir].join(delimiter) })).toContain(
+      'planted-ran'
+    );
   });
 });

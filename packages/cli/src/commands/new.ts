@@ -80,7 +80,7 @@ import { command, type AnyCommand, CLIError, UsageError } from '@ttylabs/sigil';
 import { confirm, select, textPrompt } from '@ttylabs/sigil/components/prompt';
 import { writeOut, writeTo } from '@ttylabs/sigil/output';
 import { expand } from '@ttylabs/sigil/paths';
-import { which } from '@ttylabs/sigil/which';
+import { comspec, which } from '@ttylabs/sigil/which';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -120,6 +120,22 @@ export const DEFAULTS: {
   tui: false,
 };
 
+/** The shell a program is started through: Windows's, by its path, where a `.cmd` needs one. */
+function spawnShell(): string | false {
+  // `shell: true` falls back to a bare `cmd.exe`, looked for in the working directory
+  return process.platform === 'win32' ? comspec() : false;
+}
+
+/**
+ * The environment a program `sigil new` starts gets: this one, with Windows told not to
+ * look for a command in the working directory, which is where its shell looks first. The
+ * variable is read by nothing elsewhere. It reaches what those programs start, so an
+ * install script there is found on the same terms (SIG-1425).
+ */
+function spawnEnv(): NodeJS.ProcessEnv {
+  return { ...process.env, NoDefaultCurrentDirectoryInExePath: '1' };
+}
+
 /**
  * The exact version of the manager this machine has, if it answers with one.
  *
@@ -141,8 +157,9 @@ export const DEFAULTS: {
 function installedVersion(manager: 'pnpm' | 'vlt'): string | undefined {
   const result = spawnSync(manager, ['--version'], {
     cwd: tmpdir(),
+    env: spawnEnv(),
     encoding: 'utf-8',
-    shell: process.platform === 'win32',
+    shell: spawnShell(),
     stdio: ['ignore', 'pipe', 'ignore'],
     timeout: 15_000,
   });
@@ -1122,7 +1139,8 @@ function run(cmd: string, argv: string[], cwd: string, atRoot = false): void {
   const result = spawnSync(cmd, argv, {
     cwd,
     encoding: 'utf-8',
-    shell: process.platform === 'win32',
+    env: spawnEnv(),
+    shell: spawnShell(),
     stdio: 'inherit',
   });
 
