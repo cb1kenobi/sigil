@@ -200,11 +200,15 @@ describe('a subpath per component, as built', () => {
       }
       console.log(JSON.stringify({ barrel: Object.keys(barrel), differ, exported }));
     `;
-    const { status, stderr, stdout } = spawnSync(process.execPath, ['--input-type=module'], {
+    const { error, status, stderr, stdout } = spawnSync(process.execPath, ['--input-type=module'], {
       encoding: 'utf-8',
       input: script,
+      // vitest's own timeout cannot fire while this blocks, so a component that keeps the
+      // child alive once it is loaded is ended here, before that timeout is due
+      killSignal: 'SIGKILL',
+      timeout: 8_000,
     });
-    expect(status, stderr).toBe(0);
+    expect(status, error?.message ?? stderr).toBe(0);
     const { barrel, differ, exported } = JSON.parse(stdout) as {
       barrel: string[];
       differ: string[];
