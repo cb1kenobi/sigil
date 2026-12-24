@@ -812,7 +812,7 @@ async function save(path: string, text: string): Promise<void> {
   try {
     await replace(path, real, place, text);
   } catch (e: unknown) {
-    throw withOwnPath(e, place.name, real);
+    throw e;
   } finally {
     if (place.fd !== undefined) {
       closeSync(place.fd);
@@ -857,7 +857,7 @@ async function replace(path: string, real: string, place: Place, text: string): 
       await handle.close();
     }
 
-    await renameWithRetry(temp, place.name);
+    await renameWithRetry(temp, real);
   } catch (e: unknown) {
     await unlink(temp).catch(() => undefined);
     throw e;
@@ -894,7 +894,7 @@ function saveSync(path: string, text: string): void {
   try {
     replaceSync(path, real, place, text);
   } catch (e: unknown) {
-    throw withOwnPath(e, place.name, real);
+    throw e;
   } finally {
     if (place.fd !== undefined) {
       closeSync(place.fd);
@@ -931,7 +931,7 @@ function replaceSync(path: string, real: string, place: Place, text: string): vo
       closeSync(fd);
     }
 
-    renameWithRetrySync(temp, place.name);
+    renameWithRetrySync(temp, real);
   } catch (e: unknown) {
     try {
       unlinkSync(temp);
