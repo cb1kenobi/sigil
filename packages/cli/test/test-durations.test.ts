@@ -1,6 +1,6 @@
 import { writeExecutable } from '../../sigil/test/executable.ts';
 import { tempDir } from './temp.js';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn, spawnSync, type SpawnSyncReturns } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { delimiter, dirname, join, resolve } from 'node:path';
@@ -1253,5 +1253,129 @@ describe('the script that reads a hostile artifact', () => {
     const stderr = run('--notes', '7003');
     expect(stderr.trimEnd()).not.toMatch(UNSAFE);
     expect(stderr).toContain('its jobs could not be read: open \\x1B[2J');
+  });
+});
+
+/**
+ * An artifact with the right outer shape and a bad entry inside used to throw while the rows
+ * were collected, so that there was no table at all and no name of the file (SIG-1440). Each
+ * bad file is read beside good ones, and what is printed has to be what the good ones print
+ * alone.
+ */
+describe('the script that reads a malformed artifact', () => {
+  let good: string;
+  let mixed: string;
+
+  /** What the first reporter wrote, and no key that came after it. */
+  const old = artifactOf('linux', '22.19.0', [['old', 'p', 5]]);
+
+  /** A good file with one value replaced, by what it takes to reach it. */
+  function broken(path: (string | number)[], value: unknown): string {
+    const data = structuredClone(old) as unknown as Record<string | number, unknown>;
+    let at = data;
+    for (const key of path.slice(0, -1)) {
+      at = at[key] as Record<string | number, unknown>;
+    }
+    at[path.at(-1)!] = value;
+    return JSON.stringify(data);
+  }
+
+  const one = ['modules', 0];
+  const row = ['modules', 0, 'tests', 0];
+  /** An object that turning into a string throws on. */
+  const unprintable = { toString: 1, valueOf: 1 };
+  const BAD: [string, string][] = [
+    ['null', 'null'],
+    ['no-modules', '{}'],
+    ['platform', broken(['platform'], unprintable)],
+    ['no-platform', broken(['platform'], undefined)],
+    ['node', broken(['node'], unprintable)],
+    ['reason', broken(['reason'], unprintable)],
+    ['module-null', '{"modules":[null],"platform":"linux","node":"22"}'],
+    ['project', broken([...one, 'project'], unprintable)],
+    ['file', broken([...one, 'file'], unprintable)],
+    ['module-ms', broken([...one, 'ms'], '5')],
+    ['no-tests', broken([...one, 'tests'], undefined)],
+    ['tests', broken([...one, 'tests'], {})],
+    ['test-null', broken(row, null)],
+    ['test-number', broken(row, 7)],
+    ['name', broken([...row, 0], unprintable)],
+    ['state', broken([...row, 1], null)],
+    ['ms', broken([...row, 2], '5')],
+  ];
+
+  function put(dir: string, run: string, name: string, content: string): void {
+    const where = join(dir, run, name);
+    mkdirSync(where, { recursive: true });
+    writeFileSync(join(where, 'test-durations.json'), content);
+  }
+
+  function read(dir: string, args: string[]): SpawnSyncReturns<string> {
+    return spawnSync(process.execPath, [reader, '--offline', '--dir', dir, ...args], {
+      encoding: 'utf-8',
+    });
+  }
+
+  beforeAll(() => {
+    good = tempDir('sigil-test-durations-good-');
+    mixed = tempDir('sigil-test-durations-mixed-');
+    for (const dir of [good, mixed]) {
+      put(dir, '8001', 'test-durations-node22-Linux-a1', JSON.stringify(old));
+    }
+    for (const [name, content] of BAD) {
+      put(mixed, '8001', `bad-${name}-a1`, content);
+    }
+  });
+
+  it.each(
+    [[], ['--files'], ['--notes'], ['--platform-silent']].flatMap((mode) =>
+      [[], ['--json']].map((json) => ({ args: [...mode, ...json, '--os', 'Linux', '--test', 'o'] }))
+    )
+  )('should skip and name each, and report the rest: $args', ({ args }) => {
+    const alone = read(good, args);
+    const result = read(mixed, args);
+    expect(alone.stderr).toBe('');
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe(alone.stdout);
+    const said = result.stderr.trimEnd().split('\n');
+    expect(said).toHaveLength(BAD.length);
+    for (const [name] of BAD) {
+      expect(said.filter((line) => line.includes(`bad-${name}-a1`))).toHaveLength(1);
+    }
+  });
+
+  it('should still read a file with only what the first reporter wrote', () => {
+    const rows = JSON.parse(read(good, ['--json']).stdout) as { name: string; n: number }[];
+    expect(rows.map((row) => [row.name, row.n])).toEqual([
+      ['@ttylabs/sigil test/a.test.ts > old', 1],
+    ]);
+  });
+
+  it('should take no runner from a bad entry of a jobs file, and no name from a platform', () => {
+    const dir = tempDir('sigil-test-durations-jobs-');
+    put(dir, '8002', 'test-durations-node22-Linux-a1', JSON.stringify(old));
+    // a name every plain object inherits is not an OS this script knows
+    put(dir, '8002', 'test-durations-node22-constructor-a1', broken(['platform'], 'constructor'));
+    const entry = { name: 'Test on node 22 and ubuntu-latest', attempt: 1, runner: 'box' };
+    writeFileSync(
+      join(dir, '8002', '.jobs.json'),
+      JSON.stringify([
+        null,
+        { ...entry, name: unprintable },
+        { ...entry, attempt: unprintable },
+        { ...entry, runner: unprintable },
+      ])
+    );
+    const result = read(dir, ['--platform-silent', '--json']);
+    expect(result.stderr).toBe('');
+    expect(
+      (JSON.parse(result.stdout) as { os: string; runner: string }[]).map((r) => [r.os, r.runner])
+    ).toEqual([
+      ['constructor', '?'],
+      ['Linux', '?'],
+    ]);
+    const filtered = read(dir, ['--os', 'Linux']);
+    expect(filtered.stderr).toBe('');
+    expect(filtered.status).toBe(0);
   });
 });
