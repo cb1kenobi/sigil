@@ -6,6 +6,7 @@ import {
   isExactVersion,
   nameProblem,
   PNPM_MAJOR,
+  VLT_MAJOR,
   scaffold,
   sorted,
   type ScaffoldOptions,
@@ -754,7 +755,7 @@ describe('the release workflow', () => {
   );
 
   it.each([
-    ['vlt', 'npm install --global vlt'],
+    ['vlt', `npm install --global --ignore-scripts vlt@${VLT_MAJOR}`],
     ['pnpm', `npm install --global --allow-scripts=pnpm pnpm@${PNPM_MAJOR}`],
   ] as const)('should install %s, which the runner does not have', (manager, step) => {
     // npm ships with Node and is the only one of the three a runner has. The
@@ -896,9 +897,9 @@ describe('the release workflow', () => {
     });
   });
 
-  describe('which pnpm the workflow installs (SIG-418)', () => {
+  describe('which pnpm or vlt the workflow installs (SIG-418, SIG-1412)', () => {
     it('should install the exact pnpm it was given, and say so in package.json', () => {
-      const given = { pnpmVersion: '9.15.4' };
+      const given = { managerVersion: '9.15.4' };
       expect(files(given).get('.github/workflows/release.yml')).toContain(
         'npm install --global --allow-scripts=pnpm pnpm@9.15.4\n'
       );
@@ -910,27 +911,44 @@ describe('the release workflow', () => {
       expect(workflow()).toContain(`pnpm@${PNPM_MAJOR}\n`);
     });
 
-    it.each(['npm', 'vlt'] as const)('should ignore it for %s', (manager) => {
-      const given = { manager, pnpmVersion: '9.15.4' };
+    it('should ignore it for npm', () => {
+      const given = { manager: 'npm' as const, managerVersion: '9.15.4' };
       expect(json('package.json', given)).not.toHaveProperty('packageManager');
-      expect(files(given).get('.github/workflows/release.yml')).not.toContain('pnpm');
+      expect(files(given).get('.github/workflows/release.yml')).not.toContain('9.15.4');
+      expect(files(given).get('.github/workflows/release.yml')).not.toContain('--global');
+    });
+
+    it('should install the exact vlt it was given, and write no packageManager (SIG-1412)', () => {
+      const given = { manager: 'vlt' as const, managerVersion: '1.8.2' };
+      expect(files(given).get('.github/workflows/release.yml')).toContain(
+        'npm install --global --ignore-scripts vlt@1.8.2\n'
+      );
+      expect(json('package.json', given)).not.toHaveProperty('packageManager');
+    });
+
+    it('should not install whatever vlt is newest when it was given none (SIG-1412)', () => {
+      expect(workflow({ manager: 'vlt' })).toContain(`vlt@${VLT_MAJOR}\n`);
     });
 
     it.each(['12', '^12.1.0', 'latest', '12.1', 'pnpm@12.1.0', '12.1.0+sha512.abc', ''])(
-      'should refuse %j, which pnpm would not switch to',
-      (pnpmVersion) => {
-        expect(isExactVersion(pnpmVersion)).toBe(false);
-        expect(() => scaffold({ ...OPTIONS, pnpmVersion })).toThrow(/exact pnpm version/);
+      'should refuse %j, which is not one exact version',
+      (managerVersion) => {
+        expect(isExactVersion(managerVersion)).toBe(false);
+        for (const manager of ['pnpm', 'vlt'] as const) {
+          expect(() => scaffold({ ...OPTIONS, manager, managerVersion })).toThrow(
+            new RegExp(`exact ${manager} version`)
+          );
+        }
       }
     );
 
-    it.each(['12.21.0', '9.0.0', '12.0.0-rc.1'])('should take %s', (pnpmVersion) => {
-      expect(isExactVersion(pnpmVersion)).toBe(true);
+    it.each(['12.21.0', '9.0.0', '12.0.0-rc.1'])('should take %s', (version) => {
+      expect(isExactVersion(version)).toBe(true);
     });
   });
 
   describe(
-    'the pnpm `sigil new` reads off the machine (SIG-418)',
+    'the pnpm and vlt `sigil new` reads off the machine (SIG-418, SIG-1412)',
     { timeout: SPAWNED_CASE },
     () => {
       let dir: string;
@@ -944,7 +962,7 @@ describe('the release workflow', () => {
       });
 
       /**
-       * Scaffolds a pnpm app with a `pnpm` on `PATH` that prints `output`.
+       * Scaffolds an app with a `pnpm`, or `vlt`, on `PATH` that prints `output`.
        *
        * The directory the command is run from holds a `package.json`, and the
        * stand-in answers `1.0.0` -- the pinned pnpm of a project -- wherever it
@@ -953,13 +971,17 @@ describe('the release workflow', () => {
        * on the machine that found it), so a `pnpm --version` run from the wrong
        * directory is a test failure rather than a quiet wrong answer.
        */
-      function scaffoldedWith(output: string, status = 0): Record<string, string> {
+      function scaffoldedWith(
+        output: string,
+        status = 0,
+        manager: 'pnpm' | 'vlt' = 'pnpm'
+      ): Record<string, string> {
         const bin = join(dir, 'bin');
         mkdirSync(bin);
         const win = process.platform === 'win32';
         writeFileSync(join(dir, 'package.json'), '{}\n');
         writeExecutable(
-          join(bin, win ? 'pnpm.cmd' : 'pnpm'),
+          join(bin, win ? `${manager}.cmd` : manager),
           win
             ? `@if exist package.json (echo 1.0.0) else (echo ${output})\r\n@exit /b ${status}\r\n`
             : `#!/bin/sh\nif [ -f package.json ]; then echo 1.0.0; else echo '${output}'; fi\nexit ${status}\n`
@@ -970,7 +992,7 @@ describe('the release workflow', () => {
         }
         spawnSync(
           process.execPath,
-          [cli, 'new', 'demo', '--pm', 'pnpm', '--yes', '--no-install', '--no-git'],
+          [cli, 'new', 'demo', '--pm', manager, '--yes', '--no-install', '--no-git'],
           { cwd: dir, encoding: 'utf-8', env: { ...env, PATH: bin } }
         );
         return JSON.parse(readFileSync(join(dir, 'demo', 'package.json'), 'utf-8')) as Record<
@@ -992,6 +1014,19 @@ describe('the release workflow', () => {
 
       it('should write nothing when pnpm fails', () => {
         expect(scaffoldedWith('9.15.4', 1).packageManager).toBeUndefined();
+      });
+
+      const release = () =>
+        readFileSync(join(dir, 'demo', '.github', 'workflows', 'release.yml'), 'utf-8');
+
+      it('should install the vlt that vlt --version printed (SIG-1412)', () => {
+        expect(scaffoldedWith('1.8.2', 0, 'vlt').packageManager).toBeUndefined();
+        expect(release()).toContain('--ignore-scripts vlt@1.8.2\n');
+      });
+
+      it('should install vlt by major when vlt fails (SIG-1412)', () => {
+        scaffoldedWith('1.8.2', 1, 'vlt');
+        expect(release()).toContain(`--ignore-scripts vlt@${VLT_MAJOR}\n`);
       });
     }
   );

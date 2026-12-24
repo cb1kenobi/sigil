@@ -54,7 +54,7 @@
     "mdast-util-to-string": "4.0.0",
     "remark-gfm": "4.0.1",
     "remark-parse": "11.0.0",
-    "rimraf": "6.1.5",
+    "rimraf": "6.1.6",
     "tsdown": "0.23.11",
     "typescript": "7.1.2",
     "typescript-5.4": "npm:typescript@5.4.5",

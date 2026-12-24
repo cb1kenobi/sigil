@@ -3,6 +3,7 @@ import { MAX_TEXT_BYTES, MAX_TEXT_LINES, type Preview, readPreview } from '../sr
 import { PICTURE, removeTempDirs, tempDir, write } from './fixture.ts';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
+import { crc32 } from 'node:zlib';
 import { afterAll, describe, expect, it } from 'vitest';
 
 /** What the preview column is handed for each kind of thing, read off a directory of the test's own. */
@@ -24,7 +25,41 @@ async function previewOf(dir: string, name: string, hidden = false): Promise<Pre
   return (await readPreview(files, await entryOf(dir, name), { hidden })).preview;
 }
 
+/** A PNG that declares a size and holds no image data, which is all a refusal reads. */
+function header(width: number, height: number): Uint8Array {
+  const chunk = (type: string, body: Uint8Array): Buffer => {
+    const out = Buffer.alloc(12 + body.length);
+    out.writeUInt32BE(body.length, 0);
+    out.write(type, 4, 'latin1');
+    out.set(body, 8);
+    out.writeUInt32BE(crc32(out.subarray(4, 8 + body.length)), 8 + body.length);
+    return out;
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr.set([8, 6], 8);
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', ihdr),
+    chunk('IEND', new Uint8Array(0)),
+  ]);
+}
+
 describe('a preview', () => {
+  it('should not decode a small PNG that declares a very large picture', async () => {
+    // one row over the example's limit, and under the decoder's own default
+    const root = tempDir();
+    write(root, { 'bomb.png': header(8192, 4097), 'fits.png': header(8192, 4096) });
+    expect(await previewOf(root, 'bomb.png')).toMatchObject({
+      note: expect.stringContaining('that maxPixels allows'),
+    });
+    // allowed as far as the image data it has not got
+    expect(await previewOf(root, 'fits.png')).toMatchObject({
+      note: expect.stringContaining('there is no IDAT chunk'),
+    });
+  });
+
   it("should list a directory with the column's hidden rule, and count what it left out", async () => {
     const root = tempDir();
     write(root, { dir: { '.env': 'x', b: {}, 'a.txt': 'a' } });

@@ -20965,7 +20965,8 @@ here" functions both it and the shell scripts ask are `src/completion/typed.ts`.
   typing, once, before any line has been submitted. It is the same import the run
   would make and the reason the pause exists, and an app whose modules do work at top
   level meets it here as it meets it at `--help`. A module that throws is remembered as
-  broken and the line offers nothing past it: the run reports the error, in the run's
+  broken and the line offers nothing past it (one whose module is behind a feature that
+  is off is taken out of the completer's tree instead, SIG-1441): the run reports the error, in the run's
   words, when somebody presses Enter. The footer cannot wait, so it asks for the load
   and redraws when it lands, through a `State` it reads.
 - **The walk reads a line the way `parseArgv()` reads argv**, through `findOption()`

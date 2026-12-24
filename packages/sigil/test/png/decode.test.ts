@@ -1,7 +1,7 @@
 import { decodePng, MAX_PIXELS } from '../../src/png/index.js';
 import { chunk, grey, idat, IEND, ihdr, pixels, png } from './helpers.js';
 import { deflateSync } from 'node:zlib';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 describe('decodePng()', () => {
   describe('reading', () => {
@@ -182,14 +182,38 @@ describe('decodePng()', () => {
       // 65536 squared is 2^32 pixels: 16 GiB of RGBA that a few bytes of
       // header ask for. Refused from IHDR alone, so there is no IDAT here at all
       refuses(png(ihdr(65536, 65536), IEND), 'PNG too large: 65536x65536 pixels');
-      expect(MAX_PIXELS).toBe(2 ** 28);
+      expect(MAX_PIXELS).toBe(2 ** 26);
 
       const small = grey([
         [1, 2],
         [3, 4],
       ]);
-      expect(() => decodePng(small, { maxPixels: 3 })).toThrow('is more than the 3 allowed');
+      expect(() => decodePng(small, { maxPixels: 3 })).toThrow(
+        'is more than the 3 that maxPixels allows'
+      );
       expect(decodePng(small, { maxPixels: 4 }).width).toBe(2);
+    });
+
+    it('should not let a small file claim a gigabyte of pixels by default', () => {
+      // 8192 rows is the default to the pixel, so one column more is over it.
+      // With no IDAT, an image that is allowed fails on that instead
+      refuses(
+        png(ihdr(8193, 8192), IEND),
+        'PNG too large: 8193x8192 pixels is more than the 67108864 that maxPixels allows'
+      );
+      refuses(png(ihdr(8192, 8192), IEND), 'there is no IDAT chunk');
+    });
+
+    it('should not hold the image data twice while inflating it', () => {
+      // 64 KiB of rows is four of zlib's default chunks, which it would join
+      const bytes = png(ihdr(255, 257), idat(new Uint8Array(256 * 257)), IEND);
+      const concat = vi.spyOn(Buffer, 'concat');
+      try {
+        expect(decodePng(bytes).height).toBe(257);
+        expect(concat).not.toHaveBeenCalled();
+      } finally {
+        concat.mockRestore();
+      }
     });
 
     it('should stop inflating at the size IHDR implies, so a bomb costs nothing', () => {
@@ -324,7 +348,7 @@ describe('decodePng()', () => {
       // null and undefined are the default rather than a TypeError or a cap of 0
       for (const maxPixels of [null, undefined]) {
         expect(() => decodePng(header, { maxPixels } as never)).toThrow(
-          'more than the 268435456 allowed'
+          'more than the 67108864 that maxPixels allows'
         );
       }
     });

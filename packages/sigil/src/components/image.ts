@@ -55,6 +55,12 @@ export interface ImageViewOptions {
    */
   height?: number;
   /**
+   * The most pixels a PNG may declare, passed to `decodePng()`, which refuses a
+   * larger one before decoding it and defaults to 2^26. It bounds the decode of
+   * bytes only: RGBA is already in memory and is not checked.
+   */
+  maxPixels?: number;
+  /**
    * How many columns to draw it in. With no `height`, the height follows from
    * the picture's proportions. Defaults to the picture's own width in pixels,
    * or to the room it was offered where that is less.
@@ -239,7 +245,7 @@ export function imageView(
   input: ImageSource,
   opts: ImageViewOptions = {}
 ): { element: Element; height: number; width: number } {
-  const source = pictureOf(input);
+  const source = pictureOf(input, opts.maxPixels);
   const fit = opts.fit ?? 'contain';
   const asked = cells(opts.width, 'width');
   const askedRows = cells(opts.height, 'height');
@@ -373,11 +379,12 @@ export function imageView(
  * is not.
  *
  * @param input - The picture.
+ * @param maxPixels - The most a PNG may declare.
  * @returns Its pixels.
  */
-function pictureOf(input: ImageSource): RgbaImage {
+function pictureOf(input: ImageSource, maxPixels: number | undefined): RgbaImage {
   if (input instanceof Uint8Array) {
-    return decodePng(input);
+    return decodePng(input, { maxPixels });
   }
   assertRgbaImage(input, { name: 'imageView()' });
   return input;

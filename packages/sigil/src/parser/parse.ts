@@ -29,7 +29,7 @@ import { splitTopic, topicSeparator } from '../util/topic.js';
 import { assertChoices, checkValue, outsideChoices, transformValue } from '../util/transform.js';
 import { asUsageError, UsageError } from '../util/usage-error.js';
 import { initCommand } from './command/init-command.js';
-import { loadCommand } from './command/load-command.js';
+import { GatedOffError, loadCommand } from './command/load-command.js';
 import { resolveTopic } from './command/topic.js';
 import { registerCompletion } from './completion.js';
 import { detectFormat } from './format.js';
@@ -1207,6 +1207,11 @@ async function applyInput(
  * command `main()` runs. The one difference is that nothing is added to
  * `state.$`, because no token in argv named it.
  *
+ * A default whose own module declares a feature that is off is only known to be
+ * gated here, once it is loaded. It is given up as though it had never been
+ * declared: out of the chain, out of `state.cmd` and out of its parent's registry
+ * (SIG-1441).
+ *
  * @param state - The parse state.
  * @param adopted - The default commands already adopted, by where each came
  * from, so that a chain of defaults leading back to itself is refused rather
@@ -1230,11 +1235,25 @@ async function dispatchDefaultCommand(
   // load is an error this command's own `beforeError` hooks should still see
   // the parent is read before the unshift puts `cmd` in front of it
   const parent = state.contexts[0];
+  const named = state.cmd;
 
   state.contexts.unshift(cmd);
   state.cmd = cmd;
 
-  const loaded = await loadCommand(cmd, parent);
+  let loaded: InternalCommand;
+  try {
+    loaded = await loadCommand(cmd, parent);
+  } catch (error) {
+    // only this command's own gate: anything else its load raised is an error
+    if (!(error instanceof GatedOffError) || error.command !== cmd) {
+      throw error;
+    }
+    log(`Default command "${cmd.name}" is behind a feature that is off`);
+    state.contexts.shift();
+    state.cmd = named;
+    parent[Internal].commands.remove(cmd);
+    return false;
+  }
   if (loaded !== cmd) {
     // not checked against `adopted` here: a `subcommandLoaded` hook handing
     // back an ancestor is refused one dispatch later, when the ancestor's own

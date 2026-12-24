@@ -7960,6 +7960,9 @@ with a picture fitted into it.
   else, a JPEG included, is the caller's decoder's: hand over
   `{ width, height, data }` with `data` as `width * height * 4` bytes of RGBA. A
   bad file throws when the view is built, not in a frame.
+- **`maxPixels` limits the PNG it will decode.** It goes to `decodePng()`, and
+  so defaults to 2^26 pixels; lower it for a file somebody else supplied. RGBA
+  you pass in is already in memory and is not checked.
 - **It is sized by layout and resampled to the box it got.** It asks for a column
   per pixel across and a row per two pixels down, or for the room offered at the
   picture's proportions where that is less. `width` and `height` ask for a size
@@ -7987,7 +7990,7 @@ class on the element.
 
 `ImageSource` is what `image()` draws: PNG bytes, or the `RgbaImage` a decoder makes.
 `ImageOptions` is its `ImageViewOptions` -- `width`, `height` and `fit`, an `ImageFit` of
-`'contain'`, `'cover'` or `'fill'` -- and the styled options; `imageView()` takes the
+`'contain'`, `'cover'` or `'fill'` -- `maxPixels`, and the styled options; `imageView()` takes the
 `ImageViewOptions` alone.
 
 #### A treemap
@@ -13373,13 +13376,18 @@ A file it cannot read in full throws an `Error` that says why, such as
 get part of an image. The size in IHDR caps how much the image data may
 inflate to, so a small file cannot claim an image that fills the machine's
 memory. An image larger than `maxPixels` is refused before any work is done.
-The default is `MAX_PIXELS`, 2^28 pixels, a 16384 by 16384 image:
+The default is `MAX_PIXELS`, 2^26 pixels, an 8192 by 8192 image. That takes a
+4K or 8K screenshot and a 48-megapixel photo, and refuses a 100-megapixel one.
+Decoding holds about 8 bytes a pixel, and 12 for a 16-bit RGBA file, so an image
+at the default holds about 512 MiB, or 768 MiB. Pass a lower limit for a
+file you did not write:
 
 ```js
 decodePng(bytes, { maxPixels: 4096 * 4096 });
 ```
 
 That object is `DecodePngOptions`, and `maxPixels` is the one option it has.
+`image()` and `imageView()` take it too.
 
 `encodePng()` writes a palette when the image has 256 colours or fewer, using
 the smallest bit depth that fits, with a `tRNS` chunk when any of those colours

@@ -192,6 +192,34 @@ export class CommandRegistry extends Map<string, InternalCommand> {
   }
 
   /**
+   * Takes a command out, with every spelling that reaches it, for one whose module
+   * turned out to declare a feature that is off (SIG-1441). A spelling it had taken
+   * from a sibling is not handed back: both callers are past reading argv for it.
+   *
+   * @internal
+   * @param cmd - The command the registry holds.
+   */
+  remove(cmd: InternalCommand): void {
+    const { name } = cmd;
+
+    if (super.get(name) !== cmd) {
+      return;
+    }
+
+    this.delete(name);
+
+    for (const spelling in this.#lookup) {
+      if (this.#lookup[spelling] === name) {
+        delete this.#lookup[spelling];
+      }
+    }
+
+    if (this.#default === name) {
+      this.#default = undefined;
+    }
+  }
+
+  /**
    * Puts a loaded command where its placeholder was.
    *
    * Not `add()`, because `add()` is a registration and a registration is the

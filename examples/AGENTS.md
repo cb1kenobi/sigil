@@ -1378,8 +1378,8 @@ in half blocks from the start.
 
 - **A preview reads the top of a regular file, and never opens anything else.**
   64 KB, cut back to the last whole line and then to 1,000 lines; a NUL in the
-  first 8,000 bytes is binary (git's test); a PNG is decoded whole under 8 MB. A
-  FIFO, a socket or a device is a note without being opened, since a read of a
+  first 8,000 bytes is binary (git's test); a PNG is decoded whole under 8 MB and
+  up to 2^25 pixels (SIG-1423). A FIFO, a socket or a device is a note without being opened, since a read of a
   FIFO waits for a writer that may never come. The preview is a resource, so a
   read the cursor overtook is told to stop and its answer is dropped (SIG-795):
   `readPreview()` and `files.read()` take the load's `AbortSignal`, and
