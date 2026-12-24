@@ -2,7 +2,7 @@ import { openCommandLine } from '../../src/completion/command-line.js';
 import { commandLine } from '../../src/components/command-repl.js';
 import { currentFeatures, installFeatures, withFeatures } from '../../src/features/slot.js';
 import { FeatureStore } from '../../src/features/store.js';
-import { getFeature, listFeatures, setFeature } from '../../src/index.js';
+import { getFeature, listFeatures, main, setFeature } from '../../src/index.js';
 import { commandSurface } from '../../src/reference/surface.js';
 import { createRoot, useFeature } from '../../src/renderer/index.js';
 import { Computed } from '../../src/signals/index.js';
@@ -630,6 +630,332 @@ describe('a routed command', () => {
     }).catch((error: unknown) => ({ error }));
 
     expect(String((out as { error: Error }).error)).toContain('SIGIL_COMMANDS_MANIFEST_INVALID');
+  });
+});
+
+describe('a default command its own module gates (SIG-1441)', () => {
+  const up =
+    "export default { feature: 'beta', args: ['[target]'], options: { '--fast': {} }, run: () => 'up' };\n";
+
+  /** A directory holding the module of `db up`. */
+  function moduleDir(source = up): string {
+    const dir = tempDir('sigil-features-');
+    writeFileSync(join(dir, 'up.mjs'), source);
+    return dir;
+  }
+
+  type How = 'inline' | 'load' | 'path' | 'routed';
+
+  /** `db` with a gated default child `up`, declared the way `how` says. */
+  function tree(how: How, run: boolean = true): Schema {
+    const features = { beta: {} };
+    const db = {
+      args: ['[x]'],
+      ...(run ? { run: ({ argv }: { argv: object }) => ({ ran: 'db', ...argv }) } : {}),
+    };
+    if (how === 'routed') {
+      const dir = tempDir('sigil-features-');
+      mkdirSync(join(dir, 'commands', 'db'), { recursive: true });
+      writeFileSync(
+        join(dir, 'commands', 'db', 'index.mjs'),
+        run
+          ? "export default { args: ['[x]'], run: ({ argv }) => ({ ran: 'db', ...argv }) };\n"
+          : "export default { args: ['[x]'] };\n"
+      );
+      writeFileSync(join(dir, 'commands', 'db', 'up.mjs'), up);
+      writeFileSync(
+        join(dir, 'commands', 'db', 'commands.json'),
+        JSON.stringify({ up: { default: true } })
+      );
+      return { baseDir: dir, commands: './commands', features, name: 'demo' } as Schema;
+    }
+    const declared = {
+      inline: { feature: 'beta', args: ['[target]'], options: { '--fast': {} }, run: () => 'up' },
+      load: {
+        load: async () => ({
+          default: { feature: 'beta', args: ['[target]'], options: { '--fast': {} } },
+        }),
+      },
+      path: { path: join(moduleDir(), 'up.mjs') },
+    }[how];
+    return {
+      commands: { db: { ...db, commands: { up: { default: true, ...declared } } } },
+      features,
+      name: 'demo',
+    } as Schema;
+  }
+
+  /** What a run came to, and what the parse left behind. */
+  async function outcome(schema: Schema, argv: string[], list: string = '') {
+    vi.stubEnv('DEMO_FEATURES', list);
+    const seen: Record<string, unknown> = {};
+    const out = await runCommand({
+      argv,
+      schema: {
+        ...schema,
+        hooks: {
+          ...schema.hooks,
+          afterParse: (state) => {
+            seen.$ = state.$.map((it) => it.type);
+            seen.cmd = state.cmd?.name;
+            seen.contexts = state.contexts.map((it) => it.name);
+          },
+        },
+      },
+    });
+    return { code: out.code, err: out.err, help: out.out, result: out.result, state: seen };
+  }
+
+  const forms = ['load', 'path', 'routed'] as const;
+  const lines = [
+    ['db'],
+    ['db', 'x'],
+    ['db', '--fast', 'x'],
+    ['db', '--help'],
+    ['help', 'db'],
+    ['db', 'x', 'y'],
+    ['db', 'bogus', 'y'],
+  ];
+
+  it.each(forms)('should be read as one declared inline, from a %s', async (how) => {
+    for (const argv of lines) {
+      const inline = await outcome(tree('inline'), argv);
+      const module = await outcome(tree(how), argv);
+
+      expect(module, argv.join(' ')).toEqual(inline);
+    }
+  });
+
+  it.each(forms)('should leave a parent with no run to show help, from a %s', async (how) => {
+    const inline = await outcome(tree('inline', false), ['db']);
+    const module = await outcome(tree(how, false), ['db']);
+
+    expect(module).toEqual(inline);
+    expect(module.help).toContain('db');
+    expect(module.help).not.toMatch(/^ +up\b/mu);
+  });
+
+  it.each(forms)('should still run once its feature is on, from a %s', async (how) => {
+    const on = await outcome(tree(how), ['db'], 'beta');
+
+    expect(on.state.cmd).toBe('up');
+  });
+
+  it.each(forms)('should answer as before when a %s is named outright', async (how) => {
+    const out = await outcome(tree(how), ['db', 'up']);
+
+    expect(out.code).toBe(2);
+    expect(out.err).toContain('Unexpected argument "up"');
+  });
+
+  it('should leave the root to run, or to show help', async () => {
+    const root = (run: boolean): Schema =>
+      ({
+        commands: { up: { default: true, path: join(moduleDir(), 'up.mjs') } },
+        features: { beta: {} },
+        name: 'demo',
+        ...(run ? { run: () => 'root' } : {}),
+      }) as Schema;
+    const ran = await outcome(root(true), []);
+    const listed = await outcome(root(false), []);
+
+    expect(ran.result).toEqual({ ok: true, value: 'root' });
+    expect(ran.state).toEqual({ $: [], cmd: undefined, contexts: ['demo'] });
+    expect(listed.code).toBe(0);
+    expect(listed.help).toContain('demo');
+    expect(listed.help).not.toMatch(/^ +up\b/mu);
+  });
+
+  it('should be left out of the root help command, and listed once on', async () => {
+    const schema: Schema = {
+      commands: { up: { default: true, path: join(moduleDir(), 'up.mjs') } },
+      features: { beta: {} },
+      name: 'demo',
+    };
+    const off = await outcome(schema, ['help']);
+    const on = await outcome(schema, ['help'], 'beta');
+
+    expect(off.help).not.toMatch(/^ +up\b/mu);
+    expect(off.help).toContain('demo [options] <command>');
+    expect(on.help).toMatch(/^ +up\b/mu);
+    expect(on.help).toContain('demo [options] [command]');
+  });
+
+  it('should leave the default above it to run, at the end of a chain', async () => {
+    const out = await outcome(
+      {
+        commands: {
+          up: {
+            default: true,
+            commands: { now: { default: true, path: join(moduleDir(), 'up.mjs') } },
+            run: () => 'up',
+          },
+        },
+        features: { beta: {} },
+        name: 'demo',
+      } as Schema,
+      []
+    );
+
+    expect(out.result).toEqual({ ok: true, value: 'up' });
+    expect(out.state).toEqual({ $: [], cmd: 'up', contexts: ['up', 'demo'] });
+  });
+
+  it('should fire no parse hook, and no subcommandLoaded hook, for the one given up', async () => {
+    const parse = vi.fn();
+    const loaded = vi.fn();
+    const out = await outcome(
+      {
+        commands: {
+          db: {
+            commands: {
+              up: {
+                default: true,
+                load: async () => ({
+                  default: { feature: 'beta', hooks: { parse }, run: () => 'up' },
+                }),
+              },
+            },
+            hooks: { subcommandLoaded: loaded },
+            run: () => 'db',
+          },
+        },
+        features: { beta: {} },
+        name: 'demo',
+      } as Schema,
+      ['db']
+    );
+
+    expect(out.result).toEqual({ ok: true, value: 'db' });
+    expect(parse).not.toHaveBeenCalled();
+    expect(loaded).not.toHaveBeenCalled();
+  });
+
+  it('should still fail over a default module that will not load', async () => {
+    const out = await outcome(
+      {
+        commands: {
+          up: { default: true, path: join(moduleDir("throw new Error('broken');\n"), 'up.mjs') },
+        },
+        features: { beta: {} },
+        name: 'demo',
+        run: () => 'root',
+      } as Schema,
+      []
+    );
+
+    expect(out.code).toBe(1);
+    expect(out.result).toMatchObject({ ok: false });
+    expect(out.err).not.toContain('Unexpected argument');
+  });
+
+  it('should show what a default that is on says of itself in the help command', async () => {
+    const out = await outcome(
+      {
+        commands: {
+          up: {
+            default: true,
+            load: async () => ({ default: { desc: 'Bring it up', feature: 'beta' } }),
+          },
+        },
+        features: { beta: { default: true } },
+        name: 'demo',
+      } as Schema,
+      ['help']
+    );
+
+    expect(out.help).toContain('Bring it up');
+  });
+
+  it('should load no default for the help command of an app with no features', async () => {
+    const load = vi.fn(async () => ({ default: {} }));
+    await outcome({ commands: { up: { default: true, load } }, name: 'demo' } as Schema, ['help']);
+
+    expect(load).not.toHaveBeenCalled();
+  });
+
+  it('should load no default inside a mounted extension for the help command', async () => {
+    const dir = sigilPackage('features-default', {
+      module:
+        "export default { commands: { hello: { default: true, load: () => { throw new Error('broken'); } } } };\n",
+    });
+    const out = await outcome(
+      { extensions: { deploy: dir }, features: { beta: {} }, name: 'demo' } as Schema,
+      ['help', 'deploy']
+    );
+
+    expect(out.code).toBe(0);
+  });
+
+  /**
+   * A schema whose `subcommandLoaded` hook runs into another command's gate while the
+   * default `up`, which is not gated, is loading.
+   */
+  function foreignGate(): Schema {
+    const inner: Schema = {
+      commands: { self: { load: async () => ({ default: { feature: 'beta' } }) } },
+      features: { beta: {} },
+      name: 'demo',
+    };
+    return {
+      commands: { up: { default: true, load: async () => ({ default: { run: () => 'up' } }) } },
+      features: { beta: {} },
+      hooks: {
+        subcommandLoaded: async ({ cmd }) => {
+          if (cmd.name === 'up') {
+            await main({ argv: ['self'], schema: inner, settings: { errorHandler: false } });
+          }
+        },
+      },
+      name: 'demo',
+      run: () => 'root',
+    };
+  }
+
+  it.each([[[]], [['help']]])(
+    'should not take a gate another command raised for its own, given %j',
+    async (argv: string[]) => {
+      const out = await outcome(foreignGate(), argv);
+
+      expect(out.code).toBe(2);
+      expect(out.err).toContain('Unexpected argument "self"');
+    }
+  );
+
+  it('should keep a command in a command line when another one’s gate stopped its load', async () => {
+    vi.stubEnv('DEMO_FEATURES', '');
+    const reader = await openCommandLine({ pause: 0, schema: foreignGate() });
+    const done = await reader.complete('', 0, new AbortController().signal);
+
+    expect((done?.items ?? []).map((one) => one.label)).toContain('up');
+  });
+
+  it.each(forms)('should be left out of the schema document, from a %s', async (how) => {
+    vi.stubEnv('DEMO_FEATURES', '');
+    const out = await runCommand({ argv: ['schema'], schema: tree(how) });
+
+    expect(out.out).toContain('"db"');
+    expect(out.out).not.toContain('"up"');
+  });
+
+  it('should not leave a command out of the schema document for another one’s gate', async () => {
+    const out = await outcome(foreignGate(), ['schema']);
+
+    expect(out.code).toBe(2);
+  });
+
+  it('should not leave a command out of a completion script for another one’s gate', async () => {
+    const out = await outcome(foreignGate(), ['completion', 'bash']);
+
+    expect(out.code).toBe(2);
+  });
+
+  it.each(forms)('should not be offered by a command line, from a %s', async (how) => {
+    vi.stubEnv('DEMO_FEATURES', '');
+    const reader = await openCommandLine({ pause: 0, schema: tree(how) });
+    const done = await reader.complete('db ', 3, new AbortController().signal);
+
+    expect((done?.items ?? []).map((one) => one.label)).not.toContain('up');
   });
 });
 

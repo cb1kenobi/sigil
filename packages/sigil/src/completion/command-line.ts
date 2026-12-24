@@ -47,7 +47,7 @@ import { writeOut } from '../output.js';
 import { argSpelling } from '../parser/argument/spelling.js';
 import { useModuleImporter, withModuleImports } from '../parser/command/import-module.js';
 import { initCommand } from '../parser/command/init-command.js';
-import { loadCommand } from '../parser/command/load-command.js';
+import { GatedOffError, loadCommand } from '../parser/command/load-command.js';
 import { findOption, initRootCommand, optionLikeRE, registerParserOwned } from '../parser/parse.js';
 import {
   Internal,
@@ -316,6 +316,10 @@ export async function openCommandLine(opts: CommandLineOptions): Promise<Command
         (error: unknown) => {
           // the run reports it, with the run's words; a popup has nowhere to
           broken.add(child);
+          // a module behind a feature that is off is a command that is not there
+          if (error instanceof GatedOffError && error.command === child) {
+            parent[Internal].commands.remove(child);
+          }
           log(`Could not load "${child.name}" to complete it: ${errorMessage(error)}`);
         }
       );
