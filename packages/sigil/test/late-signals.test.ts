@@ -1,7 +1,10 @@
+import { removeSignalListener } from '../src/terminal/index.js';
 import { writeExecutable } from './executable.js';
 import { tempDir } from './temp.js';
+import { twoTurns } from './turns.js';
 import { until } from './until.js';
 import { spawn, spawnSync } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -62,7 +65,7 @@ interface Ended {
  */
 function host(name: string, body: string, signal?: NodeJS.Signals): Promise<Ended> {
   const at = (suffix: string): string => join(dir, `${name}.${suffix}`);
-  const program = `echo $$ > ${quoted(at('pid'))}; while [ ! -e ${quoted(at('go'))} ]; do sleep 0.01; done`;
+  const program = `echo $$ > ${quoted(at('pid'))}; while [ -d ${quoted(dir)} ] && [ ! -e ${quoted(at('go'))} ]; do sleep 0.01; done`;
   writeFileSync(
     at('mjs'),
     `
@@ -278,4 +281,31 @@ describe.skipIf(windows)('a signal dropped by a program runner that stopped list
     },
     30000
   );
+});
+
+describe('letting go of a signal', () => {
+  // a second replacement was added beside the first, which then stayed for good and did
+  // nothing with the signal
+  it('should leave one replacement for a listener let go of twice', async () => {
+    const proc = new EventEmitter();
+    const listener = (_signal: NodeJS.Signals): void => {};
+    proc.on('SIGTERM', listener);
+
+    removeSignalListener('SIGTERM', listener, proc);
+    removeSignalListener('SIGTERM', listener, proc);
+
+    expect(proc.listenerCount('SIGTERM')).to.equal(1);
+    await twoTurns();
+    expect(proc.listenerCount('SIGTERM')).to.equal(0);
+  });
+
+  it('should add nothing for a listener that is not on the signal', () => {
+    const proc = new EventEmitter();
+    const other = (): void => {};
+    proc.on('SIGTERM', other);
+
+    removeSignalListener('SIGTERM', () => {}, proc);
+
+    expect(proc.listeners('SIGTERM')).to.deep.equal([other]);
+  });
 });

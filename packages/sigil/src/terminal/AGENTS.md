@@ -603,8 +603,12 @@ is the vocabulary and the probe, the framing that makes a reply recognisable is
   listeners off when their program ended, and a signal caught by then and not yet
   delivered was dropped. All three were reproduced with a host blocked while the program
   ended and signalled after. The mechanism above moved to `src/util/held-signal.ts` as
-  `removeSignalListener()` and `raiseSignal()`, and every holder uses it, so any number
-  of them leave one listener a signal behind and raise it once. The two are exported from
+  `removeSignalListener()` and `raiseSignal()`, and the terminal and these three use it,
+  so any number of them leave one listener a signal behind and raise it once. The
+  extension installer is the other holder, and waits two turns of its own before it lets
+  go (SIG-1444, `../extensions/install/AGENTS.md`). `removeSignalListener()` leaves
+  nothing for a listener that is not on the signal: a second release used to add a second
+  replacement beside the first, which then stayed for good and swallowed the signal. The two are exported from
   `./terminal` because `editor()` can be ejected with `sigil add`, and a component in an
   app can only import what the package exports.
 
@@ -615,7 +619,9 @@ is the vocabulary and the probe, the framing that makes a reply recognisable is
   extension it was to be forwarded, and there is nobody to forward it to, so the parent,
   which is what was asked to end, ends. The runner drops the listener left behind before
   it re-raises the signal that killed its child, which must land at once and not two
-  turns later, after a `process.exit()`.
+  turns later, after a `process.exit()`. One corner is left: a terminal or an emulator
+  that let go within the two turns before still has its own `SIGINT` replacement on,
+  which raises a late one.
 
   The emulator stops listening on the child's `close`, after the loop's poll phase, so a
   signal already caught is delivered first: the window there is only synchronous work
@@ -624,4 +630,6 @@ is the vocabulary and the probe, the framing that makes a reply recognisable is
   `sigil mcp` (`packages/cli/src/drive/server.ts`) drops a late signal too and is left
   alone. Its listeners come off only after stdin has closed and every session has ended,
   so the server is already ending, and was measured to end with status 0 on each of the
-  three. All that is lost is the `128 + n`. Covered by `test/late-signals.test.ts`.
+  three. All that is lost is the `128 + n`.
+
+  Covered by `test/late-signals.test.ts`.

@@ -83,6 +83,7 @@ export interface InputStream {
 /** Only what a terminal actually asks of the process. */
 export interface ProcessLike {
   listenerCount?(event: string): number;
+  listeners?(event: string): unknown[];
   on(event: string, listener: (...args: unknown[]) => void): unknown;
   pid?: number;
   kill?(pid: number, signal: string): unknown;

@@ -4444,7 +4444,8 @@ process.on('SIGTERM', onTerm);
 
 `removeSignalListener(signal, listener, proc?)` takes the listener off and, where it
 was the only one, leaves another for two turns that raises the signal again, so one
-that had already arrived is not dropped. `raiseSignal(signal, proc?)` is for the
+that had already arrived is not dropped; a listener that is not on the signal is left
+alone. `raiseSignal(signal, proc?)` is for the
 listener that was just handed the signal, once it has come off. `proc` is `process`
 unless given.
 

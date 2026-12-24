@@ -46,7 +46,7 @@ export function dropHeld(proc: ProcessLike, signal: string): void {
 /**
  * Listens for a signal in a holder's place, doing nothing but raising it again.
  *
- * Only called where the holder's listener is the one there is, so an entry already
+ * Only called where the holder's listener is the one on the signal, so an entry already
  * here is one something else took off the process, and is written over.
  */
 function holdSignal(proc: ProcessLike, signal: string): void {
@@ -107,7 +107,8 @@ function releaseHeld(proc: ProcessLike): void {
  * the only one on the signal, another is left in its place for two turns, which does
  * nothing but raise the signal again, so that its default action happens. Nothing is
  * added where somebody else listens. A `process.exit()` before those turns still loses
- * the signal.
+ * the signal. A `listener` that is not on the signal is left alone, so letting go twice
+ * is harmless.
  *
  * @param signal - The signal, such as `'SIGTERM'`.
  * @param listener - The listener to take off.
@@ -115,15 +116,18 @@ function releaseHeld(proc: ProcessLike): void {
  */
 export function removeSignalListener(
   signal: string,
-  listener: (...args: unknown[]) => void,
+  listener: (...args: never[]) => void,
   proc: ProcessLike = process
 ): void {
+  const own = listener as (...args: unknown[]) => void;
   // the replacement goes on before this one comes off: with no listener even for a
-  // moment, Node discards what it has caught
-  if (proc.listenerCount?.(signal) === 1) {
+  // moment, Node discards what it has caught. Only where the one listener is this one:
+  // a second replacement beside the first would leave the first there for good. Not
+  // `listenerCount(signal, listener)`, which Bun counts without the listener
+  if (proc.listenerCount?.(signal) === 1 && proc.listeners?.(signal).includes(own) !== false) {
     holdSignal(proc, signal);
   }
-  proc.removeListener(signal, listener);
+  proc.removeListener(signal, own);
   releaseHeld(proc);
 }
 
