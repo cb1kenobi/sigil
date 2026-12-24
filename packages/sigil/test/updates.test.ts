@@ -14,13 +14,23 @@ import { selfSigned } from './self-signed.js';
 import { tempDir } from './temp.js';
 import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { linkSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  closeSync,
+  existsSync,
+  linkSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import { createServer, type Socket } from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { dirname, join } from 'node:path';
 import { PassThrough } from 'node:stream';
+import { pathToFileURL } from 'node:url';
 import { afterEach, describe, it, expect, vi } from 'vitest';
 
 /**
@@ -40,24 +50,38 @@ async function generateTmpDir() {
  * Runs the worker the way `check()` does -- the module's own source piped into
  * `node -` with a call appended -- so a test can watch it fail on its own
  * rather than through the parent's timer.
+ *
+ * Its stderr is a file and it is waited for by `exit`. A pipe reaches `close`
+ * only when every copy of its write end is closed, and on Windows a process
+ * another test thread starts at the same moment can inherit one, so a worker
+ * that had exited was waited on until the test timed out (SIG-1450). See
+ * src/updates/AGENTS.md.
  */
-function runWorker(env: Record<string, string>): Promise<{ code: number | null; stderr: string }> {
+async function runWorker(
+  env: Record<string, string>
+): Promise<{ code: number | null; stderr: string }> {
   const { NODE_OPTIONS: _ignored, ...parentEnv } = process.env;
-  const worker = spawn(process.execPath, [...WORKER_ARGV], {
-    env: { ...parentEnv, ...env },
-    stdio: ['pipe', 'pipe', 'pipe'],
+  const stderrFile = join(await generateTmpDir(), 'stderr');
+  const fd = openSync(stderrFile, 'w');
+  let worker;
+  try {
+    worker = spawn(process.execPath, [...WORKER_ARGV], {
+      env: { ...parentEnv, ...env },
+      stdio: ['pipe', 'ignore', fd],
+    });
+  } finally {
+    closeSync(fd);
+  }
+  const exited = new Promise<number | null>((resolve, reject) => {
+    worker.on('error', reject);
+    worker.on('exit', resolve);
   });
-  worker.stdin.write(workerSource() + WORKER_ENTRY);
-  worker.stdin.end();
+  // a worker that dies before reading all of it is told by its exit and stderr
+  worker.stdin!.on('error', () => {});
+  worker.stdin!.end(workerSource() + WORKER_ENTRY);
 
-  let stderr = '';
-  worker.stderr.on('data', (data) => {
-    stderr += data.toString();
-  });
-
-  return new Promise((resolve) => {
-    worker.on('close', (code) => resolve({ code, stderr }));
-  });
+  const code = await exited;
+  return { code, stderr: readFileSync(stderrFile, 'utf-8') };
 }
 
 /**
@@ -201,6 +225,44 @@ describe('updates', () => {
       });
       expect(code).to.equal(1);
       expect(stderr).to.contain('CHECK_URL must use https');
+    });
+
+    it('should not wait for a pipe another process holds open (SIG-1450)', async () => {
+      // the worker is made to leave a process behind that holds its stdout and
+      // stderr, which is what a process spawned by another test thread does on
+      // Windows by inheriting them
+      const dir = await generateTmpDir();
+      const pidFile = join(dir, 'holder.pid');
+      const preload = join(dir, 'holder.mjs');
+      writeFileSync(
+        preload,
+        `import { spawn } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+delete process.env.NODE_OPTIONS;
+const holder = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], {
+  detached: true,
+  stdio: ['ignore', 'inherit', 'inherit'],
+});
+writeFileSync(${JSON.stringify(pidFile)}, String(holder.pid));
+holder.unref();
+`
+      );
+      try {
+        const { code, stderr } = await runWorker({
+          CHECK_URL: 'http://example.invalid/x',
+          NODE_OPTIONS: `--import ${pathToFileURL(preload).href}`,
+        });
+        expect(code).to.equal(1);
+        expect(stderr).to.contain('CHECK_URL must use https');
+        // still there, so it was holding them while the worker was waited for
+        expect(process.kill(Number(readFileSync(pidFile, 'utf-8')), 0)).to.equal(true);
+      } finally {
+        if (existsSync(pidFile)) {
+          try {
+            process.kill(Number(readFileSync(pidFile, 'utf-8')));
+          } catch {}
+        }
+      }
     });
 
     it('should pipe a module that exports rather than one that runs', async () => {
