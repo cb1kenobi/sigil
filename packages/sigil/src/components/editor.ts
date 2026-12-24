@@ -323,6 +323,10 @@ function hold(dir: string): () => void {
 
   process.on('exit', remove);
   process.on('SIGINT', ignore);
+  // a terminal that has only just let go, the prompt's own for one, has a listener left
+  // on that would raise a late Ctrl-C once `ignore` is off. This takes it off, and
+  // raises nothing while `ignore` listens
+  raiseSignal('SIGINT');
   for (const [signal, handler] of fatal) {
     process.on(signal, handler);
   }

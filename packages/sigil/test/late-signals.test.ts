@@ -70,6 +70,7 @@ function host(name: string, body: string, signal?: NodeJS.Signals): Promise<Ende
     at('mjs'),
     `
     import { existsSync, readFileSync, writeFileSync, writeSync } from 'node:fs';
+    import { syncBuiltinESMExports } from 'node:module';
     import { PassThrough } from 'node:stream';
     import { createTerminal } from ${entry('terminal')};
     import { editor as editorPrompt } from ${entry('components')};
@@ -96,6 +97,31 @@ function host(name: string, body: string, signal?: NodeJS.Signals): Promise<Ende
       while (!existsSync(${JSON.stringify(at('sent'))})) {
         if (Date.now() > end) throw new Error('never signalled');
       }
+    };
+    // runs "before" ahead of the next call of one of a builtin's functions, and "after" once the
+    // stretch that made the call is over, with no turn of the loop between
+    const around = (builtin, name, before, after) => {
+      const exports = process.getBuiltinModule(builtin);
+      const real = exports[name];
+      exports[name] = (...args) => {
+        exports[name] = real;
+        syncBuiltinESMExports();
+        before?.();
+        const result = real(...args);
+        if (after) process.nextTick(after);
+        return result;
+      };
+      syncBuiltinESMExports();
+    };
+    // a terminal that lets go leaves a listener of its own on each signal for two turns
+    const letGo = () => {
+      terminal.hideCursor();
+      terminal.showCursor();
+    };
+    const endProgram = () => {
+      while (!existsSync(PID) || !readFileSync(PID, 'utf8').endsWith('\\n')) {}
+      writeFileSync(GO, '');
+      block();
     };
     // turns of the loop and not a time, which a loaded machine could let run out before
     // the loop had read the signal
@@ -196,6 +222,33 @@ describe.skipIf(windows)('a signal dropped by a program runner that stopped list
     async (place) => {
       const name = named(place, 'SIGINT');
       const ended = await host(name, PLACES[place]!(name), 'SIGINT');
+
+      expect(ended.stderr).to.contain('carried on');
+      expect(ended.code).to.equal(0);
+    },
+    30000
+  );
+
+  // the listener a terminal leaves behind raises a signal once nothing else listens, so one
+  // still on when the program's runner started listening raised a Ctrl-C meant for the program
+  it.each([
+    // ahead of the directory the editor makes before it listens
+    [
+      'editorPrompt',
+      `around('node:fs', 'mkdtempSync', letGo); around('node:child_process', 'spawn', undefined, endProgram);`,
+      `setImmediate(() => stdin.write('\\r'));
+    await editorPrompt({ editor: PROGRAM + '; :', message: 'q', terminal });`,
+    ],
+    // an extension listens once it has started its program
+    ['an extension', `around('node:child_process', 'spawn', letGo, endProgram);`, ''],
+  ])(
+    'should go on ignoring SIGINT for %s when a terminal had only just let go',
+    async (place, arrange, run) => {
+      const name = named(place, 'let-go');
+      const body = run
+        ? `${run}\n    carryOn();`
+        : PLACES[place]!(name).replace('setImmediate(whenRunning);', '');
+      const ended = await host(name, `${arrange}\n${body}`, 'SIGINT');
 
       expect(ended.stderr).to.contain('carried on');
       expect(ended.code).to.equal(0);

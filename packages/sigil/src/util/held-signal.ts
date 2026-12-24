@@ -136,7 +136,10 @@ export function removeSignalListener(
  * has tidied up and come off.
  *
  * Nothing is raised where somebody else listens for the signal: it is theirs to decide.
- * A listener that `removeSignalListener()` left behind does not count as somebody else.
+ * A listener that `removeSignalListener()` left behind does not count as somebody else,
+ * and is taken off. So a holder that ignores a signal calls this as well, after adding
+ * its listener: nothing is raised, and nothing is left to raise a late one once that
+ * listener has gone.
  *
  * @param signal - The signal the listener was handed.
  * @param proc - The process to raise it on. Defaults to `process`.

@@ -62,6 +62,9 @@ export async function runProgram(info: ExtensionInfo, args: readonly string[]): 
   );
 
   process.on('SIGINT', ignore);
+  // a terminal that has only just let go, a spinner's for one, has a listener left on
+  // that would raise a late Ctrl-C once `ignore` is off
+  dropHeld(process, 'SIGINT');
   for (const [signal, listener] of forwarded) {
     process.on(signal, listener);
   }

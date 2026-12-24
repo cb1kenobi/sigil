@@ -4446,8 +4446,10 @@ process.on('SIGTERM', onTerm);
 was the only one, leaves another for two turns that raises the signal again, so one
 that had already arrived is not dropped; a listener that is not on the signal is left
 alone. `raiseSignal(signal, proc?)` is for the
-listener that was just handed the signal, once it has come off. `proc` is `process`
-unless given.
+listener that was just handed the signal, once it has come off. It also takes off a
+replacement still there, so a listener that ignores a signal calls it too, right after
+`process.on()`: nothing is raised while that listener is on, and a signal that arrives
+late is not raised once it has gone. `proc` is `process` unless given.
 
 The other modes the terminal switches on are the same shape as `hideCursor()` and
 `setRawMode()`: `enterAltScreen()`, `enableBracketedPaste()`, `enableMouse({ motion? })`

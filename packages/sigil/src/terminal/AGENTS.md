@@ -619,9 +619,19 @@ is the vocabulary and the probe, the framing that makes a reply recognisable is
   extension it was to be forwarded, and there is nobody to forward it to, so the parent,
   which is what was asked to end, ends. The runner drops the listener left behind before
   it re-raises the signal that killed its child, which must land at once and not two
-  turns later, after a `process.exit()`. One corner is left: a terminal or an emulator
-  that let go within the two turns before still has its own `SIGINT` replacement on,
-  which raises a late one.
+  turns later, after a `process.exit()`.
+
+  Taking their own listener off at once is not enough for `SIGINT`. A terminal that had
+  let go within the two turns before, the editor prompt's own or a spinner's, still had
+  its replacement on, which raised a late one and ended the host: CI did it on a loaded
+  Linux runner, where the editor was up within those turns. So a runner drops the
+  replacement as it starts ignoring the signal, the extension runner with `dropHeld()`
+  and the editor, which can only import what the package exports, with `raiseSignal()`,
+  which raises nothing while its listener is on. Nothing is lost by it, since a
+  replacement never raises while another listener is on. The one exception is an editor
+  whose file cannot be written, which lets go in the same stretch: a Ctrl-C caught just
+  before it is then dropped. A terminal that still holds something when the program ends
+  hears a late `SIGINT` as it always did.
 
   The emulator stops listening on the child's `close`, after the loop's poll phase, so a
   signal already caught is delivered first: the window there is only synchronous work
