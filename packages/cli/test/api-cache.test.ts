@@ -1,6 +1,5 @@
 import * as surface from '../src/api/surface.ts';
-import { installSigil } from './installed-sigil.ts';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
@@ -27,22 +26,61 @@ afterAll(() => {
   }
 });
 
-/** A copy of the runtime, installed under a directory of its own. */
-function installed(): string {
+/**
+ * A package of four files with the shape `lookup()` reads: an `exports` map, an
+ * entry that re-exports from a chunk as the built one does, and a README (SIG-1434).
+ *
+ * Not `installSigil()`: that copies 674 files, and two copies of them took one case
+ * here past its 10 s limit on a Windows runner. Nothing below is about what the
+ * runtime holds, and `api-command.test.ts` looks names up in a real copy.
+ */
+function fixture(): string {
   const dir = mkdtempSync(join(tmpdir(), 'sigil-api-cache-'));
   temps.push(dir);
-  return installSigil(join(dir, 'node_modules'));
+  mkdirSync(join(dir, 'dist'));
+  const files: [string, string][] = [
+    [
+      join(dir, 'package.json'),
+      JSON.stringify({
+        name: '@ttylabs/sigil',
+        version: '1.0.0',
+        exports: {
+          './renderer': { types: './dist/renderer.d.mts', default: './dist/renderer.mjs' },
+        },
+      }),
+    ],
+    [
+      join(dir, 'dist', 'renderer.d.mts'),
+      "export { createResource, type ResourceOptions } from './resource.mjs';\n",
+    ],
+    [
+      join(dir, 'dist', 'resource.d.mts'),
+      `interface ResourceOptions {
+  lazy?: boolean;
+}
+declare function createResource<K, V>(key: K, options?: ResourceOptions): V;
+export { createResource, type ResourceOptions };
+`,
+    ],
+    [
+      join(dir, 'README.md'),
+      "# Renderer\n\n```ts\nimport { createResource } from '@ttylabs/sigil/renderer';\n```\n",
+    ],
+  ];
+  for (const [file, content] of files) {
+    writeFileSync(file, content, 'utf-8');
+  }
+  return dir;
 }
 
 describe('the documentation of a package', () => {
   it('should be read again with its declarations when the package is replaced in place', () => {
-    const copy = installed();
+    const copy = fixture();
     const before = lookup(copy, 'createResource')[0]!;
     expect(before.signature).toContain('createResource<K, V>(');
 
     // an upgrade over the same directory: new declarations, and the manifest says so
-    const entry = surface.entries(copy).find((one) => one.subpath === './renderer')!;
-    const file = surface.declaredOrigins(entry.declarations).get('createResource')!.split('#')[0]!;
+    const file = join(copy, 'dist', 'resource.d.mts');
     writeFileSync(
       file,
       readFileSync(file, 'utf-8').replace('createResource<K, V>(', 'createResource<NEWK, V>('),
@@ -56,7 +94,7 @@ describe('the documentation of a package', () => {
   });
 
   it('should be read once for a package, however many names are looked up', () => {
-    const copy = installed();
+    const copy = fixture();
     const read = vi.mocked(surface.documentedSections);
     read.mockClear();
 
@@ -68,8 +106,8 @@ describe('the documentation of a package', () => {
   });
 
   it('should be read again for another directory, and for another version of one', () => {
-    const first = installed();
-    const second = installed();
+    const first = fixture();
+    const second = fixture();
     const read = vi.mocked(surface.documentedSections);
     read.mockClear();
 
