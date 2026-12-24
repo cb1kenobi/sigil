@@ -98,16 +98,17 @@ function dropHeld(proc: ProcessLike, signal: string): void {
   }
 }
 
-/** Listens for a signal in a terminal's place, restoring nothing. */
+/**
+ * Listens for a signal in a terminal's place, restoring nothing.
+ *
+ * Only called where the terminal's listener is the one there is, so an entry already
+ * here is one something else took off the process, and is written over.
+ */
 function holdSignal(proc: ProcessLike, signal: string): void {
   let state = held.get(proc);
   if (!state) {
     held.set(proc, (state = { handlers: new Map() }));
   }
-  if (state.handlers.has(signal)) {
-    return;
-  }
-
   const handlers = state.handlers;
   const handler = (): void => {
     // dropped by a terminal that was handed the same signal first, which decided

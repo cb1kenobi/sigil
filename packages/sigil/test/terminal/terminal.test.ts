@@ -107,6 +107,10 @@ function createProc() {
       return true;
     },
 
+    removeAll(event: string) {
+      listeners.delete(event);
+    },
+
     emit(event: string) {
       // as above: the restore handler removes its own siblings as it runs
       // eslint-disable-next-line unicorn/no-useless-spread
@@ -244,6 +248,19 @@ describe('createTerminal()', () => {
 
       expect(proc.killed).to.deep.equal(['SIGINT']);
       expect(proc.listenerCount('SIGINT')).to.equal(0);
+    });
+
+    it('should listen again after something else took every listener off', () => {
+      const { proc, term } = setup();
+
+      term.hideCursor();
+      term.showCursor();
+      proc.removeAll('SIGINT');
+      term.hideCursor();
+      term.showCursor();
+      proc.emit('SIGINT');
+
+      expect(proc.killed).to.deep.equal(['SIGINT']);
     });
 
     it('should add nothing where somebody else is listening', () => {

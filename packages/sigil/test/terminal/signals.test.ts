@@ -123,7 +123,13 @@ function interrupt(
         if (Date.now() > end) throw new Error('never signalled');
       }
     };
-    const carryOn = () => setTimeout(() => { writeSync(2, 'carried on'); process.exit(0); }, 100);
+    // turns of the loop and not a time, which a loaded machine could let run out before
+    // the loop had read the signal
+    const carryOn = (turns = 5) => {
+      if (turns > 0) return setImmediate(carryOn, turns - 1);
+      writeSync(2, 'carried on');
+      process.exit(0);
+    };
     ${body}
     `
   );

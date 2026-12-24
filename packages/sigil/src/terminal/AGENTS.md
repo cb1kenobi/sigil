@@ -588,7 +588,12 @@ is the vocabulary and the probe, the framing that makes a reply recognisable is
   is unreferenced and a program with nothing else to do ends without it. A signal that
   arrives **after** `stop()`, in the same synchronous stretch, is now answered when the
   stretch ends rather than at once: that is the price of listening at all, and it is what
-  happens while the spinner is up. And a listener a host adds during the two turns counts
+  happens while the spinner is up: an `execSync()`, a `spawnSync()` or a long loop right
+  after `stop()` is deaf to Ctrl-C and `kill` until it returns, and one that never returns
+  takes a `SIGKILL`. An unreferenced wait does not wake the loop either, so with a
+  `beforeExit` listener the two turns are the next two things that wake it, and the
+  replacement can stay a long while in an idle program. It only raises the signal again,
+  so what that costs is the count. And a listener a host adds during the two turns counts
   one more than it did. `editorPrompt()`'s and `spawnInEmulator()`'s own listeners have the
   shape this had and are not changed here. Covered by `a signal dropped by a terminal that
   stopped listening at once` in `test/terminal/terminal.test.ts` and, in real processes
