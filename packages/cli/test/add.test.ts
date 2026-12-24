@@ -710,16 +710,17 @@ describe('the command, end to end', () => {
     expect(result.stderr.replaceAll(/\r?\n/g, '')).not.toMatch(/\p{Cc}/u);
   });
 
-  it('should report an entry named after Object.prototype as missing, not as a crash', () => {
-    // SIG-435: this printed `Error: entry.registryDeps is not iterable`
-    for (const name of ['constructor', 'toString', '__proto__']) {
+  it.each(['constructor', 'toString', '__proto__'])(
+    'should report an entry named %s, after Object.prototype, as missing, not as a crash',
+    (name) => {
+      // SIG-435: this printed `Error: entry.registryDeps is not iterable`
       const result = run('add', name);
 
       expect(result.status).not.toBe(0);
       expect(result.stderr).toContain(`@ttylabs/sigil has no "${name}". It has:`);
       expect(result.stderr).not.toContain('is not iterable');
     }
-  });
+  );
 
   it('should refuse a registry.json of null with a sentence about the registry', () => {
     // SIG-435: this printed `Error: Cannot read properties of null (reading
@@ -742,26 +743,28 @@ describe('the command, end to end', () => {
     expect(result.stderr).not.toContain('It has:');
   });
 
-  it('should refuse an entry that is not shaped like one with a sentence about the registry', () => {
-    // SIG-435: `null` here printed `has no "x". It has: x`, and the others
-    // `entry.registryDeps is not iterable`
-    for (const value of [
-      'null',
-      '"str"',
-      '{"files":[]}',
-      '{"registryDeps":[],"files":[null]}',
-      '{"registryDeps":[["x"]],"files":[]}',
-    ]) {
-      shipRegistry('shaped', `{"entries":{"x":${value}},"name":"shaped","version":"1"}`);
-      const result = run('add', 'shaped/x', '--yes');
+  // one test per entry, since each starts a process and five did not fit in one
+  // test's time limit on a loaded runner (SIG-1455)
+  it.each([
+    ['null', 'null'],
+    ['a string', '"str"'],
+    ['without registryDeps', '{"files":[]}'],
+    ['holding a null file', '{"registryDeps":[],"files":[null]}'],
+    ['holding a list in registryDeps', '{"registryDeps":[["x"]],"files":[]}'],
+  ])('should refuse an entry that is %s with a sentence about the registry', (_, value) => {
+    // SIG-435: `null` here printed `has no "x". It has: x`, a string or a
+    // missing list `entry.registryDeps is not iterable`, a `null` file
+    // `Cannot read properties of null (reading 'from')`, and a list in the
+    // list was not refused at all
+    shipRegistry('shaped', `{"entries":{"x":${value}},"name":"shaped","version":"1"}`);
+    const result = run('add', 'shaped/x', '--yes');
 
-      expect(result.status).not.toBe(0);
-      expect(result.stderr).toContain(`shaped's "x" `);
-      expect(result.stderr).toContain('That is a bug in the registry, and nothing was written.');
-      expect(result.stderr).not.toContain('is not iterable');
-      expect(result.stderr).not.toContain('Cannot read properties');
-      expect(result.stderr).not.toContain('It has:');
-    }
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain(`shaped's "x" `);
+    expect(result.stderr).toContain('That is a bug in the registry, and nothing was written.');
+    expect(result.stderr).not.toContain('is not iterable');
+    expect(result.stderr).not.toContain('Cannot read properties');
+    expect(result.stderr).not.toContain('It has:');
   });
 
   it('should copy something that then runs', () => {
