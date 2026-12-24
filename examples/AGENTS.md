@@ -3242,8 +3242,10 @@ example's, which is the claim SIG-712 makes and `cloud-shell` already made once.
   every key and a 15 ms wait between looks at a screen that had to be the same three times.
   `exchange()` in `test/app.test.ts` sends the line and its Enter in one read, and a `vi.mock` of
   `src/assistant.ts` hands over the same pieces with no wait between them, so the example's source
-  has nothing in it for a test. It asserts that the reply is finished and that three more frames
-  draw the same screen, which is what the old wait noticed when the window could not settle.
+  has nothing in it for a test. `exchange()` also asserts that the line was sent, that the reply
+  is finished, and that each of three more frames draws the same screen. The last stands in for
+  the old wait, which timed out when the window never settled; it uses no clock, so it would not
+  see a change that a timer made later.
   `should finish a reply that is out of the window` still types its fourteen messages a key at
   a time over the real assistant, so that path stays covered.
 - **Not done:** a general windowed column component for `@ttylabs/sigil`, which this would

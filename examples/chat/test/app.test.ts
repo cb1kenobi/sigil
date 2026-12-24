@@ -27,7 +27,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
  * The chat run by `runApp()` over a test terminal, once for each syntax: the markup is
  * the one thing the twins do not share, and a prop dropped from one of them is what
  * this would catch. The options are the entries' own (`appOptions`), and the assistant
- * is the real simulated one, at a pace of its own for each test.
+ * is the real simulated one, at a pace of its own for each test, but for the replies a long
+ * conversation is built from (see `assistant` below).
  */
 
 const ESC = String.fromCharCode(0x1b);
@@ -695,9 +696,12 @@ for (const [syntax, root] of [
         // the line says it is replying for as long as it is, and a window that could not make
         // up its mind about what to build would go on drawing another screen every frame
         const answered = chat.screen();
+        expect(chat.rows()[promptRow(chat.rows())], 'the line was sent').toBe(' >');
         expect(answered, 'the reply is finished').toContain(KEYS_HINT);
-        await chat.settle();
-        expect(chat.screen(), 'the screen is still').toBe(answered);
+        for (let i = 0; i < 3; i++) {
+          await frame(chat.app);
+          expect(chat.screen(), 'the screen is still').toBe(answered);
+        }
       }
 
       /**
