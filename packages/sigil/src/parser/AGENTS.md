@@ -1473,7 +1473,10 @@ stays 1.
   declaration which is not `multiple` refuses is named whole; for any other type
   a list comes from a `transform` or the app, and the first member outside the
   choices is named as before. A prompt's own refusal of a value it did not offer
-  (`notAnAnswer()`) is a separate message and is unchanged.
+  (`notAnAnswer()`) is a separate message and is unchanged. Two limits, both from
+  following the list: a `date` is printed as its ISO instant, which in a zone east
+  of UTC names the day before the one typed, and an object or `Date` that a
+  `transform` puts on any other type is still `String()` of it.
 - **A string a `transform` returns is still judged by the type.** The wrap is on
   the coercion, so `transform: () => 'bug'` on an `int` is `invalid-value`
   whatever wrote the string. Narrower than wrapping the transform call itself,

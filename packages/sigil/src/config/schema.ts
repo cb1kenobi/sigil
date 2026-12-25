@@ -273,7 +273,7 @@ export function defaultsOf(settings: readonly Setting[]): Record<string, unknown
     assertChoices(it.setting.choices, value, label, typeOf(it.setting), !!it.setting.multiple);
     // and again: a `default` is the app's own object, which may have come out of
     // a `JSON.parse` of something it read
-    writePath(out, it.parts, copyValue(value, settingLabel(it.path)));
+    writePath(out, it.parts, copyValue(value, label));
   }
 
   return out;
@@ -321,7 +321,7 @@ export function envOf(
     assertChoices(it.setting.choices, one, label, type, !!it.setting.multiple);
     // the same third door: `DATA='{"__proto__":{...}}'` on a `json` setting is
     // a string that becomes an object here
-    writePath(out, it.parts, copyValue(one, settingLabel(it.path)));
+    writePath(out, it.parts, copyValue(one, label));
   }
 
   return out;
