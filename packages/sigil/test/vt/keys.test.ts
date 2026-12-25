@@ -159,6 +159,39 @@ describe('encoding the mouse', () => {
     expect(encodeMouse({ button: 'right', kind: 'release', x: 4, y: 2 }, sgr)).toBe('\x1b[<2;5;3m');
   });
 
+  it('should write an extra button as its own code, not as the left button (SIG-1466)', () => {
+    const at = { x: 0, y: 0 };
+    const buttons = ['extra1', 'extra2', 'extra3', 'extra4'] as const;
+    expect(buttons.map((button) => encodeMouse({ button, kind: 'press', ...at }, sgr))).toEqual([
+      '\x1b[<128;1;1M',
+      '\x1b[<129;1;1M',
+      '\x1b[<130;1;1M',
+      '\x1b[<131;1;1M',
+    ]);
+    expect(encodeMouse({ button: 'extra2', kind: 'release', ...at }, sgr)).toBe('\x1b[<129;1;1m');
+    expect(encodeMouse({ button: 'extra1', kind: 'move', shift: true, ...at }, sgr)).toBe(
+      '\x1b[<164;1;1M'
+    );
+
+    // UTF-8 writes the code as a character; its release says only that a button was let go
+    const utf8 = { mouse: 'button', mouseEncoding: 'utf8' } as const;
+    const press = encodeMouse({ button: 'extra1', kind: 'press', ...at }, utf8);
+    expect(press).toBe(`\x1b[M${String.fromCodePoint(160)}!!`);
+    expect(encodeMouse({ button: 'extra1', kind: 'release', ...at }, utf8)).toBe('\x1b[M#!!');
+  });
+
+  it('should send nothing of an extra button the mode or the encoding cannot carry (SIG-1466)', () => {
+    const unable = [
+      { mouse: 'x10', mouseEncoding: 'sgr' },
+      { mouse: 'any', mouseEncoding: 'x10' },
+    ] as const;
+    for (const modes of unable) {
+      for (const kind of ['press', 'move', 'release'] as const) {
+        expect(encodeMouse({ button: 'extra1', kind, x: 0, y: 0 }, modes)).toBeUndefined();
+      }
+    }
+  });
+
   it('should add the modifiers, and the motion bit for a drag', () => {
     expect(
       encodeMouse({ button: 'left', ctrl: true, kind: 'press', shift: true, x: 0, y: 0 }, sgr)
