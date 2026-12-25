@@ -2040,6 +2040,12 @@ it.
   second note). It is put back on every way out: `finish()`, a body that throws,
   and the refusal never takes it.
 
+  _What goes past the backend is ended here (SIG-1506)._ A backend ends its lines
+  with CRLF on a screen, and the replay and the reports are written after it has
+  gone, so `direct()` and `flush()` ask `crlfFor()` of the stream each line goes
+  to: a bare `\n` there staircased on a screen with no line discipline to add the
+  return, and a redirected stream keeps its bytes.
+
   _Inline writes each line as it arrives and holds nothing._ "Inline" is
   `fullscreen: false`, whatever backend was injected, because it is the option
   that says there is an "above". Each entry goes through `backend.write()` --
