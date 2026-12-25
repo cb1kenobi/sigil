@@ -46,6 +46,11 @@ function first(source: string): MarkdownBlock {
   return parseMarkdown(source)[0];
 }
 
+/** A paragraph holding one text run. */
+function para(text: string): MarkdownBlock {
+  return { children: [{ text, type: 'text' }], type: 'paragraph' };
+}
+
 /** The inline runs of a one-paragraph document. */
 function runs(source: string): unknown {
   const block = first(source);
@@ -100,6 +105,67 @@ describe('parseMarkdown()', () => {
 
     it('should end a paragraph at a blank line', () => {
       expect(parseMarkdown('one\n\ntwo')).to.have.length(2);
+    });
+  });
+
+  describe('where a paragraph ends (SIG-1485)', () => {
+    it('should read a `===` after a list item as its lazy continuation', () => {
+      const [list, ...rest] = parseMarkdown('- foo\n===');
+      expect(rest).to.deep.equal([]);
+      expect(list.type === 'list' && list.items).to.deep.equal([[para('foo ===')]]);
+    });
+
+    it('should read a `===` after a footnote as part of it', () => {
+      const [notes, ...rest] = parseMarkdown('[^1]: foo\n===');
+      expect(rest).to.deep.equal([]);
+      expect(notes.type === 'footnotes' && notes.notes[0].children).to.deep.equal([
+        para('foo ==='),
+      ]);
+    });
+
+    it('should read a `===` after a quote as text, which was a heading in the quote', () => {
+      expect(parseMarkdown('> foo\n===')).to.deep.equal([
+        { children: [para('foo ===')], type: 'quote' },
+      ]);
+      expect(parseMarkdown('> foo\n--')).to.deep.equal([
+        { children: [para('foo --')], type: 'quote' },
+      ]);
+    });
+
+    it('should keep a lazy underline lazy through nested containers', () => {
+      const quoted = { children: [para('foo ===')], type: 'quote' };
+      expect(parseMarkdown('- > foo\n===')[0]).to.deep.include({ items: [[quoted]] });
+      expect(parseMarkdown('> > foo\n===')).to.deep.equal([{ children: [quoted], type: 'quote' }]);
+      for (const source of ['> - foo\n===', '> - foo\n    ===', '> - - foo\n===']) {
+        expect(JSON.stringify(parseMarkdown(source)), source)
+          .to.include('foo ===')
+          .and.not.include('heading');
+      }
+      expect(parseMarkdown('- foo\n    ===')[0]).to.deep.include({
+        items: [[{ children: [{ text: 'foo', type: 'text' }], level: 1, type: 'heading' }]],
+      });
+    });
+
+    it('should still read an underline that is inside the container as a heading', () => {
+      const heading = { children: [{ text: 'foo bar', type: 'text' }], level: 1, type: 'heading' };
+      expect(parseMarkdown('> foo\nbar\n> ===')).to.deep.equal([
+        { children: [heading], type: 'quote' },
+      ]);
+      expect(parseMarkdown('- foo\nbar\n  ===')[0]).to.deep.include({ items: [[heading]] });
+    });
+
+    it('should still end a list before a `---`, which is a rule', () => {
+      expect(parseMarkdown('- foo\n---').map((b) => b.type)).to.deep.equal(['list', 'rule']);
+    });
+
+    it('should not end a paragraph at backticks that open no fence', () => {
+      expect(parseMarkdown('hello\n```foo `bar\nworld').map((b) => b.type)).to.deep.equal([
+        'paragraph',
+      ]);
+      expect(parseMarkdown('hello\n~~~ `\nworld').map((b) => b.type)).to.deep.equal([
+        'paragraph',
+        'code',
+      ]);
     });
   });
 
@@ -291,11 +357,6 @@ describe('parseMarkdown()', () => {
   });
 
   describe('task lists', () => {
-    const para = (text: string): MarkdownBlock => ({
-      children: [{ text, type: 'text' }],
-      type: 'paragraph',
-    });
-
     it('should read a box at the start of an item, and take it off the text', () => {
       expect(first('- [ ] todo\n- [x] done\n- [X] also')).to.deep.include({
         checked: [false, true, true],
@@ -691,6 +752,43 @@ describe('parseMarkdown()', () => {
         'rule',
         'paragraph',
       ]);
+    });
+
+    it('should keep the prose between two rules, which was read as front matter (SIG-1484)', () => {
+      expect(
+        parseMarkdown('---\nKeep this paragraph.\n---\n\nAfter.').map((b) => b.type)
+      ).to.deep.equal(['rule', 'heading', 'paragraph']);
+      // a comment line is a heading to markdown, so it does not decide
+      expect(parseMarkdown('---\n# Title\n\nProse.\n---').map((b) => b.type)).to.deep.equal([
+        'rule',
+        'heading',
+        'heading',
+      ]);
+      for (const source of ['---\n- key: a list\n---', '---\nhttps://a.example\n---']) {
+        expect(parseMarkdown(source)[0]?.type, source).to.equal('rule');
+      }
+    });
+
+    it('should read two rules with no key between them as rules, not front matter', () => {
+      expect(parseMarkdown('---\n---')).to.deep.equal([{ type: 'rule' }, { type: 'rule' }]);
+      expect(parseMarkdown('---\n\n---')).to.deep.equal([{ type: 'rule' }, { type: 'rule' }]);
+      expect(parseMarkdown('---\n# only\n---').map((b) => b.type)).to.deep.equal([
+        'rule',
+        'heading',
+        'rule',
+      ]);
+    });
+
+    it('should still take off front matter that opens with a comment or a quoted key', () => {
+      for (const matter of [
+        '# generated\n\ntitle: "x"',
+        'title:\n  nested: 1',
+        '"a key": 1',
+        "'a key': 1",
+        'title: "x"\npath: []\ndescription: "A: b"',
+      ]) {
+        expect(parseMarkdown(`---\n${matter}\n...\n\nBody`), matter).to.deep.equal([para('Body')]);
+      }
     });
 
     it('should read nothing out of nothing', () => {
