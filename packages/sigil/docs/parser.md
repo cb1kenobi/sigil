@@ -590,6 +590,11 @@ directory called `index` is refused, since the name is already taken by the
 directory itself and anything inside it would be unreachable, and so is a
 package whose `package.json` name is `index` or `@scope/index`, and an
 alias spelled `index`. A
+An
+`index` module may declare `commands` of its own, as an object, a list or a
+path, and they are added to the ones in the directory. One it declares by name,
+under a key or inline in a list, replaces the directory's command of that name,
+and a path to another file for that name is refused. A
 directory with no `index` is a namespace: it matches, it lists what is under it,
 and it has no `run`. A subdirectory holding a `package.json` is a package: its
 `exports` says which module is the command, its manifest names and describes it,

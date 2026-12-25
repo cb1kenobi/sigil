@@ -2379,6 +2379,22 @@ resolution.
   have no name-string aliases and register only over spellings the app has
   left free.
 
+- **An `index` module's `commands` add to the walked ones in every shape
+  (SIG-1460).** A map was merged and anything else (a path, a list, `[]`)
+  replaced the walk, so `db/migrate.js` was an unexpected argument. `withWalked()`
+  appends a list or a path to the walked commands, which go first and as the
+  commands they already are. A command the module names (a map key, or an inline
+  declaration in a list) replaces the walked one, as a key always did; a path that
+  brings a **different file** of the same name throws `SIGIL_COMMAND_NAME_TAKEN`,
+  as two routes do; the walked file listed again is skipped, so an index listing
+  its siblings keeps running and keeps what `commands.json` said. That check is in
+  `addSiblings()` and asks only about built commands handed in, not about two
+  paths of a schema's own list, which still settle by order. **A built app needs
+  telling:** its placeholder has no `dir`, so its walked `commands` looked
+  hand-declared and every shape, a map included, replaced them. `sigil build`
+  writes `Symbol.for('@ttylabs/sigil.walkedCommands')` on such a placeholder. A
+  path an `index` module declares is still relative to a file a bundle does not
+  have, which is unchanged.
 - **Every other place siblings arrive was already ordered.** A directory is
   walked one route at a time in `resolveRoutes()`'s sorted order, both when the
   schema is built and in `loadCommandDir()`; a placeholder's registry is handed

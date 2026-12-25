@@ -186,6 +186,35 @@ async function fetchModule(
 }
 
 /**
+ * What a directory command's `index` module declares, added to what was walked beside it.
+ *
+ * The walked commands go across as the commands they already are, so no path of theirs
+ * is read again against the module's directory, and they go first, so an alias of the
+ * module's that is one of their names is refused. A map's key replaces the walked command
+ * of that name. A list or a lone path is appended, and `initCommand()` says what a shared
+ * name means there. Anything else is handed on for `initCommand()` to refuse.
+ *
+ * @param walked - The commands the walk found.
+ * @param own - The module's own `commands`.
+ * @returns The `commands` of the merged declaration.
+ */
+function withWalked(
+  walked: Map<string, InternalCommand>,
+  own: Command['commands']
+): Command['commands'] {
+  if (own === undefined || own === null) {
+    return Object.fromEntries(walked);
+  }
+
+  if (typeof own === 'string' || Array.isArray(own)) {
+    const found = [...walked.values()];
+    return [...found, ...(typeof own === 'string' ? [own] : own)] as Command['commands'];
+  }
+
+  return typeof own === 'object' ? { ...Object.fromEntries(walked), ...own } : own;
+}
+
+/**
  * Tells the command that declared this one that it has finished loading.
  *
  * One place rather than one per `loadCommand()` return, because the two paths --
@@ -333,17 +362,16 @@ async function loadInChain(
     // different file, so reading them again here would read them against the
     // wrong directory. `initCommand()` hands an initialized command straight
     // back, which is what makes registering them again cost nothing
-    if (internal.dir) {
+    if (internal.dir || internal.walked) {
       // a directory's subcommands were discovered rather than declared, so an
       // `index` module declaring some of its own adds to them rather than
       // replacing them -- losing `db/migrate.js` because `db/index.js`
-      // mentioned one inline command is not something anybody means. What it
-      // declares still wins the name it names, since that is the specific
-      // statement and the walk is the general one
-      merged.commands =
-        decl.commands && typeof decl.commands === 'object' && !Array.isArray(decl.commands)
-          ? { ...Object.fromEntries(internal.commands), ...decl.commands }
-          : (decl.commands ?? Object.fromEntries(internal.commands));
+      // mentioned one inline command is not something anybody means -- whatever
+      // shape it declares them in (SIG-1460). What it declares still wins the
+      // name it names, since that is the specific statement and the walk is the
+      // general one. A built app has no directory, so its tree marks the
+      // placeholder that holds what the build walked
+      merged.commands = withWalked(internal.commands, decl.commands);
     } else if (decl.commands === undefined && internal.commands.size) {
       merged.commands = Object.fromEntries(internal.commands);
     } else if (decl.commands !== undefined) {

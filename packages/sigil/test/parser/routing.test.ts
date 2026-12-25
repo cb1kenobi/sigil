@@ -797,6 +797,85 @@ describe('filesystem routing', () => {
     });
   });
 
+  describe("an index module's own commands (SIG-1460)", () => {
+    /** `db/` holding `migrate`, an index declaring `own`, and `extra/` beside the walk. */
+    function app(own: string): string {
+      const dir = tempDir('sigil-index-commands-');
+      const files: Record<string, string> = {
+        'db/migrate.mjs': "export default { run() { return 'walked'; } };\n",
+        'db/index.mjs': `export default { commands: ${own} };\n`,
+        'db/_more/seed.mjs': "export default { run() { return 'seeded'; } };\n",
+        'db/_same/migrate.mjs': "export default { run() { return 'other'; } };\n",
+      };
+      for (const [name, text] of Object.entries(files)) {
+        mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+        writeFileSync(path.join(dir, name), text);
+      }
+      return dir;
+    }
+
+    /** What running `argv` came to. */
+    async function run(dir: string, ...argv: string[]): Promise<unknown> {
+      const result = await parse({ argv, schema: { commands: dir } });
+      return (result.cmd!.run as () => unknown)();
+    }
+
+    const inline = "{ name: 'status', run() { return 'status'; } }";
+
+    it.each([
+      ['an empty list', '[]'],
+      ['an empty object', '{}'],
+      ['a path', "'./_more'"],
+      ['a list of paths', "['./_more']"],
+      ['a list of declarations', `[${inline}]`],
+      ['a list of both', `['./_more', ${inline}]`],
+      ['an object', "{ status: { run() { return 'status'; } } }"],
+    ])('should keep the walked commands beside %s', async (_shape, own) => {
+      const dir = app(own);
+      expect(await run(dir, 'db', 'migrate')).to.equal('walked');
+      if (own.includes('_more')) {
+        expect(await run(dir, 'db', 'seed')).to.equal('seeded');
+      }
+      if (own.includes('status')) {
+        expect(await run(dir, 'db', 'status')).to.equal('status');
+      }
+    });
+
+    it.each([
+      ['a path', "'./_same'"],
+      ['a list', "['./_same']"],
+      ['a list holding the module itself', "['./_same/migrate.mjs']"],
+    ])('should refuse %s naming a walked command from another file', async (_shape, own) => {
+      const dir = app(own);
+      await expect(run(dir, 'db', 'migrate')).rejects.toThrow(
+        /Two commands are named "migrate": .*migrate\.mjs and .*migrate\.mjs/
+      );
+    });
+
+    it('should keep the walked command when a path lists its own file again', async () => {
+      const dir = app("['./migrate.mjs']");
+      writeFileSync(
+        path.join(dir, 'db', 'commands.json'),
+        JSON.stringify({ migrate: { alias: ['m'] } })
+      );
+      expect(await run(dir, 'db', 'm')).to.equal('walked');
+    });
+
+    it('should let a command the module declares by name replace the walked one', async () => {
+      for (const own of [
+        "[{ name: 'migrate', run() { return 'own'; } }]",
+        "{ migrate: { run() { return 'own'; } } }",
+      ]) {
+        expect(await run(app(own), 'db', 'migrate')).to.equal('own');
+      }
+    });
+
+    it('should refuse an alias of the module that is the name of a walked command', async () => {
+      const dir = app("[{ name: 'status, migrate', run() {} }]");
+      await expect(run(dir, 'db', 'migrate')).rejects.toThrow(/is the name of a sibling command/);
+    });
+  });
+
   describe('TypeScript', () => {
     const ts = path.join(__dirname, 'fixtures/routes-ts');
 

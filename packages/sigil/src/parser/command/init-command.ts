@@ -52,6 +52,12 @@ import { pathToFileURL } from 'node:url';
 
 const { log } = debug('sigil:init-command');
 
+/**
+ * What a built app's tree writes on a directory's placeholder, whose `commands` were
+ * walked (SIG-1460). `Symbol.for()` because the generated module is text.
+ */
+const WALKED = Symbol.for('@ttylabs/sigil.walkedCommands');
+
 /** Where a skipped extension is said, because it is the one thing that never fails the app. */
 const { log: extensionLog } = debug('sigil:extensions');
 
@@ -385,9 +391,7 @@ export async function initCommand(
       );
     }
 
-    for (const sibling of built.flat()) {
-      commands.add(sibling);
-    }
+    addSiblings(commands, decl.commands, built);
   }
 
   // extensions, after the commands the app declared because those win a name
@@ -428,6 +432,7 @@ export async function initCommand(
       options,
       path: entryFile,
       skippedExtensions,
+      walked: (it as { [WALKED]?: boolean })[WALKED] === true,
       extension: (it as { [MOUNTED]?: MountedExtension })[MOUNTED],
       mountChain: mountChains.getStore(),
       // the command is not fully initialized until its init hooks have
@@ -512,6 +517,53 @@ export async function initCommand(
   cmd[Internal].state = InternalState.OK;
 
   return cmd;
+}
+
+/**
+ * Registers a declaration's commands, in order.
+ *
+ * A list can hold commands that are already built, which is how the ones a directory's
+ * walk found reach the declaration its `index` module is merged into. A path written
+ * beside one of them that lands on its name is two files claiming one name, which is
+ * refused as two routes are (SIG-1460). The same file listed again is the walked command
+ * said twice, and the walked one stays, since it has what its `commands.json` said. A
+ * command a declaration names wins instead, and a mounted extension gives way to the
+ * app's own as it does anywhere.
+ *
+ * @param commands - The registry.
+ * @param declared - The `commands` of the declaration.
+ * @param built - What each entry of it came to.
+ */
+function addSiblings(
+  commands: CommandRegistry,
+  declared: Command['commands'],
+  built: InternalCommand[][]
+): void {
+  const entries: unknown[] = Array.isArray(declared) ? declared : [declared];
+  const found = new Set<InternalCommand>();
+  const source = (cmd: InternalCommand) => cmd[Internal].dir ?? cmd[Internal].path;
+
+  for (const [i, group] of built.entries()) {
+    const entry = entries[i];
+    for (const sibling of group) {
+      if (typeof entry === 'string') {
+        const held = found.size ? commands.get(sibling.name) : undefined;
+        if (held && found.has(held)) {
+          if (source(held) === source(sibling)) {
+            continue;
+          }
+          throw diagnostic(
+            Error,
+            'SIGIL_COMMAND_NAME_TAKEN',
+            `Two commands are named "${escapeControls(sibling.name)}": ${escapeControls(source(held)!)} and ${escapeControls(source(sibling)!)}, so remove or rename one of the two`
+          );
+        }
+      } else if (entry === sibling && !sibling[Internal].extension) {
+        found.add(sibling);
+      }
+      commands.add(sibling);
+    }
+  }
 }
 
 /**
