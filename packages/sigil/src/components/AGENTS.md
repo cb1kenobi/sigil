@@ -6174,6 +6174,8 @@ ticket's three questions are answered here.
   -- an entry holding the separator, an empty entry, space around an entry, a
   pattern that does not take `', '` -- the prompt rejects with a `PromptError`
   rather than showing a list the first Enter would change.
+- **The settled line is `joinList()`'s too (SIG-1478)**, as the field and the default hint
+  are: joined with `', '` it read as a different list under another separator.
 - **No quoting, no escape.** An entry cannot contain its own separator. A caller who
   needs one picks another separator; quoting rules are a parser in a text field.
 - **A paste is `pastedLine()`'s**: line breaks become spaces, so a block pasted one
