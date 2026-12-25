@@ -362,15 +362,15 @@ async function loadInChain(
     // different file, so reading them again here would read them against the
     // wrong directory. `initCommand()` hands an initialized command straight
     // back, which is what makes registering them again cost nothing
-    if (internal.dir || internal.walked) {
+    if (internal.walked) {
       // a directory's subcommands were discovered rather than declared, so an
       // `index` module declaring some of its own adds to them rather than
       // replacing them -- losing `db/migrate.js` because `db/index.js`
       // mentioned one inline command is not something anybody means -- whatever
       // shape it declares them in (SIG-1460). What it declares still wins the
       // name it names, since that is the specific statement and the walk is the
-      // general one. A built app has no directory, so its tree marks the
-      // placeholder that holds what the build walked
+      // general one. `walked` is what a directory's walk said it found, and a built
+      // app has no directory, so its tree marks the placeholder
       merged.commands = withWalked(internal.commands, decl.commands);
       // said of this one merge: not enumerable, so the loaded command does not carry it,
       // and a hook's `{ ...cmd, commands }` is judged as any other list

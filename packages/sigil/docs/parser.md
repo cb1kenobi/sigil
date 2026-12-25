@@ -592,12 +592,13 @@ package whose `package.json` name is `index` or `@scope/index`, and an
 alias spelled `index`. An
 `index` module may declare `commands` of its own, as an object, a list or a
 path, and they are added to the ones in the directory. One it declares by name,
-under a key or inline in a list, replaces the directory's command of that name,
-and a path to another file for that name is refused. A path it declares is
-relative to the module's file, which a built app does not have, so declare
-commands by name in an app you build. A
-directory with no `index` is a namespace: it matches, it lists what is under it,
-and it has no `run`. A subdirectory holding a `package.json` is a package: its
+under a key or inline in a list, replaces the directory's command of that name
+unless its own feature is off, and a path to another file for that name is
+refused. A path it declares is relative to the module's file, which a built app
+does not have, so declare commands by name in an app you build. An `index`
+module may declare `passthrough` only where the directory holds no command
+beside it. A directory with no `index` is a namespace: it matches, it lists what
+is under it, and it has no `run`. A subdirectory holding a `package.json` is a package: its
 `exports` says which module is the command, its manifest names and describes it,
 and it is not walked for routes of its own. The name in the manifest wins over
 the directory, so a `commands/pkg/` calling itself `routes-pkg` is
