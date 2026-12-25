@@ -102,8 +102,9 @@ describe('a format character in the command surface', () => {
 
   it('should list a choice once however it was declared', async () => {
     // `declaredValues()` deduplicated before it filtered; the surface does it
-    // after escaping, so `1` and `'1'` are one entry still
-    const opt = await option({ choices: [1, '1', 2], type: 'int' });
+    // after escaping, so `1` and `'1'` are one entry still. The transform is how
+    // the string gets declared on an `int` (SIG-1498)
+    const opt = await option({ choices: [1, '1', 2], transform: () => undefined, type: 'int' });
 
     expect(opt.choices).toStrictEqual(['1', '2']);
   });

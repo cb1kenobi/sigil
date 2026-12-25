@@ -1460,10 +1460,22 @@ stays 1.
   `choiceToken()` (ISO for a date, JSON for `json`, a string one included, quotes
   and all) in completion, the palette, the command reference and a prompt's
   "pass ..." message -- help writes it as it writes any value -- and
-  `@ttylabs/sigil/coerce` publishes both for ejected components. **Not covered:** a
-  choice of another type than the declaration's, such as the string
-  `'2024-06-15'` on a `date` or `'1'` on an `int`, still matches nothing.
-  Refusing it when the schema is built was not done.
+  `@ttylabs/sigil/coerce` publishes both for ejected components. A choice of
+  another type than the declaration's is refused where the option or argument is
+  built, the entry below.
+- **A choice the type can never produce is refused (SIG-1498).** The string
+  `'2024-06-15'` on a `date` or `'1'` on an `int` matched nothing, so the option
+  refused every value. `assertProducibleChoices()` throws
+  `SIGIL_CONTRADICTORY_DECLARATION` from `initOption()` and `initArg()`, naming the
+  first such choice. The choices are not coerced: the inferred type is built from
+  them as written. Only what is certain is refused: `auto` and a declaration with a
+  `transform` (it may return anything, uncoerced unless a string) are skipped, a
+  choice equal to a non-string `default` or one of its members stands (`null` for
+  "none"), and an `undefined` entry is passed over. `json` is held to what
+  `JSON.parse` produces, though `input` from a program could hand it any object.
+  Not covered: a config setting's `choices`, and a `type`, `choices` or `default`
+  a hook changes after the declaration is built. A hook that adds a `transform`
+  later does not save a declaration that was already refused.
 - **A refused value is spelled the way a choice is (SIG-1497).** `Invalid value`
   and `SIGIL_DEFAULT_INVALID` used `String()`, so a `json` object read
   `[object Object]` and a `date` came out in the machine's local time.
