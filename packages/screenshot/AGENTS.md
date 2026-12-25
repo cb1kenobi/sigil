@@ -242,6 +242,18 @@ every cell read and asserts there were none, and times only the refusal, with
 the fonts read beforehand. With the old order put back it fails on the count,
 31,996,000 reads. The test timeout was not raised.
 
+#### An empty canvas is refused, in both formats (SIG-1471)
+
+A grid with no columns or no rows is a `RangeError` from `gridSize()`, so
+`screenshot()`, `renderSvg()` and `rasterize()` all say the canvas is empty.
+PNG has no zero-sized image: with no padding it reached `encodePng()`, which
+threw a `TypeError` about a size the caller never gave, while the SVG path wrote
+a document with nothing in it. Refused rather than drawn as the smallest image
+allowed, because a picture of nothing is a mistake somewhere upstream. With
+padding the PNG could be written, a plain rectangle of background, and it is
+refused too, so the answer does not depend on an option. A testing `Screen` and
+an emulator are never empty, so `sigil mcp` cannot reach it.
+
 ### A bundled symbol fallback, so sigil's own glyphs never draw as tofu
 
 SIG-329. `fonts/DejaVuSans.ttf` is looked in after every face and every
