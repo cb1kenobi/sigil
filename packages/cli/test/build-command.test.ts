@@ -319,8 +319,8 @@ export default { commands: { ...map } };\n`
   }, 60_000);
 
   it('should build what an index path is replaced by, and run it', async () => {
-    // SIG-1488. A `load` is what the refusal says to write, and an absolute path
-    // or a `baseDir` somewhere else is not judged
+    // SIG-1488. A `load` is what the refusal says to write, an absolute path is
+    // not judged, and nor is a key a later one replaces
     const app = linkedFixture(
       join(fixtures, 'discover', 'index-commands'),
       'sigil-build-index-load-'
@@ -336,7 +336,8 @@ export default { commands: { ...map } };\n`
     );
     writeFileSync(
       join(commands, 'log', 'index.js'),
-      `export default { baseDir: ${JSON.stringify(app)}, commands: { extra: './src/extra.js' } };\n`
+      `const base = { extra: './nowhere.js' };
+export default { commands: { ...base, extra: ${JSON.stringify(join(app, 'src', 'extra.js'))} } };\n`
     );
 
     await sigil('build', app, '--out', out);

@@ -551,14 +551,14 @@ makes it testable with a fixture directory and no bundler at all.
 
 - **A relative path in an `index` module's `commands` is refused (SIG-1488).**
   From source it is relative to the module, and a built app has no file for it,
-  so it crashed on every subcommand of the directory while the build said
-  nothing. `refuseIndexPaths()` in `tree.ts` reports the file and line, for a
+  so it crashed there while the build said nothing. `refuseIndexPaths()` in `tree.ts` reports the file and line, for a
   string, a list entry, a map value, an inline command's `path` and a nested
   command's `commands`. A string or list entry of the module's own `commands`
   naming a module the walk found is left alone, since a built app skips it
-  (SIG-1460). Left alone too are an absolute path, a module whose `baseDir` is
-  an absolute literal, and what is computed, which is not read. Bundling was the
-  other choice and needs the export rewritten at run time.
+  (SIG-1460). Left alone too are an absolute path, and what is computed, which
+  is not read. A module's `baseDir` excuses nothing: a walked `index` does not
+  read it from source. Bundling was the other choice and needs the export
+  rewritten at run time.
 
 - **The build reads a routed directory's `commands.json` through the runtime's
   reader and bakes it.** SIG-324. `readRoutes()` reads the file out of the

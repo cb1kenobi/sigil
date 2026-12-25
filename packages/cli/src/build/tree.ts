@@ -450,8 +450,8 @@ export function resolveDirectory(
  * `commands` (SIG-1488).
  *
  * From source it is relative to the module. A bundle has no such file, so the
- * built app failed on every subcommand of the directory, the walked ones
- * included. One spelling does work built and is left alone: a string of the
+ * built app failed on the command it names, and on every subcommand of the
+ * directory where it is a path to a directory of them. One spelling does work built and is left alone: a string of the
  * module's `commands`, alone or in a list, naming a module the walk already
  * found, which the runtime skips (SIG-1460). Only what is written literally is
  * judged.
@@ -475,12 +475,6 @@ function refuseIndexPaths(
   }
 
   const resolver = sealedResolver(parsed);
-  const baseDir = lastPlain(object, 'baseDir', resolver);
-  const base = baseDir && literalString(baseDir.value as Expression);
-  if (base && isAbsolute(base)) {
-    return;
-  }
-
   const walked = new Set(
     inside.routes.filter((route) => route.kind === 'module').map((route) => route.path)
   );
@@ -489,7 +483,7 @@ function refuseIndexPaths(
     if (path !== undefined && !isAbsolute(path)) {
       diagnostics.push({
         ...locate(parsed, at.start),
-        message: `the "${escapeControls(name)}" command's index module gives "${key}" the path "${escapeControls(path)}", which is relative to the module, so a built app has no file for it to name; declare the command there with a "load" that imports its module, or move the module into the directory so that it is walked`,
+        message: `the "${escapeControls(name)}" command's index module gives "${key}" the path "${escapeControls(path)}", which is relative to the module, so a built app has no file for it to name; declare the command there with a "load" that imports its module, or move the module into the directory so that it is walked, and remove the path`,
         severity: 'error',
       });
     }
@@ -525,10 +519,17 @@ function refuseIndexPaths(
     const value = property.value as Expression;
     const map = objectLiteral(value);
     if (map) {
-      for (const member of flatten(map, resolver)) {
-        if (member.type !== 'SpreadElement' && propertyKey(member) !== '__proto__') {
-          entry(member.value as Expression, false);
-        }
+      // the last spelling of a key is the one the object holds
+      const held = new Map(
+        flatten(map, resolver).flatMap((member) =>
+          member.type === 'SpreadElement'
+            ? []
+            : [[propertyKey(member) ?? member, member.value as Expression] as const]
+        )
+      );
+      held.delete('__proto__');
+      for (const member of held.values()) {
+        entry(member, false);
       }
     } else if (value.type === 'ArrayExpression') {
       for (const element of value.elements) {
