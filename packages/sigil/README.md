@@ -12627,7 +12627,8 @@ holds, or `undefined` where it is not there -- and they refuse a file that is no
 UTF-8, naming it and the offset of the first bad byte, rather than reading every
 such byte as U+FFFD for a write to put back; a UTF-8 byte order mark is kept as
 U+FEFF, and a UTF-16 one is refused by name; `claim(theirs, value, paths,
-source)` is what a write with `WriteOptions.paths` should leave in the file; and
+source)` is what a write with `WriteOptions.paths` should leave in the file, and
+refuses a `value` that is not a plain object; and
 `rewrite(source, render, value, opts)` and `rewriteSync()` read the file, hand
 its text to your store's `render` -- a `RenderText` -- and write the result back
 only where it changed, so a write that changes nothing fires no watcher.

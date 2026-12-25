@@ -1827,3 +1827,32 @@ describe('writing a store directly', () => {
     });
   });
 });
+
+describe('a non-object root handed to a store (SIG-1462)', () => {
+  // with `paths` it read as an object lacking the key, so the key was deleted;
+  // without, JSON wrote it and the next read refused the file
+  const source = '{ "a": 1, "b": 2 }\n';
+  const roots: [string, unknown][] = [
+    ['an array', [1, 2]],
+    ['null', null],
+    ['a string', 'x'],
+    ['a number', 42],
+    ['nothing', undefined],
+    ['a class instance', new Map()],
+  ];
+
+  it.each(roots)('should refuse %s and leave the file as it was', async (_, value) => {
+    const path = file('c.json', source);
+    for (const opts of [undefined, { paths: ['a'] }, { paths: [] }]) {
+      expect(() => json(path).writeSync(value, opts)).toThrow(/must hold an object/);
+      await expect(json(path).write(value, opts)).rejects.toThrow(/must hold an object/);
+    }
+    expect(readFileSync(path, 'utf8')).to.equal(source);
+  });
+
+  it('should create no file for a refused root', () => {
+    const path = join(root, 'new.json');
+    expect(() => json(path).writeSync([1, 2])).toThrow(/must hold an object/);
+    expect(existsSync(path)).to.equal(false);
+  });
+});

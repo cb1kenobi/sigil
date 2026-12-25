@@ -4,10 +4,8 @@ import { assertReadable, rootOf, type ReadShape } from './read.js';
 import { yamlCanHold } from './represent.js';
 import { candidates, reshape, shapeOf, type Shape } from './shape.js';
 import { applyInto } from './write.js';
-import { CLIError } from '@ttylabs/sigil';
 import {
   claim,
-  isPlainObject,
   readText,
   readTextSync,
   type RenderText,
@@ -234,10 +232,6 @@ export function yaml(path: string, opts: YamlStoreOptions = {}): WritableConfigS
     const ok = yamlCanHold(held, '');
     if (ok !== true) {
       throw new Error(`Cannot write ${escapeControls(source)}: ${escapeControls(ok)}`);
-    }
-
-    if (!isPlainObject(held)) {
-      throw new CLIError(__`${escapeControls(source)} must hold an object`);
     }
 
     applyInto(doc, current, held, read);

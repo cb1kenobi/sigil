@@ -664,3 +664,15 @@ flow: {x: 1, y: 2}
     });
   });
 });
+
+describe('a non-object root with a claim (SIG-1462)', () => {
+  // it read as an object lacking the key, so the claimed key was deleted
+  it('should be refused and leave the file as it was', () => {
+    const source = 'a: 1\nb: 2\n';
+    const path = file(source);
+    for (const value of [[1, 2], null, 'x']) {
+      expect(() => yaml(path).writeSync(value, { paths: ['a'] })).toThrow(/must hold an object/);
+    }
+    expect(read(path)).toBe(source);
+  });
+});
