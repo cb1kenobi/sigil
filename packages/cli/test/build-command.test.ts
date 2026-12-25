@@ -270,6 +270,85 @@ await main({ schema, argv: process.argv.slice(1) });`;
     expect(process.exitCode).toBe(1);
   }, 60_000);
 
+  it('should refuse a path an index module gives in commands, which a built app cannot follow', async () => {
+    // SIG-1488. The build and `sigil check` said nothing, and the built app failed
+    // on every subcommand of the directory, the walked ones included
+    const app = linkedFixture(
+      join(fixtures, 'discover', 'index-commands'),
+      'sigil-build-index-paths-'
+    );
+    const index = (name: string) => join(app, 'src', 'commands', name, 'index.js');
+    mkdirSync(join(app, 'src', 'more'));
+    writeFileSync(join(app, 'src', 'more', 'extra.js'), 'export default { run() {} };\n');
+    // a string, a list, and a map with a path, a `path` property and a nested one
+    writeFileSync(index('db'), "export default { commands: '../../more' };\n");
+    writeFileSync(index('log'), "export default {\n  commands: ['../../more'],\n};\n");
+    writeFileSync(
+      index('tail'),
+      `const map = {
+  a: '../../more',
+  b: { path: '../../more/extra.js' },
+  c: { commands: ['./migrate.js'] },
+  // the walked command replaced by a path for it, which a built app cannot import
+  migrate: './migrate.js',
+};
+export default { commands: { ...map } };\n`
+    );
+
+    for (const command of [
+      ['build', app, '--out', out],
+      ['check', app],
+    ]) {
+      process.exitCode = 0;
+      const { err } = await sigil(...command);
+      const db = join('src', 'commands', 'db', 'index.js');
+
+      expect(err).toContain(`${displayPath(db)}:1:`);
+      expect(err).toContain('gives "commands" the path "../../more"');
+      expect(err).toContain(`${displayPath(join('src', 'commands', 'log', 'index.js'))}:2:`);
+      expect(err).toContain('gives "path" the path "../../more/extra.js"');
+      expect(err).toContain('6 errors');
+      expect(process.exitCode).toBe(1);
+    }
+    expect(existsSync(join(out, 'index-commands.mjs'))).toBe(false);
+  }, 60_000);
+
+  it('should build what an index path is replaced by, and run it', async () => {
+    // SIG-1488. A `load` is what the refusal says to write, and an absolute path
+    // or a `baseDir` somewhere else is not judged
+    const app = linkedFixture(
+      join(fixtures, 'discover', 'index-commands'),
+      'sigil-build-index-load-'
+    );
+    const commands = join(app, 'src', 'commands');
+    writeFileSync(
+      join(app, 'src', 'extra.js'),
+      "export default { run() { console.log('extra'); } };\n"
+    );
+    writeFileSync(
+      join(commands, 'db', 'index.js'),
+      "export default { commands: { extra: { load: () => import('../../extra.js') } } };\n"
+    );
+    writeFileSync(
+      join(commands, 'log', 'index.js'),
+      `export default { baseDir: ${JSON.stringify(app)}, commands: { extra: './src/extra.js' } };\n`
+    );
+
+    await sigil('build', app, '--out', out);
+    expect(process.exitCode).toBeFalsy();
+
+    for (const argv of [
+      ['db', 'extra'],
+      ['log', 'extra'],
+    ]) {
+      const result = spawnSync(process.execPath, [join(out, 'index-commands.mjs'), ...argv], {
+        encoding: 'utf-8',
+      });
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).toBe('extra\n');
+    }
+  }, 60_000);
+
   it('should refuse a route name the runtime refuses, and say which file', async () => {
     // a name a command name string would read is refused from source, so a build
     // that baked it would be an app that works bundled and fails the moment it is

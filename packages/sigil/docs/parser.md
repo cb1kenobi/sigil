@@ -594,8 +594,9 @@ alias spelled `index`. An
 path, and they are added to the ones in the directory. One it declares by name,
 under a key or inline in a list, replaces the directory's command of that name,
 and a path to another file for that name is refused. A path it declares is
-relative to the module's file, which a built app does not have, so declare
-commands by name in an app you build. A
+relative to the module's file, which a built app does not have, so
+`sigil build` and `sigil check` refuse a relative one; in an app you build,
+declare the command with a `load`, or move its module into the directory. A
 directory with no `index` is a namespace: it matches, it lists what is under it,
 and it has no `run`. A subdirectory holding a `package.json` is a package: its
 `exports` says which module is the command, its manifest names and describes it,

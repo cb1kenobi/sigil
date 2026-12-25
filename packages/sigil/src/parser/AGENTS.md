@@ -2400,8 +2400,10 @@ resolution.
   telling:** its placeholder has no `dir`, so its walked `commands` looked
   hand-declared and every shape, a map included, replaced them. `sigil build`
   writes `Symbol.for('@ttylabs/sigil.walkedCommands')` on such a placeholder. A
-  path an `index` module declares is still relative to a file a bundle does not
-  have, which is unchanged.
+  path an `index` module declares is relative to a file a bundle does not have,
+  so `sigil build` and `sigil check` refuse a relative one (SIG-1488). Bundling
+  it would mean rewriting the module's export, since the runtime reads the path
+  off the module itself.
 - **Every other place siblings arrive was already ordered.** A directory is
   walked one route at a time in `resolveRoutes()`'s sorted order, both when the
   schema is built and in `loadCommandDir()`; a placeholder's registry is handed

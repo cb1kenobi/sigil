@@ -43,9 +43,11 @@
  * built `mycli --help` walks a literal and imports nothing.
  */
 
+import { sealedResolver } from './bindings.ts';
 import type { Diagnostic } from './diagnostic.ts';
-import { factsOf, type CommandFacts, type RoutedBy } from './extract.ts';
-import { parseModule } from './parse-module.ts';
+import { defaultObject, factsOf, type CommandFacts, type RoutedBy } from './extract.ts';
+import { flatten, lastPlain, literalString, objectLiteral, propertyKey } from './literals.ts';
+import { locate, parseModule } from './parse-module.ts';
 import { CLIError } from '@ttylabs/sigil';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
 import {
@@ -57,7 +59,8 @@ import {
   type RouteKind,
 } from '@ttylabs/sigil/internal/routes';
 import { readFileSync } from 'node:fs';
-import { basename } from 'node:path';
+import { basename, dirname, isAbsolute, resolve as resolvePath } from 'node:path';
+import type { Expression, ObjectExpression } from 'oxc-parser';
 
 /**
  * What a command came from: one of the three route kinds, or a schema that
@@ -405,6 +408,9 @@ export function resolveDirectory(
   }
 
   warnManifest(inside, diagnostics);
+  if (facts && inside.index) {
+    refuseIndexPaths(inside, inside.index, route.name, diagnostics);
+  }
 
   // the directory is described in its *parent's* file, under its own name --
   // its own file describes what is inside it
@@ -422,6 +428,105 @@ export function resolveDirectory(
     module: inside.index,
     name: route.name,
   };
+}
+
+/**
+ * Refuses a relative path that a directory's `index` module gives in its
+ * `commands` (SIG-1488).
+ *
+ * From source it is relative to the module. A bundle has no such file, so the
+ * built app failed on every subcommand of the directory, the walked ones
+ * included. One spelling does work built and is left alone: a string of the
+ * module's `commands`, alone or in a list, naming a module the walk already
+ * found, which the runtime skips (SIG-1460). Only what is written literally is
+ * judged.
+ *
+ * @param inside - What the walk found in the directory.
+ * @param file - The `index` module.
+ * @param name - The directory command, for the message.
+ * @param diagnostics - Where to report.
+ */
+function refuseIndexPaths(
+  inside: DirectoryRoutes,
+  file: string,
+  name: string,
+  diagnostics: Diagnostic[]
+): void {
+  const parsed = parseModule(file, readFileSync(file, 'utf-8'));
+  // what is wrong with the export itself is `read()`'s to say
+  const object = defaultObject(parsed, [])?.object;
+  if (!object) {
+    return;
+  }
+
+  const resolver = sealedResolver(parsed);
+  const baseDir = lastPlain(object, 'baseDir', resolver);
+  const base = baseDir && literalString(baseDir.value as Expression);
+  if (base && isAbsolute(base)) {
+    return;
+  }
+
+  const walked = new Set(
+    inside.routes.filter((route) => route.kind === 'module').map((route) => route.path)
+  );
+  const refuse = (at: Expression, key: 'commands' | 'path') => {
+    const path = literalString(at);
+    if (path !== undefined && !isAbsolute(path)) {
+      diagnostics.push({
+        ...locate(parsed, at.start),
+        message: `the "${escapeControls(name)}" command's index module gives "${key}" the path "${escapeControls(path)}", which is relative to the module, so a built app has no file for it to name; declare the command there with a "load" that imports its module, or move the module into the directory so that it is walked`,
+        severity: 'error',
+      });
+    }
+  };
+
+  const command = (declared: ObjectExpression) => {
+    const path = lastPlain(declared, 'path', resolver);
+    if (path) {
+      refuse(path.value as Expression, 'path');
+    }
+    commands(declared, false);
+  };
+  const entry = (value: Expression, listed: boolean) => {
+    const declared = objectLiteral(value);
+    if (declared) {
+      command(declared);
+      return;
+    }
+
+    const path = literalString(value);
+    if (listed && path !== undefined && walked.has(resolvePath(dirname(file), path))) {
+      return;
+    }
+    refuse(value, 'commands');
+  };
+  // `listed` is whether a string here is one the walk's own commands stand beside
+  const commands = (declared: ObjectExpression, listed: boolean) => {
+    const property = lastPlain(declared, 'commands', resolver);
+    if (!property) {
+      return;
+    }
+
+    const value = property.value as Expression;
+    const map = objectLiteral(value);
+    if (map) {
+      for (const member of flatten(map, resolver)) {
+        if (member.type !== 'SpreadElement' && propertyKey(member) !== '__proto__') {
+          entry(member.value as Expression, false);
+        }
+      }
+    } else if (value.type === 'ArrayExpression') {
+      for (const element of value.elements) {
+        if (element && element.type !== 'SpreadElement') {
+          entry(element, listed);
+        }
+      }
+    } else {
+      entry(value, listed);
+    }
+  };
+
+  commands(object, true);
 }
 
 /**
