@@ -2407,8 +2407,10 @@ resolution.
   telling:** its placeholder has no `dir`, so its walked `commands` looked
   hand-declared and every shape, a map included, replaced them. `sigil build`
   writes `Symbol.for('@ttylabs/sigil.walkedCommands')` on such a placeholder. A
-  path an `index` module declares is still relative to a file a bundle does not
-  have, which is unchanged. **A directory holding only its `index` has no
+  path an `index` module declares is relative to a file a bundle does not have,
+  so `sigil build` and `sigil check` refuse a relative one (SIG-1488). Bundling
+  it would mean rewriting the module's export, since the runtime reads the path
+  off the module itself. **A directory holding only its `index` has no
   subcommands (SIG-1489):** the merge wrote `commands: {}`, so `passthrough` was
   refused from source and ran once built. `loadCommandDir()` sets `walked` only
   where the walk found a route, which is the build's condition for the marker. A
