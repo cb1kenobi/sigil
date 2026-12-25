@@ -3097,6 +3097,11 @@ and a built app that answers `deploy` in `build-command.test.ts`.
   (`-D"foo"` is `foo`), and quotes after more of a group are part of the value
   (`-Dfoo"bar"` is `foo"bar"`). That asymmetry is recorded in `docs/parser.md`
   and was left alone here.
+- **A command name is matched on the token as typed too** (SIG-1461), and so is
+  what `help` is handed. Only a command whose name starts with a dash could be
+  matched on the first half: `-Dfoo=bar` ran `-Dfoo`, a `:` path was walked
+  from the half, and `help -xy=z` asked about `-xy z`. `whole()` lives in
+  `whole.ts` so that `help.ts`, which `parse.ts` imports, reads it from there.
 - **A walk builds a new list and never splices `state.$`.** A splice shifts
   everything after it, and a walk spliced once per consumed value, once per
   gobbled positional and once per short option group, so it was quadratic in
