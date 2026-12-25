@@ -1,4 +1,11 @@
-import type { DocumentOptions, ParseOptions, SchemaOptions } from 'yaml';
+import {
+  Schema,
+  type DocumentOptions,
+  type ParseOptions,
+  type ScalarTag,
+  type SchemaOptions,
+} from 'yaml';
+import { stringifyString } from 'yaml/util';
 
 /**
  * The schema this store reads every file with, pinned rather than defaulted.
@@ -53,13 +60,36 @@ import type { DocumentOptions, ParseOptions, SchemaOptions } from 'yaml';
  *
  * ## One thing is *not* 1.2 core, and it is deliberate
  *
- * `merge: true` enables the `<<` merge key, which the 1.2 core schema does not
- * have. Without it a `<<` is a literal key spelled `<<` -- a file that reads
+ * The `<<` merge key is enabled, by `MERGE` below, and the 1.2 core schema does
+ * not have it. Without it a `<<` is a literal key spelled `<<` -- a file that reads
  * **wrong** rather than a file that errors, which is the worst of the three
  * outcomes available. Reading it is the whole reason to enable it; writing
  * through one is refused in `write.ts`, with three measured reasons.
  */
 const VERSION = '1.2';
+
+/** `yaml`'s own merge key tag, which it does not export by itself. */
+const YAML_MERGE = new Schema({ merge: true, schema: 'core' }).tags.find(
+  (tag) => tag.tag === 'tag:yaml.org,2002:merge'
+) as ScalarTag;
+
+/**
+ * The merge key, without `yaml`'s habit of writing every string `<<` as one.
+ *
+ * Its own `stringify` answers `<<` for any scalar holding that text, so a
+ * quoted `"<<"` key, which is an ordinary key, was written bare and read back
+ * as a merge (SIG-1502). A merge key parses to a symbol, and a plain scalar
+ * spelled `<<` in the file was a value, so those two are written as they
+ * were. Anything else is a string, written as `yaml` writes one, which keeps
+ * its quotes and quotes a new one.
+ */
+const MERGE: ScalarTag = {
+  ...YAML_MERGE,
+  stringify: (item, ctx, onComment, onChompKeep) =>
+    typeof item.value === 'symbol' || (item.type === 'PLAIN' && item.source === '<<')
+      ? '<<'
+      : stringifyString(item, { ...ctx, actualString: true }, onComment, onChompKeep),
+};
 
 /**
  * What every parse in this package reads with.
@@ -85,7 +115,7 @@ export const PARSE_OPTIONS: DocumentOptions & ParseOptions & SchemaOptions = {
   // `yaml` writes every `NaN` as `.nan`, and one the file already holds is left
   // as it is spelled (SIG-1459)
   customTags: (tags) =>
-    tags.map((tag) => {
+    [...tags, MERGE].map((tag) => {
       if (typeof tag !== 'object' || !('test' in tag) || !tag.test?.test('.nan')) {
         return tag;
       }
@@ -99,7 +129,8 @@ export const PARSE_OPTIONS: DocumentOptions & ParseOptions & SchemaOptions = {
     }),
   // where a repeated key is reported is worked out from these, in `read.ts`
   keepSourceTokens: true,
-  merge: true,
+  // `MERGE`, in `customTags`, is the merge key; `true` would add `yaml`'s own
+  merge: false,
   schema: 'core',
   // duplicate keys are found by `assertReadable()` instead: `yaml`'s own check
   // compares every pair of keys in a mapping, so a large one took quadratic time

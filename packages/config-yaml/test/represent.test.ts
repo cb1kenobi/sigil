@@ -1,6 +1,7 @@
 import { yaml } from '../src/index.js';
 import { yamlCanHold } from '../src/represent.js';
-import { file, read } from './helpers.js';
+import { absent, file, read } from './helpers.js';
+import { existsSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { parseDocument } from 'yaml';
 
@@ -361,5 +362,56 @@ describe('what YAML can hold', () => {
       yield 1;
     })();
     expect(yamlCanHold(gen, 'x')).toMatch(/YAML writes a value of this kind/);
+  });
+});
+
+describe('a cycle through toJSON overflowed the stack (SIG-1503)', () => {
+  it('should refuse it as a plain cycle is refused, naming the path', () => {
+    const value: { toJSON?: () => unknown } = {};
+    value.toJSON = () => ({ again: value });
+
+    expect(yamlCanHold({ a: value }, '')).toBe('a value that refers back to itself (at "a.again")');
+
+    const path = absent();
+    expect(() => yaml(path).writeSync({ a: value })).toThrow(/refers back to itself.*"a\.again"/);
+    expect(existsSync(path)).toBe(false);
+  });
+
+  it('should accept one object with a toJSON used in two places', () => {
+    const shared = { toJSON: () => ({ p: 1 }) };
+    const path = absent();
+    yaml(path).writeSync({ a: shared, b: [shared] });
+
+    expect(read(path)).toBe('a:\n  p: 1\nb:\n  - p: 1\n');
+  });
+
+  it('should accept a toJSON that answers itself, which is called once', () => {
+    const value = { p: 1 };
+    Object.defineProperty(value, 'toJSON', { value: () => value });
+
+    expect(yamlCanHold(value, 'k')).toBe(true);
+  });
+
+  it('should refuse a toJSON that answers a new object for ever', () => {
+    const endless = (): object => ({ toJSON: () => ({ again: endless() }) });
+
+    expect(yamlCanHold({ a: endless() }, '')).toBe(
+      'its toJSON answers nest more than 100 deep, so it may never end (at "a")'
+    );
+  });
+
+  it('should accept toJSON answers nested as deep as the limit', () => {
+    let value: object = { p: 1 };
+    for (let i = 0; i < 100; i++) {
+      const inner = value;
+      value = { toJSON: () => ({ inner }) };
+    }
+
+    expect(yamlCanHold(value, 'k')).toBe(true);
+    expect(yamlCanHold({ toJSON: () => ({ inner: value }) }, 'k')).toMatch(/nest more than 100 /);
+
+    const path = absent();
+    yaml(path).writeSync({ a: value });
+    expect(yaml(path).readSync().value).toEqual({ a: JSON.parse(JSON.stringify(value)) });
   });
 });

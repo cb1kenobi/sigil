@@ -965,3 +965,60 @@ describe('an alias inside a section was called an anchor (SIG-1494)', () => {
     expect(read(path)).toBe(source);
   });
 });
+
+describe('a quoted "<<" key was saved bare, and read back as a merge (SIG-1502)', () => {
+  /** Changes `a` and nothing else, then reads the file again. */
+  const save = (source: string, change: (value: Record<string, unknown>) => void = () => {}) => {
+    const path = file(source);
+    const value = structuredClone(yaml(path).readSync().value) as Record<string, unknown>;
+    value.a = 2;
+    change(value);
+    yaml(path).writeSync(value);
+
+    expect(yaml(path).readSync().value).toEqual(value);
+    return read(path);
+  };
+
+  it.each([
+    ['at the root', 'a: 1\n"<<": {p: 1}\n'],
+    ['in a nested map', 'a: 1\nc:\n  "<<":\n    p: 1\n  q: 2\n'],
+    ['in a flow map', 'a: 1\nc: {"<<": {p: 1}, q: 2}\n'],
+    ['with single quotes', "a: 1\nc:\n  '<<': {p: 1}\n  q: 2\n"],
+    ['as a value', 'a: 1\nc: "<<"\nd: \'<<\'\ne: <<\n'],
+    ['beside a real merge', 'a: 1\nb: &b {p: 1}\nc:\n  <<: *b\n  "<<": 3\n'],
+  ])('should keep it as it was written, %s', (_, source) => {
+    expect(save(source)).toBe(source.replace('a: 1', 'a: 2'));
+  });
+
+  it.each([
+    ['in a new map', 'a: 1\n', 'a: 2\nc:\n  "<<":\n    p: 1\n'],
+    ['in a map the file has', 'a: 1\nc:\n  q: 2\n', 'a: 2\nc:\n  q: 2\n  "<<":\n    p: 1\n'],
+    [
+      'beside a real merge',
+      'a: 1\nb: &b {q: 2}\nc:\n  <<: *b\n',
+      'a: 2\nb: &b {q: 2}\nc:\n  <<: *b\n  "<<":\n    p: 1\n',
+    ],
+  ])('should quote one that a save adds, %s', (_, source, expected) => {
+    expect(
+      save(source, (value) => {
+        value.c = { ...(value.c as object), '<<': { p: 1 } };
+      })
+    ).toBe(expected);
+  });
+
+  it('should quote one set over another plain value', () => {
+    expect(
+      save('a: 1\nc: foo\n', (value) => {
+        value.c = '<<';
+      })
+    ).toBe('a: 2\nc: "<<"\n');
+  });
+
+  it('should quote one in a file that did not exist', () => {
+    const path = absent();
+    yaml(path).writeSync({ '<<': { p: 1 } });
+
+    expect(read(path)).toBe('"<<":\n  p: 1\n');
+    expect(yaml(path).readSync().value).toEqual({ '<<': { p: 1 } });
+  });
+});

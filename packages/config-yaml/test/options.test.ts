@@ -111,7 +111,7 @@ describe('the schema version', () => {
   });
 
   it('should enable merge keys, which the core schema does not have', () => {
-    // without `merge: true` a `<<` is a literal key spelled `<<`, which is a
+    // without merge keys a `<<` is a literal key spelled `<<`, which is a
     // file that reads **wrong** rather than one that errors
     const value = yaml(file('base: &b\n  p: 1\nc:\n  <<: *b\n  q: 2\n')).readSync().value;
     expect(value).toStrictEqual({ base: { p: 1 }, c: { p: 1, q: 2 } });
