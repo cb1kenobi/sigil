@@ -417,8 +417,10 @@ export function resolveDirectory(
   }
 
   warnManifest(inside, diagnostics);
+  // a key's name string may carry aliases, and a message says the name, as the runtime does
+  const { name } = parseName(route.name);
   if (facts && inside.index) {
-    refuseIndexPaths(inside, inside.index, route.name, diagnostics);
+    refuseIndexPaths(inside, inside.index, name, diagnostics);
   }
 
   // the directory is described in its *parent's* file, under its own name --
@@ -436,8 +438,7 @@ export function resolveDirectory(
             diagnostics,
             facts,
             route.desc !== undefined,
-            // a key's name string may carry aliases, and the runtime says the name
-            inside.routes.length > 0 ? parseName(route.name).name : undefined
+            inside.routes.length > 0 ? name : undefined
           )
         : {}
     ),
@@ -453,10 +454,10 @@ export function resolveDirectory(
  *
  * From source it is relative to the module. A bundle has no such file, so the
  * built app failed on the command it names, and on every subcommand of the
- * directory where it is a path to a directory of them. One spelling does work built and is left alone: a string of the
- * module's `commands`, alone or in a list, naming a module the walk already
- * found, which the runtime skips (SIG-1460). Only what is written literally is
- * judged.
+ * directory where it is a path to a directory of them. One spelling does work
+ * built and is left alone: a string of the module's `commands`, alone or in a
+ * list, naming a module the walk already found, which the runtime skips
+ * (SIG-1460). Only what is written literally is judged.
  *
  * @param inside - What the walk found in the directory.
  * @param file - The `index` module.

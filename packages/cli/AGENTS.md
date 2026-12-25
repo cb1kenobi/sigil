@@ -551,8 +551,8 @@ makes it testable with a fixture directory and no bundler at all.
 
 - **A relative path in an `index` module's `commands` is refused (SIG-1488).**
   From source it is relative to the module, and a built app has no file for it,
-  so it crashed there while the build said nothing. `refuseIndexPaths()` in `tree.ts` reports the file and line, for a
-  string, a list entry, a map value, an inline command's `path` and a nested
+  so it crashed there while the build said nothing. `refuseIndexPaths()` in
+  `tree.ts` reports the file and line, for a string, a list entry, a map value, an inline command's `path` and a nested
   command's `commands`. A string or list entry of the module's own `commands`
   naming a module the walk found is left alone, since a built app skips it
   (SIG-1460). Left alone too are an absolute path, and what is computed, which
