@@ -146,7 +146,7 @@ const QUOTE = /^ {0,3}> ?/;
 const ITEM = /^( {0,3})([*+-]|(\d{1,9})([.)]))(?=[ \t]|$)( *)(.*)$/;
 const SETEXT = /^ {0,3}(=+|-+)[ \t]*$/;
 /** A top level YAML mapping key, bare or quoted: what front matter opens with. */
-const YAML_KEY = /^(?:"(?:[^"\\]|\\.)*"|'[^']*'|[^\s"'#]\S*?):(?:\s|$)/;
+const YAML_KEY = /^(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^\s"'#]\S*?):(?:\s|$)/;
 /** Asked of a row with its trailing white space already taken off. */
 const DELIMITER_ROW = /^ {0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?$/;
 const FOOTNOTE = /^ {0,3}\[\^([^\s[\]]+)\]: *(.*)$/;

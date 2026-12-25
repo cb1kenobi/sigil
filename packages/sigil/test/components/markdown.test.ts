@@ -785,6 +785,7 @@ describe('parseMarkdown()', () => {
         'title:\n  nested: 1',
         '"a key": 1',
         "'a key': 1",
+        "'it''s': 1",
         'title: "x"\npath: []\ndescription: "A: b"',
       ]) {
         expect(parseMarkdown(`---\n${matter}\n...\n\nBody`), matter).to.deep.equal([para('Body')]);
