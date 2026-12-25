@@ -43,16 +43,24 @@
  * built `mycli --help` walks a literal and imports nothing.
  */
 
-import { sealedResolver } from './bindings.ts';
+import { sealedResolver, spellingIn } from './bindings.ts';
 import type { Diagnostic } from './diagnostic.ts';
 import { defaultObject, factsOf, type CommandFacts, type RoutedBy } from './extract.ts';
-import { flatten, lastPlain, literalString, objectLiteral, propertyKey } from './literals.ts';
+import {
+  flatten,
+  lastPlain,
+  literalBoolean,
+  literalString,
+  objectLiteral,
+  propertyKey,
+} from './literals.ts';
 import { locate, parseModule } from './parse-module.ts';
 import { CLIError } from '@ttylabs/sigil';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
 import {
   type DirectoryRoutes,
   MANIFEST_FILES,
+  passthroughConflictMessage,
   readPackage,
   readRoutes,
   type Route,
@@ -421,7 +429,14 @@ export function resolveDirectory(
     ...described(
       route,
       inside.index
-        ? read(inside.index, routedBy(inside.index), diagnostics, facts, route.desc !== undefined)
+        ? read(
+            inside.index,
+            routedBy(inside.index),
+            diagnostics,
+            facts,
+            route.desc !== undefined,
+            inside.routes.length > 0 ? route.name : undefined
+          )
         : {}
     ),
     kind: route.kind,
@@ -543,6 +558,10 @@ function refuseIndexPaths(
  *   `desc` and `hidden` would have shown -- the rule `moduleFacts()` in
  *   `discover.ts` follows for a placeholder with a `desc`. What it declares
  *   that cannot route is said either way.
+ * @param withRoutes - The command's name, where the module is the `index` of a
+ *   directory with routes beside it, which its `passthrough` contradicts
+ *   (SIG-1489). Said as the runtime says it, since a built app can only report
+ *   it as a crash.
  * @returns Its facts, or nothing when reading is off.
  */
 function read(
@@ -550,7 +569,8 @@ function read(
   routedBy: RoutedBy | undefined,
   diagnostics: Diagnostic[],
   facts: boolean,
-  entryDescribed: boolean
+  entryDescribed: boolean,
+  withRoutes?: string
 ): CommandFacts {
   if (!facts) {
     return {};
@@ -566,6 +586,17 @@ function read(
     }
   }
   diagnostics.push(...extracted.routing);
+
+  if (withRoutes !== undefined && extracted.object) {
+    const { declared, replaced } = spellingIn(parsed, extracted.object, 'passthrough', true);
+    if (declared && !replaced && literalBoolean(declared.value) === true) {
+      diagnostics.push({
+        ...locate(parsed, declared.start),
+        message: passthroughConflictMessage('commands', withRoutes),
+        severity: 'error',
+      });
+    }
+  }
 
   return extracted.facts;
 }

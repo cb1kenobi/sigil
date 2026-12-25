@@ -184,6 +184,11 @@ describe('sigil build', () => {
       // an `index` listing its own sibling: the walked command has no file to compare
       // once built, and took the whole of `tail` down
       [['tail', 'migrate'], 'migrated tail\n'],
+      // a directory holding only an `index` with `passthrough` (SIG-1489)
+      [['pass', '--x', 'y'], '--x y\n'],
+      // a replacement whose feature is off, by key and by list entry (SIG-1490)
+      [['gated-map', 'migrate'], 'migrated gated-map\n'],
+      [['gated-list', 'migrate'], 'migrated gated-list\n'],
     ] as const) {
       const result = run(...argv);
       expect(result.status, result.stderr).toBe(0);
@@ -346,6 +351,95 @@ export default { commands: { ...map } };\n`
       });
       expect(result.status, result.stderr).toBe(0);
       expect(result.stdout).toBe('extra\n');
+    }
+  }, 60_000);
+
+  it("should refuse an index module's passthrough beside a route, as from source", async () => {
+    // SIG-1489. The build said nothing, and the built app could only crash
+    const app = linkedFixture(
+      join(fixtures, 'discover', 'index-commands'),
+      'sigil-build-passthrough-'
+    );
+    // gated, so that nothing the app has on decides it
+    writeFileSync(
+      join(app, 'src', 'commands', 'pass', 'other.js'),
+      'export default { run() {} };\n'
+    );
+    writeFileSync(
+      join(app, 'src', 'commands', 'pass', 'commands.json'),
+      JSON.stringify({ other: { feature: 'beta' } })
+    );
+    writeFileSync(
+      join(app, 'src', 'index.ts'),
+      "export default { name: 'index-commands', baseDir: import.meta.dirname, features: { beta: {} }, commands: './commands' };\n"
+    );
+
+    for (const argv of [
+      ['check', app],
+      ['build', app, '--out', out],
+    ]) {
+      process.exitCode = undefined;
+      const { err } = await sigil(...argv);
+
+      expect(process.exitCode, argv[0]).toBe(1);
+      expect(err).toContain('Cannot combine "passthrough" with "commands" in the "pass" command');
+    }
+  }, 60_000);
+
+  it("should refuse the passthrough of a keyed directory's index beside a route, as from source", async () => {
+    // SIG-1489, over SIG-1487's keyed directory: it is walked, so the rule is the same
+    const app = linkedFixture(
+      join(fixtures, 'discover', 'keyed-directory'),
+      'sigil-build-keyed-passthrough-'
+    );
+    writeFileSync(
+      join(app, 'src', 'commands', 'db', 'index.js'),
+      "export default { passthrough: true, run({ passthrough }) { console.log(passthrough.join(' ')); } };\n"
+    );
+    const entry = pathToFileURL(join(app, 'src', 'index.js')).href;
+    const source = `const { main } = await import('@ttylabs/sigil');
+const { default: schema } = await import(${JSON.stringify(entry)});
+await main({ schema, argv: process.argv.slice(1) });`;
+    const fromSource = () =>
+      spawnSync(process.execPath, ['--input-type=module', '-e', source, '--', 'db', '--x'], {
+        cwd: app,
+        encoding: 'utf-8',
+      });
+
+    const beside = fromSource();
+    expect(beside.status).not.toBe(0);
+    expect(beside.stderr).toContain('Cannot combine "passthrough" with "commands"');
+
+    for (const argv of [
+      ['check', app],
+      ['build', app, '--out', out],
+    ]) {
+      process.exitCode = undefined;
+      const { err } = await sigil(...argv);
+
+      expect(process.exitCode, argv[0]).toBe(1);
+      expect(err).toContain('Cannot combine "passthrough" with "commands" in the "db" command');
+    }
+
+    // alone in its directory, it claims the rest of argv in all of them
+    rmSync(join(app, 'src', 'commands', 'db', 'up.js'));
+    for (const argv of [
+      ['check', app],
+      ['build', app, '--out', out],
+    ]) {
+      process.exitCode = undefined;
+      const { err } = await sigil(...argv);
+
+      expect(process.exitCode, err).toBeFalsy();
+    }
+    for (const result of [
+      fromSource(),
+      spawnSync(process.execPath, [join(out, 'keyed-directory.mjs'), 'db', '--x'], {
+        encoding: 'utf-8',
+      }),
+    ]) {
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).toBe('--x\n');
     }
   }, 60_000);
 

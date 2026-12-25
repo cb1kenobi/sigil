@@ -883,13 +883,39 @@ describe('filesystem routing', () => {
       await expect(run(dir, 'db', 'm')).rejects.toThrow(/Unexpected argument "m"/);
     });
 
-    it('should keep the walked command when the one that would replace it is gated off', async () => {
-      const dir = app("[{ name: 'migrate', feature: 'beta', run() { return 'own'; } }]");
+    it.each([
+      ['a list', "[{ name: 'migrate', feature: 'beta', run() { return 'own'; } }]"],
+      ['a map', "{ migrate: { feature: 'beta', run() { return 'own'; } } }"],
+      ['a map key with a name string', "{ 'migrate, mm': { feature: 'beta', run() {} } }"],
+      ['a map key naming another command', "{ migrate: { name: 'other', feature: 'beta' } }"],
+    ])(
+      'should keep the walked command when what %s would replace it with is gated off',
+      async (_shape, own) => {
+        // `db/migrate` was lost to a map key whether or not its feature was on (SIG-1490)
+        const dir = app(own);
+        writeFileSync(
+          path.join(dir, 'db', 'commands.json'),
+          JSON.stringify({ migrate: { alias: ['m'] } })
+        );
+        for (const name of ['migrate', 'm']) {
+          const result = await parse({
+            argv: ['db', name],
+            schema: { commands: dir, features: { beta: {} } },
+          });
+          expect((result.cmd!.run as () => unknown)()).to.equal('walked');
+        }
+      }
+    );
+
+    it.each([
+      ['a list', "[{ name: 'migrate', feature: 'beta', run() { return 'own'; } }]"],
+      ['a map', "{ migrate: { feature: 'beta', run() { return 'own'; } } }"],
+    ])('should replace the walked command from %s whose feature is on', async (_shape, own) => {
       const result = await parse({
         argv: ['db', 'migrate'],
-        schema: { commands: dir, features: { beta: {} } },
+        schema: { commands: app(own), features: { beta: { default: true } } },
       });
-      expect((result.cmd!.run as () => unknown)()).to.equal('walked');
+      expect((result.cmd!.run as () => unknown)()).to.equal('own');
     });
 
     it.each([
@@ -1019,6 +1045,49 @@ describe('filesystem routing', () => {
     it('should refuse an alias of the module that is the name of a walked command', async () => {
       const dir = app("[{ name: 'status, migrate', run() {} }]");
       await expect(run(dir, 'db', 'migrate')).rejects.toThrow(/is the name of a sibling command/);
+    });
+  });
+
+  describe("an index module's passthrough (SIG-1489)", () => {
+    /** `run/` holding a passthrough `index` and whatever is beside it. */
+    function app(beside: Record<string, string> = {}): string {
+      const dir = tempDir('sigil-index-passthrough-');
+      const files = {
+        'run/index.mjs': 'export default { passthrough: true, run() {} };\n',
+        ...beside,
+      };
+      for (const [name, text] of Object.entries(files)) {
+        mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+        writeFileSync(path.join(dir, name), text);
+      }
+      return dir;
+    }
+
+    it.each([
+      ['nothing', {}],
+      ['a file that is no route', { 'run/notes.txt': 'x' }],
+    ])('should claim the rest of argv with %s beside it', async (_what, beside) => {
+      const result = await parse({
+        argv: ['run', '--x', 'y'],
+        schema: { commands: app(beside) },
+      });
+      expect(result.passthrough).to.deep.equal(['--x', 'y']);
+    });
+
+    const other = 'export default { run() {} };\n';
+
+    it.each([
+      ['a command', { 'run/other.mjs': other }, undefined],
+      ['a directory', { 'run/other/more.mjs': other }, undefined],
+      [
+        'a command whose feature is off',
+        { 'run/other.mjs': other, 'run/commands.json': '{"other":{"feature":"beta"}}' },
+        { beta: {} },
+      ],
+    ])('should be refused beside %s', async (_what, beside, features) => {
+      await expect(
+        parse({ argv: ['run', 'x'], schema: { commands: app(beside), features } })
+      ).rejects.toThrow(/Cannot combine "passthrough" with "commands" in the "run" command/);
     });
   });
 

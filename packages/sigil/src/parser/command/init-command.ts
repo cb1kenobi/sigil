@@ -26,6 +26,7 @@ import { CommandRegistry } from './command-registry.js';
 import {
   defaultTypeMessage,
   hiddenTypeMessage,
+  passthroughConflictMessage,
   passthroughTypeMessage,
   ANNOTATIONS,
   annotationConflictMessage,
@@ -231,7 +232,7 @@ export async function initCommand(
         throw diagnostic(
           Error,
           'SIGIL_CONTRADICTORY_DECLARATION',
-          `Cannot combine "passthrough" with "${key}" in the "${escapeControls(decl.name)}" command: a passthrough command is handed the rest of argv untouched, so nothing in it is read as ${key === 'args' ? 'an argument' : key === 'options' ? 'an option' : key === 'commands' ? 'a subcommand' : 'a format request'}`
+          passthroughConflictMessage(key, decl.name)
         );
       }
     }
@@ -538,7 +539,8 @@ export async function initCommand(
  * map its `index` module is merged into (SIG-1460), and only those are treated
  * differently. A command the module declares by name replaces the walked one of that
  * name, which is then never registered, so that a spelling it shares with a walked
- * sibling stays that sibling's; one whose replacement is gated off stays. A path that
+ * sibling stays that sibling's; one whose replacement is gated off stays, a map's key
+ * as much as a list's entry (SIG-1490). A path that
  * brings another file for a walked name is refused, as two routes claiming one name are.
  * The walked file listed again is left out, since the walked command has what its
  * `commands.json` said -- and so is any path for the name of a walked command with no
@@ -563,14 +565,35 @@ function addSiblings(
   }
 
   // what each group was built from, in the order the groups were built
+  const map = !Array.isArray(declared) && typeof declared === 'object';
   const entries: unknown[] = Array.isArray(declared)
     ? declared
-    : typeof declared === 'object'
+    : map
       ? Object.values(declared!)
       : [declared];
   const each = built.flatMap((group, i) =>
     group.map((sibling) => ({ entry: entries[i], sibling }))
   );
+
+  // a map's key has already taken the walked command of its name out of the map. Where
+  // what it declares is gated off there is nothing to replace it with, so it goes back,
+  // first as the walked commands are (SIG-1490)
+  if (map) {
+    const keys = Object.keys(declared!);
+    const present = new Set(each.map(({ sibling }) => sibling));
+    const restored = [...walked].filter((cmd) => {
+      const { name } = cmd;
+      const replacement = built[keys.indexOf(name)];
+      return (
+        !present.has(cmd) &&
+        replacement?.every(({ feature }) =>
+          gatedOff(feature, () => `the "${escapeControls(name)}" command`)
+        )
+      );
+    });
+    each.unshift(...restored.map((sibling) => ({ entry: undefined, sibling })));
+  }
+
   const source = (cmd: InternalCommand) => cmd[Internal].dir ?? cmd[Internal].path;
 
   // the walked commands still standing, by name: the ones in this list or map, since a
@@ -1094,6 +1117,11 @@ export async function loadCommandDir(cmd: InternalCommand): Promise<void> {
   for (const route of level.routes) {
     internal.commands.add(await routeCommand(route));
   }
+
+  // only a directory with something in it beside `index` has subcommands, so that one
+  // without may claim the rest of argv (SIG-1489). A gated route counts: what the app
+  // declares does not depend on what is on, and `sigil check` reads no feature
+  internal.walked = level.routes.length > 0;
 
   // no package branch: a directory holding a `package.json` was resolved to its
   // entry module where it was discovered, so nothing that reaches here is one

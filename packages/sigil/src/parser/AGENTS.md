@@ -2385,8 +2385,15 @@ resolution.
   appends a list or a path to the walked commands, which go first and as the
   commands they already are. A command the module names (a map key, or an inline
   declaration in a list) replaces the walked one, as a key always did, and the walked
-  one, its aliases included, is never registered, unless the replacement is gated off
-  in a list. A path that brings a **different file** of a walked name throws
+  one, its aliases included, is never registered, unless the replacement is gated off.
+  A map's key is held to that as a list's entry is (SIG-1490): `withWalked()`'s spread
+  has already dropped the walked command from the map, so `addSiblings()` puts it
+  back, first as walked commands are, and the loaded command's `commands` still echo
+  the module's. So, unlike a list's, a `subcommandLoaded` hook's `{ ...cmd }`
+  rebuilds from a map that no longer holds the walked command: a limit of one key
+  holding one value. A key with a path is not asked, since its gate is read when it
+  loads.
+  A path that brings a **different file** of a walked name throws
   `SIGIL_COMMAND_NAME_TAKEN`, as two routes do; the walked file listed again is
   skipped, so an index listing its siblings keeps running and keeps what
   `commands.json` said. A replaced walked command is out of it, so what else claims
@@ -2403,7 +2410,16 @@ resolution.
   path an `index` module declares is relative to a file a bundle does not have,
   so `sigil build` and `sigil check` refuse a relative one (SIG-1488). Bundling
   it would mean rewriting the module's export, since the runtime reads the path
-  off the module itself.
+  off the module itself. **A directory holding only its `index` has no
+  subcommands (SIG-1489):** the merge wrote `commands: {}`, so `passthrough` was
+  refused from source and ran once built. `loadCommandDir()` sets `walked` only
+  where the walk found a route, which is the build's condition for the marker. A
+  route behind a feature that is off still counts, so that the answer does not turn
+  on what is on. `sigil build` and `sigil check` refuse a literal
+  `passthrough: true` in the `index` of a directory with routes, in the runtime's
+  words (`passthroughConflictMessage()`): a built app could only report it as a
+  crash. A computed one is left to the runtime. A directory named by a path under
+  a key is walked too (SIG-1487), and is asked the same.
 - **Every other place siblings arrive was already ordered.** A directory is
   walked one route at a time in `resolveRoutes()`'s sorted order, both when the
   schema is built and in `loadCommandDir()`; a placeholder's registry is handed

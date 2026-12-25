@@ -166,3 +166,23 @@ export function defaultTypeMessage(name: string): string {
 export function passthroughTypeMessage(name: string): string {
   return `Expected "passthrough" in the "${escapeControls(name)}" command to be a boolean`;
 }
+
+/** What each thing that cannot sit beside `passthrough` is read as. */
+const UNREAD_AS = {
+  args: 'an argument',
+  commands: 'a subcommand',
+  format: 'a format request',
+  options: 'an option',
+} as const;
+
+/**
+ * What `passthrough` beside something the parser would have to read is refused with. Shared
+ * with `sigil build`, which says it of a routed directory's `index` module (SIG-1489).
+ *
+ * @param key - What it was declared beside.
+ * @param name - The name string as declared.
+ * @returns The message.
+ */
+export function passthroughConflictMessage(key: keyof typeof UNREAD_AS, name: string): string {
+  return `Cannot combine "passthrough" with "${key}" in the "${escapeControls(name)}" command: a passthrough command is handed the rest of argv untouched, so nothing in it is read as ${UNREAD_AS[key]}`;
+}
