@@ -2389,7 +2389,10 @@ resolution.
   A map's key is held to that as a list's entry is (SIG-1490): `withWalked()`'s spread
   has already dropped the walked command from the map, so `addSiblings()` puts it
   back, first as walked commands are, and the loaded command's `commands` still echo
-  the module's. A key with a path is not asked, since its gate is read when it loads.
+  the module's. So, unlike a list's, a `subcommandLoaded` hook's `{ ...cmd }`
+  rebuilds from a map that no longer holds the walked command: a limit of one key
+  holding one value. A key with a path is not asked, since its gate is read when it
+  loads.
   A path that brings a **different file** of a walked name throws
   `SIGIL_COMMAND_NAME_TAKEN`, as two routes do; the walked file listed again is
   skipped, so an index listing its siblings keeps running and keeps what
