@@ -275,6 +275,15 @@ reimplemented.
   it also reads. The surprise, a key that used to track `base` and now does not,
   is what a `set()` on that path asks for.
 
+- **A delete of a key that overrides a merged one is refused (SIG-1492).**
+  `c: {<<: *b, p: 2}` and a delete of `c.p` removed the own pair and the read
+  answered `b`'s `p`, so a save reported success over a path that still had a
+  value. It gets the message a merged-only key gets. A set stays allowed, and so
+  does a delete the merge gives nothing for. Merging is shallow, so only the map
+  holding the removed key is asked: below an own `n`, the merged `n` is already
+  shadowed. What a source gives is read with its own `toJS()`, so lists and
+  nested merges are `yaml`'s own answer.
+
 - **A fence is looked up by its segments, never by the dotted spelling
   (SIG-1457).** A key may hold a dot or be empty, so `a.b` is also the single key
   `"a.b"` and `""` is also the root. Sharing one entry, the later pair in the file

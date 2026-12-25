@@ -142,7 +142,9 @@ does not touch survives untouched, which is what the diff buys.
 `set('staging.retries', 5)` writes `retries: 5` into `staging`, shadowing the
 merge: the anchor is untouched, `defaults.retries` stays `3`, and a re-read
 answers exactly what was written. (Only the **removal** is refused, because that
-is the one `deleteIn()` answers `false` to.) Shadowing is the only way to make that path
+is the one `deleteIn()` answers `false` to. Removing a key `staging` writes out
+that the merge gives too is refused the same way, since the merged value would
+come back.) Shadowing is the only way to make that path
 hold that value without editing an anchor every map that merges it also reads.
 The surprise — a key that used to track `defaults` now does not — is what a
 `set()` on that path asks for.
