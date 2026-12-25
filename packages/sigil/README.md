@@ -4131,10 +4131,11 @@ which is what a template error points at. It is the one type this entry exports,
 the signature of six of the seven. These are written from `@ttylabs/sigil/template`, with
 `box` and `text` from `@ttylabs/sigil/element`; from the root, `main`,
 `errorHandler` and `CLIError`; from `@ttylabs/sigil/i18n`, `loadMountedCatalog`
-and the `__` tag; and two keys, `Symbol.for('@ttylabs/sigil.builtCrashes')` and
-`Symbol.for('@ttylabs/sigil.bundledExtension')`, which a build writes on the schema
-and on a bundled extension's declaration to say how an app crashes and what was
-bundled into it. That list is the whole of the protocol, and a new import in what a
+and the `__` tag; and three keys, `Symbol.for('@ttylabs/sigil.builtCrashes')`,
+`Symbol.for('@ttylabs/sigil.bundledExtension')` and
+`Symbol.for('@ttylabs/sigil.walkedCommands')`, which a build writes on the schema,
+on a bundled extension's declaration and on a routed directory's command to say
+how an app crashes, what was bundled into it and that its commands were walked. That list is the whole of the protocol, and a new import in what a
 build writes is a new entry on it.
 
 ### `sigil/jsx-runtime` and `sigil/jsx-dev-runtime`

@@ -539,27 +539,40 @@ function addSiblings(
   declared: Command['commands'],
   built: InternalCommand[][]
 ): void {
-  const entries: unknown[] = Array.isArray(declared) ? declared : [declared];
+  // what each group was built from, in the order the groups were built
+  const entries: unknown[] = Array.isArray(declared)
+    ? declared
+    : typeof declared === 'object'
+      ? Object.values(declared!)
+      : [declared];
   const found = new Set<InternalCommand>();
   const source = (cmd: InternalCommand) => cmd[Internal].dir ?? cmd[Internal].path;
+  // a built app's walked command has a `load` and no file to name
+  const described = (cmd: InternalCommand) =>
+    escapeControls(source(cmd) ?? 'one built into the app');
 
   for (const [i, group] of built.entries()) {
     const entry = entries[i];
     for (const sibling of group) {
-      if (typeof entry === 'string') {
+      if (entry === sibling && !sibling[Internal].extension) {
+        found.add(sibling);
+      } else {
         const held = found.size ? commands.get(sibling.name) : undefined;
         if (held && found.has(held)) {
-          if (source(held) === source(sibling)) {
+          if (typeof entry !== 'string') {
+            // replaced whole, or the walked command's aliases would go on reaching
+            // the one that took its name
+            commands.remove(held);
+          } else if (source(held) === source(sibling)) {
             continue;
+          } else {
+            throw diagnostic(
+              Error,
+              'SIGIL_COMMAND_NAME_TAKEN',
+              `Two commands are named "${escapeControls(sibling.name)}": ${described(held)} and ${described(sibling)}, so remove or rename one of the two`
+            );
           }
-          throw diagnostic(
-            Error,
-            'SIGIL_COMMAND_NAME_TAKEN',
-            `Two commands are named "${escapeControls(sibling.name)}": ${escapeControls(source(held)!)} and ${escapeControls(source(sibling)!)}, so remove or rename one of the two`
-          );
         }
-      } else if (entry === sibling && !sibling[Internal].extension) {
-        found.add(sibling);
       }
       commands.add(sibling);
     }

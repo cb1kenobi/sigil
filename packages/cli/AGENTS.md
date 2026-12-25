@@ -4487,8 +4487,9 @@ other is refused with numbers.
   and the runtime's `applyProps` is not exported (SIG-1225); `box` and `text` from
   `@ttylabs/sigil/element`; from the root, `main`, `errorHandler` and `CLIError`; from
   `@ttylabs/sigil/i18n`, `loadMountedCatalog` and the `__` tag (`src/build/generate.ts`);
-  and two baked keys, `Symbol.for('@ttylabs/sigil.builtCrashes')` and
-  `Symbol.for('@ttylabs/sigil.bundledExtension')`. **A change to the signature or meaning of
+  and three baked keys, `Symbol.for('@ttylabs/sigil.builtCrashes')`,
+  `Symbol.for('@ttylabs/sigil.bundledExtension')` and
+  `Symbol.for('@ttylabs/sigil.walkedCommands')` (SIG-1460). **A change to the signature or meaning of
   any of those is semver-major for both packages.** Everything the generators and emitters
   write is on that list, so a new import in either is a new entry on it. The toolchain's manifest says so with a
   `peerDependencies` range on `@ttylabs/sigil` (`workspace:^`, which publishes as

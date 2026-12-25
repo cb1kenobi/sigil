@@ -870,6 +870,19 @@ describe('filesystem routing', () => {
       }
     });
 
+    it.each([
+      ['a list', "[{ name: 'migrate', run() { return 'own'; } }]"],
+      ['a map', "{ migrate: { run() { return 'own'; } } }"],
+      ['a map key with a name string', "{ 'migrate, mm': { run() { return 'own'; } } }"],
+    ])('should drop the walked aliases of a command %s replaces', async (_shape, own) => {
+      const dir = app(own);
+      writeFileSync(
+        path.join(dir, 'db', 'commands.json'),
+        JSON.stringify({ migrate: { alias: ['m'] } })
+      );
+      await expect(run(dir, 'db', 'm')).rejects.toThrow(/Unexpected argument "m"/);
+    });
+
     it('should refuse an alias of the module that is the name of a walked command', async () => {
       const dir = app("[{ name: 'status, migrate', run() {} }]");
       await expect(run(dir, 'db', 'migrate')).rejects.toThrow(/is the name of a sibling command/);
