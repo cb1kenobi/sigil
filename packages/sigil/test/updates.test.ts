@@ -1599,10 +1599,6 @@ holder.unref();
     });
   });
 
-  // the body was appended to a string for as long as the registry kept sending,
-  // so an endless answer grew it until the runtime ran out of memory -- in a
-  // process nobody is watching. `https.get()` is faked rather than served,
-  // because serving TLS means a certificate and the bound is about bytes
   // a 3xx was parsed as the answer: one with a body was accepted, version and
   // all, and one without failed as `Unexpected end of JSON input` (SIG-1472)
   describe('A redirect read as an answer', () => {
@@ -1632,6 +1628,10 @@ holder.unref();
     });
   });
 
+  // the body was appended to a string for as long as the registry kept sending,
+  // so an endless answer grew it until the runtime ran out of memory -- in a
+  // process nobody is watching. `https.get()` is faked rather than served,
+  // because serving TLS means a certificate and the bound is about bytes
   describe('Response size', () => {
     /** Answers the next `https.get()` with these chunks, and records a destroy. */
     function answer(chunks: Buffer[]): { destroyed: () => boolean } {
