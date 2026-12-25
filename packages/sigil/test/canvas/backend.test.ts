@@ -166,7 +166,7 @@ describe('a full-screen backend that lost the screen with lines held', () => {
   });
 
   it('should keep them while the alternate screen it drew on is not its own to leave', () => {
-    const { terminal, written } = ordered();
+    const { terminal, writes, written } = ordered();
     terminal.enterAltScreen();
     const backend = createFullscreenCanvas({ terminal });
     backend.render(lines('frame'));
@@ -175,11 +175,14 @@ describe('a full-screen backend that lost the screen with lines held', () => {
     createInlineCanvas({ terminal }).render(() => {});
     expect(written()).toEqual([]);
 
-    // and they go ahead of the next line that goes straight out
-    terminal.leaveAltScreen();
+    // a line written into that screen does not take them with it
     backend.write('a2');
+    expect(written()).toEqual(['out:a2']);
+
+    terminal.leaveAltScreen();
     backend.stop();
-    expect(written()).toEqual(['out:h1', 'out:a2']);
+    expect(written()).toEqual(['out:a2', 'out:h1']);
+    expect(writes.join('').split(LEAVE_ALT_SCREEN)[1]).toContain('h1');
   });
 });
 

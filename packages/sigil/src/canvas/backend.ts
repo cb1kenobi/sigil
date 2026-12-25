@@ -939,8 +939,6 @@ export function createFullscreenCanvas(opts: FullscreenCanvasOptions = {}): Canv
       const line = text.endsWith('\n') ? text : `${text}\n`;
 
       if (!claim.active || !isLive()) {
-        // what is still held was written before this line, so it goes first
-        flushHeld();
         emit(terminal, crlfFor(terminal, line, to), to);
         return;
       }
