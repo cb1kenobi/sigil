@@ -79,14 +79,14 @@ const YAML_MERGE = new Schema({ merge: true, schema: 'core' }).tags.find(
  * Its own `stringify` answers `<<` for any scalar holding that text, so a
  * quoted `"<<"` key, which is an ordinary key, was written bare and read back
  * as a merge (SIG-1502). A merge key parses to a symbol, and a plain scalar
- * holding the string was a value in the file, so those two are written as they
+ * spelled `<<` in the file was a value, so those two are written as they
  * were. Anything else is a string, written as `yaml` writes one, which keeps
  * its quotes and quotes a new one.
  */
 const MERGE: ScalarTag = {
   ...YAML_MERGE,
   stringify: (item, ctx, onComment, onChompKeep) =>
-    typeof item.value === 'symbol' || item.type === 'PLAIN'
+    typeof item.value === 'symbol' || (item.type === 'PLAIN' && item.source === '<<')
       ? '<<'
       : stringifyString(item, { ...ctx, actualString: true }, onComment, onChompKeep),
 };

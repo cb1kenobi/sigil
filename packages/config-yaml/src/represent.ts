@@ -240,9 +240,10 @@ export function under(held: unknown, key: string | number): unknown {
 
 /**
  * How many `toJSON` answers may be nested before the value is taken to have no
- * end: one that answers a new object every time has no identity to catch.
+ * end: one that answers a new object every time has no identity to catch. Well
+ * under the depth at which `yaml` itself overflows while writing.
  */
-const MAX_TO_JSON_DEPTH = 1000;
+const MAX_TO_JSON_DEPTH = 100;
 
 /** The `toJSON` answers the walk is inside: how many, and where the first was. */
 interface Unwrapped {

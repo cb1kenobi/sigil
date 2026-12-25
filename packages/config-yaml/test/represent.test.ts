@@ -396,18 +396,22 @@ describe('a cycle through toJSON overflowed the stack (SIG-1503)', () => {
     const endless = (): object => ({ toJSON: () => ({ again: endless() }) });
 
     expect(yamlCanHold({ a: endless() }, '')).toBe(
-      'its toJSON answers nest more than 1000 deep, so it may never end (at "a")'
+      'its toJSON answers nest more than 100 deep, so it may never end (at "a")'
     );
   });
 
   it('should accept toJSON answers nested as deep as the limit', () => {
     let value: object = { p: 1 };
-    for (let i = 0; i < 1000; i++) {
+    for (let i = 0; i < 100; i++) {
       const inner = value;
       value = { toJSON: () => ({ inner }) };
     }
 
     expect(yamlCanHold(value, 'k')).toBe(true);
-    expect(yamlCanHold({ toJSON: () => ({ inner: value }) }, 'k')).toMatch(/nest more than 1000/);
+    expect(yamlCanHold({ toJSON: () => ({ inner: value }) }, 'k')).toMatch(/nest more than 100 /);
+
+    const path = absent();
+    yaml(path).writeSync({ a: value });
+    expect(yaml(path).readSync().value).toEqual({ a: JSON.parse(JSON.stringify(value)) });
   });
 });

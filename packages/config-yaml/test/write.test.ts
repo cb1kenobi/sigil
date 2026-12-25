@@ -1006,6 +1006,14 @@ describe('a quoted "<<" key was saved bare, and read back as a merge (SIG-1502)'
     ).toBe(expected);
   });
 
+  it('should quote one set over another plain value', () => {
+    expect(
+      save('a: 1\nc: foo\n', (value) => {
+        value.c = '<<';
+      })
+    ).toBe('a: 2\nc: "<<"\n');
+  });
+
   it('should quote one in a file that did not exist', () => {
     const path = absent();
     yaml(path).writeSync({ '<<': { p: 1 } });
