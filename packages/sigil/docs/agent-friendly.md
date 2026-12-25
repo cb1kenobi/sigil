@@ -285,7 +285,7 @@ hands the screen back as text. It is the toolchain's, not the app's, so there is
 nothing to add to the app:
 
 ```sh
-claude mcp add sigil -- npx sigil mcp
+claude mcp add sigil -- npx -y @ttylabs/cli mcp
 ```
 
 It is a different thing from `mcpCommand()` above. That one runs each call in a

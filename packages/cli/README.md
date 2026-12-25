@@ -95,7 +95,7 @@ declaration bundler renamed (`Element`, not `Element$1`) where the bare name is 
 ## An agent that can see the screen: `sigil mcp`
 
 ```sh
-claude mcp add sigil -- npx sigil mcp
+claude mcp add sigil -- npx -y @ttylabs/cli mcp
 ```
 
 An MCP server over stdio whose tools start a program under a pseudo-terminal, press

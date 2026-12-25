@@ -26,7 +26,7 @@ sigil mcp [options]
 Give the server to Claude Code
 
 ```
-claude mcp add sigil -- npx sigil mcp
+claude mcp add sigil -- npx -y @ttylabs/cli mcp
 ```
 
 Run programs in this directory, and nowhere outside it

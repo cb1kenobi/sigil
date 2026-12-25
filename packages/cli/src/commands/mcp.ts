@@ -28,7 +28,10 @@ function toolchainVersion(): string {
 const mcp: AnyCommand = command({
   desc: 'Serve a full-screen app to an agent over MCP: start it, press keys, read the screen',
   examples: [
-    { label: 'Give the server to Claude Code', text: 'claude mcp add sigil -- npx sigil mcp' },
+    {
+      label: 'Give the server to Claude Code',
+      text: 'claude mcp add sigil -- npx -y @ttylabs/cli mcp',
+    },
     { label: 'Run programs in this directory, and nowhere outside it', text: 'sigil mcp --cwd .' },
     { label: 'Start only the app you are working on', text: 'sigil mcp --allow ./dist/my-cli.mjs' },
   ],
