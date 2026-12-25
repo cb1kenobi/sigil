@@ -926,6 +926,47 @@ describe('filesystem routing', () => {
       }
     );
 
+    it('should let a key of the module replace a walked command with a path', async () => {
+      const dir = app("{ migrate: './_same/migrate.mjs' }");
+      expect(await run(dir, 'db', 'migrate')).to.equal('other');
+    });
+
+    it.each([
+      ['the walked file alone', ['db', 'migrate.mjs'], 'walked'],
+      ['another file of that name', ['db', '_same', 'migrate.mjs'], 'other'],
+    ])('should judge a replacement by its own list, holding %s', async (_what, file, ran) => {
+      // the loaded command still says what was walked, and none of that is in this list
+      const dir = app('{}');
+      const result = await parse({
+        argv: ['db', 'migrate'],
+        schema: {
+          commands: dir,
+          hooks: {
+            subcommandLoaded: ({ cmd }) => ({ ...cmd, commands: [path.join(dir, ...file)] }),
+          },
+        },
+      });
+      expect((result.cmd!.run as () => unknown)()).to.equal(ran);
+    });
+
+    it('should refuse a hole in a replacement of a walked command', async () => {
+      const dir = app('{}');
+      const parsing = parse({
+        argv: ['db', 'migrate'],
+        schema: {
+          commands: dir,
+          hooks: {
+            subcommandLoaded: ({ cmd }) => ({
+              ...cmd,
+              // eslint-disable-next-line no-sparse-arrays
+              commands: [{ name: 'a' }, , { name: 'b' }] as AnyCommand[],
+            }),
+          },
+        },
+      });
+      await expect(parsing).rejects.toThrow(/SIGIL_REGISTRY_ENTRY_INVALID/);
+    });
+
     it('should leave a list of built commands and paths to its order', async () => {
       // only what a walk handed over is held to one file per name
       const dir = app('{}');

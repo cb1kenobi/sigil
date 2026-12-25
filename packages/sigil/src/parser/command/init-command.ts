@@ -555,7 +555,8 @@ function addSiblings(
   built: InternalCommand[][],
   walked: ReadonlySet<InternalCommand> | undefined
 ): void {
-  if (!walked) {
+  // a hole, which only the registry's own check names, goes the ordinary way too
+  if (!walked || built.includes(undefined as never)) {
     for (const sibling of built.flat()) {
       commands.add(sibling);
     }
@@ -573,9 +574,12 @@ function addSiblings(
   );
   const source = (cmd: InternalCommand) => cmd[Internal].dir ?? cmd[Internal].path;
 
-  // the walked commands still standing, by name. Settled before any is registered: an
-  // object lists integer keys first, wherever they were declared
-  const held = new Map([...walked].map((cmd) => [cmd.name, cmd]));
+  // the walked commands still standing, by name: the ones in this list or map, since a
+  // key of the module's own has already taken one out. Settled before any is
+  // registered: an object lists integer keys first, wherever they were declared
+  const held = new Map(
+    each.filter(({ sibling }) => walked.has(sibling)).map(({ sibling }) => [sibling.name, sibling])
+  );
   for (const { entry, sibling } of each) {
     const { feature, name } = sibling;
     if (
