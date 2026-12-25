@@ -247,7 +247,14 @@ export function yaml(path: string, opts: YamlStoreOptions = {}): WritableConfigS
       // a `NaN` the file already holds is handed back with the list or mapping
       // around it, so the file is asked: read here and only here, on the way
       // to a refusal
-      const file = document(readTextSync(source)).value;
+      let file: unknown;
+      try {
+        file = document(readTextSync(source)).value;
+      } catch {
+        // a file that no longer reads holds nothing to keep, and the answer
+        // this owes is about the value
+        return ok;
+      }
       return yamlCanHold(value, at, at === '' ? file : at.split('.').reduce(under, file));
     },
     format,

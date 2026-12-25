@@ -846,3 +846,12 @@ describe('a .nan the file already holds (SIG-1459)', () => {
     expect(() => yaml(path).writeSync({ a: Number.NaN })).toThrow(/at "a"/);
   });
 });
+
+describe('canRepresent over a file that no longer reads (SIG-1459)', () => {
+  it('should answer about the value rather than throw', () => {
+    const path = file('a: [unclosed\n');
+    expect(yaml(path).canRepresent!(Number.NaN, 'a')).toMatch(
+      /only where the file already holds it/
+    );
+  });
+});

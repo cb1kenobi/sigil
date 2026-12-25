@@ -470,13 +470,15 @@ reimplemented.
   unreachable-by-path, and that is core's refusal rather than this one's.
 
 - **What it refuses is eight values, and only one of them is loud.** `undefined`
-  writes `null`; a new `NaN` writes `.nan` and reads back as `NaN`, which `checkValue()` refuses on a `number` setting; a `bigint` writes `10` and reads back the **number**
-  10, so no data type reads one back -- which is XML's reason rather than JSON's,
-  since `JSON.stringify` _throws_ for one where `String(10n)` is exact text; an
-  invalid `Date` writes `null`; a `Map`, a `Set` and a class instance each write
-  their own contents and read back as a plain mapping or a sequence; a hole in an
-  array writes `null`. A function and a symbol are the loud one, thrown out of
-  `toString()` as `Tag not resolved` with neither the path nor the file in it.
+  writes `null`; a new `NaN` writes `.nan` and reads back as `NaN`, which
+  `checkValue()` refuses on a `number` setting; a `bigint` writes `10` and reads
+  back the **number** 10, so no data type reads one back -- which is XML's
+  reason rather than JSON's, since `JSON.stringify` _throws_ for one where
+  `String(10n)` is exact text; an invalid `Date` writes `null`; a `Map`, a `Set`
+  and a class instance each write their own contents and read back as a plain
+  mapping or a sequence; a hole in an array writes `null`. A function and a
+  symbol are the loud one, thrown out of `toString()` as `Tag not resolved` with
+  neither the path nor the file in it.
 
 - **The invalid `Date` is checked before the `toJSON` pass, and it is one value
   where this store is narrower than core's.** `new Date(NaN).toJSON()` is `null`,
@@ -653,7 +655,8 @@ picking one.
   keeps a source spelled `.NaN` or `.NAN`; without it such a file was reported
   as lossy and `Config` refused the save. `.inf` and `-.inf` never had the
   defect. Their other spellings (`.Inf`, `+.inf`) are still normalized, and
-  reported as a loss, like any other number `yaml` re-spells.
+  reported as a loss, like any other number `yaml` re-spells. A tagged NaN that
+  is quoted or a block scalar is a loss too, as any such tagged number is.
 
 - **A `.nan` key is refused at read, which is where that defect's fix belongs.**
   `yaml` matches a pair by its key's own value and `NaN !== NaN`, so
