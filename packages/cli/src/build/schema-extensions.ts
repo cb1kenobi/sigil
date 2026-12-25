@@ -54,7 +54,7 @@
  * declaration, `[]`, down through its inline commands.
  */
 
-import { sealedResolver, lacksResolver } from './bindings.ts';
+import { sealedResolver, lacksResolver, mentions } from './bindings.ts';
 import type { Diagnostic } from './diagnostic.ts';
 import type { DiscoveredApp } from './discover.ts';
 import { defaultObject, type DefaultObject } from './extract.ts';
@@ -72,7 +72,7 @@ import {
   type Member,
   type Property,
 } from './literals.ts';
-import { isProtoSetter, mentions } from './main-settings.ts';
+import { isProtoSetter } from './main-settings.ts';
 import { locate, parseModule, type ParsedModule } from './parse-module.ts';
 import { findSchema } from './schema-module.ts';
 import { walkTree, type ResolvedCommand } from './tree.ts';

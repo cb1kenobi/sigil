@@ -166,7 +166,7 @@ export function unreadKey(property: Property): boolean {
  * what the key is: `1e21` is `'1e+21'`, a bigint `1n` is `'1'`.
  *
  * @param property - The property.
- * @returns The key, or `undefined` for a computed one and for one that is not a name or a number.
+ * @returns The key, or `undefined` for a computed one that is not a string, and for one that is not a name or a number.
  */
 export function spelledKey(property: Property): string | undefined {
   const named = propertyKey(property);
@@ -181,7 +181,7 @@ export function spelledKey(property: Property): string | undefined {
 /**
  * The value a named property holds, when the object declares it plainly.
  *
- * `undefined` for an accessor, a method, a computed key, or a property that is
+ * `undefined` for an accessor, a method, an unread computed key, or a property that is
  * not there -- which the caller tells apart by asking whether it was declared
  * at all.
  *
@@ -1007,7 +1007,7 @@ export function lastPlain(
  * The same walk, asking only whether the property is *there*.
  *
  * `plainProperty()` answers with a value, so it leaves out a method, an
- * accessor and a computed key -- right for reading a `desc` or a `commands`,
+ * accessor and an unread computed key -- right for reading a `desc` or a `commands`,
  * and wrong for `run`, whose commonest spelling by a long way is the method
  * `run({ argv }) { ... }`. Nothing is read out of it: what the caller decides
  * is whether a schema with no `commands` is a single-command app or an app

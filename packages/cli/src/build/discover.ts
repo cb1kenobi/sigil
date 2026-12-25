@@ -41,6 +41,7 @@
 
 import {
   lacksResolver,
+  mentions,
   sealedResolver,
   soleSchemaWith,
   spellingIn,
@@ -769,17 +770,19 @@ function readInline(
   // a key written twice is its last declaration, listed where the first was, as
   // the object the runtime reads has it. A `Map` keeps both (SIG-1473), and an
   // earlier one is dead, so nothing is read or said about it
-  const written = new Map<string, { spread: boolean; value: Expression }>();
-  const resolver = sealedResolver(parsed);
+  // `added` is a command a spread or a computed key declares: those were left out of
+  // the built app before they were read, so one that cannot be read still is (SIG-1491)
+  const written = new Map<string, { added: boolean; value: Expression }>();
+  const resolver = commandsResolver(parsed);
   // one property at a time, to know which members a spread brought in
   const members = object.properties.flatMap((each) =>
     flatten({ ...object, properties: [each] }, resolver).map((property) => ({
+      added: each.type === 'SpreadElement' || each.computed,
       property,
-      spread: each.type === 'SpreadElement',
     }))
   );
 
-  for (const { property, spread } of members) {
+  for (const { added, property } of members) {
     if (property.type === 'SpreadElement') {
       // one the build cannot read, which may also set any name already read (SIG-1491)
       const before = [...written.keys()].map((name) => `"${escapeControls(name)}"`);
@@ -819,21 +822,62 @@ function readInline(
       continue;
     }
 
-    written.set(name, { spread, value: property.value as Expression });
+    written.set(name, { added, value: property.value as Expression });
   }
 
-  return [...written].map(([name, { spread, value }]) => {
-    const start = diagnostics.length;
-    const command = readCommand(name, value, from, parsed, diagnostics);
-    // an app whose spread carries what the build cannot read built before spreads
-    // were read here, without that command, so it is not an error now (SIG-1491)
-    if (spread) {
-      for (let i = start; i < diagnostics.length; i++) {
-        diagnostics[i] = { ...diagnostics[i]!, severity: 'warning' };
-      }
+  return [...written].flatMap(([name, { added, value }]) => {
+    if (!added) {
+      return [readCommand(name, value, from, parsed, diagnostics)];
     }
-    return command;
+
+    const found: Diagnostic[] = [];
+    let command: ResolvedCommand | undefined;
+    try {
+      command = readCommand(name, value, from, parsed, found);
+    } catch (err) {
+      // a module that does not parse
+      found.push({
+        ...locate(parsed, value.start),
+        message: escapeControls(oneLine(err)),
+        severity: 'error',
+      });
+    }
+
+    if (command && !found.some((each) => each.severity === 'error')) {
+      diagnostics.push(...found);
+      return [command];
+    }
+
+    diagnostics.push(...found.map((each) => ({ ...each, severity: 'warning' as const })), {
+      ...locate(parsed, value.start),
+      message: `the "${escapeControls(name)}" command cannot be read, so the built app does not have it`,
+      severity: 'warning',
+    });
+    return [];
   });
+}
+
+/**
+ * The resolver a `commands` map is read with. Every value of a `const` spread into
+ * one is read, and a spread is a shallow copy, so one holding more than strings has
+ * to be spread here and nowhere else: `{ ...more }.deploy.path = x` writes it.
+ */
+function commandsResolver(parsed: ParsedModule): (name: string) => ObjectExpression | undefined {
+  const sealed = sealedResolver(parsed);
+
+  return (name) => {
+    const object = sealed(name);
+    const shares = object
+      ? flatten(object).some(
+          (member) =>
+            member.type !== 'SpreadElement' &&
+            literalString(member.value as Expression) === undefined
+        )
+      : false;
+
+    // the declaration and this spread
+    return shares && mentions(parsed, name) > 2 ? undefined : object;
+  };
 }
 
 /**

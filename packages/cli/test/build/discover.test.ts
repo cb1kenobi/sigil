@@ -69,19 +69,49 @@ describe('a spread after a command the build could not read said nothing of repl
     });
   });
 
-  it('should not fail a build over what it cannot read of a command a spread carries', async () => {
+  it.each([
+    ['a spread carries', '...{ late: { path: name() } }'],
+    ['a computed key declares', "['late']: { path: name() }"],
+    ['a spread of a missing module carries', "...{ late: './commands/gone.js' }"],
+    ['a spread of a module that does not parse carries', "...{ late: './commands/a.js' }"],
+  ])('should leave out, without failing the build, a command %s', async (what, entry) => {
     const source = [
       "const name = () => './commands/a.js';",
-      'const more = { late: { path: name() } };',
+      `export default { baseDir: import.meta.dirname, commands: { ${entry} } };`,
+      '',
+    ].join('\n');
+    const module = what.includes('parse') ? 'export default {' : undefined;
+
+    await withSchema(
+      source,
+      (dir) => {
+        const { commands, diagnostics } = readAppCommands(discoverApp(dir));
+        expect(commands).toMatchObject({ commands: [] });
+        expect(diagnostics.map((d) => d.severity)).not.toContain('error');
+        expect(diagnostics.at(-1)?.message).toBe(
+          'the "late" command cannot be read, so the built app does not have it'
+        );
+      },
+      module
+    );
+  });
+
+  it('should not read a const spread into commands that something else spreads too', async () => {
+    // a spread is a shallow copy, so writing the copy writes the command
+    const source = [
+      "const more = { late: { path: './commands/a.js' } };",
+      'const copy = { ...more };',
+      "copy.late.path = './commands/b.js';",
       'export default { baseDir: import.meta.dirname, commands: { ...more } };',
       '',
     ].join('\n');
 
     await withSchema(source, (dir) => {
       const { commands, diagnostics } = readAppCommands(discoverApp(dir));
-      expect(commands).toMatchObject({ commands: [{ name: 'late' }] });
-      expect(diagnostics.length).toBeGreaterThan(0);
-      expect(diagnostics.map((d) => d.severity)).not.toContain('error');
+      expect(commands).toMatchObject({ commands: [] });
+      expect(diagnostics.map((d) => d.message)).toStrictEqual([
+        '"commands" spreads another object, which may carry commands this cannot see',
+      ]);
     });
   });
 });

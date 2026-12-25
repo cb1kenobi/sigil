@@ -51,7 +51,14 @@
  * did before this existed.
  */
 
-import { calleeName, importBindings, reachable, unwrap, type ImportBindings } from './bindings.ts';
+import {
+  calleeName,
+  importBindings,
+  reachable,
+  unwrap,
+  mentions,
+  type ImportBindings,
+} from './bindings.ts';
 import type { Diagnostic } from './diagnostic.ts';
 import { EXTENSIONS, isFile, RUNTIME, type DiscoveredApp } from './discover.ts';
 import { defaultObject } from './extract.ts';
@@ -151,8 +158,8 @@ export function mainSettingsIn(parsed: ParsedModule): readonly MainSettingsCall[
  * Whether a property is `__proto__: value` in an object literal, which sets the
  * prototype and is not a key.
  *
- * A shorthand `{ __proto__ }` and a computed `['__proto__']` do create a key, and a
- * computed one is already refused as unreadable; a method named `__proto__` is a
+ * A shorthand `{ __proto__ }` and a computed `['__proto__']` do create a key, which is why
+ * `computed` is asked; a method named `__proto__` is a
  * key too.
  *
  * @param property - The property.
@@ -291,29 +298,6 @@ function schemaSettingsKeys(app: DiscoveredApp): ReadonlySet<string> | undefined
   const keys = value?.type === 'ObjectExpression' ? namedKeys(value) : undefined;
 
   return keys && new Set(keys);
-}
-
-/**
- * How many identifiers in a module have this name.
- *
- * A binding that is only declared and default-exported is mentioned twice, so a
- * third is something else being done with it.
- *
- * @param parsed - The module.
- * @param name - The name.
- * @returns The count.
- */
-export function mentions(parsed: ParsedModule, name: string): number {
-  let count = 0;
-
-  walk(parsed.program, (node) => {
-    if (node.type === 'Identifier' && node.name === name) {
-      count++;
-    }
-    return true;
-  });
-
-  return count;
 }
 
 /**

@@ -715,7 +715,7 @@ makes it testable with a fixture directory and no bundler at all.
     './a.js', path: './b.js' }` bundles `b.js`, as the runtime runs it.
   - A spread of an object literal is what the literal holds, recursively --
     `...{ path: './a.js' }` is `path: './a.js'` -- and a computed key written as a
-    string, `['path']`, is `path`. `flatten()` in `literals.ts` makes that list
+    string, `['path']`, is `path`. `flatten()` in `literals.ts` makes the list of a spread's members
     and `placeholderSpelling()` reads it for **all seven** keys the baked tree
     takes off a placeholder, so `desc`, `hidden`, `alias` and `default` agree with
     these three, and `...{ alias: 'x' }` is baked where it used to warn.
@@ -1435,8 +1435,8 @@ makes it testable with a fixture directory and no bundler at all.
   `dev.*` runner -- the schema module is not searched (above), and neither are a bin
   under `bin/`, a non-entry `src/cli.ts` or a test -- one reached through a
   re-export or a wrapper function, a call whose **argument** is a variable
-  (`main(opts)`) or a spread (`main({ ...opts })`), a computed `settings` key
-  (`main({ ['settings']: ... })`), `main.call(...)`, and a top-level `main()` in the
+  (`main(opts)`) or a spread (`main({ ...opts })`), a `settings` under a computed
+  key that is not a string (`main({ [key]: ... })`), `main.call(...)`, and a top-level `main()` in the
   schema module. A `settings` whose _value_ is a variable or has a spread inside it
   (`settings: shared`, `settings: { ...shared }`) **is** reported, with the general
   message. Those
@@ -1675,10 +1675,15 @@ makes it testable with a fixture directory and no bundler at all.
   `readInline()` asks `flatten()` with the sealed resolver: a spread of a literal,
   or of a `const` nothing else touches, is its commands. A spread it cannot read
   may set any name declared before it, and the warning names them. That is not an
-  error, since the build worked before. For the same reason whatever cannot be read
-  of a command a spread carries is a warning: those commands were left out of the
-  built app until now, and an error would fail an app that builds. A command's
-  inline `run` is still not carried (SIG-320).
+  error, since the build worked before. A command a spread or a computed key
+  declares was left out of the built app until now, so one that cannot be read
+  still is, with its errors said as warnings: an error would fail an app that
+  builds, and a half-read placeholder would answer to names source does not. A
+  literal key earlier of the same name goes with it, being dead. A module that
+  reads but cannot be bundled does fail the build. A `const` spread into
+  `commands` that holds more than strings is read only where it is spread nowhere
+  else, since a second spread shares what it holds. A command's inline `run` is
+  still not carried (SIG-320).
 
 - **A package is described from its manifest rather than from its entry
   module.** That is the description the runtime uses, so taking the same one is
@@ -1893,7 +1898,7 @@ makes it testable with a fixture directory and no bundler at all.
 - **It is a presence test, and so it is `outermostDeclaring()` rather than
   `outermostWith()`.** Those two differ in one thing that matters here:
   `plainProperty()` answers with a **value**, so it leaves out a method, an
-  accessor and a computed key -- right for reading a `desc` or a `commands`
+  accessor and an unread computed key -- right for reading a `desc` or a `commands`
   path, and wrong for `run`, whose commonest spelling by a long way is the
   method `run({ argv }) { ... }` the scaffold itself writes. Getting that wrong
   is silent in the direction that hurts: the schema reads as declaring no `run`
