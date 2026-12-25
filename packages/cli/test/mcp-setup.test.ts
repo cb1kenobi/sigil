@@ -1,3 +1,4 @@
+import mcp from '../src/commands/mcp.ts';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -29,5 +30,16 @@ describe('the command that sets up `sigil mcp`', () => {
 
     expect(lines.map(({ file }) => file)).toContain('packages/cli/src/commands/mcp.ts');
     expect(lines.filter(({ line }) => !line.includes('-- npx -y @ttylabs/cli mcp'))).toEqual([]);
+  });
+
+  // A person who types `sigil mcp` gets a server that prints nothing and waits on stdin, and a flag
+  // typed there never reaches the server that the agent's client starts.
+  it('should be what every example in `sigil mcp --help` shows, flags included', () => {
+    const lines = [mcp.examples ?? []]
+      .flat()
+      .map((example) => (typeof example === 'string' ? example : example.text));
+
+    expect(lines.length).toBeGreaterThan(0);
+    expect(lines.filter((line) => !line.startsWith('claude mcp add sigil -- '))).toEqual([]);
   });
 });

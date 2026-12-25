@@ -32,8 +32,14 @@ const mcp: AnyCommand = command({
       label: 'Give the server to Claude Code',
       text: 'claude mcp add sigil -- npx -y @ttylabs/cli mcp',
     },
-    { label: 'Run programs in this directory, and nowhere outside it', text: 'sigil mcp --cwd .' },
-    { label: 'Start only the app you are working on', text: 'sigil mcp --allow ./dist/my-cli.mjs' },
+    {
+      label: 'Let it run programs in this directory, and nowhere outside it',
+      text: 'claude mcp add sigil -- npx -y @ttylabs/cli mcp --cwd .',
+    },
+    {
+      label: 'Let it start only the app you are working on',
+      text: 'claude mcp add sigil -- npx -y @ttylabs/cli mcp --allow ./dist/my-cli.mjs',
+    },
   ],
   options: {
     '--allow [command]': {

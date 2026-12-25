@@ -29,14 +29,14 @@ Give the server to Claude Code
 claude mcp add sigil -- npx -y @ttylabs/cli mcp
 ```
 
-Run programs in this directory, and nowhere outside it
+Let it run programs in this directory, and nowhere outside it
 
 ```
-sigil mcp --cwd .
+claude mcp add sigil -- npx -y @ttylabs/cli mcp --cwd .
 ```
 
-Start only the app you are working on
+Let it start only the app you are working on
 
 ```
-sigil mcp --allow ./dist/my-cli.mjs
+claude mcp add sigil -- npx -y @ttylabs/cli mcp --allow ./dist/my-cli.mjs
 ```
