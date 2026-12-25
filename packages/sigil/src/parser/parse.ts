@@ -26,7 +26,13 @@ import { envValue } from '../util/env-value.js';
 import { escapeControls } from '../util/escape-controls.js';
 import { refusedHooks } from '../util/refused-hooks.js';
 import { splitTopic, topicSeparator } from '../util/topic.js';
-import { assertChoices, checkValue, outsideChoices, transformValue } from '../util/transform.js';
+import {
+  assertChoices,
+  checkValue,
+  outsideChoices,
+  refusedToken,
+  transformValue,
+} from '../util/transform.js';
 import { asUsageError, UsageError } from '../util/usage-error.js';
 import { initCommand } from './command/init-command.js';
 import { GatedOffError, loadCommand } from './command/load-command.js';
@@ -713,6 +719,8 @@ function checkChoices(
 ): void {
   const { dest } = it[Internal];
   const value = resolved(state, dest);
+  // the type an option or argument is read as when it declares none
+  const type = it.type ?? 'string';
 
   if (isDeclaredDefault(state, dest)) {
     const [outside] = outsideChoices(it.choices, value, !!it.multiple);
@@ -722,13 +730,13 @@ function checkChoices(
       throw diagnostic(
         Error,
         'SIGIL_DEFAULT_INVALID',
-        `The default "${escapeControls(outside.value)}" for ${escapeControls(label)} is not one of its choices`
+        `The default "${refusedToken(outside.value, value, type, !!it.multiple)}" for ${escapeControls(label)} is not one of its choices`
       );
     }
     return;
   }
 
-  fromArgv(() => assertChoices(it.choices, value, label, !!it.multiple));
+  fromArgv(() => assertChoices(it.choices, value, label, type, !!it.multiple));
 }
 
 /**

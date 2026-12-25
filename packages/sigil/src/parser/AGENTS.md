@@ -1464,6 +1464,16 @@ stays 1.
   choice of another type than the declaration's, such as the string
   `'2024-06-15'` on a `date` or `'1'` on an `int`, still matches nothing.
   Refusing it when the schema is built was not done.
+- **A refused value is spelled the way a choice is (SIG-1497).** `Invalid value`
+  and `SIGIL_DEFAULT_INVALID` used `String()`, so a `json` object read
+  `[object Object]` and a `date` came out in the machine's local time.
+  `refusedToken()` spells the value with `choiceToken()` and escapes it where it is
+  thrown, for options, arguments, defaults and config settings. A `json` string
+  therefore keeps its quotes, as in the list. A `json` or `auto` list that a
+  declaration which is not `multiple` refuses is named whole; for any other type
+  a list comes from a `transform` or the app, and the first member outside the
+  choices is named as before. A prompt's own refusal of a value it did not offer
+  (`notAnAnswer()`) is a separate message and is unchanged.
 - **A string a `transform` returns is still judged by the type.** The wrap is on
   the coercion, so `transform: () => 'bug'` on an `int` is `invalid-value`
   whatever wrote the string. Narrower than wrapping the transform call itself,

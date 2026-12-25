@@ -242,26 +242,26 @@ describe('the data type lists', () => {
 
 describe('assertChoices', () => {
   it('should accept a value in the list and refuse one that is not', () => {
-    expect(() => assertChoices(['a', 'b'], 'a', 'setting "x"')).to.not.throw();
-    expect(() => assertChoices(['a', 'b'], 'c', 'setting "x"')).toThrow(
+    expect(() => assertChoices(['a', 'b'], 'a', 'setting "x"', 'string')).to.not.throw();
+    expect(() => assertChoices(['a', 'b'], 'c', 'setting "x"', 'string')).toThrow(
       /Invalid value "c" for setting "x"/
     );
   });
 
   it('should check every element of a list', () => {
-    expect(() => assertChoices(['a'], ['a', 'b'], 'setting "x"')).toThrow(/"b"/);
+    expect(() => assertChoices(['a'], ['a', 'b'], 'setting "x"', 'string')).toThrow(/"b"/);
   });
 
   it('should say nothing where there are no choices or no value', () => {
-    expect(() => assertChoices(undefined, 'anything', 'x')).to.not.throw();
-    expect(() => assertChoices(['a'], undefined, 'x')).to.not.throw();
+    expect(() => assertChoices(undefined, 'anything', 'x', 'string')).to.not.throw();
+    expect(() => assertChoices(['a'], undefined, 'x', 'string')).to.not.throw();
   });
 
   it('should compare a Date by its time and an object by what is in it (SIG-1463)', () => {
-    expect(() => assertChoices([new Date(0)], new Date(0), 'x')).to.not.throw();
-    expect(() => assertChoices([{ a: 1 }], { a: 1 }, 'x')).to.not.throw();
-    expect(() => assertChoices([new Date(0)], new Date(1), 'x')).toThrow(/Invalid value/);
-    expect(() => assertChoices([{ a: 1 }], { a: 1, b: 2 }, 'x')).toThrow(/Invalid value/);
+    expect(() => assertChoices([new Date(0)], new Date(0), 'x', 'string')).to.not.throw();
+    expect(() => assertChoices([{ a: 1 }], { a: 1 }, 'x', 'string')).to.not.throw();
+    expect(() => assertChoices([new Date(0)], new Date(1), 'x', 'string')).toThrow(/Invalid value/);
+    expect(() => assertChoices([{ a: 1 }], { a: 1, b: 2 }, 'x', 'string')).toThrow(/Invalid value/);
   });
 });
 
