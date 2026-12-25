@@ -215,12 +215,21 @@ describe('what the object really says', () => {
   );
 
   it('should not call an entry a spread of a name replaces literal, when the name holds the number', () => {
-    // a number is not a key the build reads off a const, so the const is not resolved and the
-    // spread stays a spread of a name, which is asked whether it visibly holds no such key
+    // the const is written to, so it is not resolved and the spread stays a spread of a name,
+    // which is asked whether it visibly holds no such key -- and a number is one (SIG-1510)
     const found = read(`const extra = { 1: '/abs' };
+extra.other = 'x';
 export default { extensions: { '1': './x', ...extra } };`);
 
     expect(found?.entries.map((entry) => [entry.key, entry.literal])).toEqual([['1', false]]);
+  });
+
+  it('should read the number a spread of a const writes over the entry (SIG-1510)', () => {
+    expect(
+      summary(
+        "const extra = { 1: './y' }; export default { extensions: { '1': './x', ...extra } };"
+      )
+    ).toEqual([['1', true, './y']]);
   });
 
   it('should still read an entry a spread of a number cannot replace as literal', () => {
