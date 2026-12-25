@@ -13326,6 +13326,26 @@ copy them into an app: an ejected prompt asks the same function the parser does,
 rather than carrying a second opinion of what a date is. It is a subpath and not
 a name on the root so that a command which only answers `--version` never loads it.
 
+Its second argument is an `OptionDataType`, which `@ttylabs/sigil` exports, so a
+check of your own can take any type an option declares:
+
+```ts
+import type { OptionDataType } from '@ttylabs/sigil';
+import { transformValue } from '@ttylabs/sigil/coerce';
+
+/** Why an answer would be refused, or nothing when the parser takes it. */
+function refusal(value: string, type: OptionDataType): string | undefined {
+  try {
+    transformValue(value, type);
+  } catch (error) {
+    return (error as Error).message;
+  }
+}
+
+refusal('8080', 'int'); // undefined
+refusal('eight', 'int'); // 'Invalid integer: eight'
+```
+
 `daysInMonth(year, month)` is how many days a month has -- the last day of it, for
 a `month` of 1 to 12 and the full four-digit `year`. It is the Gregorian rule
 written out, proleptic, and it is **not** read off a `Date`: `Date.UTC` maps a
