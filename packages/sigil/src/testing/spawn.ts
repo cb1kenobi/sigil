@@ -339,7 +339,8 @@ export interface TerminalRun extends Promise<RanOnTerminal> {
    *
    * Looks at the viewport and at the main buffer, so a full-screen app's frame
    * and an inline one's log both count. A string is matched as text, a regular
-   * expression against the rows joined by newlines. Already showing, it resolves
+   * expression against the rows joined by newlines, always from the start of them,
+   * so a `g` or `y` pattern can be reused. Already showing, it resolves
    * at once.
    *
    * Rejects, with the screen in the message, when the program exits first or
@@ -711,8 +712,11 @@ function begin(opts: TerminalRunOptions): TerminalRun {
           );
         }
         const limit = delay(wait.timeout, 5000);
+        // `search()` and not `test()`: a `g` or `y` pattern keeps where its last match
+        // ended, and `test()` would start there. `search()` starts at the beginning
+        // and puts `lastIndex` back
         const found = (): boolean =>
-          typeof what === 'string' ? shown().includes(what) : what.test(shown());
+          typeof what === 'string' ? shown().includes(what) : shown().search(what) !== -1;
         const describe = (): string =>
           typeof what === 'string' ? JSON.stringify(what) : String(what);
 
