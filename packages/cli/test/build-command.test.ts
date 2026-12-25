@@ -388,6 +388,8 @@ export default { commands: { ...base, extra: ${JSON.stringify(join(app, 'src', '
       'commands/walked.js': "export default { commands: { up: '../more/up.js' } };\n",
       'commands/listed.js':
         "export const up = '../more/up.js';\nexport default { commands: [up] };\n",
+      'commands/typed.ts':
+        "const up = '../more/up.js';\nexport default { commands: { up: up as string } };\n",
       'commands/nested.js':
         "const up = '../more/up.js';\nexport default { commands: { a: { commands: up }, b: { path: up } } };\n",
       'commands/db/index.js':
@@ -414,6 +416,7 @@ export default { commands: { ...base, extra: ${JSON.stringify(join(app, 'src', '
       for (const [file, line, key, path] of [
         ['commands/walked.js', 1, 'commands', '../more/up.js'],
         ['commands/listed.js', 2, 'commands', '../more/up.js'],
+        ['commands/typed.ts', 2, 'commands', '../more/up.js'],
         ['commands/nested.js', 2, 'commands', '../more/up.js'],
         ['commands/nested.js', 2, 'path', '../more/up.js'],
         ['commands/db/index.js', 2, 'commands', '../../more/up.js'],
@@ -427,12 +430,14 @@ export default { commands: { ...base, extra: ${JSON.stringify(join(app, 'src', '
         expect(err).toContain(`gives "${key}" the path "${path}"`);
       }
       expect(err).toContain('the "walked" command\'s module gives');
-      expect(err).toContain('9 errors');
+      // a package is never walked, so only a `load` is offered for its two
+      expect(err.match(/imports its module, and remove the path/g)).toHaveLength(2);
+      expect(err).toContain('10 errors');
       expect(process.exitCode).toBe(1);
     }
   }, 60_000);
 
-  it('should build command modules whose paths a built app can follow', async () => {
+  it('should not refuse a path in a command module that is absolute, computed or loaded', async () => {
     // SIG-1512. An absolute path, one that is computed, and one in a module a
     // `load` imports, which is read from the working directory from source too
     const app = moduleApp('sigil-build-module-paths-ok-', {

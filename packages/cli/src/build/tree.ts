@@ -53,6 +53,7 @@ import {
   literalString,
   objectLiteral,
   propertyKey,
+  unwrapShallow,
 } from './literals.ts';
 import { locate, parseModule, type ParsedModule } from './parse-module.ts';
 import { CLIError } from '@ttylabs/sigil';
@@ -468,29 +469,35 @@ export function resolveDirectory(
  * @param object - Its default-exported command.
  * @param name - The command, for the message.
  * @param diagnostics - Where to report.
- * @param walked - Where the module is a directory's `index`, the modules the
- *   walk found beside it.
+ * @param module - What kind of module it is, for the advice: a directory's
+ *   `index`, with the modules the walk found beside it, or a package's entry,
+ *   whose directory is never walked.
  */
 export function refuseRelativePaths(
   parsed: ParsedModule,
   object: ObjectExpression,
   name: string,
   diagnostics: Diagnostic[],
-  walked?: ReadonlySet<string>
+  module: { readonly walked?: ReadonlySet<string>; readonly isPackage?: boolean } = {}
 ): void {
+  const { walked, isPackage } = module;
   const resolver = sealedResolver(parsed);
-  const stringOf = (value: Expression) =>
-    literalString(value) ??
-    (value.type === 'Identifier' ? constString(parsed, value.name) : undefined);
+  const stringOf = (value: Expression) => {
+    const node = unwrapShallow(value);
+    return node.type === 'Identifier' ? constString(parsed, node.name) : literalString(node);
+  };
   const refuse = (at: Expression, key: 'commands' | 'path') => {
     const path = stringOf(at);
     if (path !== undefined && !isAbsolute(path)) {
-      const move = walked
-        ? 'move the module into the directory so that it is walked'
-        : 'make the command a directory with this module as its index and the other module beside it, so that it is walked';
+      // a package is never walked, so only a `load` can stand in for its path
+      const move = isPackage
+        ? ''
+        : walked
+          ? ', or move the module into the directory so that it is walked'
+          : ', or make the command a directory with this module as its index and the other module beside it, so that it is walked';
       diagnostics.push({
         ...locate(parsed, at.start),
-        message: `the "${escapeControls(name)}" command's ${walked ? 'index module' : 'module'} gives "${key}" the path "${escapeControls(path)}", which is relative to the module, so a built app has no file for it to name; declare the command there with a "load" that imports its module, or ${move}, and remove the path`,
+        message: `the "${escapeControls(name)}" command's ${walked ? 'index module' : 'module'} gives "${key}" the path "${escapeControls(path)}", which is relative to the module, so a built app has no file for it to name; declare the command there with a "load" that imports its module${move}, and remove the path`,
         severity: 'error',
       });
     }
@@ -571,7 +578,7 @@ function refusePackagePaths(file: string, name: string, diagnostics: Diagnostic[
 
   const object = defaultObject(parsed, [])?.object;
   if (object) {
-    refuseRelativePaths(parsed, object, name, diagnostics);
+    refuseRelativePaths(parsed, object, name, diagnostics, { isPackage: true });
   }
 }
 
@@ -620,7 +627,7 @@ function read(
 
   const { name, walked, withRoutes } = command;
   if (extracted.object) {
-    refuseRelativePaths(parsed, extracted.object, name, diagnostics, walked);
+    refuseRelativePaths(parsed, extracted.object, name, diagnostics, { walked });
   }
 
   if (withRoutes && extracted.object) {

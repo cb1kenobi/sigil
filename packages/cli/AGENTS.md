@@ -562,7 +562,9 @@ makes it testable with a fixture directory and no bundler at all.
   list entry of an `index` module's own `commands` naming a module the walk
   found is left alone, since a built app skips it (SIG-1460). Left alone too are
   an absolute path, and what is computed, which is not read and may be fine, as
-  nothing of a module's `commands` is baked. A module's `baseDir` excuses
+  nothing of a module's `commands` is baked; so is a `commands` that only a
+  spread of another object brings, which the readers here do not resolve beyond
+  a sealed `const`. A module's `baseDir` excuses
   nothing: a module read from a file does not read it from source. Paths on the
   schema are bundled and not asked about. Bundling a module's was the other
   choice and needs the export rewritten at run time.

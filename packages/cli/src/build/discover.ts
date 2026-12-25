@@ -2346,7 +2346,7 @@ function keyedPackage(
   }
 
   const before = diagnostics.length;
-  refuseRelativePaths(entry, object, commandName(key).name, diagnostics);
+  refuseRelativePaths(entry, object, commandName(key).name, diagnostics, { isPackage: true });
   const name = packageName(object, entry, diagnostics, key, pkg, dir);
   const routing = placeholderRouting(object, entry, diagnostics, key, PACKAGE_NAMES);
 
