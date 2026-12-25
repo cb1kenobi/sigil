@@ -3822,6 +3822,8 @@ clipping ancestor until the element is on screen, keeping `margin` cells visible
 answers whether anything scrolled right then; it reads where the element is from the last
 arrange, so it also asks the frame to look again after the next layout.
 `noSize()` is the `measure` of a `raw` element that takes no room of its own.
+`finiteSize(size)` answers the size if it is finite and `undefined` if it is not, so a
+component's default answers for `Infinity` and `NaN`.
 
 `paragraph(runs, props?)` is one block of prose. A `text` wears one style, so
 three of them in a row wrap as three boxes; a paragraph is a wrapping row of
@@ -10135,10 +10137,20 @@ there for a component you write yourself too:
 - `noSize()`, from `@ttylabs/sigil/element`, is the measure of a `raw` element
   that takes no room of its own, such as an absolute one sized by its insets: the
   scroll box's track and thumb and the pane's edge.
+- `finiteSize(size)`, from `@ttylabs/sigil/element`, is the size, or
+  `undefined` for one that is not finite. A size option that is `Infinity` or
+  `NaN` is read as not given by `rule()`, a progress bar's `barWidth`,
+  `outline()`, `calendar()`'s `indent`, a toast's `width` and the debug
+  overlay's `height`. `renderBar()` draws nothing for one.
 - `MAX_TIMER_DELAY`, from `@ttylabs/sigil/renderer`, is the longest a timer can
   be asked to wait, 2^31 - 1 milliseconds: past it the platform fires at once.
   The toast refuses a timeout past it and the clock waits in pieces no longer
   than it.
+- `fitsTimer(delay)`, from `@ttylabs/sigil/renderer`, is whether a timer can
+  wait that long: a finite number no greater than `MAX_TIMER_DELAY`. A
+  spinner's `interval`, a stopwatch or timer's `tick`, a typewriter's
+  `interval` and a decrypt's `interval` and `revealInterval` take their
+  default for one that does not fit, and a tooltip refuses such a `delay`.
 - `COMPONENT_NAMES`, from `@ttylabs/sigil/renderer`, is the name of every component the
   framework exports -- `For`, `Show`, `ScrollBox` and the rest -- as a read-only array. An
   owner path on a coded error is `in <For> > <Row> > effect`, and each name in it is
@@ -11448,7 +11460,7 @@ what its paint and its measure read through `get()` is what it is repainted and 
 out again for, so no effect has to sit beside it. `createBranch()` makes a child owner
 and its disposer, which is what `Show` and `For` mount a branch into. `MAX_TIMER_DELAY`
 (2^31 - 1 ms) is the longest a `setTimeout()` can wait; a longer delay fires at once, so
-a timer that may be longer waits in pieces. `COMPONENT_NAMES` is the framework's own
+a timer that may be longer waits in pieces, and `fitsTimer(delay)` says whether it must. `COMPONENT_NAMES` is the framework's own
 component names, for a bundler's `mangle.reserved`, so an owner path in an error still
 reads `<For>`; `sigil build` passes it for you.
 

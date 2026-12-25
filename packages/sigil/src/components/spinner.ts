@@ -1,6 +1,6 @@
 import { box, type Element, text as textNode } from '../element/index.js';
 import { reportProgress } from '../output.js';
-import { createEffect, onCleanup } from '../renderer/index.js';
+import { createEffect, fitsTimer, onCleanup } from '../renderer/index.js';
 import { State, untrack } from '../signals/index.js';
 import { terminal as defaultTerminal } from '../terminal/index.js';
 import { stringWidth } from '../width/index.js';
@@ -300,8 +300,13 @@ export function createSpinner(opts: SpinnerOptions = {}): Spinner {
   const frames = spinnerFrames(opts);
   // a set of the caller's own is asked the same question as the option, since
   // an interval of zero is a timer that never lets the process breathe
-  const interval =
-    opts.interval && opts.interval > 0 ? opts.interval : frames.interval > 0 ? frames.interval : 80;
+  const usable = (ms: number | undefined): ms is number =>
+    ms !== undefined && ms > 0 && fitsTimer(ms);
+  const interval = usable(opts.interval)
+    ? opts.interval
+    : usable(frames.interval)
+      ? frames.interval
+      : 80;
   const state = spinnerState(opts.text ?? '');
   const running = new State(false);
   const terminal = opts.terminal ?? defaultTerminal;

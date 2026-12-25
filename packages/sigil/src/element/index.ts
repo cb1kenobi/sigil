@@ -2047,6 +2047,20 @@ export function noSize(): { height: number; width: number } {
 }
 
 /**
+ * A size option that is a number of cells, or `undefined` for one that is not
+ * finite, so that the component's own default answers for it (SIG-1479). Left
+ * to the arithmetic, `Infinity` and `NaN` threw from deep inside a paint or a
+ * layout, naming no option. It is here beside `noSize()` because every
+ * component that takes a size imports this module already.
+ *
+ * @param size - What the caller said.
+ * @returns The size, or `undefined`.
+ */
+export function finiteSize(size: number | undefined): number | undefined {
+  return Number.isFinite(size) ? size : undefined;
+}
+
+/**
  * What an element's style is until the cascade has resolved one.
  *
  * Shared and frozen: the initial style is the same fifty-odd values for every
