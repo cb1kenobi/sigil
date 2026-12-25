@@ -2393,7 +2393,8 @@ resolution.
   the name settles by order. **Which commands were walked is said, not inferred:**
   `loadCommand()` writes them on the merge under `WALKED_SIBLINGS`, and
   `addSiblings()` treats a declaration without it as it did before, built commands and
-  paths settling by order. **A limit of a built app:** its walked command has a
+  paths settling by order. The marker is not enumerable, so it describes that one merge
+  and a `subcommandLoaded` hook's `{ ...cmd, commands }` is one of those declarations. **A limit of a built app:** its walked command has a
   `load` and no file, so any path for its name is skipped. A different file of that
   name, which throws from source, is not noticed when built. **A built app needs
   telling:** its placeholder has no `dir`, so its walked `commands` looked

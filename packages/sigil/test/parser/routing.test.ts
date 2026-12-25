@@ -935,7 +935,7 @@ describe('filesystem routing', () => {
       ['the walked file alone', ['db', 'migrate.mjs'], 'walked'],
       ['another file of that name', ['db', '_same', 'migrate.mjs'], 'other'],
     ])('should judge a replacement by its own list, holding %s', async (_what, file, ran) => {
-      // the loaded command still says what was walked, and none of that is in this list
+      // none of what was walked is in this list
       const dir = app('{}');
       const result = await parse({
         argv: ['db', 'migrate'],
@@ -947,6 +947,35 @@ describe('filesystem routing', () => {
         },
       });
       expect((result.cmd!.run as () => unknown)()).to.equal(ran);
+    });
+
+    it('should judge what a hook builds from the loaded command by its order alone', async () => {
+      const dir = app('{}');
+      writeFileSync(path.join(dir, 'db', 'commands.json'), '{"migrate":{"alias":"m"}}');
+      const own = { name: 'migrate', run: () => 'own' };
+      const replaced = async (name: string, list: (walked: AnyCommand[]) => unknown[]) => {
+        const result = await parse({
+          argv: ['db', name],
+          schema: {
+            commands: dir,
+            hooks: {
+              subcommandLoaded: ({ cmd }) =>
+                cmd.name === 'db'
+                  ? {
+                      ...cmd,
+                      commands: list(Object.values(cmd.commands!) as AnyCommand[]) as AnyCommand[],
+                    }
+                  : undefined,
+            },
+          },
+        });
+        return (result.cmd!.run as () => unknown)();
+      };
+      const file = path.join(dir, 'db', '_same', 'migrate.mjs');
+
+      expect(await replaced('migrate', (walked) => [...walked, file])).to.equal('other');
+      expect(await replaced('m', (walked) => [...walked, own])).to.equal('own');
+      expect(await replaced('migrate', (walked) => [own, ...walked])).to.equal('walked');
     });
 
     it('should refuse a hole in a replacement of a walked command', async () => {

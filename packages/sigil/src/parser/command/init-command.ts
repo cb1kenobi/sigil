@@ -555,8 +555,7 @@ function addSiblings(
   built: InternalCommand[][],
   walked: ReadonlySet<InternalCommand> | undefined
 ): void {
-  // a hole, which only the registry's own check names, goes the ordinary way too
-  if (!walked || built.includes(undefined as never)) {
+  if (!walked) {
     for (const sibling of built.flat()) {
       commands.add(sibling);
     }
