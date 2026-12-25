@@ -783,7 +783,8 @@ dependency.
   hold no text a reader could match. It rejects, with the screen in the message,
   if the program exits first or `timeout` (5s) passes, and clears its timer
   either way. Every check reads from the start of the text, so a `g` or `y`
-  pattern can be reused and keeps its own `lastIndex` (SIG-1481). The `ready` detector in `quiet-forms.test.ts` looked for a `?` in
+  pattern can be reused and keeps its own `lastIndex` (SIG-1481), and a `y` one
+  matches only at the very start of that text. The `ready` detector in `quiet-forms.test.ts` looked for a `?` in
   the bytes and was fired by `ESC [ ? 25 l`; reading the screen cannot be.
 
 - **The live screen decodes as a stream and survives what it does not model.**
