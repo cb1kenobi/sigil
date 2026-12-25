@@ -20396,6 +20396,13 @@ is where a schema meets it.
   editor, which "Not done" below declines with a caller in hand, and with rows held `step()`
   already refuses to walk the history, so there is no Up left to give. Backspace is the one
   gesture the mistake needs. Ctrl-C clears all.
+- **A search's caret is read from the match the search made (SIG-1465).** `matchAt()` answers
+  an offset into the entry as written, and both finding an entry and placing the caret ask it:
+  a second lookup lowercased a case-sensitive search, counted U+0130 as the two code units it
+  is in lower case, and read the flattened line, where a space in the query matches a line
+  break. The caret can only be in the line being edited, so **a first match on a held row puts
+  it at the start of that line**, the nearest place to it, where Backspace joins upwards.
+  Backspace in the query takes a whole grapheme, by `deleteBefore()` as the fields do.
 - **Ctrl-R with nothing to match puts the line back.** An empty query, or one nothing
   matches, ended by Enter or any other key is `cancelSearch()` and not an accept: there
   is no entry to take, and accepting one read `undefined` out of the history and threw
