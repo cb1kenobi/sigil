@@ -32,6 +32,7 @@ import {
   propertyKey,
   spellingOf,
   spelledKey,
+  unreadKey,
   unwrapShallow,
   type Lacks,
   type Property,
@@ -425,7 +426,6 @@ export function visibleLiteral(parsed: ParsedModule, name: string): ObjectExpres
     flatten(object).every(
       (member) =>
         member.type !== 'SpreadElement' &&
-        !member.computed &&
         member.kind === 'init' &&
         propertyKey(member) !== undefined &&
         propertyKey(member) !== '__proto__'
@@ -474,7 +474,7 @@ function lacksKey(parsed: ParsedModule, name: string, key: string): boolean {
   }
 
   const spells = flatten(declared.object).some((member) =>
-    member.type === 'SpreadElement' || member.computed
+    member.type === 'SpreadElement' || unreadKey(member)
       ? mayCarry(member, key)
       : // a getter runs when the object is spread, and what a function does is not
         // read here: it is given up on whatever key it is called
@@ -775,7 +775,6 @@ function sealedObjectOf(parsed: ParsedModule, name: string): ObjectExpression | 
   const readable = flatten(object).every(
     (member) =>
       member.type !== 'SpreadElement' &&
-      !member.computed &&
       member.kind === 'init' &&
       propertyKey(member) !== undefined &&
       propertyKey(member) !== '__proto__' &&

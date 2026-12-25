@@ -45,6 +45,47 @@ async function withSchema<T>(
   }
 }
 
+describe('a spread after a command the build could not read said nothing of replacing it (SIG-1491)', () => {
+  it('should say the spread may replace what is declared before it', async () => {
+    const source = [
+      "const more = () => ({ build: './commands/a.js' });",
+      'export default {',
+      '  baseDir: import.meta.dirname,',
+      "  commands: { ...more(), build: './commands/a.js', ...more() },",
+      '};',
+      '',
+    ].join('\n');
+
+    await withSchema(source, (dir) => {
+      const { diagnostics } = readAppCommands(discoverApp(dir));
+      const unseen = '"commands" spreads another object, which may carry commands this cannot see';
+      expect(diagnostics.map((d) => [d.severity, d.message])).toStrictEqual([
+        ['warning', unseen],
+        [
+          'warning',
+          `${unseen}, and may replace what is declared before it ("build"), so the built app can run something different from the source`,
+        ],
+      ]);
+    });
+  });
+
+  it('should not fail a build over what it cannot read of a command a spread carries', async () => {
+    const source = [
+      "const name = () => './commands/a.js';",
+      'const more = { late: { path: name() } };',
+      'export default { baseDir: import.meta.dirname, commands: { ...more } };',
+      '',
+    ].join('\n');
+
+    await withSchema(source, (dir) => {
+      const { commands, diagnostics } = readAppCommands(discoverApp(dir));
+      expect(commands).toMatchObject({ commands: [{ name: 'late' }] });
+      expect(diagnostics.length).toBeGreaterThan(0);
+      expect(diagnostics.map((d) => d.severity)).not.toContain('error');
+    });
+  });
+});
+
 /**
  * The one refusal a placeholder gets for a spread that may carry its `name`,
  * `path` or `load` (SIG-433, SIG-434), left out of a test about another key.

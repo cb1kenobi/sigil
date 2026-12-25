@@ -68,6 +68,7 @@ import {
   propertyKey,
   replacerPhrase,
   stringList,
+  unreadKey,
   unwrapShallow,
   type Property,
 } from './literals.ts';
@@ -768,13 +769,27 @@ function readInline(
   // a key written twice is its last declaration, listed where the first was, as
   // the object the runtime reads has it. A `Map` keeps both (SIG-1473), and an
   // earlier one is dead, so nothing is read or said about it
-  const written = new Map<string, Expression>();
+  const written = new Map<string, { spread: boolean; value: Expression }>();
+  const resolver = sealedResolver(parsed);
+  // one property at a time, to know which members a spread brought in
+  const members = object.properties.flatMap((each) =>
+    flatten({ ...object, properties: [each] }, resolver).map((property) => ({
+      property,
+      spread: each.type === 'SpreadElement',
+    }))
+  );
 
-  for (const property of object.properties) {
+  for (const { property, spread } of members) {
     if (property.type === 'SpreadElement') {
+      // one the build cannot read, which may also set any name already read (SIG-1491)
+      const before = [...written.keys()].map((name) => `"${escapeControls(name)}"`);
       diagnostics.push({
         ...locate(parsed, property.start),
-        message: '"commands" spreads another object, which may carry commands this cannot see',
+        message:
+          '"commands" spreads another object, which may carry commands this cannot see' +
+          (before.length
+            ? `, and may replace what is declared before it (${before.join(', ')}), so the built app can run something different from the source`
+            : ''),
         severity: 'warning',
       });
       continue;
@@ -804,10 +819,21 @@ function readInline(
       continue;
     }
 
-    written.set(name, property.value);
+    written.set(name, { spread, value: property.value as Expression });
   }
 
-  return [...written].map(([name, value]) => readCommand(name, value, from, parsed, diagnostics));
+  return [...written].map(([name, { spread, value }]) => {
+    const start = diagnostics.length;
+    const command = readCommand(name, value, from, parsed, diagnostics);
+    // an app whose spread carries what the build cannot read built before spreads
+    // were read here, without that command, so it is not an error now (SIG-1491)
+    if (spread) {
+      for (let i = start; i < diagnostics.length; i++) {
+        diagnostics[i] = { ...diagnostics[i]!, severity: 'warning' };
+      }
+    }
+    return command;
+  });
 }
 
 /**
@@ -2259,14 +2285,14 @@ function keyedPackage(
   const opaque = object.properties.find(
     (property) =>
       property.type === 'SpreadElement' ||
-      property.computed ||
+      unreadKey(property) ||
       (ROUTED.has(propertyKey(property) ?? '') && (property.kind !== 'init' || property.method))
   );
   if (opaque) {
     const what =
       opaque.type === 'SpreadElement'
         ? 'spreads another object, which may carry a "name", "alias" or "default" this cannot read'
-        : opaque.computed
+        : unreadKey(opaque)
           ? 'has a computed key, which may be a "name", "alias" or "default" this cannot read'
           : `declares "${escapeControls(propertyKey(opaque))}" as an accessor or a method rather than a value, so it cannot be read at build time`;
     diagnostics.push({

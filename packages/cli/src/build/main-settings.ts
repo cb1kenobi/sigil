@@ -60,6 +60,7 @@ import {
   lastPlain,
   plainProperty,
   propertyKey,
+  unreadKey,
   unwrapShallow,
   type Property,
 } from './literals.ts';
@@ -266,7 +267,7 @@ function schemaSettingsKeys(app: DiscoveredApp): ReadonlySet<string> | undefined
   // The `__proto__` inside `settings` is different: `settings` travels by reference
   // and `read()` walks its prototype, which `namedKeys()` bails on
   if (
-    schema.properties.some((property) => property.type === 'SpreadElement' || property.computed)
+    schema.properties.some((property) => property.type === 'SpreadElement' || unreadKey(property))
   ) {
     return undefined;
   }

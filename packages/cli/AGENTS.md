@@ -1660,15 +1660,26 @@ makes it testable with a fixture directory and no bundler at all.
   stops at a call with exactly _one_ argument that is an object literal: a wrapper
   doing anything more interesting than passing its argument through almost always
   takes something else too.
-- **A computed key is unreadable even when it holds a string.** `['desc']` and
-  `[key]` are the same syntax and only one of them is readable, and a pass that
-  reads the easy half of a construct it does not support is worse than one that
-  skips both -- because the half it skipped is silent. A template literal with no
-  substitutions _is_ read, since `` `build the app` `` is a string somebody wrote
-  and refusing it would make the two spellings of one thing disagree. A
+- **A computed key written as a string is that name (SIG-1491).** `['build']`,
+  and a template literal with no substitutions, is read by `propertyKey()`, which
+  every reader of a declaration's keys asks. Only `flatten()` used to rewrite it,
+  so `{ build: './one.js', ['build']: './two.js' }` built an app that ran
+  `one.js` where source runs `two.js`. Any other computed key is unread
+  (`unreadKey()`) and may be any name. A template literal value with no
+  substitutions is read for the same reason: it is a string somebody wrote. A
   non-boolean `hidden` is refused rather than read as truthy, because the runtime
   throws on one rather than coercing it: reading `hidden: 1` as `true` would bake
   a value the app it came from refuses to start with.
+
+  **A `commands` literal reads its spreads, so the last spelling wins.**
+  `readInline()` asks `flatten()` with the sealed resolver: a spread of a literal,
+  or of a `const` nothing else touches, is its commands. A spread it cannot read
+  may set any name declared before it, and the warning names them. That is not an
+  error, since the build worked before. For the same reason whatever cannot be read
+  of a command a spread carries is a warning: those commands were left out of the
+  built app until now, and an error would fail an app that builds. A command's
+  inline `run` is still not carried (SIG-320).
+
 - **A package is described from its manifest rather than from its entry
   module.** That is the description the runtime uses, so taking the same one is
   what keeps the two walks agreeing. Reading its entry would mean reading
