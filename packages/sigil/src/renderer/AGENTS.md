@@ -2813,7 +2813,8 @@ looks like a choice and is a constraint.
   What stays is the owner objects and what a context scope holds (the value
   `provideContext()` set), not their cleanups or their effects. The owner's
   `parent` is kept too, so a held owner deeper in a dead branch keeps each
-  ancestor and each ancestor's chain. It needs somebody to hold the owner, which
+  ancestor and each ancestor's chain, up to the root with its error sink, effect
+  factory and any `onMount()` callbacks never run. It needs somebody to hold the owner, which
   in practice is a `getOwner()` captured for a later `runWithOwner()`: an app
   drops the reference in the `onCleanup()` of the component that captured it,
   and does nothing with it afterwards. The link stays because a disposal walk, or
