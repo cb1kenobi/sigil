@@ -389,16 +389,15 @@ describe('MarkdownViewer', () => {
       expect(view.draw(width)).toStrictEqual(slice(rows, rows.length - height, height));
     });
 
-    it('should not move past rows nobody was shown when a Page Down is clamped at the guessed end', () => {
-      // ending in a piece a few rows more than its guess, which a Page Down can reach
-      // the guessed end of before it was ever in view -- and where the pieces before
-      // it put its start is what decides that, so each length is tried
-      const width = 44;
-      const height = 12;
-      for (const [before, words] of Array.from(
-        { length: 30 },
-        (_, i) => [4 + (i % 15), 13 + (i % 2)] as const
-      )) {
+    // ending in a piece a few rows more than its guess, which a Page Down can reach
+    // the guessed end of before it was ever in view -- and where the pieces before
+    // it put its start is what decides that, so each length is tried. A test each,
+    // because the thirty together outran one limit on a busy runner (SIG-1456)
+    it.each(Array.from({ length: 30 }, (_, i) => [4 + (i % 15), 13 + (i % 2)] as const))(
+      'should not move past rows nobody was shown when a Page Down is clamped at the guessed end, after %i paragraphs and %i words',
+      (before, words) => {
+        const width = 44;
+        const height = 12;
         const last = Array.from({ length: words }, (_, i) => String(i).padStart(25, 'z')).join(' ');
         const source = `${tall(before, 6)}\n\n${last}`;
         const rows = whole(source, width);
@@ -419,12 +418,9 @@ describe('MarkdownViewer', () => {
           }
         }
         // a page is a row short of the view, so no row is skipped between two
-        expect(
-          rows.filter((row) => row !== '' && !seen.has(row)),
-          `after ${before} paragraphs and ${words} words`
-        ).toStrictEqual([]);
+        expect(rows.filter((row) => row !== '' && !seen.has(row))).toStrictEqual([]);
       }
-    });
+    );
 
     it('should land on the end with the first End when the last piece was drawn before', () => {
       // the end piece is known and the ones above it in the last screen are not
