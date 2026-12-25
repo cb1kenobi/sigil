@@ -595,6 +595,86 @@ describe('writing', () => {
     });
   });
 
+  describe('a multiple setting inside a repeated element (SIG-1504)', () => {
+    const schema: ConfigSchema = { 'plugin.tags': { multiple: true } };
+    const two = `<config><a>1</a><plugin><tags>x</tags></plugin><plugin><tags>y</tags></plugin></config>`;
+
+    /** Writes a change over a document, and reads the file back with a new store. */
+    function save(
+      text: string,
+      change: (value: any) => void,
+      declared: ConfigSchema = schema
+    ): { text: string; value: unknown } {
+      const { path, store } = over(text, declared);
+      const value = structuredClone(store.readSync().value);
+      change(value);
+      store.writeSync(value);
+      return { text: read(path), value: xml(path, { schema: declared }).readSync().value };
+    }
+
+    it('should save a change to something else', () => {
+      const out = save(two, (value) => {
+        value.a = '2';
+      });
+      expect(out.text).toBe(two.replace('<a>1</a>', '<a>2</a>'));
+      expect(out.value).toEqual({ a: '2', plugin: [{ tags: ['x'] }, { tags: ['y'] }] });
+    });
+
+    it('should save a change to the nested list', () => {
+      const out = save(two, (value) => {
+        value.plugin[0].tags = ['z'];
+        value.plugin[1].tags = ['y', 'w'];
+      });
+      expect(out.text).toBe(
+        `<config><a>1</a><plugin><tags>z</tags></plugin><plugin><tags>y</tags><tags>w</tags></plugin></config>`
+      );
+      expect(out.value).toEqual({ a: '1', plugin: [{ tags: ['z'] }, { tags: ['y', 'w'] }] });
+    });
+
+    it('should save an empty nested list', () => {
+      const out = save(two, (value) => {
+        value.plugin[0].tags = [];
+      });
+      expect(out.text).toBe(two.replace('<tags>x</tags>', '<tags/>'));
+      expect(out.value).toEqual({ a: '1', plugin: [{ tags: [] }, { tags: ['y'] }] });
+    });
+
+    it('should save repeated elements nested two deep', () => {
+      const deep: ConfigSchema = { 'group.plugin.tags': { multiple: true } };
+      const text = `<config><group><plugin><tags>x</tags></plugin><plugin><tags>y</tags></plugin></group><group><plugin><tags>z</tags></plugin><plugin><tags/></plugin></group></config>`;
+      const out = save(
+        text,
+        (value) => {
+          value.group[1].plugin[0].tags = ['w'];
+        },
+        deep
+      );
+      expect(out.text).toBe(text.replace('>z<', '>w<'));
+      expect(out.value).toEqual({
+        group: [
+          { plugin: [{ tags: ['x'] }, { tags: ['y'] }] },
+          { plugin: [{ tags: ['w'] }, { tags: [] }] },
+        ],
+      });
+    });
+
+    it('should advise a path a schema can declare, and say where the value is', () => {
+      const { path, store } = over(two);
+      expect(() => store.writeSync({ a: '1', plugin: [{ tags: ['x'] }, { tags: ['y'] }] })).toThrow(
+        /declare "plugin\.tags" as multiple \(at "plugin\.0\.tags"\)/
+      );
+      expect(read(path)).toBe(two);
+    });
+
+    it('should refuse a scalar at the nested list', () => {
+      const { path, store } = over(two, schema);
+      expect(() => store.writeSync({ a: '1', plugin: [{ tags: 'x' }, { tags: ['y'] }] })).toThrow(
+        /"plugin\.0\.tags" is declared multiple.*not a list/
+      );
+      expect(read(path)).toBe(two);
+    });
+  });
+
   describe('the diff, which is two guards covering for each other', () => {
     // each one deleted alone changes no answer for a same-value write, and
     // both deleted together moves an inner comment -- which is how a survivor
