@@ -50,7 +50,7 @@ import { canReadKeys } from '@ttylabs/sigil/input';
 import { writeOut } from '@ttylabs/sigil/output';
 import { byCodeUnit } from '@ttylabs/sigil/reference';
 import { copyFileSync, mkdirSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 /**
  * Prints what a registry has, which is what `add` with no entries does.
@@ -280,13 +280,16 @@ const add: AnyCommand = command({
  * either way -- a guess nobody can see is the kind that costs an afternoon, and
  * this one writes files.
  *
+ * A relative `--dir` is from the app's root and an absolute one is where it
+ * says. `components` is always relative: `readConfig()` refuses an absolute one.
+ *
  * @param root - The app root.
  * @param dir - What `--dir` said, if anything.
  * @returns The absolute target and the way to print it.
  */
 function readTarget(root: string, dir: string | undefined): { shown: string; target: string } {
   if (dir !== undefined) {
-    return { shown: dir, target: join(root, dir) };
+    return { shown: dir, target: resolve(root, dir) };
   }
 
   const config = readConfig(root);
