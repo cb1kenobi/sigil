@@ -1,3 +1,4 @@
+import { spawnBashSync } from '../../sigil/test/bash.ts';
 import { writeExecutable } from '../../sigil/test/executable.ts';
 import { assertToolchain, label, outputName, parseTarget } from '../src/build/compile.ts';
 import { agentInstructionsSource, SITE_URL } from '../src/scaffold/agents.ts';
@@ -447,6 +448,25 @@ describe('the command, end to end', { timeout: SPAWNED_CASE }, () => {
     const result = run('new', 'demo', '--cwd', 'apps', '--yes', '--no-install', '--no-git');
     expect(result.status).toBe(0);
     expect(existsSync(join(dir, 'apps', 'demo', 'package.json'))).toBe(true);
+  });
+
+  it('should quote the cd of a standalone project under a folder with a space', () => {
+    // SIG-1476: only a workspace's `cd` was quoted. A shell is asked, rather
+    // than the quoting spelled here; `&` would split the line as the space does
+    const result = run(
+      'new',
+      'demo',
+      '--cwd',
+      'My Projects & Co',
+      '--yes',
+      '--no-install',
+      '--no-git'
+    );
+    expect(result.status, result.stderr).toBe(0);
+
+    const cd = result.stdout.split('\n').find((line) => line.startsWith('  cd '));
+    const shell = spawnBashSync('bash', ['-c', `${cd} && test -f package.json`], { cwd: dir });
+    expect(shell.status, cd).toBe(0);
   });
 
   it('should say where it put it, and give a cd that works', () => {

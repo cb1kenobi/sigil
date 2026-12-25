@@ -460,7 +460,7 @@ const newApp: AnyCommand = command({
           ? `The workspace root has ${inherited}, so the package has no linter setup of its own.\n`
           : '') +
         (inside === undefined ? '' : insideNote(inside, dir, pm)) +
-        `\n  cd ${workspace ? quoted(cd) : cd}\n` +
+        `\n  cd ${quoted(cd)}\n` +
         (install ? '' : `  ${pm} ${installArgs.join(' ')}\n`) +
         (tui?.at === 'root' ? `  ${runScript(pm, 'dev')}\n` : '') +
         (tui?.at === 'command' ? `  ${runScript(pm, 'dev', tui.command)}\n` : '') +

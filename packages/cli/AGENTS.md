@@ -6981,6 +6981,12 @@ glob is not removed. `--dir` and `--cwd` are taken
 at their word, inside another package included; only the offered places avoid
 that. `--pm` accepts `bun` and `yarn` only to name what a workspace uses.
 
+**The `cd` line is quoted wherever the project is (SIG-1476).** It was quoted
+only in a workspace, so a standalone project under `My Projects` printed a line
+a shell splits. A path that is one plain word is printed bare, as before. The
+other commands in the summary hold only fixed words and a validated command
+name, and `<name>` in the other syntax's command is a placeholder.
+
 **Three names.** The package name may be scoped. The directory and the bin are
 it without the scope, and `--bin` changes the bin, which is asked about only
 when it would be `cli`. The bin names everything a user types or a file is
