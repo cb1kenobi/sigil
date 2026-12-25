@@ -43,7 +43,7 @@
     "@ttylabs/pty": "workspace:*",
     "@ttylabs/screenshot": "workspace:*",
     "@ttylabs/sigil": "workspace:*",
-    "oxc-parser": "0.163.0",
+    "oxc-parser": "0.164.0",
     "rolldown": "1.5.1"
   },
   "devDependencies": {
