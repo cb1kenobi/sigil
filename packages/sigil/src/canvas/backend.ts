@@ -799,21 +799,29 @@ export function createFullscreenCanvas(opts: FullscreenCanvasOptions = {}): Canv
   const claim = createClaim(
     terminal,
     () => {
-      // something else claimed the region. The alternate screen is this
-      // backend's and goes back with it, which is also what puts the evictor on
-      // a screen anybody can see
-      leave();
+      // something else claimed the region, `restore()` included. The alternate
+      // screen is this backend's and goes back with it, which is also what puts
+      // the evictor on a screen anybody can see
+      const left = leave();
       claim.finish();
+      // only off a screen this backend switched to: somebody else's alternate
+      // screen is still up, and a line written there is thrown away with it
+      if (left) {
+        flushHeld();
+      }
     },
     (text) => backend.write(text, 'stderr'),
     pause
   );
 
-  function leave(): void {
-    if (entered) {
-      entered = false;
-      terminal.leaveAltScreen();
+  /** Switches back, and says whether this backend was the one that had switched. */
+  function leave(): boolean {
+    if (!entered) {
+      return false;
     }
+    entered = false;
+    terminal.leaveAltScreen();
+    return true;
   }
 
   function flushHeld(): void {
@@ -931,6 +939,8 @@ export function createFullscreenCanvas(opts: FullscreenCanvasOptions = {}): Canv
       const line = text.endsWith('\n') ? text : `${text}\n`;
 
       if (!claim.active || !isLive()) {
+        // what is still held was written before this line, so it goes first
+        flushHeld();
         emit(terminal, crlfFor(terminal, line, to), to);
         return;
       }

@@ -366,6 +366,20 @@ the entry it belongs to.
   thought it had written is worse than one that arrives late, and the main screen
   is where its reader is. Unbounded on purpose: a cap that silently drops the
   start of a log is its own trap.
+- **Held lines are written when the backend leaves the alternate screen, whatever
+  made it leave (SIG-1507).** `stop()` did, and an eviction did not: a backend that
+  had lost the screen to another canvas, a live region or `Terminal.restore()`
+  kept its lines until its own `stop()`, while a `write()` after the eviction went
+  straight out, ahead of them -- and `stop()` under a second full-screen canvas
+  wrote them into that one's alternate screen, where they were lost. The eviction
+  handler writes them as soon as it has switched back, which is before the next
+  claimant has drawn or switched again. It does so only where this backend was the
+  one that switched: an alternate screen somebody else entered is still up, so the
+  lines wait, and `write()` puts what is held ahead of any line it sends straight
+  out. **Not covered:** a `write()` on an evicted backend while a second
+  full-screen canvas has the screen still goes straight into it and is lost, as it
+  did before. Holding it would take a way to ask the terminal whose screen is up,
+  and `Terminal` has none.
 - **The backends are replayed against a screen, and it is not `FakeTerminal`.**
   That model is canvas-relative -- every `apply()` starts from the canvas origin,
   which is the only thing the diff's output claims to know about -- and a
