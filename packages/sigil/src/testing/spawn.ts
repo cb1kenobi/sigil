@@ -340,7 +340,8 @@ export interface TerminalRun extends Promise<RanOnTerminal> {
    * Looks at the viewport and at the main buffer, so a full-screen app's frame
    * and an inline one's log both count. A string is matched as text, a regular
    * expression against the rows joined by newlines, always from the start of them,
-   * so a `g` or `y` pattern can be reused. Already showing, it resolves
+   * so a `g` or `y` pattern can be reused (`y` still matches only at the very
+   * start). Already showing, it resolves
    * at once.
    *
    * Rejects, with the screen in the message, when the program exits first or
