@@ -1,7 +1,7 @@
 import { walk } from '../src/build/walk.ts';
 import { spawnSync } from 'node:child_process';
-import { readdirSync, readFileSync } from 'node:fs';
-import { dirname, join, relative, resolve, sep } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseSync } from 'oxc-parser';
 import { describe, expect, it } from 'vitest';
@@ -56,6 +56,7 @@ describe('the CI scope', () => {
       'website/public/brand/sigil-lockup-dark.svg',
       'website/src/lib/site.ts',
       'website/src/content/home/hero-app.mjs',
+      'website/src/content/home/hero-data.mjs',
       'website/public/home/hero.cast',
     ]) {
       expect(scope([file])).toBe('packages=true\n');
@@ -82,7 +83,10 @@ describe('the CI scope', () => {
 
   it('should run the tests that read all of the website in the check job', () => {
     const workflow = readFileSync(resolve(root, '.github/workflows/test.yml'), 'utf8');
-    const job = workflow.slice(workflow.indexOf('\n  check:'), workflow.indexOf('\n  test:'));
+    // without its comments, so that a file a comment names is not one that runs
+    const job = workflow
+      .slice(workflow.indexOf('\n  check:'), workflow.indexOf('\n  test:'))
+      .replace(/^\s*#.*$/gmu, '');
 
     for (const [file, read] of Object.entries(READERS)) {
       if (read === 'check') {
@@ -100,7 +104,7 @@ describe('the CI scope', () => {
 });
 
 /**
- * What each package test file holds that can reach the website: the string
+ * What each file of the package and example tests holds that can reach the website: the string
  * literals that name `website` as a path segment or run `git ls-files`, read off
  * the syntax tree so that a comment or a sentence about the site is not one.
  *
@@ -111,7 +115,8 @@ describe('the CI scope', () => {
  * `check` job, or say here why a website change cannot break it.
  *
  * What this cannot see is a walk down from the repository root that neither
- * names the site nor asks git, or a path built from a literal already here.
+ * names the site nor asks git, a path built from a literal already here, or a
+ * helper outside those directories.
  */
 const READERS: Readonly<Record<string, 'check' | readonly string[]>> = {
   'packages/cli/test/agents-index.test.ts': 'check',
@@ -160,53 +165,57 @@ const REACHES = /(?:^|\/)website(?:\/|$)|\bls-files\b/u;
 
 function reaching(): Record<string, string[]> {
   const found: Record<string, string[]> = {};
+  // git's list and not a walk: other tests make and remove directories under
+  // their fixtures while this one runs
+  const listed = spawnSync(
+    'git',
+    [
+      'ls-files',
+      '-z',
+      '--cached',
+      '--others',
+      '--exclude-standard',
+      'packages/*/test/*',
+      'examples',
+    ],
+    { cwd: root, encoding: 'utf8', maxBuffer: 1 << 24 }
+  );
+  expect(listed.status, listed.stderr).toBe(0);
 
-  for (const pkg of readdirSync(join(root, 'packages'))) {
-    let names: string[];
-    try {
-      names = readdirSync(join(root, 'packages', pkg, 'test'), {
-        recursive: true,
-        encoding: 'utf8',
-      });
-    } catch {
+  for (const file of listed.stdout.split('\0')) {
+    const path = join(root, file);
+
+    // the index still lists a file deleted and not yet staged
+    if (
+      !/\.[cm]?[jt]sx?$/u.test(file) ||
+      path === fileURLToPath(import.meta.url) ||
+      !existsSync(path)
+    ) {
       continue;
     }
 
-    for (const name of names) {
-      const path = join(root, 'packages', pkg, 'test', name);
-      const file = relative(root, path).split(sep).join('/');
+    const source = readFileSync(path, 'utf8');
+    // parsing every test file would take most of a second
+    if (!/website|ls-files/u.test(source)) {
+      continue;
+    }
 
-      if (
-        !/\.[cm]?[jt]sx?$/u.test(file) ||
-        file.includes('/node_modules/') ||
-        path === fileURLToPath(import.meta.url)
-      ) {
-        continue;
+    const literals: string[] = [];
+    walk(parseSync(path, source).program, (node) => {
+      const value =
+        node.type === 'Literal'
+          ? node.value
+          : node.type === 'TemplateElement'
+            ? node.value.cooked
+            : undefined;
+      if (typeof value === 'string' && REACHES.test(value)) {
+        literals.push(value);
       }
+      return true;
+    });
 
-      const source = readFileSync(path, 'utf8');
-      // parsing every test file would take most of a second
-      if (!/website|ls-files/u.test(source)) {
-        continue;
-      }
-
-      const literals: string[] = [];
-      walk(parseSync(path, source).program, (node) => {
-        const value =
-          node.type === 'Literal'
-            ? node.value
-            : node.type === 'TemplateElement'
-              ? node.value.cooked
-              : undefined;
-        if (typeof value === 'string' && REACHES.test(value)) {
-          literals.push(value);
-        }
-        return true;
-      });
-
-      if (literals.length > 0) {
-        found[file] = literals.sort();
-      }
+    if (literals.length > 0) {
+      found[file] = literals.sort();
     }
   }
 

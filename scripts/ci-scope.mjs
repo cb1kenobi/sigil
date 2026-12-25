@@ -39,7 +39,7 @@ export const PACKAGE_READS = [
   // `agents.test.ts` checks the site's address against what `sigil new` writes.
   'website/src/lib/site.ts',
   // `recordings.test.ts` runs the home page's app and compares its recording.
-  'website/src/content/home/hero-app.mjs',
+  'website/src/content/home/',
   'website/public/home/hero.cast',
 ];
 
