@@ -14,6 +14,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -592,6 +593,57 @@ describe('the command, end to end', () => {
 
     expect(result.status).toBe(0);
     expect(existsSync(join(root, 'ui', 'spinner.ts'))).toBe(true);
+  });
+
+  it('should refuse a components that climbs out of the app, and obey a typed --dir', () => {
+    // SIG-1505: the file is the repository's and --yes writes unasked
+    const climbed = `${root}-climbed`;
+    writeFileSync(
+      join(root, CONFIG_FILE),
+      JSON.stringify({ components: `../${basename(climbed)}` })
+    );
+
+    try {
+      const result = run('add', 'spinner', '--yes');
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('"components" must name a directory inside the app');
+      expect(existsSync(climbed)).toBe(false);
+
+      expect(run('add', 'spinner', '--dir', climbed, '--yes').status).toBe(0);
+      expect(existsSync(join(climbed, 'spinner.ts'))).toBe(true);
+    } finally {
+      rmSync(climbed, { force: true, recursive: true });
+    }
+  });
+
+  it('should refuse a components that a link takes out of the app', () => {
+    const outside = mkdtempSync(join(tmpdir(), 'sigil-add-linked-'));
+    // a junction, which Windows makes without privileges
+    symlinkSync(outside, join(root, 'linked'), 'junction');
+
+    try {
+      for (const components of ['linked', 'linked/ui']) {
+        writeFileSync(join(root, CONFIG_FILE), JSON.stringify({ components }));
+        const result = run('add', 'spinner', '--yes');
+        expect(result.status, components).toBe(1);
+        expect(result.stderr).toContain('on disk, which is outside it');
+      }
+      expect(readdirSync(outside)).toEqual([]);
+
+      expect(run('add', 'spinner', '--dir', 'linked', '--yes').status).toBe(0);
+      expect(existsSync(join(outside, 'spinner.ts'))).toBe(true);
+    } finally {
+      rmSync(outside, { force: true, recursive: true });
+    }
+  });
+
+  it('should write to a components link that stays inside the app', () => {
+    mkdirSync(join(root, 'real'));
+    symlinkSync(join(root, 'real'), join(root, 'linked'), 'junction');
+    writeFileSync(join(root, CONFIG_FILE), JSON.stringify({ components: 'linked' }));
+
+    expect(run('add', 'spinner', '--yes').status).toBe(0);
+    expect(existsSync(join(root, 'real', 'spinner.ts'))).toBe(true);
   });
 
   it('should say where it decided to put things', () => {

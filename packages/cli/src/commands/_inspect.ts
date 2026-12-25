@@ -69,7 +69,14 @@ import {
   type ShakenStyles,
   type TypeCheckResult,
 } from '../build/index.ts';
-import { CONFIG_FILES, readSigilConfig, type PackageConfig, type SigilConfig } from '../config.ts';
+import {
+  CONFIG_FILES,
+  configFile,
+  readSigilConfig,
+  type PackageConfig,
+  type SigilConfig,
+} from '../config.ts';
+import { readConfig } from '../registry/index.ts';
 import { plainText, reportLevel, writeDiagnostics, writeNote, writeSummary } from '../report.ts';
 import { SITE_URL } from '../scaffold/agents.ts';
 import { word } from '../shell.ts';
@@ -378,7 +385,8 @@ export function assertBuildable(found: Inspection, bin: string | undefined): voi
  * and a platform, which `sigil package` asks `parseSpec()` and `parseTarget()`,
  * and whether `updateCheck` can be baked, which `build` and `package` ask
  * `bakedUpdateCheck()`; those are asked here, by the same functions, so a file
- * either would refuse for them is one `check` refuses.
+ * either would refuse for them is one `check` refuses. The same for where
+ * `components` leads, which `sigil add` asks `readConfig()`.
  *
  * And the output directories are asked of `assertCleanable()`, with what `build`
  * and `package` do when they are given no flags: `build.out` and `package.out`
@@ -475,6 +483,13 @@ export function checkConfig(found: Inspection): Diagnostic[] {
           severity: 'error',
         });
       }
+    }
+
+    // a `components` that a link takes out of the app, which `add` refuses
+    try {
+      readConfig(root);
+    } catch (e: unknown) {
+      refused.push({ file: configFile(root), message: (e as Error).message, severity: 'error' });
     }
 
     return [...unsettled, ...refused, ...unusedCompileCache(root, config)];
@@ -632,17 +647,6 @@ export function createNotes(): Notes {
       }
     },
   };
-}
-
-/**
- * The `sigil.json` that was read, which is whichever of the two names is there;
- * with both there it is the first, and the message says which two.
- *
- * @param root - The app's root.
- * @returns Its path.
- */
-export function configFile(root: string): string {
-  return join(root, CONFIG_FILES.find((name) => existsSync(join(root, name))) ?? CONFIG_FILES[0]);
 }
 
 /**

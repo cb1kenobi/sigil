@@ -5279,8 +5279,9 @@ other is refused with numbers.
   indistinguishable from no flag (the rule in the flag table of the guide), so
   it does not override a file that points outside and is refused, which is why
   the message suggests `--out ./dist`; and
-  `reference.out`, `reference.snapshot` and `components` are writes rather
-  than removals and are not held to it. Pinned in `test/out-inside-app.test.ts`.
+  `reference.out` and `reference.snapshot` are writes rather than removals and
+  are not held to it (`components` is, for its own reason, SIG-1505). Pinned in
+  `test/out-inside-app.test.ts`.
 
 - **`sigil build` empties its output directory, and refuses the one that would
   hurt.** A build that leaves the last one behind publishes the union of every
@@ -7557,6 +7558,20 @@ still from the app's root rather than the working directory. It is something
 the user typed, the reading SIG-251 and SIG-1399 already give a flag.
 `components` in `sigil.json` still may not be absolute, since a file is not
 somebody typing and it is read on every machine.
+
+**`components` may not leave the app, and `--dir` may (SIG-1505).** A
+repository's `"components": "../climbed"` made `sigil add spinner --yes` write
+beside the app, unasked. It is the split SIG-1399 makes for `out`: a value the
+file holds is held to the app, one somebody types is obeyed. A path that climbs
+out is refused by `readSigilConfig()`, where an absolute one is, so `build` and
+`package` refuse the file too, as they do an absolute one; `src/../ui` and the
+app itself are inside. Where a link leads is asked by `readConfig()` with
+`landsAt()`, which only `add` and `check` call: a build does not write there, so
+a linked directory must not fail one. A workspace that shares components with a
+sibling package, by path or by link, passes `--dir`. Not covered: a link below
+the components directory, or a destination file that is a link, is written
+through; the copy itself asks no real path. A dangling link at a destination
+file needs no `--force` either, since `existsSync()` reads it as no file there.
 
 ### `sigil package`: a binary, and which runtime is inside it
 

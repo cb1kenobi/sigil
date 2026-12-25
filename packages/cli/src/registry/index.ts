@@ -29,14 +29,14 @@
  * cascade cannot reach.
  */
 
-import { displayPath, isFile } from '../build/index.ts';
-import { readSigilConfig } from '../config.ts';
+import { displayPath, isFile, landsAt } from '../build/index.ts';
+import { configFile, readSigilConfig } from '../config.ts';
 import { CLIError, errorMessage } from '@ttylabs/sigil';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { isInside } from '@ttylabs/sigil/paths';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 
 /**
  * Whether a value is a JSON object: not `null`, which `typeof` calls one, and
@@ -153,6 +153,8 @@ export function findAppRoot(cwd: string): string {
  *
  * @param root - The app root.
  * @returns The configured or conventional directory, and which it was.
+ * @throws If the configured one is a link, or goes through one, that leads
+ *   outside the app (SIG-1505).
  */
 export function readConfig(root: string): AddConfig {
   // through `readSigilConfig()` rather than reading the file again: one file
@@ -161,6 +163,19 @@ export function readConfig(root: string): AddConfig {
   const { components } = readSigilConfig(root);
 
   if (components !== undefined) {
+    // the reader has judged the path as written, and this asks where it leads,
+    // which is what `sigil.json`'s `build.out` is held to as well (SIG-1399).
+    // Both ends are real paths, so an app reached through a link is inside itself
+    const app = landsAt(root);
+    const lands = landsAt(join(root, components));
+
+    if (relative(app, lands) !== '' && !isInside(app, lands)) {
+      throw new CLIError(
+        `"components" in ${basename(configFile(root))} must name a directory inside the app, and "${escapeControls(components)}" is ${escapeControls(displayPath(lands))} on disk, which is outside it; ` +
+          `to write there, pass --dir to sigil add.`
+      );
+    }
+
     return { components, declared: true };
   }
 

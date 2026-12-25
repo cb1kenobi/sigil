@@ -247,6 +247,25 @@ describe('sigil over a sigil.json that sends the output outside the app', () => 
     expect(existsSync(keep)).toBe(true);
   }, 60_000);
 
+  it('should make sigil check report a components outside the app', async () => {
+    const { app } = setup({ components: 'OUTSIDE' });
+
+    const said = await sigil('check', app);
+
+    expect(said).toContain('"components" must name a directory inside the app');
+    expect(process.exitCode).toBe(1);
+  }, 60_000);
+
+  it('should make sigil check report a components that links out of the app', async () => {
+    const { app, outside } = setup({ components: 'linked' });
+    link(outside, join(app, 'linked'));
+
+    const said = await sigil('check', app);
+
+    expect(said).toContain('"components" in sigil.json must name a directory inside the app');
+    expect(process.exitCode).toBe(1);
+  }, 60_000);
+
   it('should build where a typed --out says, over the file', async () => {
     const { app, outside } = setup({ build: { out: 'OUTSIDE' } });
     const flagged = tempDir('sigil-out-inside-flag-');
