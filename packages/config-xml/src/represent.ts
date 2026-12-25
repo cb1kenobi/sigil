@@ -283,7 +283,9 @@ function look(
   // review round 1
   // not asked of an item, which is at the list's own path
   if (where !== '' && !inList && multiple.has(pathKey(path)) && !Array.isArray(value)) {
-    return at(`"${where}" is declared multiple, so XML cannot hold a value that is not a list`);
+    return at(
+      `"${path.join('.')}" is declared multiple, so XML cannot hold a value that is not a list`
+    );
   }
 
   if (typeof value !== 'object' || value === null) {

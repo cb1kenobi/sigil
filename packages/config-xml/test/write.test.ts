@@ -669,7 +669,7 @@ describe('writing', () => {
     it('should refuse a scalar at the nested list', () => {
       const { path, store } = over(two, schema);
       expect(() => store.writeSync({ a: '1', plugin: [{ tags: 'x' }, { tags: ['y'] }] })).toThrow(
-        /"plugin\.0\.tags" is declared multiple.*not a list/
+        /"plugin\.tags" is declared multiple.*not a list \(at "plugin\.0\.tags"\)/
       );
       expect(read(path)).toBe(two);
     });
