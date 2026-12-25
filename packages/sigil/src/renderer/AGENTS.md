@@ -830,7 +830,10 @@ the entry it belongs to.
   a row left reading a position the failed pass never placed it at paints the
   wrong number at the old spot. Its `fallback` is inside the rollback too -- built
   after `rows` was committed, it was the one branch outside it, and with the list
-  already empty `each()` never changes again and the effect never retries.
+  already empty `each()` never changes again and the effect never retries. And it
+  is **built before any row is removed** (SIG-1468): a rollback cannot put a
+  disposed row back, so inside it but after the removals, a `fallback` that threw
+  left the box empty.
 - **A cleanup written inside an effect body is raised, not collected.** The
   owner tree collects what a teardown threw, because one failing cleanup must not
   leave the rest of it undone -- and the composite the _signals_ layer holds is
@@ -2799,6 +2802,25 @@ looks like a choice and is a constraint.
   refused: `onMount()` queues a callback that runs under the component's owner
   after the frame, and an owner taken off its parent would not dispose what that
   callback starts.
+- **A disposed owner that is still held keeps earlier-built siblings in memory,
+  and that is a known limit (SIG-1469).** The `prevSibling` link above is frozen
+  when the node is taken out, so a reference to a dead owner reaches the nearest
+  sibling built before it that was still in the list then, from that one the
+  nearest still there when _it_ was taken out, and so on, however many of them
+  are disposed later. How much that is follows the order of disposal: disposing
+  a whole tree goes last-built first, so holding the last of a hundred rows keeps
+  the other ninety-nine, while rows dropped oldest first leave nothing behind.
+  What stays is the owner objects and what a context scope holds (the value
+  `provideContext()` set), not their cleanups or their effects. The owner's
+  `parent` is kept too, so a held owner deeper in a dead branch keeps each
+  ancestor and each ancestor's chain. It needs somebody to hold the owner, which
+  in practice is a `getOwner()` captured for a later `runWithOwner()`: an app
+  drops the reference in the `onCleanup()` of the component that captured it,
+  and does nothing with it afterwards. The link stays because a disposal walk, or
+  a cleanup that disposes siblings, can be standing on a removed node and goes on
+  through it, and nothing records whether a walk is under way. `nextSibling` is
+  cleared because nothing reads it, and keeping it made a list that appends one
+  row as it drops the oldest grow without end.
 - **The framework's own components keep their names in the package that ships.**
   The build minifies, so `For` in `dist/` was `<B>` and `Show` `<R>` in a path.
   `tsdown.config.ts` passes `COMPONENT_NAMES` -- every capitalized exported function in
