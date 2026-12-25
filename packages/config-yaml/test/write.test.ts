@@ -676,3 +676,83 @@ describe('a non-object root with a claim (SIG-1462)', () => {
     expect(read(path)).toBe(source);
   });
 });
+
+describe('a dotted or empty key is not a nested path or the root (SIG-1457)', () => {
+  /** Writes what the file holds, changed. */
+  const change = (path: string, edit: (value: any) => void): void => {
+    const value = yaml(path).readSync().value as Record<string, unknown>;
+    edit(value);
+    yaml(path).writeSync(value);
+  };
+
+  it('should keep the tag of a nested key that a dotted key is spelled like', () => {
+    // the two shared one entry and the later one won, so the write went through
+    // and left a file the next read refused
+    const source = 'a:\n  b: !!int 5\n"a.b": !!bool true\n';
+    const path = file(source);
+    expect(() =>
+      change(path, (v) => {
+        v.a.b = false;
+      })
+    ).toThrow(/"a\.b" in .* carries the tag .*int on line 2/);
+    expect(read(path)).toBe(source);
+  });
+
+  it("should not take an empty key's anchor for the document's", () => {
+    const path = file('"": &k v\nother: *k\nkeep: 1\n');
+    change(path, (v) => {
+      v.keep = 2;
+    });
+    expect(read(path)).toBe('"": &k v\nother: *k\nkeep: 2\n');
+  });
+
+  it('should not take a dotted key for a child of the section before the dot', () => {
+    const path = file('a:\n  p: 1\n"a.b": &k v\nother: *k\n');
+    change(path, (v) => {
+      delete v.a;
+    });
+    expect(read(path)).toBe('"a.b": &k v\nother: *k\n');
+  });
+});
+
+describe("an aliased anchor on a merge key's value (SIG-1458)", () => {
+  // the walk skipped the merge pair, so the write reached `yaml`, which threw
+  // `Unresolved alias` naming neither file nor path
+  const cases: [string, string, number][] = [
+    ['the merge source itself', 'c:\n  <<: &src\n    p: 1\n  q: 2\nother: *src\n', 3],
+    ['inside the merge source', 'c:\n  <<:\n    p: &src 1\n  q: 2\nother: *src\n', 3],
+    ['one of a list of sources', 'c:\n  <<: [&src { p: 1 }]\n  q: 2\nother: *src\n', 2],
+    ['under a section', 'c:\n  d:\n    <<: &src { p: 1 }\n    q: 2\nother: *src\n', 3],
+  ];
+
+  it.each(cases)('should refuse removing a section holding %s', (_, source, line) => {
+    const path = file(source);
+    const value = yaml(path).readSync().value as Record<string, unknown>;
+    delete value.c;
+    expect(() => yaml(path).writeSync(value)).toThrow(
+      new RegExp(`^Cannot remove "c" from .*: .*an anchor another node aliases, on line ${line}$`)
+    );
+    expect(read(path)).toBe(source);
+  });
+
+  it('should refuse replacing such a section with a scalar', () => {
+    const source = cases[0]![1];
+    const path = file(source);
+    const value = yaml(path).readSync().value as Record<string, unknown>;
+    expect(() => yaml(path).writeSync({ ...value, c: 1 })).toThrow(
+      /^Cannot write "c" in .*merge key in it holds an anchor/
+    );
+    expect(read(path)).toBe(source);
+  });
+
+  it('should still write beside the merge, and over a key it gives', () => {
+    const path = file('c:\n  <<: &src\n    p: 1\n  q: 2\nother: *src\nkeep: 1\n');
+    const value = yaml(path).readSync().value as { c: Record<string, number>; keep: number };
+    value.c.p = 9;
+    value.c.q = 3;
+    value.keep = 2;
+    yaml(path).writeSync(value);
+    expect(read(path)).toBe('c:\n  <<: &src\n    p: 1\n  q: 3\n  p: 9\nother: *src\nkeep: 2\n');
+    expect(yaml(path).readSync().value).toStrictEqual(value);
+  });
+});

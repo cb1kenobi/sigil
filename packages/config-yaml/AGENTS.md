@@ -275,6 +275,19 @@ reimplemented.
   it also reads. The surprise, a key that used to track `base` and now does not,
   is what a `set()` on that path asks for.
 
+- **A fence is looked up by its segments, never by the dotted spelling
+  (SIG-1457).** A key may hold a dot or be empty, so `a.b` is also the single key
+  `"a.b"` and `""` is also the root. Sharing one entry, the later pair in the file
+  won: a `!!bool` tag on `"a.b"` hid the `!!int` on `a` then `b`, and the save
+  wrote a file the next read refused. The dotted spelling is for a message. The
+  XML and JSON stores record nothing by path, so neither has the same maps.
+
+- **An aliased anchor on or inside a merge key's value fences its map
+  (SIG-1458).** The merge pair has no path, so it is recorded on the map that
+  holds it, and only an edit of that map or an ancestor meets it: a set or an add
+  beside the merge leaves the anchor where it is. Refused rather than kept, since
+  keeping it would mean moving the anchored node to the alias.
+
 - **Every edit is checked before any is applied**, which is `Show`'s own rule:
   build first and touch nothing until there is something to put there, because
   that is the only order where a failure needs no undo. A refusal part way
