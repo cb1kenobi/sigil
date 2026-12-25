@@ -1400,6 +1400,122 @@ describe('what it tells its listeners', () => {
   });
 });
 
+describe('a listener that throws', () => {
+  /** A listener that fails the way a broken app's would. */
+  function fail(): never {
+    throw new Error('boom');
+  }
+
+  it.each([
+    ['title', 'BEL-ended', '\x1b]2;hi\x07'],
+    ['title', 'ST-ended', '\x1b]2;hi\x1b\\'],
+    ['bell', 'on its own', '\x07'],
+    ['bell', 'inside an escape sequence', '\x1b\x07[m'],
+    ['bell', 'inside a control sequence', '\x1b[2\x07m'],
+    ['reply', 'a position report', '\x1b[6n'],
+    ['change', 'a write', ''],
+  ] as const)(
+    'should not stop the vt emulator parsing when a %s listener throws (%s)',
+    (event, _, sequence) => {
+      const vt = make(20, 3);
+      const off = vt.on(event, fail);
+
+      expect(() => vt.write(`a${sequence}b`)).toThrow('boom');
+      off();
+      vt.write('c\r\nd');
+
+      // the rest of the chunk included, each byte once
+      expect(rows(vt)).toEqual(['abc', 'd', '']);
+    }
+  );
+
+  it('should finish a sequence cut by the chunk a title listener threw in', () => {
+    const vt = make(20, 3);
+    vt.on('title', fail);
+
+    expect(() => vt.write('\x1b]2;hi\x07\x1b[2;')).toThrow('boom');
+    vt.write('3Hx');
+
+    expect(rows(vt)).toEqual(['', '  x', '']);
+  });
+
+  it.each([
+    ['ESC c', (vt: Emulator) => vt.write('\x1bc')],
+    ['reset()', (vt: Emulator) => vt.reset()],
+  ])('should finish a full reset by %s when the title listener throws', (_, reset) => {
+    const vt = make(20, 3);
+    vt.write('\x1b]2;hi\x07old');
+    let changes = 0;
+    vt.on('change', () => changes++);
+    vt.on('title', fail);
+    const before = vt.version;
+
+    expect(() => reset(vt)).toThrow('boom');
+    expect(rows(vt)).toEqual(['', '', '']);
+    expect(vt.title).toBe('');
+    expect(vt.version).toBe(before + 1);
+    expect(changes).toBe(1);
+  });
+
+  it.each([
+    ['resize()', (vt: Emulator) => vt.resize(30, 3), [30, 1]],
+    ['clearScrollback()', (vt: Emulator) => vt.clearScrollback(), [20, 0]],
+  ])('should throw out of %s, after the call is done', (_, call, size) => {
+    const vt = make(20, 3);
+    vt.write('1\r\n2\r\n3\r\n4');
+    const off = vt.on('change', fail);
+
+    expect(() => call(vt)).toThrow('boom');
+    off();
+    expect([vt.cols, vt.scrollbackLength]).toEqual(size);
+    // the failure was thrown once and is not kept for the next call
+    expect(() => vt.write('x')).not.toThrow();
+  });
+
+  it('should call the listeners after it, and throw the first failure', () => {
+    const vt = make(20, 3);
+    const replies: string[] = [];
+    vt.on('reply', fail);
+    vt.on('reply', (data) => replies.push(data));
+    vt.on('change', () => {
+      throw new Error('later');
+    });
+
+    expect(() => vt.write('\x1b[5n\x1b[5n')).toThrow('boom');
+    expect(replies).toEqual(['\x1b[0n', '\x1b[0n']);
+  });
+
+  it.each([
+    ['title', 'BEL-ended', '\x1b]2;hi\x07'],
+    ['title', 'ST-ended', '\x1b]2;hi\x1b\\'],
+    ['reply', 'a status report', '\x1b[5n'],
+  ] as const)(
+    'should read what a %s listener writes back in as text, not as the sequence (%s)',
+    (event, _, sequence) => {
+      const vt = make(20, 3);
+      vt.on(event, () => vt.write('echo'));
+      vt.write(`a${sequence}b`);
+
+      expect(rows(vt)).toEqual(['aechob', '', '']);
+    }
+  );
+
+  it('should keep its failure through a listener that writes back in', () => {
+    const vt = make(20, 3);
+    vt.on('title', fail);
+    let echoed = false;
+    vt.on('bell', () => {
+      vt.write('echo');
+      echoed = true;
+    });
+
+    expect(() => vt.write('\x1b]2;hi\x07\x07')).toThrow('boom');
+    // the write made inside did not raise what the one around it was holding
+    expect(echoed).toBe(true);
+    expect(rows(vt)).toEqual(['echo', '', '']);
+  });
+});
+
 describe('the Kitty keyboard protocol', () => {
   /** An emulator that collects what it says back. */
   function ask(): { replies: string[]; vt: Emulator } {
