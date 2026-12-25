@@ -1,5 +1,6 @@
 import debug from '../../debug/index.js';
 import { MOUNT_CHAIN, MOUNTED, mountChains } from '../../extensions/chain.js';
+import { gatedOff } from '../../features/slot.js';
 import {
   type AnyCommand,
   Command,
@@ -545,37 +546,56 @@ function addSiblings(
     : typeof declared === 'object'
       ? Object.values(declared!)
       : [declared];
-  const found = new Set<InternalCommand>();
   const source = (cmd: InternalCommand) => cmd[Internal].dir ?? cmd[Internal].path;
   // a built app's walked command has a `load` and no file to name
   const described = (cmd: InternalCommand) =>
     escapeControls(source(cmd) ?? 'one built into the app');
+  // the ones handed over built, which is how what a walk found arrives, gathered before
+  // any is registered: an object lists integer keys first, wherever they were declared
+  const walked = new Map<string, InternalCommand>();
+  const each = built.flatMap((group, i) =>
+    group.map((sibling) => ({ entry: entries[i], sibling }))
+  );
 
-  for (const [i, group] of built.entries()) {
-    const entry = entries[i];
-    for (const sibling of group) {
-      if (entry === sibling && !sibling[Internal].extension) {
-        found.add(sibling);
-      } else {
-        const held = found.size ? commands.get(sibling.name) : undefined;
-        if (held && found.has(held)) {
-          if (typeof entry !== 'string') {
-            // replaced whole, or the walked command's aliases would go on reaching
-            // the one that took its name
-            commands.remove(held);
-          } else if (source(held) === source(sibling)) {
-            continue;
-          } else {
-            throw diagnostic(
-              Error,
-              'SIGIL_COMMAND_NAME_TAKEN',
-              `Two commands are named "${escapeControls(sibling.name)}": ${described(held)} and ${described(sibling)}, so remove or rename one of the two`
-            );
-          }
-        }
-      }
-      commands.add(sibling);
+  for (const { entry, sibling } of each) {
+    if (entry === sibling && !sibling[Internal].extension) {
+      walked.set(sibling.name, sibling);
     }
+  }
+
+  // a walked command a declaration names is left out, not registered and then removed, so
+  // that a spelling it shares with a walked sibling stays that sibling's. One whose
+  // replacement is gated off stays
+  const replaced = new Set<string>();
+  for (const { entry, sibling } of walked.size ? each : []) {
+    const { feature, name } = sibling;
+    if (
+      entry !== sibling &&
+      typeof entry !== 'string' &&
+      walked.has(name) &&
+      !gatedOff(feature, () => `the "${escapeControls(name)}" command`)
+    ) {
+      replaced.add(name);
+    }
+  }
+
+  for (const { entry, sibling } of each) {
+    const held = walked.get(sibling.name);
+    if (held === sibling) {
+      if (replaced.has(sibling.name)) {
+        continue;
+      }
+    } else if (held && typeof entry === 'string') {
+      if (source(held) === source(sibling)) {
+        continue;
+      }
+      throw diagnostic(
+        Error,
+        'SIGIL_COMMAND_NAME_TAKEN',
+        `Two commands are named "${escapeControls(sibling.name)}": ${described(held)} and ${described(sibling)}, so remove or rename one of the two`
+      );
+    }
+    commands.add(sibling);
   }
 }
 

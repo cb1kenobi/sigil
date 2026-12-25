@@ -883,6 +883,37 @@ describe('filesystem routing', () => {
       await expect(run(dir, 'db', 'm')).rejects.toThrow(/Unexpected argument "m"/);
     });
 
+    it('should keep the walked command when the one that would replace it is gated off', async () => {
+      const dir = app("[{ name: 'migrate', feature: 'beta', run() { return 'own'; } }]");
+      const result = await parse({
+        argv: ['db', 'migrate'],
+        schema: { commands: dir, features: { beta: {} } },
+      });
+      expect((result.cmd!.run as () => unknown)()).to.equal('walked');
+    });
+
+    it.each([
+      ['a list', "[{ name: 'seed', run() {} }]"],
+      ['a map', '{ seed: { run() {} } }'],
+    ])(
+      "should leave a walked sibling's alias to it when %s replaces the other",
+      async (_shape, own) => {
+        // `seed` registers after `migrate` and so wins the shared alias until it is replaced
+        const dir = app(own);
+        writeFileSync(path.join(dir, 'db', 'seed.mjs'), 'export default { run() {} };\n');
+        writeFileSync(
+          path.join(dir, 'db', 'commands.json'),
+          JSON.stringify({ migrate: { alias: ['go'] }, seed: { alias: ['go'] } })
+        );
+        expect(await run(dir, 'db', 'go')).to.equal('walked');
+      }
+    );
+
+    it('should replace a walked command from a key an object lists first', async () => {
+      const dir = app("{ '0': { name: 'migrate', run() { return 'own'; } } }");
+      expect(await run(dir, 'db', 'migrate')).to.equal('own');
+    });
+
     it('should refuse an alias of the module that is the name of a walked command', async () => {
       const dir = app("[{ name: 'status, migrate', run() {} }]");
       await expect(run(dir, 'db', 'migrate')).rejects.toThrow(/is the name of a sibling command/);

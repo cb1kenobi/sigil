@@ -2384,7 +2384,9 @@ resolution.
   replaced the walk, so `db/migrate.js` was an unexpected argument. `withWalked()`
   appends a list or a path to the walked commands, which go first and as the
   commands they already are. A command the module names (a map key, or an inline
-  declaration in a list) replaces the walked one, as a key always did, and takes its walked aliases with it; a path that
+  declaration in a list) replaces the walked one, as a key always did, and the walked
+  one, its aliases included, is never registered, unless the replacement is gated off
+  in a list; a path that
   brings a **different file** of the same name throws `SIGIL_COMMAND_NAME_TAKEN`,
   as two routes do; the walked file listed again is skipped, so an index listing
   its siblings keeps running and keeps what `commands.json` said. That check is in
