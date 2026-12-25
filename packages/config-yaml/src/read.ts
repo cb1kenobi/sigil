@@ -288,11 +288,12 @@ export function assertReadable(doc: Document, read: ReadShape): void {
   }
 
   let fault: string | undefined;
-  // the anchors `visit()` has passed, each with whether it is on a merge key,
-  // which is document order -- so an alias whose source is not in here yet
-  // points **forward**. YAML requires an anchor to be defined before the alias
-  // that refers to it, and `yaml` reports nothing about one: `doc.errors` is empty, and `toJS()` and `toString()`
-  // each throw `Unresolved alias` with nothing a reader can act on
+  // the anchors `visit()` has passed, in document order, each with whether it
+  // is on a merge key. An alias whose source is not in here yet points
+  // **forward**: YAML requires an anchor to be defined before the alias that
+  // refers to it, and `yaml` reports nothing about one. `doc.errors` is empty,
+  // and `toJS()` and `toString()` each throw `Unresolved alias` with nothing a
+  // reader can act on
   const anchors = new Map<string, boolean>();
 
   const anchorOf = (node: Node): void => {

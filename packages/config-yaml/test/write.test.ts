@@ -916,12 +916,12 @@ describe('deleting a key that overrides a merged one brought the merged one back
 
 describe('one object held twice was saved as an anchor, which the next save refused (SIG-1493)', () => {
   const shared = { p: 1 };
-  const nan = { toJSON: () => shared };
+  const answers = { toJSON: () => shared };
 
   it.each([
     ['two new keys of a new mapping', { a: 1, x: { l: shared, r: shared } }, ['x', 'r']],
     ['a list', { a: 1, x: [shared, shared] }, ['x', 1]],
-    ['one object answered by two toJSON', { a: 1, x: { l: nan, r: nan } }, ['x', 'r']],
+    ['one object answered by two toJSON', { a: 1, x: { l: answers, r: answers } }, ['x', 'r']],
   ])('should write plain copies for %s, and save again', (_name, value, at) => {
     for (const path of [absent(), file('a: 0\n'), file('a: 0\nx: null\n'), file('')]) {
       const store = yaml(path);
