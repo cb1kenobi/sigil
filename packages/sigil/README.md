@@ -11614,6 +11614,7 @@ horizontal, three leaving the left to match the right.
 ```js
 declare({ padding: '1 2' }).paddingLeft; // 2
 declare({ flex: '1' }).flexGrow; // 1, shrink 1, basis 0 -- as in CSS
+declare({ flex: '0 0 10' }).flexBasis; // 10 cells, the same as 10ch
 declare({ border: 'red' }).borderStyle; // 'single'
 ```
 
