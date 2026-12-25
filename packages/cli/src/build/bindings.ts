@@ -25,6 +25,7 @@ import {
   flatten,
   lastPlain,
   literalOf,
+  literalString,
   mayCarry,
   objectLiteral,
   outermostWhere,
@@ -735,6 +736,30 @@ function holdsReadObject(member: Property): boolean {
     unwrapShallow(value).type === 'ArrayExpression' ||
     (key === 'commands' ? objectLiteral(value) : literalOf(value, false)) !== undefined
   );
+}
+
+/**
+ * The string a module-scope `const` holds, when the binding is the only one of its
+ * name. A string cannot be changed, so an exported one is read too.
+ *
+ * @param parsed - The module.
+ * @param name - The binding.
+ * @returns The string, or `undefined` where the name is not such a const.
+ */
+export function constString(parsed: ParsedModule, name: string): string | undefined {
+  if (bindingSites(parsed).get(name) !== 1) {
+    return undefined;
+  }
+
+  const declarator = parsed.program.body
+    .flatMap((node) => {
+      const declaration = node.type === 'ExportNamedDeclaration' ? node.declaration : node;
+      return declaration?.type === 'VariableDeclaration' && declaration.kind === 'const'
+        ? declaration.declarations
+        : [];
+    })
+    .find((each) => each.id.type === 'Identifier' && each.id.name === name);
+  return declarator?.init ? literalString(declarator.init) : undefined;
 }
 
 /**

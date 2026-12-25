@@ -702,6 +702,11 @@ from. The schema the app hands `main()` is the exception, because there is no
 file to be relative to — a path there resolves from the working directory, so
 pass an absolute one, built from `import.meta.url`.
 
+A built app has no file for a command module either, so `sigil build` and
+`sigil check` refuse a relative path in one's `commands`. In an app you build,
+declare the command with a `load` that imports its module, or make the command a
+directory, with that module as its `index`, so that its subcommands are walked.
+
 Only the placeholder sees the name string, so the aliases and help label parsed
 from it are carried onto the loaded command, and they are the only ones help
 publishes: see below. An `alias` the module declares is merged in, but it cannot

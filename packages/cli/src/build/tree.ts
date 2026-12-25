@@ -43,7 +43,7 @@
  * built `mycli --help` walks a literal and imports nothing.
  */
 
-import { sealedResolver, spellingIn } from './bindings.ts';
+import { constString, sealedResolver, spellingIn } from './bindings.ts';
 import type { Diagnostic } from './diagnostic.ts';
 import { defaultObject, factsOf, type CommandFacts, type RoutedBy } from './extract.ts';
 import {
@@ -54,7 +54,7 @@ import {
   objectLiteral,
   propertyKey,
 } from './literals.ts';
-import { locate, parseModule } from './parse-module.ts';
+import { locate, parseModule, type ParsedModule } from './parse-module.ts';
 import { CLIError } from '@ttylabs/sigil';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
 import {
@@ -366,6 +366,9 @@ function resolve(
   // `route.desc` is the manifest's, or the `commands.json` entry's where the
   // manifest has none -- `readRoutes()` settled which
   if (route.kind === 'package') {
+    if (facts) {
+      refusePackagePaths(route.path, route.name, diagnostics);
+    }
     return {
       commands: [],
       ...described(route, {}),
@@ -379,7 +382,9 @@ function resolve(
     commands: [],
     ...described(
       route,
-      read(route.path, walkedBy(route, file, false), diagnostics, facts, route.desc !== undefined)
+      read(route.path, walkedBy(route, file, false), diagnostics, facts, route.desc !== undefined, {
+        name: route.name,
+      })
     ),
     kind: route.kind,
     module: route.path,
@@ -419,10 +424,6 @@ export function resolveDirectory(
   warnManifest(inside, diagnostics);
   // a key's name string may carry aliases, and a message says the name, as the runtime does
   const { name } = parseName(route.name);
-  if (facts && inside.index) {
-    refuseIndexPaths(inside, inside.index, name, diagnostics);
-  }
-
   // the directory is described in its *parent's* file, under its own name --
   // its own file describes what is inside it
   return {
@@ -432,14 +433,13 @@ export function resolveDirectory(
     ...described(
       route,
       inside.index
-        ? read(
-            inside.index,
-            routedBy(inside.index),
-            diagnostics,
-            facts,
-            route.desc !== undefined,
-            inside.routes.length > 0 ? name : undefined
-          )
+        ? read(inside.index, routedBy(inside.index), diagnostics, facts, route.desc !== undefined, {
+            name,
+            walked: new Set(
+              inside.routes.filter((child) => child.kind === 'module').map((child) => child.path)
+            ),
+            withRoutes: inside.routes.length > 0,
+          })
         : {}
     ),
     kind: route.kind,
@@ -449,44 +449,48 @@ export function resolveDirectory(
 }
 
 /**
- * Refuses a relative path that a directory's `index` module gives in its
- * `commands` (SIG-1488).
+ * Refuses a relative path that a command module gives in its `commands`
+ * (SIG-1488, SIG-1512).
  *
  * From source it is relative to the module. A bundle has no such file, so the
- * built app failed on the command it names, and on every subcommand of the
- * directory where it is a path to a directory of them. One spelling does work
- * built and is left alone: a string of the module's `commands`, alone or in a
- * list, naming a module the walk already found, which the runtime skips
- * (SIG-1460). Only what is written literally is judged.
+ * built app failed on the command it names, and, for a directory's `index`, on
+ * every subcommand of the directory where it is a path to a directory of them.
+ * One spelling does work built and is left alone: a string of an `index`
+ * module's `commands`, alone or in a list, naming a module the walk already
+ * found, which the runtime skips (SIG-1460). Only what is written literally is
+ * judged, a `const` string of the same module included.
  *
- * @param inside - What the walk found in the directory.
- * @param file - The `index` module.
- * @param name - The directory command, for the message.
+ * Asked of every module the runtime reads from a file. One a `load` imports is
+ * not one: from source a path in it is read from the working directory, as in a
+ * built app.
+ *
+ * @param parsed - The module.
+ * @param object - Its default-exported command.
+ * @param name - The command, for the message.
  * @param diagnostics - Where to report.
+ * @param walked - Where the module is a directory's `index`, the modules the
+ *   walk found beside it.
  */
-function refuseIndexPaths(
-  inside: DirectoryRoutes,
-  file: string,
+export function refuseRelativePaths(
+  parsed: ParsedModule,
+  object: ObjectExpression,
   name: string,
-  diagnostics: Diagnostic[]
+  diagnostics: Diagnostic[],
+  walked?: ReadonlySet<string>
 ): void {
-  const parsed = parseModule(file, readFileSync(file, 'utf-8'));
-  // what is wrong with the export itself is `read()`'s to say
-  const object = defaultObject(parsed, [])?.object;
-  if (!object) {
-    return;
-  }
-
   const resolver = sealedResolver(parsed);
-  const walked = new Set(
-    inside.routes.filter((route) => route.kind === 'module').map((route) => route.path)
-  );
+  const stringOf = (value: Expression) =>
+    literalString(value) ??
+    (value.type === 'Identifier' ? constString(parsed, value.name) : undefined);
   const refuse = (at: Expression, key: 'commands' | 'path') => {
-    const path = literalString(at);
+    const path = stringOf(at);
     if (path !== undefined && !isAbsolute(path)) {
+      const move = walked
+        ? 'move the module into the directory so that it is walked'
+        : 'make the command a directory with this module as its index and the other module beside it, so that it is walked';
       diagnostics.push({
         ...locate(parsed, at.start),
-        message: `the "${escapeControls(name)}" command's index module gives "${key}" the path "${escapeControls(path)}", which is relative to the module, so a built app has no file for it to name; declare the command there with a "load" that imports its module, or move the module into the directory so that it is walked, and remove the path`,
+        message: `the "${escapeControls(name)}" command's ${walked ? 'index module' : 'module'} gives "${key}" the path "${escapeControls(path)}", which is relative to the module, so a built app has no file for it to name; declare the command there with a "load" that imports its module, or ${move}, and remove the path`,
         severity: 'error',
       });
     }
@@ -506,8 +510,8 @@ function refuseIndexPaths(
       return;
     }
 
-    const path = literalString(value);
-    if (listed && path !== undefined && walked.has(resolvePath(dirname(file), path))) {
+    const path = stringOf(value);
+    if (listed && path !== undefined && walked?.has(resolvePath(dirname(parsed.file), path))) {
       return;
     }
     refuse(value, 'commands');
@@ -549,6 +553,29 @@ function refuseIndexPaths(
 }
 
 /**
+ * `refuseRelativePaths()` for a walked package's entry, which is otherwise not
+ * read. An entry that does not parse here is left to the bundler, since it is
+ * very likely compiled output that nothing else asks this file to read.
+ *
+ * @param file - The package's entry module.
+ * @param name - The command.
+ * @param diagnostics - Where to report.
+ */
+function refusePackagePaths(file: string, name: string, diagnostics: Diagnostic[]): void {
+  let parsed;
+  try {
+    parsed = parseModule(file, readFileSync(file, 'utf-8'));
+  } catch {
+    return;
+  }
+
+  const object = defaultObject(parsed, [])?.object;
+  if (object) {
+    refuseRelativePaths(parsed, object, name, diagnostics);
+  }
+}
+
+/**
  * Reads one module for what it says about itself.
  *
  * @param file - The module.
@@ -562,10 +589,10 @@ function refuseIndexPaths(
  *   `desc` and `hidden` would have shown -- the rule `moduleFacts()` in
  *   `discover.ts` follows for a placeholder with a `desc`. What it declares
  *   that cannot route is said either way.
- * @param withRoutes - The command's name, where the module is the `index` of a
- *   directory with routes beside it, which its `passthrough` contradicts
- *   (SIG-1489). Said as the runtime says it, since a built app can only report
- *   it as a crash.
+ * @param command - The command, for the paths it declares. A directory's
+ *   `index` also says what the walk found beside it, and whether it found any,
+ *   which its `passthrough` contradicts (SIG-1489). Said as the runtime says it,
+ *   since a built app can only report it as a crash.
  * @returns Its facts, or nothing when reading is off.
  */
 function read(
@@ -574,7 +601,7 @@ function read(
   diagnostics: Diagnostic[],
   facts: boolean,
   entryDescribed: boolean,
-  withRoutes?: string
+  command: { name: string; walked?: ReadonlySet<string>; withRoutes?: boolean }
 ): CommandFacts {
   if (!facts) {
     return {};
@@ -591,12 +618,17 @@ function read(
   }
   diagnostics.push(...extracted.routing);
 
-  if (withRoutes !== undefined && extracted.object) {
+  const { name, walked, withRoutes } = command;
+  if (extracted.object) {
+    refuseRelativePaths(parsed, extracted.object, name, diagnostics, walked);
+  }
+
+  if (withRoutes && extracted.object) {
     const { declared, replaced } = spellingIn(parsed, extracted.object, 'passthrough', true);
     if (declared && !replaced && literalBoolean(declared.value) === true) {
       diagnostics.push({
         ...locate(parsed, declared.start),
-        message: passthroughConflictMessage('commands', withRoutes),
+        message: passthroughConflictMessage('commands', name),
         severity: 'error',
       });
     }

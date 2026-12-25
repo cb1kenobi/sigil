@@ -75,7 +75,7 @@ import {
 import { locate, parseModule, type ParsedModule } from './parse-module.ts';
 import { RUNTIME } from './runtime.ts';
 import { schemaModule } from './schema-module.ts';
-import { type ResolvedCommand, resolveDirectory } from './tree.ts';
+import { refuseRelativePaths, type ResolvedCommand, resolveDirectory } from './tree.ts';
 import { CLIError, errorMessage } from '@ttylabs/sigil';
 import { physicalPath } from '@ttylabs/sigil/config';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
@@ -863,7 +863,8 @@ function readCommand(
         diagnostics,
         value,
         false,
-        routedByPlaceholder(asPath, module, name)
+        routedByPlaceholder(asPath, module, name),
+        commandName(name).name
       ),
       name,
     };
@@ -921,7 +922,9 @@ function readCommand(
       [named, ...(routing.alias ?? [])].join(', '),
       routing.default === true,
       routing.feature
-    )
+    ),
+    // one a `load` imports has no file from source either
+    loaded ? undefined : commandName(named).name
   );
 
   // what the *placeholder* declares is what help shows before the module
@@ -2343,6 +2346,7 @@ function keyedPackage(
   }
 
   const before = diagnostics.length;
+  refuseRelativePaths(entry, object, commandName(key).name, diagnostics);
   const name = packageName(object, entry, diagnostics, key, pkg, dir);
   const routing = placeholderRouting(object, entry, diagnostics, key, PACKAGE_NAMES);
 
@@ -2444,6 +2448,8 @@ function packageName(
  * @param routedBy - How the placeholder reaches the module, which is what a
  *   name, an alias or a default inside it is compared with; absent where the
  *   module names itself, which is a package. See `routedByPlaceholder()`.
+ * @param judged - The command's name, where the runtime reads the module from a
+ *   file, so that a relative path in it is refused.
  * @returns Its facts and its module.
  */
 function moduleFacts(
@@ -2454,7 +2460,8 @@ function moduleFacts(
   diagnostics: Diagnostic[],
   at_: { start: number },
   described: boolean,
-  routedBy: RoutedBy | undefined
+  routedBy: RoutedBy | undefined,
+  judged: string | undefined
 ): CommandFacts & { module?: string } {
   if (!module) {
     if (specifier) {
@@ -2470,7 +2477,11 @@ function moduleFacts(
   // the module the schema points at is a command module like any other, so it
   // is read the same way -- which is what makes `check` check the commands
   // rather than only the tree above them
-  const read = factsOf(parseModule(module, readFileSync(module, 'utf-8')), routedBy);
+  const source = parseModule(module, readFileSync(module, 'utf-8'));
+  const read = factsOf(source, routedBy);
+  if (judged !== undefined && read.object) {
+    refuseRelativePaths(source, read.object, judged, diagnostics);
+  }
 
   // an `error` is the module being unusable rather than merely unreadable -- no
   // default export at all -- and that is worth saying however well the
