@@ -10227,6 +10227,22 @@ about what a valid app is would be the worse half of the feature.
   package manager install each machine's own addon -- or is packaged per
   target with `sigil package`.
 
+  **A linked folder in a package is followed (SIG-1483).** `nodeFilesIn()`, which
+  both `sigil build` and `sigil package` take a package's files from, walked only
+  what `isDirectory()` answers true for, which a symlink is not, so an addon under
+  a linked `prebuilds/<platform>-<arch>` was carried by neither and the built app
+  crashed where the source app loaded it. A link is followed even out of the
+  package, because the package's own loader follows it, and each file is named by
+  the path through the link, which is the path that loader asks for -- so a folder
+  linked inside the package is listed under both names. A `node_modules` is still
+  not walked, by the link's name or its target's, and a link to nothing is
+  skipped. A link to a folder the walk is inside, or to one that holds the
+  package, is a loop. That is asked of the way down and not of every folder seen,
+  so that two names for one folder both count; the limit is that several folders
+  linked to each other are walked once per order, and a link to a large tree is
+  walked whole. A listed package with no `.node` file anywhere was already warned
+  about, as a name no addon is reached from.
+
   **`sigil package` is unchanged, and does not read the list.** It carries
   every addon its dependencies hold for the one target it builds (SIG-1246, SIG-1258), and
   `build.addons` neither limits nor widens that. What a binary carries and how it loads it

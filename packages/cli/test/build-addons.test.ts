@@ -1,9 +1,11 @@
 import { binaryKind, describeAddon, type Addon } from '../src/build/addons.ts';
 import { run } from '../src/index.js';
 import { copyFixture, linkedFixture } from './copy-fixture.ts';
+import { exampleAddon } from './native-addon.ts';
 import { tempDir } from './temp.ts';
 import { spawnSync } from 'node:child_process';
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -431,6 +433,23 @@ export default { baseDir: import.meta.dirname, commands: './commands', desc: typ
     }
   }, 120_000);
 
+  it('should warn about a listed package that holds no .node file at all', async () => {
+    const root = app(
+      { empty: { files: { 'index.js': 'module.exports = 1;' } } },
+      {
+        config: { build: { addons: ['empty'] } },
+        dependencies: { empty: '1.0.0' },
+        entry: 'empty',
+      }
+    );
+
+    const { err } = await sigil('build', root);
+
+    expect(flat(err)).toContain(
+      '"build.addons" lists "empty", but no native addon is reached from it'
+    );
+  }, 60_000);
+
   it('should warn about a name that carries nothing', async () => {
     const root = listing(['loader', 'typo']);
 
@@ -467,6 +486,65 @@ export default { baseDir: import.meta.dirname, commands: './commands', desc: typ
     expect(flat(checked.err)).toContain('"loader" is in both "build.addons" and "build.external"');
     expect(process.exitCode).toBeTruthy();
   }, 60_000);
+});
+
+describe('an addon in a symlinked folder, which the walk skipped (SIG-1483)', () => {
+  /** Loads its addon by a path it works out when it runs, as a prebuilt package does. */
+  const PREBUILT = `const path = require('node:path');
+module.exports = require(path.join(__dirname, 'prebuilds', process.platform + '-' + process.arch, 'addon.node'));
+`;
+  const real = exampleAddon();
+
+  it.skipIf(real === undefined)(
+    'should carry it, and the built app should load it where nothing is installed',
+    async () => {
+      const root = app(
+        { native: { files: { 'index.js': PREBUILT } } },
+        {
+          config: { build: { addons: ['native'] } },
+          dependencies: { native: '1.0.0' },
+        }
+      );
+      // outside the package, which the package's own loader follows all the same
+      const store = tempDir('sigil-build-addons-store-');
+      copyFileSync(real as string, join(store, 'addon.node'));
+      const prebuilds = join(root, 'node_modules', 'native', 'prebuilds');
+      mkdirSync(prebuilds);
+      // a junction on Windows, which needs no permission to make
+      symlinkSync(store, join(prebuilds, `${process.platform}-${process.arch}`), 'junction');
+      writeFileSync(
+        join(root, 'src', 'index.ts'),
+        `import native from 'native';
+export default {
+  desc: 'uses an addon',
+  name: 'buildable',
+  run() {
+    process.stdout.write(typeof native.xxh64 + '\\n');
+  },
+};
+`
+      );
+      rmSync(join(root, 'src', 'commands'), { force: true, recursive: true });
+      const out = join(root, 'dist');
+
+      const { err } = await sigil('build', root, '--no-sourcemap');
+
+      expect(process.exitCode, err).toBeFalsy();
+      expect(flat(err)).not.toContain('no native addon is reached');
+      expect(tree(out).filter((name) => name.endsWith('.node'))).toHaveLength(1);
+
+      const away = tempDir('sigil-build-addons-away-');
+      copyFixture(out, join(away, 'dist'));
+      const ran = spawnSync(process.execPath, [join(away, 'dist', 'buildable.mjs')], {
+        cwd: away,
+        encoding: 'utf-8',
+      });
+
+      expect(ran.stderr).toBe('');
+      expect(ran.stdout).toBe('function\n');
+    },
+    120_000
+  );
 });
 
 describe('the real @node-rs/xxhash', () => {

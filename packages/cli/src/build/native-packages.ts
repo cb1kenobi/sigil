@@ -38,7 +38,7 @@ import {
 } from '@ttylabs/sigil/internal/addon';
 import { byCodeUnit } from '@ttylabs/sigil/reference';
 import { createHash } from 'node:crypto';
-import { readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, join, relative, sep } from 'node:path';
 
 /** What a package says about where it runs. */
@@ -239,11 +239,21 @@ export function dependencyTree(root: string, also: readonly string[] = []): Tree
   return [...found.values()];
 }
 
-/** The `.node` files in a package's own directory, which is everything under it but a nested `node_modules`. */
+/**
+ * The `.node` files in a package's own directory, which is everything under it but a nested
+ * `node_modules`.
+ *
+ * A linked folder is followed, wherever it goes, because the package's own loader follows it
+ * (SIG-1483). A file is named by the path through the link, which is the one that loader asks for.
+ * A link back to a folder the walk is inside, or to one that holds the package, is a loop.
+ */
 function nodeFilesIn(dir: string): string[] {
   const files: string[] = [];
+  const root = realpathOf(dir);
+  // the real folders on the way down to the one being read
+  const open = new Set<string>();
 
-  const walk = (at: string): void => {
+  const walk = (at: string, real: string): void => {
     let entries;
     try {
       entries = readdirSync(at, { withFileTypes: true });
@@ -251,21 +261,43 @@ function nodeFilesIn(dir: string): string[] {
       return;
     }
 
+    open.add(real);
+
     for (const entry of entries) {
       const path = join(at, entry.name);
+      let folder = entry.isDirectory();
+      let target = join(real, entry.name);
 
-      if (entry.isDirectory()) {
-        // what is below a `node_modules` is a package of its own, and is read if it is in the tree
-        if (entry.name !== 'node_modules' && entry.name !== '.git') {
-          walk(path);
+      if (entry.isSymbolicLink()) {
+        try {
+          folder = statSync(path).isDirectory();
+          target = realpathSync(path);
+        } catch {
+          // a link to nothing
+          continue;
         }
-      } else if (entry.name.endsWith('.node')) {
-        files.push(path);
+      }
+
+      if (!folder) {
+        if (entry.name.endsWith('.node')) {
+          files.push(path);
+        }
+        continue;
+      }
+
+      // what is below a `node_modules` is a package of its own, and is read if it is in the tree
+      const skipped = [entry.name, basename(target)].includes('node_modules');
+      const loop = open.has(target) || root.startsWith(join(target, sep));
+
+      if (!skipped && entry.name !== '.git' && !loop) {
+        walk(path, target);
       }
     }
+
+    open.delete(real);
   };
 
-  walk(dir);
+  walk(dir, root);
 
   return files.sort();
 }
