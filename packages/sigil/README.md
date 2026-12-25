@@ -13470,6 +13470,11 @@ vt.on('bell', ringBell);
 vt.on('change', repaint); // once per write, however much it changed
 ```
 
+A listener that throws does not leave the emulator half way through anything: the
+other listeners are called, the rest of the chunk is applied, and then `write()` (or
+`reset()`, `resize()` or `clearScrollback()`) throws what the first one threw. Anything
+thrown after it in the same call is dropped.
+
 **Bytes or text.** `write()` takes either. Bytes are decoded as UTF-8 with a
 decoder that keeps a character split across two reads, which is the way a pipe
 delivers one; a string is taken as it is. Wide characters take two columns, and a

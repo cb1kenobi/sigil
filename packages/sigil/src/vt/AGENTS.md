@@ -189,6 +189,15 @@ and `TextDecoder`, which is what the zero-dependency rule asks of it.
 - **A full reset that clears a title says so (SIG-1500).** `ESC c` and `reset()` emit `title`
   with `''`, once, after the reset is complete, so whoever shows the child's title does not
   keep the old one. With no title to clear they emit nothing.
+- **What a listener throws is held until the call is done (SIG-1508).** A throw from
+  inside the parser left it part way through a sequence, so a `title` listener that failed
+  once left every later byte read as part of that title. `#emit()` catches instead: the
+  other listeners are called, the whole chunk is applied, `change` is sent, and then
+  `write()`, `reset()`, `resize()` or `clearScrollback()` throws the first failure. Later
+  ones from the same call are dropped. Nothing is skipped and nothing is applied twice,
+  which dropping the rest of the chunk, or handing it back, could not both promise. A
+  listener that writes back in gets its own write's failure and not the one being held.
+  The `try` is around a listener, never around a byte.
 - **The cursor is the terminal's own, and only while the view has the focus**
   (SIG-825). It was drawn by inverting its cell, which never blinked and could not be a
   bar or an underline across a cell, and which screen readers and IMEs, that follow the
