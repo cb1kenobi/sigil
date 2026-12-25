@@ -1454,7 +1454,8 @@ stays 1.
   array by contents, a class instance by identity. A declaration that is not
   `multiple` may hold an array choice, so the whole value is asked first; failing
   that an array's members are matched by identity, which keeps `[1,2]` passing
-  for the choices `1` and `2` as it did and lets no other array through. A
+  for the choices `1` and `2` as it did and lets no array or object member through; `[]` has no members and passes, as
+  it did. A
   `multiple` one is judged member by member. A choice is spelled by
   `choiceToken()` (ISO for a date, JSON for `json`, a string one included, quotes
   and all) in completion, the palette, the command reference and a prompt's
@@ -3646,7 +3647,7 @@ purpose.
   the extra module is the 75 B entry, since the components now import
   `../util/coerce.js`.
 - **`transformValue()` and `daysInMonth()`, not the file.** The entry is
-  `src/util/coerce.ts`, a two-name re-export, and not `transform.ts` itself. That
+  `src/util/coerce.ts`, a re-export of a few names, and not `transform.ts` itself. That
   module also holds `DATA_TYPES`, `OPTION_DATA_TYPES`, `checkValue()` and
   `assertChoices()`, which are the parser's and a config schema's business, and
   publishing the file would make each of them a contract by the act of exporting

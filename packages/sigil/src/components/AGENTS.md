@@ -5490,7 +5490,7 @@ the half a list and a highlight need.
 
   Every value a **field** collects goes through it, **including a declared
   choice**, and for one commit
-  it did not: the choices branch spelled a choice with `tokenOf()` and offered it
+  it did not: the choices branch spelled a choice with a function of its own and offered it
   unchecked, so a `yesno` argument declaring `choices: [true, false]` was offered
   as `true` and `transformValue('true', 'yesno')` throws -- the palette agreeing
   to a value the parse then refused, which is the one divergence the whole design
@@ -5506,7 +5506,7 @@ the half a list and a highlight need.
   a universal claim about a function with four callers, falsified by reading the
   fourth.
 
-  Two things came out of that. `tokenOf()` is **type-aware** -- a `yesno` boolean
+  Two things came out of that. `choiceToken()` is **type-aware** -- a `yesno` boolean
   is `yes`/`no`, because that is the vocabulary the type takes -- and
   `offeredChoices()` leaves out a choice the check refuses rather than offering
   it. Hiding one is the smaller loss; where it hides them all, `select()` rejects
