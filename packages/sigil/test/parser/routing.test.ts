@@ -6,7 +6,7 @@ import {
   routeErrorPath,
 } from '../../src/parser/command/routes.js';
 import { parse } from '../../src/parser/parse.js';
-import { Internal } from '../../src/types.js';
+import { type AnyCommand, Internal } from '../../src/types.js';
 import { escapeControls } from '../../src/util/escape-controls.js';
 import { sentence } from '../sentence.js';
 import { tempDir } from '../temp.js';
@@ -912,6 +912,38 @@ describe('filesystem routing', () => {
     it('should replace a walked command from a key an object lists first', async () => {
       const dir = app("{ '0': { name: 'migrate', run() { return 'own'; } } }");
       expect(await run(dir, 'db', 'migrate')).to.equal('own');
+    });
+
+    it.each([
+      ['a path to another file', "'./_same'", 'other'],
+      ['a path to the walked file', "'./migrate.mjs'", 'walked'],
+    ])(
+      'should ignore a walked command already replaced, beside %s',
+      async (_shape, listed, ran) => {
+        // the later of the two the module declares wins, as two entries of a list do
+        const dir = app(`[{ name: 'migrate', run() { return 'own'; } }, ${listed}]`);
+        expect(await run(dir, 'db', 'migrate')).to.equal(ran);
+      }
+    );
+
+    it('should leave a list of built commands and paths to its order', async () => {
+      // only what a walk handed over is held to one file per name
+      const dir = app('{}');
+      const first = await parse({ argv: [], schema: { commands: path.join(dir, 'db') } });
+      const built = first.contexts.at(-1)![Internal].commands.get('migrate')!;
+      const result = await parse({
+        argv: ['migrate'],
+        schema: { commands: [built, path.join(dir, 'db', '_same', 'migrate.mjs')] },
+      });
+      expect((result.cmd!.run as () => unknown)()).to.equal('other');
+    });
+
+    it('should refuse a hole in a list of commands as it always did', async () => {
+      // eslint-disable-next-line no-sparse-arrays
+      const commands = [{ name: 'a' }, , { name: 'b' }] as AnyCommand[];
+      await expect(parse({ argv: [], schema: { commands } })).rejects.toThrow(
+        /SIGIL_REGISTRY_ENTRY_INVALID/
+      );
     });
 
     it('should refuse an alias of the module that is the name of a walked command', async () => {

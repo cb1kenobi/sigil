@@ -2386,12 +2386,16 @@ resolution.
   commands they already are. A command the module names (a map key, or an inline
   declaration in a list) replaces the walked one, as a key always did, and the walked
   one, its aliases included, is never registered, unless the replacement is gated off
-  in a list; a path that
-  brings a **different file** of the same name throws `SIGIL_COMMAND_NAME_TAKEN`,
-  as two routes do; the walked file listed again is skipped, so an index listing
-  its siblings keeps running and keeps what `commands.json` said. That check is in
-  `addSiblings()` and asks only about built commands handed in, not about two
-  paths of a schema's own list, which still settle by order. **A built app needs
+  in a list. A path that brings a **different file** of a walked name throws
+  `SIGIL_COMMAND_NAME_TAKEN`, as two routes do; the walked file listed again is
+  skipped, so an index listing its siblings keeps running and keeps what
+  `commands.json` said. A replaced walked command is out of it, so what else claims
+  the name settles by order. **Which commands were walked is said, not inferred:**
+  `loadCommand()` writes them on the merge under `WALKED_SIBLINGS`, and
+  `addSiblings()` treats a declaration without it as it did before, built commands and
+  paths settling by order. **A limit of a built app:** its walked command has a
+  `load` and no file, so any path for its name is skipped. A different file of that
+  name, which throws from source, is not noticed when built. **A built app needs
   telling:** its placeholder has no `dir`, so its walked `commands` looked
   hand-declared and every shape, a map included, replaced them. `sigil build`
   writes `Symbol.for('@ttylabs/sigil.walkedCommands')` on such a placeholder. A

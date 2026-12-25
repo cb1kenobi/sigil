@@ -11,7 +11,7 @@ import { escapeControls } from '../../util/escape-controls.js';
 import { isSystemError } from '../../util/system-error.js';
 import { UsageError } from '../../util/usage-error.js';
 import { importModule, isAsyncModuleError } from './import-module.js';
-import { initCommand, loadCommandDir } from './init-command.js';
+import { initCommand, loadCommandDir, WALKED_SIBLINGS } from './init-command.js';
 import { existsSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
@@ -372,6 +372,9 @@ async function loadInChain(
       // general one. A built app has no directory, so its tree marks the
       // placeholder that holds what the build walked
       merged.commands = withWalked(internal.commands, decl.commands);
+      (merged as { [WALKED_SIBLINGS]?: ReadonlySet<InternalCommand> })[WALKED_SIBLINGS] = new Set(
+        internal.commands.values()
+      );
     } else if (decl.commands === undefined && internal.commands.size) {
       merged.commands = Object.fromEntries(internal.commands);
     } else if (decl.commands !== undefined) {

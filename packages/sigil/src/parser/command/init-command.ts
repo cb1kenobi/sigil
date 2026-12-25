@@ -59,6 +59,12 @@ const { log } = debug('sigil:init-command');
  */
 const WALKED = Symbol.for('@ttylabs/sigil.walkedCommands');
 
+/**
+ * What `loadCommand()` writes on the declaration it merged a directory's walk into:
+ * the walked commands, which `addSiblings()` reads.
+ */
+export const WALKED_SIBLINGS: unique symbol = Symbol('sigil.walkedSiblings');
+
 /** Where a skipped extension is said, because it is the one thing that never fails the app. */
 const { log: extensionLog } = debug('sigil:extensions');
 
@@ -392,7 +398,12 @@ export async function initCommand(
       );
     }
 
-    addSiblings(commands, decl.commands, built);
+    addSiblings(
+      commands,
+      decl.commands,
+      built,
+      (it as { [WALKED_SIBLINGS]?: ReadonlySet<InternalCommand> })[WALKED_SIBLINGS]
+    );
   }
 
   // extensions, after the commands the app declared because those win a name
@@ -523,77 +534,78 @@ export async function initCommand(
 /**
  * Registers a declaration's commands, in order.
  *
- * A list can hold commands that are already built, which is how the ones a directory's
- * walk found reach the declaration its `index` module is merged into. A path written
- * beside one of them that lands on its name is two files claiming one name, which is
- * refused as two routes are (SIG-1460). The same file listed again is the walked command
- * said twice, and the walked one stays, since it has what its `commands.json` said. A
- * command a declaration names wins instead, and a mounted extension gives way to the
- * app's own as it does anywhere.
+ * `walked` is what a directory's walk found, which `loadCommand()` puts in the list or
+ * map its `index` module is merged into (SIG-1460), and only those are treated
+ * differently. A command the module declares by name replaces the walked one of that
+ * name, which is then never registered, so that a spelling it shares with a walked
+ * sibling stays that sibling's; one whose replacement is gated off stays. A path that
+ * brings another file for a walked name is refused, as two routes claiming one name are.
+ * The walked file listed again is left out, since the walked command has what its
+ * `commands.json` said -- and so is any path for the name of a walked command with no
+ * file to compare, which is what a built app has.
  *
  * @param commands - The registry.
  * @param declared - The `commands` of the declaration.
  * @param built - What each entry of it came to.
+ * @param walked - The walked commands among them, if it has any.
  */
 function addSiblings(
   commands: CommandRegistry,
   declared: Command['commands'],
-  built: InternalCommand[][]
+  built: InternalCommand[][],
+  walked: ReadonlySet<InternalCommand> | undefined
 ): void {
+  if (!walked) {
+    for (const sibling of built.flat()) {
+      commands.add(sibling);
+    }
+    return;
+  }
+
   // what each group was built from, in the order the groups were built
   const entries: unknown[] = Array.isArray(declared)
     ? declared
     : typeof declared === 'object'
       ? Object.values(declared!)
       : [declared];
-  const source = (cmd: InternalCommand) => cmd[Internal].dir ?? cmd[Internal].path;
-  // a built app's walked command has a `load` and no file to name
-  const described = (cmd: InternalCommand) =>
-    escapeControls(source(cmd) ?? 'one built into the app');
-  // the ones handed over built, which is how what a walk found arrives, gathered before
-  // any is registered: an object lists integer keys first, wherever they were declared
-  const walked = new Map<string, InternalCommand>();
   const each = built.flatMap((group, i) =>
     group.map((sibling) => ({ entry: entries[i], sibling }))
   );
+  const source = (cmd: InternalCommand) => cmd[Internal].dir ?? cmd[Internal].path;
 
+  // the walked commands still standing, by name. Settled before any is registered: an
+  // object lists integer keys first, wherever they were declared
+  const held = new Map([...walked].map((cmd) => [cmd.name, cmd]));
   for (const { entry, sibling } of each) {
-    if (entry === sibling && !sibling[Internal].extension) {
-      walked.set(sibling.name, sibling);
-    }
-  }
-
-  // a walked command a declaration names is left out, not registered and then removed, so
-  // that a spelling it shares with a walked sibling stays that sibling's. One whose
-  // replacement is gated off stays
-  const replaced = new Set<string>();
-  for (const { entry, sibling } of walked.size ? each : []) {
     const { feature, name } = sibling;
     if (
-      entry !== sibling &&
+      !walked.has(sibling) &&
       typeof entry !== 'string' &&
-      walked.has(name) &&
+      held.has(name) &&
       !gatedOff(feature, () => `the "${escapeControls(name)}" command`)
     ) {
-      replaced.add(name);
+      held.delete(name);
     }
   }
 
   for (const { entry, sibling } of each) {
-    const held = walked.get(sibling.name);
-    if (held === sibling) {
-      if (replaced.has(sibling.name)) {
+    if (walked.has(sibling)) {
+      if (!held.has(sibling.name)) {
         continue;
       }
-    } else if (held && typeof entry === 'string') {
-      if (source(held) === source(sibling)) {
-        continue;
+    } else if (typeof entry === 'string') {
+      const other = held.get(sibling.name);
+      if (other) {
+        const file = source(other);
+        if (file === undefined || file === source(sibling)) {
+          continue;
+        }
+        throw diagnostic(
+          Error,
+          'SIGIL_COMMAND_NAME_TAKEN',
+          `Two commands are named "${escapeControls(sibling.name)}": ${escapeControls(file)} and ${escapeControls(source(sibling)!)}, so remove or rename one of the two`
+        );
       }
-      throw diagnostic(
-        Error,
-        'SIGIL_COMMAND_NAME_TAKEN',
-        `Two commands are named "${escapeControls(sibling.name)}": ${described(held)} and ${described(sibling)}, so remove or rename one of the two`
-      );
     }
     commands.add(sibling);
   }
