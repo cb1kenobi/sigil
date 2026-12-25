@@ -1244,6 +1244,45 @@ describe('sigil build', () => {
     );
   });
 
+  it("a key written as a number and as its string were two keys to the build, so '1' then 1 built the first command (SIG-1510)", async () => {
+    const app = join(fixtures, 'discover', 'numeric-key');
+    const built = await sigil('build', app, '--out', out, '--no-sourcemap');
+
+    expect(built.err).not.toContain('error:');
+    expect(built.err).not.toContain('computed key');
+    expect(process.exitCode).toBeFalsy();
+
+    const spawn = (file: string, argv: string[]) => {
+      const { status, stderr, stdout } = spawnSync(process.execPath, [file, ...argv], {
+        cwd: tmpdir(),
+        encoding: 'utf-8',
+      });
+      return { status, stderr, stdout };
+    };
+    const run = (...argv: string[]) => spawn(join(out, 'numeric-key.mjs'), argv);
+    const source = (...argv: string[]) => spawn(join(app, 'dev.ts'), argv);
+
+    for (const argv of [
+      ['1'],
+      ['16'],
+      ['1000'],
+      ['2'],
+      ['3'],
+      ['4'],
+      ['7'],
+      ['nest', '5'],
+      ['nest', '6'],
+    ]) {
+      const expected = source(...argv);
+      expect(expected.stdout, argv.join(' ')).toBe('two ran\n');
+      expect(run(...argv), argv.join(' ')).toStrictEqual(expected);
+    }
+
+    // the order help lists them in, numbers and names alike
+    const listed = (text: string) => text.match(/^ {2}[^ -]\S*/gm);
+    expect(listed(run('--help').stdout)).toStrictEqual(listed(source('--help').stdout));
+  }, 60_000);
+
   it("a placeholder's name, path and load were read from their first spelling, so the built app routed by a name and ran a module the app does not", async () => {
     // SIG-433, SIG-434. The runtime registers the last spelling of a key, and
     // the build read the first: `{ name: 'first', name: 'second' }` answered to

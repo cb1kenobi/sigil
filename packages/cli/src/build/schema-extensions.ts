@@ -66,7 +66,6 @@ import {
   literalString,
   objectLiteral,
   propertyKey,
-  spelledKey,
   unwrapShallow,
   type Lacks,
   type Member,
@@ -299,7 +298,7 @@ function inlineMaps(
     return maps;
   }
 
-  const inner = flatten(inline, resolver).map(numbered);
+  const inner = flatten(inline, resolver);
   const seen = new Set<string>();
   for (const member of inner) {
     const key =
@@ -358,9 +357,7 @@ function mapIn(
     };
   }
 
-  // a numeric key is the string it is spelled as (`1.0` and `0x1` are `'1'`), so `{ '1': a, 1: b }`
-  // is one key and the last spelling wins, as it does for the object
-  const entriesOf = flatten(map, sealedResolver(parsed)).map(numbered);
+  const entriesOf = flatten(map, sealedResolver(parsed));
   const entries: SchemaExtension[] = [];
   let complete = true;
 
@@ -526,26 +523,6 @@ export function isFullyQualified(
     return posix.isAbsolute(path);
   }
   return /^(?:[A-Za-z]:[\\/]|[\\/]{2})/u.test(path);
-}
-
-/**
- * A member whose key is a numeric literal, with the key written as the string it is.
- *
- * Done to the members before anything reads a key, so that `fieldOf()` and
- * `propertyKey()` see one spelling: `1.0` and `0x1` are `'1'`.
- *
- * @param member - A member of an object literal.
- * @returns The member, rewritten when its key is a number.
- */
-function numbered(member: Member): Member {
-  if (member.type === 'SpreadElement' || propertyKey(member) !== undefined) {
-    return member;
-  }
-
-  const key = spelledKey(member);
-  return key === undefined
-    ? member
-    : ({ ...member, key: { ...member.key, raw: JSON.stringify(key), value: key } } as Property);
 }
 
 /** Whether an export's name is `default`, spelled as an identifier or as a string. */

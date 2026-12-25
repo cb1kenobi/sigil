@@ -51,7 +51,6 @@ import {
   literalString,
   objectLiteral,
   propertyKey,
-  spelledKey,
   unreadKey,
   unwrapShallow,
   type Property,
@@ -250,7 +249,7 @@ export function foldDeclarations(
   function declaration(object: ObjectExpression): boolean {
     const spelling = spellingIn(parsed, object, 'feature', true);
     const direct = object.properties.filter(
-      (member) => member.type !== 'SpreadElement' && spelledKey(member as Property) === 'feature'
+      (member) => member.type !== 'SpreadElement' && propertyKey(member as Property) === 'feature'
     );
 
     if (!direct.length) {
@@ -380,9 +379,9 @@ export function foldDeclarations(
       if (heldBy(parents.get(parent)!) === 'commands') {
         // with every earlier entry of its key, which deleting this one alone would uncover
         const map = parents.get(parent) as ObjectExpression;
-        const key = spelledKey(parent as Property);
+        const key = propertyKey(parent as Property);
         for (const entry of map.properties.slice(0, map.properties.indexOf(parent as Property))) {
-          if (key !== undefined && entry.type !== 'SpreadElement' && spelledKey(entry) === key) {
+          if (key !== undefined && entry.type !== 'SpreadElement' && propertyKey(entry) === key) {
             doom(map, entry);
           }
         }
