@@ -495,7 +495,7 @@ The format string carries the name, the aliases, and whether a value is taken:
 | `type`                            | `'string'` (default), `'bool'`, `'int'`, `'number'`, `'date'`, `'json'`, `'count'`, `'yesno'`, `'auto'`                       |
 | `default`                         | fills the destination when argv and `env` did not; strings are coerced to `type`                                              |
 | `env`                             | environment variable(s) to fall back to, before `default`                                                                     |
-| `choices`                         | allowed values; the format has to carry `<value>` or `[value]`, or it is refused                                              |
+| `choices`                         | allowed values, of the declared `type`; the format has to carry `<value>` or `[value]`, or it is refused                      |
 | `complete`                        | suggests values for completion, on an option whose format carries a hint; see [Values from live data](#values-from-live-data) |
 | `multiple`                        | repeated uses collect into an array                                                                                           |
 | `required`                        | written out, wins over what `<>`/`[]` implied                                                                                 |

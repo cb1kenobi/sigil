@@ -852,7 +852,7 @@ even when a later one is missing.
 
 | Property    | Type                     | Notes                                                            |
 | ----------- | ------------------------ | ---------------------------------------------------------------- |
-| `choices`   | `unknown[]`              | Allowed values; a `Date` or a `json` one is compared by value    |
+| `choices`   | `unknown[]`              | Allowed values, of the `type`; a `Date` or `json` by value       |
 | `complete`  | `function`               | Suggests values; never validates                                 |
 | `default`   | `unknown`                | Used when the argument is absent                                 |
 | `desc`      | `string \| () => string` | Description for help                                             |
@@ -1235,7 +1235,7 @@ declared, `-vXY=z` sets `-v` and leaves the positional `-XY=z`.
 | Property    | Type                     | Notes                                                                                          |
 | ----------- | ------------------------ | ---------------------------------------------------------------------------------------------- |
 | `alias`     | `string \| string[]`     | Extra short or long names                                                                      |
-| `choices`   | `unknown[]`              | Allowed values, a `Date` or `json` one by value; the format needs a hint                       |
+| `choices`   | `unknown[]`              | Allowed values, of the `type`; a `Date` or `json` one by value; the format needs a hint        |
 | `complete`  | `function`               | Suggests values; the format needs a hint                                                       |
 | `default`   | `unknown`                | Used when absent                                                                               |
 | `desc`      | `string \| () => string` | Description for help                                                                           |
