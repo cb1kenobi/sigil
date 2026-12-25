@@ -342,38 +342,7 @@ function resolve(
   facts: boolean
 ): ResolvedCommand {
   if (route.kind === 'directory') {
-    // read once and used twice, for its routes and for its index: reading it
-    // again per half is the cost the runtime's own walk is careful to pay only
-    // once, in the comment that says both halves come from one `readdir`
-    const inside = readRoutes(route.path);
-    if (!inside) {
-      throw new CLIError(`Command directory not found: ${escapeControls(route.path)}`);
-    }
-
-    warnManifest(inside, diagnostics);
-
-    // the directory is described in its *parent's* file, under its own name --
-    // its own file describes what is inside it
-    return {
-      commands: inside.routes.map((child) =>
-        resolve(child, manifestName(inside), diagnostics, facts)
-      ),
-      ...described(
-        route,
-        inside.index
-          ? read(
-              inside.index,
-              walkedBy(route, file, true),
-              diagnostics,
-              facts,
-              route.desc !== undefined
-            )
-          : {}
-      ),
-      kind: route.kind,
-      module: inside.index,
-      name: route.name,
-    };
+    return resolveDirectory(route, () => walkedBy(route, file, true), diagnostics, facts);
   }
 
   // a package describes itself in its `package.json`, and that is the
@@ -407,6 +376,55 @@ function resolve(
 }
 
 /**
+ * Resolves a directory route into the one command it is: its routes are its
+ * subcommands and its `index` module, if it has one, is the command.
+ *
+ * Asked by the walk, and by a schema key whose string value is a directory
+ * (`commands: { db: './commands/db' }`, SIG-1487), which the runtime walks
+ * the same way.
+ *
+ * @param route - The directory.
+ * @param routedBy - How its `index` module is reached, asked with the module.
+ * @param diagnostics - Where to report.
+ * @param facts - Whether to read modules.
+ * @returns The command.
+ * @throws If it is not a directory, or two routes in it claim one name.
+ */
+export function resolveDirectory(
+  route: Route,
+  routedBy: (index: string) => RoutedBy | undefined,
+  diagnostics: Diagnostic[],
+  facts = true
+): ResolvedCommand {
+  // read once and used twice, for its routes and for its index: reading it
+  // again per half is the cost the runtime's own walk is careful to pay only
+  // once, in the comment that says both halves come from one `readdir`
+  const inside = readRoutes(route.path);
+  if (!inside) {
+    throw new CLIError(`Command directory not found: ${escapeControls(route.path)}`);
+  }
+
+  warnManifest(inside, diagnostics);
+
+  // the directory is described in its *parent's* file, under its own name --
+  // its own file describes what is inside it
+  return {
+    commands: inside.routes.map((child) =>
+      resolve(child, manifestName(inside), diagnostics, facts)
+    ),
+    ...described(
+      route,
+      inside.index
+        ? read(inside.index, routedBy(inside.index), diagnostics, facts, route.desc !== undefined)
+        : {}
+    ),
+    kind: route.kind,
+    module: inside.index,
+    name: route.name,
+  };
+}
+
+/**
  * Reads one module for what it says about itself.
  *
  * @param file - The module.
@@ -424,7 +442,7 @@ function resolve(
  */
 function read(
   file: string,
-  routedBy: RoutedBy,
+  routedBy: RoutedBy | undefined,
   diagnostics: Diagnostic[],
   facts: boolean,
   entryDescribed: boolean

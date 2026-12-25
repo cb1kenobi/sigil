@@ -75,7 +75,7 @@ import {
 import { locate, parseModule, type ParsedModule } from './parse-module.ts';
 import { RUNTIME } from './runtime.ts';
 import { schemaModule } from './schema-module.ts';
-import type { ResolvedCommand } from './tree.ts';
+import { type ResolvedCommand, resolveDirectory } from './tree.ts';
 import { CLIError, errorMessage } from '@ttylabs/sigil';
 import { physicalPath } from '@ttylabs/sigil/config';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
@@ -89,7 +89,10 @@ import {
   type PackageRoute,
   packageRouteName,
   parseName,
+  readDirectory,
   readPackage,
+  routeErrorPath,
+  routeName,
 } from '@ttylabs/sigil/internal/routes';
 import { splitDiagnostic } from '@ttylabs/sigil/internal/toolchain';
 import { readFileSync, statSync } from 'node:fs';
@@ -840,6 +843,14 @@ function readCommand(
       return pkg;
     }
 
+    // ...or a directory, which the runtime walks, whatever a file beside it is
+    // called (SIG-1487)
+    const dir = isAbsolute(asPath) ? asPath : resolve(from, asPath);
+    const walked = keyedDirectory(name, dir, asPath, { at: value, diagnostics, parsed });
+    if (walked) {
+      return walked;
+    }
+
     const module = resolveSpecifier(from, asPath);
     return {
       commands: [],
@@ -937,6 +948,62 @@ function readCommand(
     name: named,
     ...(passthrough !== undefined ? { passthrough } : {}),
   };
+}
+
+/**
+ * Reads a directory a schema key's string value points at, which is one command
+ * holding every route inside it.
+ *
+ * Walked as a `commands: './commands'` directory is, by the runtime's route
+ * reader, `commands.json` included, and named by the key. A directory with
+ * nothing in it that could be a command or an `index` is refused, as the
+ * runtime refuses it when the schema is built.
+ *
+ * @param key - What the schema wrote it under, which names it.
+ * @param dir - What the key's value resolves to.
+ * @param specifier - What was written, for the messages.
+ * @param context - The schema's module, for positions, where to report, and the
+ *   node to point at.
+ * @returns The command, or `undefined` when it is not a directory.
+ */
+function keyedDirectory(
+  key: string,
+  dir: string,
+  specifier: string,
+  context: { at: { start: number }; diagnostics: Diagnostic[]; parsed: ParsedModule }
+): ResolvedCommand | undefined {
+  const { at, diagnostics, parsed } = context;
+  const refused: ResolvedCommand = { commands: [], kind: 'inline', name: key };
+
+  try {
+    const entries = readDirectory(dir);
+    if (!entries) {
+      return undefined;
+    }
+
+    if (!entries.some((entry) => routeName(entry, dir) !== undefined)) {
+      diagnostics.push({
+        ...locate(parsed, at.start),
+        message: `the "${escapeControls(key)}" command's directory "${escapeControls(specifier)}" holds nothing that could be a command, so the app refuses it`,
+        severity: 'error',
+      });
+      return refused;
+    }
+
+    return resolveDirectory(
+      { kind: 'directory', name: key, path: dir },
+      (index) => routedByPlaceholder(specifier, index, key),
+      diagnostics
+    );
+  } catch (err) {
+    // two routes claiming one name, a name the router refuses: the runtime's own
+    diagnostics.push({
+      file: routeErrorPath(err) ?? dir,
+      message: (err as Error).message,
+      severity: 'error',
+    });
+    return refused;
+  }
 }
 
 /**
