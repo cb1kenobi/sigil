@@ -56,6 +56,17 @@ export const CONFIG_FILES = ['sigil.json', 'sigil.jsonc'] as const;
 /** What `sigil new` writes and what every message names where there is no file. */
 export const CONFIG_FILE: string = CONFIG_FILES[0];
 
+/**
+ * The `sigil.json` that was read, which is whichever of the two names is there;
+ * with both there it is the first, and the message says which two.
+ *
+ * @param root - The app's root.
+ * @returns Its path.
+ */
+export function configFile(root: string): string {
+  return join(root, CONFIG_FILES.find((name) => existsSync(join(root, name))) ?? CONFIG_FILES[0]);
+}
+
 /** What `sigil build` reads from the config. */
 export interface BuildConfig {
   /**

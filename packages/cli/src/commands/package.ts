@@ -101,7 +101,7 @@ import {
   type TreePackage,
   uncarriedPackages,
 } from '../build/native-packages.ts';
-import { CONFIG_FILE, readSigilConfig } from '../config.ts';
+import { configFile, CONFIG_FILE, readSigilConfig } from '../config.ts';
 import { isQuiet, reportLevel, writeSummary } from '../report.ts';
 import { word } from '../shell.ts';
 import {
@@ -114,7 +114,6 @@ import {
   bundleFailure,
   clean,
   commandsFound,
-  configFile,
   buildOutDir,
   checkReport,
   type CheckReport,

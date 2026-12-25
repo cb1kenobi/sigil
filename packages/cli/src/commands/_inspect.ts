@@ -69,7 +69,13 @@ import {
   type ShakenStyles,
   type TypeCheckResult,
 } from '../build/index.ts';
-import { CONFIG_FILES, readSigilConfig, type PackageConfig, type SigilConfig } from '../config.ts';
+import {
+  CONFIG_FILES,
+  configFile,
+  readSigilConfig,
+  type PackageConfig,
+  type SigilConfig,
+} from '../config.ts';
 import { readConfig } from '../registry/index.ts';
 import { plainText, reportLevel, writeDiagnostics, writeNote, writeSummary } from '../report.ts';
 import { SITE_URL } from '../scaffold/agents.ts';
@@ -406,9 +412,6 @@ export function checkConfig(found: Inspection): Diagnostic[] {
     const { package: packaging } = config;
     const packageName = found.app.manifest.name;
 
-    // a `components` that a link takes out of the app, which `add` refuses
-    readConfig(root);
-
     // what `build` and `package` both make of `updateCheck` before they bundle:
     // a `repo` that is not `owner/name`, and an npm check with no name to ask
     // about, are refused there and nowhere else. Asked of the same function
@@ -480,6 +483,13 @@ export function checkConfig(found: Inspection): Diagnostic[] {
           severity: 'error',
         });
       }
+    }
+
+    // a `components` that a link takes out of the app, which `add` refuses
+    try {
+      readConfig(root);
+    } catch (e: unknown) {
+      refused.push({ file: configFile(root), message: (e as Error).message, severity: 'error' });
     }
 
     return [...unsettled, ...refused, ...unusedCompileCache(root, config)];
@@ -637,17 +647,6 @@ export function createNotes(): Notes {
       }
     },
   };
-}
-
-/**
- * The `sigil.json` that was read, which is whichever of the two names is there;
- * with both there it is the first, and the message says which two.
- *
- * @param root - The app's root.
- * @returns Its path.
- */
-export function configFile(root: string): string {
-  return join(root, CONFIG_FILES.find((name) => existsSync(join(root, name))) ?? CONFIG_FILES[0]);
 }
 
 /**

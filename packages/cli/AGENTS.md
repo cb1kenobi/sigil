@@ -7570,7 +7570,8 @@ app itself are inside. Where a link leads is asked by `readConfig()` with
 a linked directory must not fail one. A workspace that shares components with a
 sibling package, by path or by link, passes `--dir`. Not covered: a link below
 the components directory, or a destination file that is a link, is written
-through; the copy itself asks no real path.
+through; the copy itself asks no real path. A dangling link at a destination
+file needs no `--force` either, since `existsSync()` reads it as no file there.
 
 ### `sigil package`: a binary, and which runtime is inside it
 

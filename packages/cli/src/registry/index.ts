@@ -30,13 +30,13 @@
  */
 
 import { displayPath, isFile, landsAt } from '../build/index.ts';
-import { readSigilConfig } from '../config.ts';
+import { configFile, readSigilConfig } from '../config.ts';
 import { CLIError, errorMessage } from '@ttylabs/sigil';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { isInside } from '@ttylabs/sigil/paths';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 
 /**
  * Whether a value is a JSON object: not `null`, which `typeof` calls one, and
@@ -171,7 +171,7 @@ export function readConfig(root: string): AddConfig {
 
     if (relative(app, lands) !== '' && !isInside(app, lands)) {
       throw new CLIError(
-        `"components" in sigil.json must name a directory inside the app, and "${escapeControls(components)}" is ${escapeControls(displayPath(lands))} on disk, which is outside it; ` +
+        `"components" in ${basename(configFile(root))} must name a directory inside the app, and "${escapeControls(components)}" is ${escapeControls(displayPath(lands))} on disk, which is outside it; ` +
           `to write there, pass --dir to sigil add.`
       );
     }

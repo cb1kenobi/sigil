@@ -631,6 +631,7 @@ describe('the command, end to end', () => {
       expect(readdirSync(outside)).toEqual([]);
 
       expect(run('add', 'spinner', '--dir', 'linked', '--yes').status).toBe(0);
+      expect(existsSync(join(outside, 'spinner.ts'))).toBe(true);
     } finally {
       rmSync(outside, { force: true, recursive: true });
     }
