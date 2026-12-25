@@ -86,9 +86,11 @@ import {
   descTypeMessage,
   hiddenTypeMessage,
   invalidAlias,
+  moduleName,
   type PackageRoute,
   packageRouteName,
   parseName,
+  passthroughConflictMessage,
   readDirectory,
   readPackage,
   routeErrorPath,
@@ -96,7 +98,7 @@ import {
 } from '@ttylabs/sigil/internal/routes';
 import { splitDiagnostic } from '@ttylabs/sigil/internal/toolchain';
 import { readFileSync, statSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path';
 import type { Expression, ObjectExpression, SpreadElement } from 'oxc-parser';
 
 /**
@@ -852,6 +854,10 @@ function readCommand(
     }
 
     const module = resolveSpecifier(from, asPath);
+    // the runtime adds no extension, and takes no file without one here
+    if (module !== undefined && !moduleName(dir)) {
+      refuseExtensionless(name, asPath, module, { at: value, diagnostics, parsed });
+    }
     return {
       commands: [],
       kind: 'inline',
@@ -907,7 +913,65 @@ function readCommand(
   // and a `hidden` the module computes is what the `!` name prefix is for
   const described = own.declaresDesc;
 
-  const module = specifier ? resolveSpecifier(from, specifier) : undefined;
+  // a `path` naming a directory is that directory, or its package's entry, as
+  // the runtime reads it; a `load` is an `import()`, which is neither
+  const target =
+    specifier !== undefined && !loaded && (specifier.startsWith('.') || isAbsolute(specifier))
+      ? resolve(from, specifier)
+      : undefined;
+  let pkg: PackageRoute | undefined;
+  if (target !== undefined && isDirectory(target)) {
+    try {
+      pkg = readPackage(target);
+    } catch (err) {
+      diagnostics.push({
+        ...locate(parsed, value.start),
+        message: `the "${escapeControls(name)}" command is a package the app cannot load: ${escapeControls(oneLine(err))}`,
+        severity: 'error',
+      });
+      return { commands: [], kind: 'inline', name: named };
+    }
+
+    if (!pkg) {
+      const commands = nested
+        ? objectLiteral(nested.value)
+          ? readInline(objectLiteral(nested.value)!, from, parsed, diagnostics)
+          : []
+        : [];
+      const walked = keyedDirectory(named, target, specifier!, {
+        at: value,
+        diagnostics,
+        parsed,
+        described,
+        routedBy: (index) =>
+          routedByPlaceholder(
+            specifier,
+            index,
+            [named, ...(routing.alias ?? [])].join(', '),
+            routing.default === true,
+            routing.feature
+          ),
+      })!;
+      return besideDirectory(walked, commands, own, {
+        at: value,
+        diagnostics,
+        parsed,
+        passthrough,
+        routing,
+      });
+    }
+  }
+
+  const module = pkg?.entryFile ?? (specifier ? resolveSpecifier(from, specifier) : undefined);
+  if (
+    target !== undefined &&
+    module !== undefined &&
+    !pkg &&
+    !isFile(target) &&
+    !moduleName(target)
+  ) {
+    refuseExtensionless(named, specifier!, module, { at: value, diagnostics, parsed });
+  }
   const facts = moduleFacts(
     module,
     specifier,
@@ -954,6 +1018,106 @@ function readCommand(
 }
 
 /**
+ * Whether a path is a directory.
+ *
+ * @param path - The path.
+ * @returns Whether it is one.
+ */
+function isDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Refuses a declared path with no extension that only the build could follow,
+ * since the runtime adds none.
+ *
+ * @param nameString - The command.
+ * @param specifier - What was written.
+ * @param module - The file the build found for it.
+ * @param context - The schema's module, where to report, and the node to point at.
+ */
+function refuseExtensionless(
+  nameString: string,
+  specifier: string,
+  module: string,
+  context: { at: { start: number }; diagnostics: Diagnostic[]; parsed: ParsedModule }
+): void {
+  const { at, diagnostics, parsed } = context;
+  const extension = extname(module);
+  diagnostics.push({
+    ...locate(parsed, at.start),
+    message: `the "${escapeControls(commandName(nameString).name)}" command's path "${escapeControls(specifier)}" names no module when the app runs from source, which adds no extension; write the file's name${extension ? `, such as "${escapeControls(specifier + extension)}"` : ' with its extension'}`,
+    severity: 'error',
+  });
+}
+
+/**
+ * What an object's `path` naming a directory is (SIG-1513): the walked command,
+ * with what the object declares beside it, as beside a `path` to a file.
+ *
+ * @param walked - The directory, walked.
+ * @param declared - The object's own `commands`.
+ * @param own - The object's `desc` and `hidden`.
+ * @param context - The schema's module, where to report, the node to point at,
+ *   and the object's routing and `passthrough`.
+ * @returns The command.
+ */
+function besideDirectory(
+  walked: ResolvedCommand,
+  declared: readonly ResolvedCommand[],
+  own: ReturnType<typeof placeholderFacts>,
+  context: {
+    at: { start: number };
+    diagnostics: Diagnostic[];
+    parsed: ParsedModule;
+    passthrough: boolean | undefined;
+    routing: ReturnType<typeof placeholderRouting>;
+  }
+): ResolvedCommand {
+  const { at, diagnostics, parsed, passthrough, routing } = context;
+  const { name } = commandName(walked.name);
+
+  // the runtime registers both in one command, which refuses a name taken twice,
+  // where one object literal would silently keep the last
+  const found = new Set(walked.commands.map((child) => commandName(child.name).name));
+  for (const child of declared) {
+    const childName = commandName(child.name).name;
+    if (found.has(childName)) {
+      diagnostics.push({
+        ...locate(parsed, at.start),
+        message: `the "${escapeControls(name)}" command declares "${escapeControls(childName)}", which its directory holds too, so the app refuses it; remove one of them`,
+        severity: 'error',
+      });
+    }
+  }
+
+  if (passthrough === true && walked.commands.length) {
+    diagnostics.push({
+      ...locate(parsed, at.start),
+      message: passthroughConflictMessage('commands', name),
+      severity: 'error',
+    });
+  }
+
+  return {
+    ...walked,
+    ...routing,
+    commands: [...walked.commands, ...declared],
+    desc: own.declaresDesc ? own.desc : walked.desc,
+    descTranslated: own.declaresDesc ? own.descTranslated : walked.descTranslated,
+    hidden: own.declaresHidden ? own.hidden : walked.hidden,
+    // without routes the runtime does not count it as walked, so an `index`
+    // module's own `commands` replace the object's
+    kind: walked.commands.length ? 'directory' : 'inline',
+    ...(passthrough !== undefined ? { passthrough } : {}),
+  };
+}
+
+/**
  * Reads a directory a schema key's string value points at, which is one command
  * holding every route inside it.
  *
@@ -966,16 +1130,25 @@ function readCommand(
  * @param dir - What the key's value resolves to.
  * @param specifier - What was written, for the messages.
  * @param context - The schema's module, for positions, where to report, and the
- *   node to point at.
+ *   node to point at. An object's `path` also says how its `index` is routed
+ *   and whether the object describes it.
  * @returns The command, or `undefined` when it is not a directory.
  */
 function keyedDirectory(
   key: string,
   dir: string,
   specifier: string,
-  context: { at: { start: number }; diagnostics: Diagnostic[]; parsed: ParsedModule }
+  context: {
+    at: { start: number };
+    diagnostics: Diagnostic[];
+    parsed: ParsedModule;
+    described?: boolean;
+    routedBy?: (index: string) => RoutedBy | undefined;
+  }
 ): ResolvedCommand | undefined {
-  const { at, diagnostics, parsed } = context;
+  const { at, diagnostics, parsed, described } = context;
+  const routedBy =
+    context.routedBy ?? ((index: string) => routedByPlaceholder(specifier, index, key));
   const refused: ResolvedCommand = { commands: [], kind: 'inline', name: key };
 
   try {
@@ -995,8 +1168,10 @@ function keyedDirectory(
 
     return resolveDirectory(
       { kind: 'directory', name: key, path: dir },
-      (index) => routedByPlaceholder(specifier, index, key),
-      diagnostics
+      routedBy,
+      diagnostics,
+      true,
+      described
     );
   } catch (err) {
     // two routes claiming one name, a name the router refuses: the runtime's own
@@ -2207,8 +2382,8 @@ const BAKED: ReadonlySet<string> = PLACEHOLDER_KEYS;
  * Never asked about a **package** a key's value is the path of
  * (`commands: { foo: './pkg' }`), whose module's own `name` and `alias` are what
  * route: `keyedPackage()` reads that one before this is reached. An object's
- * `path` property is imported as a file, so a directory there is refused and a
- * package is not one -- its module is checked like any other.
+ * `path` to a package is its entry module named by the key, so it is checked
+ * like any other.
  *
  * `index` is whether the specifier named a directory that resolved to its
  * `index` module. The advice then has to name the directory: a key pointed at

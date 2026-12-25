@@ -49,6 +49,7 @@ import {
   routeName,
   routeNameProblem,
 } from './routes.js';
+import { statSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -980,16 +981,7 @@ async function commandAtPath(modulePath: string, name: string): Promise<Internal
 
   const entries = readDirectory(modulePath);
   if (entries) {
-    // a directory with nothing in it that could be a command is not a command
-    // either: it would register a name that matches, runs nothing, and lists
-    // nothing, which is a worse answer than saying the path is unusable
-    if (!entries.some((entry) => routeName(entry, modulePath) !== undefined)) {
-      throw diagnostic(
-        Error,
-        'SIGIL_COMMAND_MODULE_UNUSABLE',
-        `Unsupported command module "${escapeControls(modulePath)}"`
-      );
-    }
+    assertRoutable(entries, modulePath);
     // described by the declaration that named it, which is the schema rather
     // than a `commands.json`: the one a directory holds describes what is
     // *inside* it, and is read when this command is walked
@@ -1005,6 +997,24 @@ async function commandAtPath(modulePath: string, name: string): Promise<Internal
   }
 
   return initCommand({ name }, modulePath, undefined, undefined, true);
+}
+
+/**
+ * Refuses a directory with nothing in it that could be a command: it would
+ * register a name that matches, runs nothing, and lists nothing, which is a
+ * worse answer than saying the path is unusable.
+ *
+ * @param entries - The directory's listing.
+ * @param dir - The directory.
+ */
+function assertRoutable(entries: NonNullable<ReturnType<typeof readDirectory>>, dir: string): void {
+  if (!entries.some((entry) => routeName(entry, dir) !== undefined)) {
+    throw diagnostic(
+      Error,
+      'SIGIL_COMMAND_MODULE_UNUSABLE',
+      `Unsupported command module "${escapeControls(dir)}"`
+    );
+  }
 }
 
 /**
@@ -1087,6 +1097,36 @@ async function routeCommand(route: Route): Promise<InternalCommand> {
 }
 
 /**
+ * Reads a command's `path` that names a directory as a key's string value
+ * naming it is read (SIG-1513): a package is its entry module, and any other
+ * directory is walked, its `index` module being the command. The declaration
+ * keeps its own name and properties, as beside a `path` to a file.
+ *
+ * Asked when the command loads rather than when it is built, so that a `path`
+ * costs no read until argv or help reaches it.
+ *
+ * @param internal - The command, with a `path`.
+ */
+function openDirectory(internal: InternalCommand[typeof Internal]): void {
+  const path = internal.path!;
+  // asked of `stat` first, so that a path to a file is not a directory read
+  const entries = statSync(path, { throwIfNoEntry: false })?.isDirectory() && readDirectory(path);
+  if (!entries) {
+    return;
+  }
+
+  const pkg = readPackage(path);
+  if (pkg) {
+    internal.path = pkg.entryFile;
+    return;
+  }
+
+  assertRoutable(entries, path);
+  internal.dir = path;
+  internal.path = undefined;
+}
+
+/**
  * Walks a directory command's own level, once.
  *
  * Its entries become its subcommands and an `index` module beside them is the
@@ -1097,6 +1137,9 @@ async function routeCommand(route: Route): Promise<InternalCommand> {
  */
 export async function loadCommandDir(cmd: InternalCommand): Promise<void> {
   const internal = cmd[Internal];
+  if (!internal.dir && internal.path) {
+    openDirectory(internal);
+  }
   const { dir } = internal;
 
   if (!dir) {

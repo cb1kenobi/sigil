@@ -5795,3 +5795,11 @@ every declaration.
   out succeeds. An optional list keeps `[]`, which replaces the `default`.
   `inputSchema()` says `minItems: 1` on a required list with no `default`, an
   option's as an argument's.
+
+- **A `path` naming a directory is read as a key's string value naming it, when
+  the command loads (SIG-1513).** It failed on the directory import. A package
+  is its entry module and any other directory is walked (`openDirectory()`),
+  but the command keeps the declaration's name and properties, as beside a
+  `path` to a file, so a package does not name itself here as it does under a
+  string value, which is imported while the schema is built. No extension is
+  guessed for a `path`; `sigil build` refuses what only it could follow.
