@@ -48,7 +48,8 @@ import { isAlias, isMap, isScalar, isSeq, type Document, type Node } from 'yaml'
  *    that holds one: `editsFor()` emits a drop or a kind-changing replacement
  *    of a whole subtree as one edit at the ancestor, so the anchor buried
  *    inside it met no fence and `yaml` threw its own `Unresolved alias` with
- *    neither the file nor the path in it.
+ *    neither the file nor the path in it. An anchor on or inside a **merge
+ *    key's** value is that case too: it goes with the map that holds it.
  *
  * Which is why the refusal is sharper than "both answers are defensible". Each
  * names the path and the line, and nothing else in the file is affected: an
@@ -631,9 +632,12 @@ function nativePath(doc: Document, at: readonly string[]): (string | number)[] {
     }
 
     if (isMap(node)) {
-      const pair = node.items.find(
-        (it) => isScalar(it.key) && String((it.key as { value: unknown }).value) === segment
-      );
+      // never the merge pair, whose key is a symbol that prints as
+      // `Symbol(<<)`, which a string key may also be spelled
+      const pair = node.items.find((it) => {
+        const key = isScalar(it.key) ? (it.key as { value: unknown }).value : undefined;
+        return key !== undefined && typeof key !== 'symbol' && String(key) === segment;
+      });
 
       if (pair) {
         out.push((pair.key as { value: string | number }).value);

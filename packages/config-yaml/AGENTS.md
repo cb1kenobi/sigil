@@ -286,7 +286,9 @@ reimplemented.
   (SIG-1458).** The merge pair has no path, so it is recorded on the map that
   holds it, and only an edit of that map or an ancestor meets it: a set or an add
   beside the merge leaves the anchor where it is. Refused rather than kept, since
-  keeping it would mean moving the anchored node to the alias.
+  keeping it would mean moving the anchored node to the alias. That holds where
+  the same edit removes every alias of it too, as `buried` already does for an
+  anchor on a value: nothing counts the aliases that go.
 
 - **Every edit is checked before any is applied**, which is `Show`'s own rule:
   build first and touch nothing until there is something to put there, because

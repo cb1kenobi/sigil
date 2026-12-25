@@ -756,3 +756,21 @@ describe("an aliased anchor on a merge key's value (SIG-1458)", () => {
     expect(yaml(path).readSync().value).toStrictEqual(value);
   });
 });
+
+describe("a key spelled as the merge key's symbol prints (SIG-1457)", () => {
+  // the path walk took the merge pair for it, and wrote over the merge
+  const source = 'b: &b { p: 1 }\nc:\n  <<: *b\n  "Symbol(<<)": 1\n';
+
+  it('should set and delete the key and leave the merge', () => {
+    const path = file(source);
+    const value = yaml(path).readSync().value as { c: Record<string, number> };
+    value.c['Symbol(<<)'] = 2;
+    yaml(path).writeSync(value);
+    expect(yaml(path).readSync().value).toStrictEqual(value);
+
+    delete value.c['Symbol(<<)'];
+    yaml(path).writeSync(value);
+    expect(yaml(path).readSync().value).toStrictEqual(value);
+    expect(read(path)).toContain('<<: *b');
+  });
+});
