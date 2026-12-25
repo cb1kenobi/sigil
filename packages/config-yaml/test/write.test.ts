@@ -953,3 +953,15 @@ describe('one object held twice was saved as an anchor, which the next save refu
     expect(read(path)).toBe(`${source}x:\n  l:\n    p: 1\n  r:\n    p: 1\n`);
   });
 });
+
+describe('an alias inside a section was called an anchor (SIG-1494)', () => {
+  it('should say it is an alias, and give its line', () => {
+    const source = 'b: &b {p: 1}\ns:\n  c: *b\n';
+    const path = file(source);
+
+    expect(() => yaml(path).writeSync({ b: { p: 1 } })).toThrow(
+      `Cannot write "s" in ${path}: it holds "s.c", which is an alias, on line 3`
+    );
+    expect(read(path)).toBe(source);
+  });
+});

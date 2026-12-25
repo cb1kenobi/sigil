@@ -510,7 +510,9 @@ function assertEditable(edit: Edit, fences: Fences, read: ReadShape): void {
 
   if (buried) {
     throw new Error(
-      __`Cannot write "${escapeControls(dotted(edit.at))}" in ${read.what}: it holds "${escapeControls(dotted(buried.at))}", which carries an anchor another node aliases, on line ${buried.line}`
+      buried.why === 'alias'
+        ? __`Cannot write "${escapeControls(dotted(edit.at))}" in ${read.what}: it holds "${escapeControls(dotted(buried.at))}", which is an alias, on line ${buried.line}`
+        : __`Cannot write "${escapeControls(dotted(edit.at))}" in ${read.what}: it holds "${escapeControls(dotted(buried.at))}", which carries an anchor another node aliases, on line ${buried.line}`
     );
   }
 

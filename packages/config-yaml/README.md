@@ -171,6 +171,8 @@ what it names is allowed too.
   and one config path, so without this the second silently wins.
 - **A recursive alias**, whose value is a cycle, and **an alias that comes before
   its anchor**, which `toJS()` and `toString()` both throw about.
+- **An alias to a merge key** (`&m <<: *b`, then `d: *m`), which would read as a
+  JavaScript symbol.
 - **A root that is not a mapping.** Merging `42` or a sequence would make every
   key of every layer below it vanish.
 

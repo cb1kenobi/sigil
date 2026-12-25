@@ -140,6 +140,10 @@ Almost all of the reading is the parser's. What the walk adds is the four shapes
   with neither the path nor a line in it, before the read was reached at all.
   Found by the first run of the tests.
 
+- **An alias to a merge key (SIG-1494).** `&m <<: *b` and `d: *m` read as
+  `d: Symbol(<<)`, the value `yaml` gives a merge key. Refused by line, as an
+  alias used as a key is. The anchor alone is only a label and is taken.
+
 Everything else `yaml` already reports and reports better: a multi-document
 stream is `MULTIPLE_DOCS`, a syntax error is what
 it is -- each with a line, which is why `doc.errors` is consulted rather than
@@ -308,6 +312,10 @@ reimplemented.
   building already turns it off. A leaf is still handed over raw, so the scalar
   it is set onto keeps its quoting. Anchors and aliases the file holds are
   nodes, which this does not reach.
+
+- **An alias under an edited section is called an alias (SIG-1494).** The
+  refusal for an edit that takes a whole section away said the node inside it
+  "carries an anchor another node aliases", with the alias's own line.
 
 - **Every edit is checked before any is applied**, which is `Show`'s own rule:
   build first and touch nothing until there is something to put there, because

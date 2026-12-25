@@ -288,17 +288,18 @@ export function assertReadable(doc: Document, read: ReadShape): void {
   }
 
   let fault: string | undefined;
-  // the anchors `visit()` has passed, which is document order -- so an alias
-  // whose source is not in here yet points **forward**. YAML requires an anchor
-  // to be defined before the alias that refers to it, and `yaml` reports
-  // nothing about one: `doc.errors` is empty, and `toJS()` and `toString()`
+  // the anchors `visit()` has passed, each with whether it is on a merge key,
+  // which is document order -- so an alias whose source is not in here yet
+  // points **forward**. YAML requires an anchor to be defined before the alias
+  // that refers to it, and `yaml` reports nothing about one: `doc.errors` is empty, and `toJS()` and `toString()`
   // each throw `Unresolved alias` with nothing a reader can act on
-  const anchors = new Set<string>();
+  const anchors = new Map<string, boolean>();
 
   const anchorOf = (node: Node): void => {
     const name = (node as { anchor?: string }).anchor;
     if (typeof name === 'string') {
-      anchors.add(name);
+      // a merge key is the one scalar whose value is a symbol
+      anchors.set(name, isScalar(node) && typeof node.value === 'symbol');
     }
   };
 
@@ -378,6 +379,12 @@ export function assertReadable(doc: Document, read: ReadShape): void {
       tagged(node);
       if (!anchors.has(node.source)) {
         fault = __`${read.what}:${lineAt(node, read)}: the alias *${escapeControls(node.source)} comes before the anchor it refers to`;
+        return;
+      }
+      // `toJS()` answers an alias to a merge key with `yaml`'s own
+      // `Symbol(<<)`, which is no config value
+      if (anchors.get(node.source)) {
+        fault = __`${read.what}:${lineAt(node, read)}: the alias *${escapeControls(node.source)} refers to a merge key, which is not a config value`;
         return;
       }
       // an alias whose own anchor is on one of its ancestors is a **cycle**, and
