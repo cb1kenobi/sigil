@@ -480,6 +480,50 @@ describe('parsePatch() and what it keeps to write back', () => {
     expect([binary!.oldName, binary!.newName]).to.deep.equal([undefined, undefined]);
   });
 
+  it('should not take quadratic time on a diff --git line with many spaces', () => {
+    /**
+     * The characters `run` read one at a time, or copied out of a string with
+     * `slice()` -- a count of the work, where a clock would be the machine's.
+     */
+    const work = (run: () => void): number => {
+      const { at, charCodeAt, slice } = String.prototype;
+      let count = 0;
+      // wrapped by hand: a spy would keep a record of millions of calls
+      String.prototype.at = function (this: string, index: number) {
+        count++;
+        return at.call(this, index);
+      };
+      String.prototype.charCodeAt = function (this: string, index: number) {
+        count++;
+        return charCodeAt.call(this, index);
+      };
+      String.prototype.slice = function (this: string, start?: number, end?: number) {
+        const part = slice.call(this, start, end);
+        count += part.length;
+        return part;
+      };
+      try {
+        run();
+      } finally {
+        Object.assign(String.prototype, { at, charCodeAt, slice });
+      }
+      return count;
+    };
+    const spaces = ' '.repeat(5_000);
+    // one for each way of choosing the split: a shared tail, a rename, a binary file
+    for (const said of [
+      'old mode 100644\nnew mode 100755',
+      `rename from ${spaces}\nrename to ${spaces}`,
+      `Binary files ${spaces} and ${spaces} differ`,
+    ]) {
+      const patch = `diff --git ${spaces}\n${said}\n`;
+      const count = work(() => parsePatch(patch));
+      // over zero, since a wrapper that saw nothing also counts little
+      expect(count).to.be.greaterThan(0);
+      expect(count).to.be.lessThan(20 * patch.length);
+    }
+  });
+
   it('should take the names from --- and +++ where a file has them', () => {
     const [file] = parsePatch(
       'diff --git a/gone.txt b/gone.txt\ndeleted file mode 100644\n--- a/gone.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\n'

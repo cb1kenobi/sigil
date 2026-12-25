@@ -7,7 +7,7 @@ import {
 } from '../element/index.js';
 import { __ } from '../i18n/index.js';
 import { type StyledOptions, themedCascade, TOKEN_ROLE } from '../theme/index.js';
-import { graphemes, maxOf, stringWidth } from '../width/index.js';
+import { graphemes, stringWidth } from '../width/index.js';
 import { ELLIPSIS, isBreakSpace, terminalWidth } from '../wrap/index.js';
 import { codeRun } from './code-view.js';
 import { colorLevelOf } from './color-level.js';
@@ -661,43 +661,121 @@ function gitNames(rest: string, header: readonly string[]): [string, string] | u
   if (quoted) {
     return [quoted[1]!, quoted[2]!];
   }
-  const splits = [...rest.matchAll(/ /g)].map((match): [string, string] => [
-    rest.slice(0, match.index),
-    rest.slice(match.index + 1),
-  ]);
-  const one = (found: [string, string][]): [string, string] | undefined =>
-    found.length === 1 ? found[0] : undefined;
+  const { length } = rest;
+  /** The one space `fits` takes, as the two names: none where it takes no space or two. */
+  const one = (fits: (at: number) => boolean): [string, string] | undefined => {
+    let found = -1;
+    for (let at = rest.indexOf(' '); at !== -1; at = rest.indexOf(' ', at + 1)) {
+      if (fits(at)) {
+        if (found !== -1) {
+          return undefined;
+        }
+        found = at;
+      }
+    }
+    return found === -1 ? undefined : [rest.slice(0, found), rest.slice(found + 1)];
+  };
 
+  // no split builds its halves to compare them, which is a line's length of work at
+  // every space: each question is answered from what one pass over the line found
   const paths = moved(header);
   if (paths) {
-    return one(splits.filter(([old, next]) => old.endsWith(paths[0]) && next.endsWith(paths[1])));
+    const [from, to] = paths;
+    if (from.length > length || !rest.endsWith(to)) {
+      return undefined;
+    }
+    // `from` is at `start` in the line where this is as long as `from`
+    const at = prefixLengths(from + rest);
+    return one((space) => {
+      const start = space - from.length;
+      return start >= 0 && at[from.length + start]! >= from.length && length - space > to.length;
+    });
   }
   const binary = header.find((line) => line.startsWith('Binary files '));
   if (binary !== undefined) {
-    const says = (old: string, next: string): boolean =>
-      [old, '/dev/null'].some((a) =>
-        [next, '/dev/null'].some((b) => binary === `Binary files ${a} and ${b} differ`)
-      );
-    return one(splits.filter(([old, next]) => says(old, next)));
+    return binary.endsWith(' differ')
+      ? one(saidBy(rest, binary.slice('Binary files '.length, -' differ'.length)))
+      : undefined;
   }
-  const tail = ([old, next]: [string, string]): number => {
-    let length = 0;
-    while (
-      length < Math.min(old.length, next.length) &&
-      old.at(-1 - length) === next.at(-1 - length)
-    ) {
-      length++;
-    }
-    return length;
-  };
+  // read backwards, how much of the line's end each half ends with is how much of
+  // its start is repeated at the split
+  const back = prefixLengths(rest.split('').reverse().join(''));
+  const tail = (at: number): number => Math.min(back[length - at] ?? 0, at, length - at - 1);
   // the tail is the path and the rest the prefixes, so it is most of each half: a
   // tail of a letter or two is two different paths that happen to end alike, as
   // two binaries of `git diff --binary` do, which have no other line to go by
-  const longest = maxOf(splits.map(tail), 0);
-  const found = splits.filter(
-    (split) => tail(split) === longest && 2 * longest >= Math.max(split[0].length, split[1].length)
-  );
-  return longest > 0 ? one(found) : undefined;
+  let longest = 0;
+  for (let at = rest.indexOf(' '); at !== -1; at = rest.indexOf(' ', at + 1)) {
+    longest = Math.max(longest, tail(at));
+  }
+  return longest > 0
+    ? one((at) => tail(at) === longest && 2 * longest >= Math.max(at, length - at - 1))
+    : undefined;
+}
+
+/**
+ * For each place in a text, how many characters from there are the text's own
+ * first ones. One pass, the Z algorithm: a run already matched is not read again.
+ *
+ * @param text - The text.
+ * @returns A length for each place, the first of them the whole text's.
+ */
+function prefixLengths(text: string): Int32Array {
+  const lengths = new Int32Array(text.length);
+  lengths[0] = text.length;
+  // the run matched so far that reaches furthest is `from` up to `to`
+  let from = 0;
+  let to = 0;
+  for (let at = 1; at < text.length; at++) {
+    let same = at < to ? Math.min(to - at, lengths[at - from]!) : 0;
+    while (at + same < text.length && text.charCodeAt(same) === text.charCodeAt(at + same)) {
+      same++;
+    }
+    lengths[at] = same;
+    if (at + same > to) {
+      from = at;
+      to = at + same;
+    }
+  }
+  return lengths;
+}
+
+/**
+ * Which splits of a `diff --git` line make the sentence a binary file is told
+ * with: `X and Y`, either of which may be `/dev/null` instead of the line's name.
+ *
+ * @param rest - The line after `diff --git `.
+ * @param said - What is between `Binary files ` and ` differ`.
+ * @returns Whether the split at a space is one of them.
+ */
+function saidBy(rest: string, said: string): (at: number) => boolean {
+  const none = '/dev/null';
+  if (said === `${none} and ${none}`) {
+    return () => true;
+  }
+  // a side that is `/dev/null` leaves the other to say where the line splits
+  const added = said.startsWith(`${none} and `) ? said.slice(`${none} and `.length) : undefined;
+  const removed = said.endsWith(` and ${none}`) ? said.slice(0, -` and ${none}`.length) : undefined;
+  const addedAt = added !== undefined && rest.endsWith(added) ? rest.length - added.length - 1 : -1;
+  const removedAt = removed !== undefined && rest.startsWith(removed) ? removed.length : -1;
+  // neither side is: the sentence starts as the line does and ends as it does, with
+  // ` and ` where the line has its space
+  let start = 0;
+  while (start < rest.length && rest.charCodeAt(start) === said.charCodeAt(start)) {
+    start++;
+  }
+  let end = 0;
+  while (
+    end < rest.length &&
+    rest.charCodeAt(rest.length - 1 - end) === said.charCodeAt(said.length - 1 - end)
+  ) {
+    end++;
+  }
+  const whole = said.length === rest.length - 1 + ' and '.length;
+  return (at) =>
+    at === addedAt ||
+    at === removedAt ||
+    (whole && at <= start && rest.length - at - 1 <= end && said.startsWith(' and ', at));
 }
 
 /**
