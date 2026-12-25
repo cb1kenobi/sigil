@@ -30,8 +30,7 @@
 import { box, type Element, text as textNode, toDisplayText } from '../element/index.js';
 import { __ } from '../i18n/index.js';
 import { terminal as defaultTerminal } from '../terminal/index.js';
-import type { OptionDataType } from '../types.js';
-import { sameValue, transformValue } from '../util/coerce.js';
+import { choiceToken, sameValue, transformValue } from '../util/coerce.js';
 import { errorMessage } from '../util/error-message.js';
 import {
   type CatalogOptions,
@@ -103,43 +102,6 @@ function skipLabel(): string {
 }
 
 /**
- * How a declared choice is spelled as an argv token.
- *
- * A `choices` list holds whatever the declaration wrote, which may not be a
- * string -- and what reaches argv always is. So the token is the **type's own**
- * spelling of the value, which for all but one type is `String()`: an `int`
- * choice of `1` is `--level=1`, a `bool` choice of `true` is `true`, and an
- * object on a `json` declaration is its JSON.
- *
- * `yesno` is the exception and is the one this got wrong: its vocabulary is
- * `yes`/`no`, so `transformValue('true', 'yesno')` **throws** -- and a `yesno`
- * argument declaring `choices: [true, false]` was offered as `true` and then
- * refused by the parse. Found by review, and it is the same sharp edge the
- * confirm path already carried a comment about.
- *
- * Whether a token round-trips at all is still not this function's to invent an
- * answer for, which is what `offeredChoices()` is: a `Date` choice has no argv
- * spelling the parser will match, because `assertChoices()` compares a `Date` by
- * identity, and that is a declaration a command line cannot satisfy either.
- *
- * @param value - A declared choice.
- * @param type - The declared data type, which the slot carries.
- * @returns The token.
- */
-function tokenOf(value: unknown, type: OptionDataType): string {
-  if (typeof value === 'string') {
-    return value;
-  }
-  if (type === 'yesno' && typeof value === 'boolean') {
-    return value ? 'yes' : 'no';
-  }
-  if (value !== null && typeof value === 'object') {
-    return JSON.stringify(value) ?? String(value);
-  }
-  return String(value);
-}
-
-/**
  * The choices a prompt may offer, which are the ones argv can express.
  *
  * Every choice is spelled as a token and then put through `checkSlotValue()` --
@@ -158,7 +120,7 @@ function tokenOf(value: unknown, type: OptionDataType): string {
  */
 function offeredChoices(slot: PaletteSlot): string[] {
   return (slot.choices ?? [])
-    .map((choice) => tokenOf(choice, slot.type))
+    .map((choice) => choiceToken(choice, slot.type))
     .filter((token) => checkSlotValue(slot, token) === undefined);
 }
 

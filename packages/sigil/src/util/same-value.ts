@@ -1,10 +1,10 @@
 /**
- * Whether a value is a plain object: one this module may merge into and walk
+ * Whether a value is a plain object: one a config merges into, and walks
  * through rather than treat as a leaf.
  *
  * A class instance, a `Date`, a `Map` and a function are all leaves, because
  * merging into one makes no sense -- what would the result be an instance of?
- * So the structure this module owns is plain objects and arrays, and everything
+ * So the structure a config owns is plain objects and arrays, and everything
  * else is a value it carries by reference.
  *
  * @param value - The value.
@@ -49,7 +49,8 @@ export function isPlainObject(value: unknown): value is Record<string, unknown> 
  *
  * No cycle guard: a config's merged view is built by `copyValue()`, which
  * refuses a cycle, and a value compared with a choice came from `JSON.parse` or
- * a coercion, so the walk is bounded by it.
+ * a coercion, so the walk is bounded by it. Two distinct cyclic objects, which
+ * only code could write on both sides, would overflow it.
  *
  * @param a - One value.
  * @param b - The other.

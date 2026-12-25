@@ -410,7 +410,10 @@ export function assertChoices(
  * @param choices - The allowed values, if the definition declared any.
  * @param value - The resolved value, or each member of one that is a list.
  * @param multiple - Whether the value is a list the declaration collected. One
- * that is not may itself be an array choice, as a `json` value can be.
+ * that is not may itself be an array choice, as a `json` value can be; failing
+ * that, the members of an array are matched by identity, which is what let
+ * `[1, 2]` through for the choices `1` and `2` and lets no array of arrays or
+ * objects through.
  * @returns Nothing when there are no choices or no value, else every member
  * that is not one of `choices`.
  */
@@ -423,13 +426,14 @@ export function outsideChoices(
     return [];
   }
 
-  const allowed = (v: unknown): boolean => choices.some((choice) => sameValue(choice, v));
-  if (!multiple && allowed(value)) {
+  const isChoice = (v: unknown): boolean => choices.some((choice) => sameValue(choice, v));
+  if (!multiple && isChoice(value)) {
     return [];
   }
+  const member = multiple ? isChoice : (v: unknown): boolean => choices.includes(v);
 
   return (Array.isArray(value) ? value : [value])
-    .filter((v) => !allowed(v))
+    .filter((v) => !member(v))
     .map((v) => ({ value: v }));
 }
 

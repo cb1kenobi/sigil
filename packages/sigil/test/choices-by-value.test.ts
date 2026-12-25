@@ -1,5 +1,5 @@
 import { valuesFor } from '../src/completion/typed.js';
-import { checkSlotValue } from '../src/components/palette.js';
+import { checkSlotValue, commandPalette } from '../src/components/palette.js';
 /**
  * `choices` holding a `Date` or a JSON object could never match, while the JSON
  * Schema `enum` listed them (SIG-1463).
@@ -9,7 +9,7 @@ import { createConfig } from '../src/config/index.js';
 import { parse } from '../src/parser/parse.js';
 import { commandSurface, inputSchema } from '../src/reference/index.js';
 import type { Schema } from '../src/types.js';
-import { screenSetup } from './components/helpers.js';
+import { screenSetup, tick } from './components/helpers.js';
 import { describe, expect, it } from 'vitest';
 
 const WHEN = '2024-06-15T12:00:00.000Z';
@@ -46,6 +46,11 @@ describe('a Date or JSON choice (SIG-1463)', () => {
     await expect(argv(['--list', '{"a":2}'])).rejects.toThrow(/Invalid value/);
     // 3 and 4 are not choices, though the list they would make is one
     await expect(argv(['--list', '3', '--list', '4'])).rejects.toThrow(/Invalid value/);
+  });
+
+  it('should let no array of choices stand in for one of them', async () => {
+    await expect(argv(['--data', '[[3,4]]'])).rejects.toThrow(/Invalid value/);
+    await expect(argv(['--data', '[{"a":1,"b":[2]}]'])).rejects.toThrow(/Invalid value/);
   });
 
   it('should accept them from a default and the environment', async () => {
@@ -101,6 +106,32 @@ describe('a Date or JSON choice (SIG-1463)', () => {
     expect(valuesFor('date', [new Date(WHEN)])).toEqual([WHEN]);
     expect(valuesFor('json', [{ a: 1 }, 'x'])).toEqual(['{"a":1}', '"x"']);
     expect(valuesFor('auto', [new Date(WHEN), [1]])).toEqual([WHEN, '[1]']);
+  });
+
+  it('should be offered by the command palette', async () => {
+    const ui = screenSetup({ columns: 60, rows: 12 });
+    const schema: Schema = {
+      commands: {
+        build: {
+          args: [{ choices: [new Date(WHEN)], name: '<when>', type: 'date' }],
+          options: { '--data <v>': { choices: ['x'], type: 'json' } },
+          run(): void {},
+        },
+      },
+      completion: false,
+      help: false,
+      name: 'mycli',
+      schema: false,
+    };
+    const state = await parse({ argv: [], schema });
+    const answer = commandPalette(state, { ansi: ui.ansi, terminal: ui.terminal });
+    for (let i = 0; i < 3; i++) {
+      await tick();
+      ui.stdin.write('\r');
+    }
+    await expect(answer).resolves.toMatchObject({
+      argv: ['build', WHEN, '--data="x"'],
+    });
   });
 
   it('should be accepted by the command palette', () => {

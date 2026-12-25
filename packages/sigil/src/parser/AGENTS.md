@@ -1452,10 +1452,13 @@ stays 1.
   `Date` and object choice while the JSON Schema `enum` listed it.
   `outsideChoices()` asks `sameValue()`: a `Date` by its time, a plain object or
   array by contents, a class instance by identity. A declaration that is not
-  `multiple` may hold an array choice, so the whole value is asked first and then
-  its members, as before; a `multiple` one is judged member by member. A choice is
-  spelled by `choiceToken()` (ISO for a date, JSON for `json`, a string one
-  included, quotes and all) wherever it is offered or listed, and
+  `multiple` may hold an array choice, so the whole value is asked first; failing
+  that an array's members are matched by identity, which keeps `[1,2]` passing
+  for the choices `1` and `2` as it did and lets no other array through. A
+  `multiple` one is judged member by member. A choice is spelled by
+  `choiceToken()` (ISO for a date, JSON for `json`, a string one included, quotes
+  and all) in completion, the palette, the command reference and a prompt's
+  "pass ..." message -- help writes it as it writes any value -- and
   `@ttylabs/sigil/coerce` publishes both for ejected components. **Not covered:** a
   choice of another type than the declaration's, such as the string
   `'2024-06-15'` on a `date` or `'1'` on an `int`, still matches nothing.
