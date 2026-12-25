@@ -51,6 +51,59 @@ const lines =
     }
   };
 
+/** A terminal with a stream of its own for each, keeping the bytes each got. */
+function split(outTTY: boolean, errTTY: boolean) {
+  const bytes = { err: '', out: '' };
+  const stream = (name: 'err' | 'out', isTTY: boolean) => ({
+    columns: 20,
+    isTTY,
+    on: () => {},
+    removeListener: () => {},
+    rows: 6,
+    write: (chunk: string) => {
+      bytes[name] += chunk;
+      return true;
+    },
+  });
+  const terminal = createTerminal({
+    env: {},
+    proc: { on() {}, pid: 1, removeListener() {} } as never,
+    stderr: stream('err', errTTY) as never,
+    stdin: undefined,
+    stdout: stream('out', outTTY) as never,
+  });
+  return { bytes, terminal };
+}
+
+// a line's ending was chosen by stdout, so a redirected stderr got carriage
+// returns, and a write after `stop()` got none on a screen (SIG-1501)
+describe.each([
+  ['inline', createInlineCanvas],
+  ['full-screen', createFullscreenCanvas],
+] as const)('the %s backend and the stream a line goes to', (_name, create) => {
+  it.each([
+    ['stdout', true, false],
+    ['stderr', false, true],
+  ])('should end only %s lines with a carriage return while it is the screen', (_s, out, err) => {
+    const { bytes, terminal } = split(out, err);
+    const backend = create({ terminal });
+    backend.render(lines('frame'));
+    bytes.out = '';
+    backend.write('o1\no2');
+    backend.write('e1\ne2', 'stderr');
+    backend.stop();
+    backend.write('o3');
+    backend.write('e3', 'stderr');
+
+    const eol = (tty: boolean) => (tty ? '\r\n' : '\n');
+    for (const n of [1, 3]) {
+      expect(bytes.out).toContain(n === 1 ? `o1${eol(out)}o2${eol(out)}` : `o3${eol(out)}`);
+      expect(bytes.err).toContain(n === 1 ? `e1${eol(err)}e2${eol(err)}` : `e3${eol(err)}`);
+    }
+    expect(out ? bytes.err : bytes.out).not.toContain('\r');
+  });
+});
+
 describe('the inline backend', () => {
   it('should make room for its rows before painting into them', () => {
     // downward movement is CUD, which stops at the bottom margin and never

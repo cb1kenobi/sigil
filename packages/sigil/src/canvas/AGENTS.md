@@ -346,7 +346,9 @@ the entry it belongs to.
   the screen model rather than reasoned out: the model implements the strict
   reading, which is the one a terminal in raw mode gives. The plain-text path a
   pipe gets keeps a bare `\n`, because a carriage return in a log file is not a
-  line ending anybody asked for.
+  line ending anybody asked for. A line of text is asked of the stream it goes to,
+  stdout or stderr, and not of stdout alone (SIG-1501): a line held for the way out
+  and a `write()` after `stop()` alike.
 - **Leaving the alternate screen is `Terminal.restore()`'s, not a backend's.** A
   CLI that dies on the alternate buffer and never comes back has eaten the user's
   terminal, and `restore()` is what already runs on a signal, on `exit`, and on

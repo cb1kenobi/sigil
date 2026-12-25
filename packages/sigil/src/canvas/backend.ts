@@ -56,6 +56,19 @@ function emit(terminal: Terminal, chunk: string, to?: 'stderr'): void {
   }
 }
 
+/**
+ * Writes a line of text, ended for the stream it goes to: a screen wants the
+ * carriage return and a file does not.
+ *
+ * @param terminal - The terminal.
+ * @param line - The line.
+ * @param to - Stdout unless this says stderr.
+ */
+function emitLine(terminal: Terminal, line: string, to?: 'stderr'): void {
+  const screen = to === 'stderr' ? terminal.stderr.isTTY : terminal.isTTY;
+  emit(terminal, screen ? crlf(line) : line, to);
+}
+
 /** What a backend is asked to draw: the same callback `Canvas.paint()` takes. */
 export type Draw = (painter: Painter, canvas: Canvas) => void;
 
@@ -702,7 +715,7 @@ export function createInlineCanvas(opts: InlineCanvasOptions = {}): CanvasBacken
       const line = text.endsWith('\n') ? text : `${text}\n`;
 
       if (!claim.active || !isLive()) {
-        emit(terminal, line, to);
+        emitLine(terminal, line, to);
         return;
       }
 
@@ -820,8 +833,7 @@ export function createFullscreenCanvas(opts: FullscreenCanvasOptions = {}): Canv
     // in the order they were held, each to the stream it asked for: a status
     // line on stderr must not turn up in the output a script is reading
     for (const { text, to } of held.splice(0)) {
-      const out = isLive() ? crlf(text) : text;
-      emit(terminal, out, to);
+      emitLine(terminal, text, to);
     }
   }
 
@@ -932,7 +944,7 @@ export function createFullscreenCanvas(opts: FullscreenCanvasOptions = {}): Canv
       const line = text.endsWith('\n') ? text : `${text}\n`;
 
       if (!claim.active || !isLive()) {
-        emit(terminal, line, to);
+        emitLine(terminal, line, to);
         return;
       }
 
