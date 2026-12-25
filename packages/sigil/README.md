@@ -78,7 +78,7 @@ plain JavaScript, with the commands worth trying at the top of every one.
 - [Making a CLI agent-friendly](docs/agent-friendly.md) — input schemas, annotations, prompts that never wait, skills, MCP
 - [Extensions](docs/extensions.md) — mounting a sigil app, a Node program or a binary as a command, and writing, building and debugging one
 - [Letting users install extensions](docs/installing-extensions.md) — `extensionsCommand()`, and what an install checks
-- [Features](docs/features.md) — commands, options and arguments that stay off until a feature turns them on, at run time or for a build
+- [Feature flags](docs/features.md) — commands, options and arguments that stay off until a feature turns them on, at run time or for a build
 - [`sigil.json`](docs/sigil-json.md) — every setting the toolchain reads, with its default and the command that reads it
 - [Native addons](docs/native-addons.md) — what `sigil build` and `sigil package` do with a package that loads a `.node` file
 - [The root entry](#the-root-entry) — `main()`, `command()`, `options()`, errors
@@ -1225,7 +1225,7 @@ the app; `settings.featuresEnv` picks another variable or `false` for none), the
 `features.newShip`, `main({ decideFeatures })`, then the declared `default`. `sigil build`
 and `sigil package` can settle one for the life of a build, from `"features"` in `sigil.json`
 or `--features`, and one settled off leaves no recognisable reference to itself in what they write.
-[Features](docs/features.md) is the full account: gating, what decides a feature,
+[Feature flags](docs/features.md) is the full account: gating, what decides a feature,
 `getFeature()`, `setFeature()`, `listFeatures()` and `useFeature()`, the types, and settling.
 
 ---

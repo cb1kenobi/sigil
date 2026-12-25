@@ -1,0 +1,10 @@
+{
+  "columns": 80,
+  "runs": [
+    {
+      "command": "sigil build",
+      "cwd": "~/my-cli",
+      "output": "\u001b[1mFile                                               Size  Loads\u001b[0m\nchunks/theme-DLq4dN6N.mjs                      153.1 kB  dynamic\nchunks/interactive-00ad2c4b-Cg6oLhG0.mjs        90.1 kB  dynamic\nchunks/completion-70ca6550-BC66tBUr.mjs         35.3 kB  dynamic\nchunks/parse-ffe770ea-a_x5E3eq.mjs              21.0 kB  dynamic\nchunks/auto-92d298b1-DE5_E3Xi.mjs               19.7 kB  dynamic\nchunks/load-command-8919ae6b-BujW7g6o.mjs       18.8 kB  dynamic\nchunks/manifest-e47ad4fa-CFzHu8wc.mjs           16.7 kB  dynamic\n\u001b[2m# 53 more lines\u001b[22m\n\nmy-cli (src/index.ts): 1 command into dist/my-cli.mjs, dist/extension.mjs and dist/extension.shared.mjs"
+    }
+  ]
+}

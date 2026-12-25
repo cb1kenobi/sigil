@@ -152,6 +152,19 @@ const add: AnyCommand = command({
     },
   ],
   desc: 'Copy a component into your app, so you own it',
+  examples: [
+    { label: 'List what there is to copy', text: 'sigil add' },
+    { label: 'Copy one, without being asked first', text: 'sigil add spinner --yes' },
+    {
+      label: 'Copy several into a directory you name',
+      text: 'sigil add select-key badge --dir src/ui --yes',
+    },
+    {
+      label: 'Replace a copy you have with the current one',
+      text: 'sigil add spinner --force --yes',
+    },
+    { label: "Copy from another package's registry", text: 'sigil add @acme/ui/button' },
+  ],
   options: {
     '--dir [path]': {
       desc: `Where they land, overriding ${CONFIG_FILE} and the convention`,

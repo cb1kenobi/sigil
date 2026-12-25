@@ -61,7 +61,7 @@ describe('fullTitle', () => {
   });
 
   it('should give the home page the site tagline title', () => {
-    assert.equal(fullTitle(), 'sigil: command-line apps in TypeScript');
+    assert.equal(fullTitle(), 'sigil: the terminal framework for humans and AI agents');
   });
 });
 

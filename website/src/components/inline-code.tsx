@@ -13,7 +13,7 @@ export function InlineCode({ text }: { text: string }) {
   return text.split('`').map((part, at) =>
     at % 2 === 1 ? (
       // eslint-disable-next-line react/no-array-index-key -- the parts are in a fixed order
-      <code className="rounded-[4px] bg-surface-2 px-1 font-mono text-[0.88em]" key={at}>
+      <code className="bg-surface-2 px-1 font-mono text-[0.88em]" key={at}>
         {part}
       </code>
     ) : (

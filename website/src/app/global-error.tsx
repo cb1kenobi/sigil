@@ -1,7 +1,7 @@
 'use client';
 
 import { captureException } from '@/lib/analytics';
-import { BG, BRAND, FG, FG_STRONG, MUTED } from '@/lib/brand';
+import { BG, BRAND, BRAND_FG, FG, FG_STRONG, MUTED } from '@/lib/brand';
 import { SEAL_CELLS, SEAL_PATH } from '@/lib/seal';
 import type { CSSProperties } from 'react';
 import { useEffect } from 'react';
@@ -46,8 +46,7 @@ const page: CSSProperties = {
 const button: CSSProperties = {
   background: BRAND,
   border: 0,
-  borderRadius: 8,
-  color: '#ffffff',
+  color: BRAND_FG,
   cursor: 'pointer',
   font: 'inherit',
   fontWeight: 600,

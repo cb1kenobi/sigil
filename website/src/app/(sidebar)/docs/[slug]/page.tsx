@@ -1,6 +1,8 @@
 import { DocsPage } from '@/components/docs-page';
+import { GuidePlayback } from '@/components/guide-playback';
 import { guideLinks } from '@/lib/docs-sidebar';
 import { guideLink } from '@/lib/guide-links';
+import { guidePlayback } from '@/lib/guide-playback';
 import { guide, guideRepoPath, guides } from '@/lib/guides';
 import { guideHref, pagerAround } from '@/lib/nav';
 import { pageMetadata } from '@/lib/seo';
@@ -37,11 +39,13 @@ export default async function Guide({ params }: PageProps<'/docs/[slug]'>) {
   }
 
   const href = guideHref(it.slug);
+  const playback = guidePlayback(it.slug);
 
   return (
     <DocsPage
       crumbs={[{ label: 'Docs', href: guideHref('getting-started') }, { label: it.title }]}
       headings={it.sections.filter((section) => section.id !== '')}
+      intro={playback && <GuidePlayback {...playback} />}
       link={guideLink}
       pager={pagerAround(guideLinks(), href)}
       repoPath={guideRepoPath(it.slug)}

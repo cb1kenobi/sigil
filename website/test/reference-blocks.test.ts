@@ -44,7 +44,11 @@ describe("a reference page's usage line", () => {
     assert.ok(docs.length > 0);
 
     for (const doc of docs) {
-      const [first] = fences(usage(doc.body));
+      const { children } = usage(doc.body);
+      const heading = children.findIndex(
+        (node) => node.type === 'heading' && textOf(node) === 'Usage'
+      );
+      const first = children.slice(heading).find((node): node is Code => node.type === 'code');
       assert.ok(first, `${doc.slug}: no usage fence`);
       assert.deepEqual(
         readFence(first.lang ?? undefined, first.meta ?? undefined, first.value),

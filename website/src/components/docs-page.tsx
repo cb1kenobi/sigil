@@ -1,8 +1,9 @@
-import { Breadcrumb, type Crumb } from '@/components/breadcrumb';
+import type { Crumb } from '@/components/breadcrumb';
 import { DocsMarkdown } from '@/components/docs-markdown';
 import { DocsPageLinks } from '@/components/docs-page-links';
 import { DocsRail } from '@/components/docs-rail';
-import type { Heading } from '@/lib/markdown-doc';
+import { PageHead } from '@/components/page-head';
+import { outline, type Heading } from '@/lib/markdown-doc';
 import type { PagerLink } from '@/lib/nav';
 import { REPO_NEW_ISSUE_URL, repoFileUrl } from '@/lib/site';
 import Link from 'next/link';
@@ -11,7 +12,7 @@ import type { ComponentProps, ReactNode } from 'react';
 /**
  * A card at the foot of a page: the page before or after it, in its section.
  *
- * `surface` on a `line-panel` border, 12px radius, the direction in 13px `muted`
+ * `surface` on a `line-panel` border, the direction in 13px `muted`
  * above the title in 16px at weight 600. The arrow is decoration: the word
  * above it already says which way it goes.
  */
@@ -30,7 +31,7 @@ function PagerCard({
     <Link
       href={link.href}
       rel={next ? 'next' : 'prev'}
-      className={`flex flex-col gap-1 rounded-panel border border-line-panel bg-surface px-[18px] py-4 transition-colors hover:border-line-strong ${
+      className={`flex flex-col gap-1 border border-line-panel bg-surface px-[18px] py-4 transition-colors hover:border-brand ${
         next ? 'items-end text-right' : ''
       } ${className}`}
     >
@@ -53,18 +54,20 @@ function PagerCard({
 }
 
 /**
- * The content of a docs page and the rail beside it: the breadcrumb, the title,
- * the markdown, the Previous and Next cards, and "On this page".
+ * A docs page: the head across the window with the breadcrumb, the title and the
+ * lede, then the markdown, the Previous and Next cards, and "On this page".
  *
  * The sidebar is not here. It is the layout's, so that it is one element that
- * survives from page to page; what a page renders is the two columns that
- * change, as adjacent siblings, which the layout's flex row lays out beside it.
+ * survives from page to page; what a page renders is the three parts
+ * that change, as siblings, which the layout's grid places around it (`docs-grid`).
  *
  * @param props.title - The page's `h1`. Not read from the markdown: a reference
  *   page's title is its front matter's, and a guide's is the same text.
  * @param props.mono - Set the title in the mono face, for a command.
- * @param props.intro - What goes between the title and the markdown, for a page
- *   that says more than its source does: the command reference's index.
+ * @param props.intro - What goes before the markdown, for a page that says more
+ *   than its source does: the command reference's index.
+ * @param props.lede - What the head says under the title. Defaults to the
+ *   markdown's own lede, which is then not drawn again under it.
  * @param props.source - The markdown. Its own `h1` is not drawn twice.
  * @param props.link - Where a relative link in the markdown goes on this site.
  * @param props.plugins - What `DocsMarkdown` adds for this kind of page.
@@ -76,6 +79,7 @@ export function DocsPage({
   crumbs,
   headings,
   intro,
+  lede,
   link,
   mono = false,
   pager,
@@ -88,6 +92,7 @@ export function DocsPage({
   crumbs: readonly Crumb[];
   headings: readonly Heading[];
   intro?: ReactNode;
+  lede?: ReactNode;
   link: (href: string | undefined) => string | undefined;
   mono?: boolean;
   pager: { previous?: PagerLink; next?: PagerLink };
@@ -98,14 +103,14 @@ export function DocsPage({
   wide?: boolean;
 }) {
   const editHref = repoFileUrl(repoPath);
+  // the paragraph after the title is the head's, unless the page brought its own
+  const own = lede === undefined && outline(source).lede !== undefined;
 
   return (
     <>
-      <div className="min-w-0 max-w-[760px] flex-1 pt-8 pb-24 md:pt-12">
-        <Breadcrumb crumbs={crumbs} />
-
+      <PageHead className="docs-head" crumbs={crumbs} width="layout-docs">
         <h1
-          className={`mt-5 text-fg-strong ${
+          className={`text-fg-strong ${
             mono
               ? 'font-mono text-[30px] sm:text-[40px]'
               : wide
@@ -116,9 +121,21 @@ export function DocsPage({
           {title}
         </h1>
 
+        <div className="max-w-[44em]">
+          {own ? <DocsMarkdown link={link} part="lede" source={source} /> : lede}
+        </div>
+      </PageHead>
+
+      <div className="docs-body gutter pt-6 pb-24 md:px-0 md:pt-10">
         {intro}
 
-        <DocsMarkdown link={link} plugins={plugins} source={source} wide={wide} />
+        <DocsMarkdown
+          link={link}
+          part={own ? 'rest' : undefined}
+          plugins={plugins}
+          source={source}
+          wide={wide}
+        />
 
         {pager.previous || pager.next ? (
           <nav

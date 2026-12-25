@@ -175,6 +175,15 @@ const pkg: AnyCommand = command({
   // see `build.ts`: the pointer is written here, since the reference pages are generated from it
   examples: [
     {
+      label: 'Make a binary for this machine, with Bun inside',
+      text: 'sigil package --runtime bun',
+    },
+    { label: 'Make one with Node.js inside', text: 'sigil package --runtime node' },
+    {
+      label: 'Make a release for three platforms from one machine',
+      text: 'sigil package --runtime bun --target darwin-arm64 --target linux-x64 --target windows-x64',
+    },
+    {
       label: `package.runtime, package.target and package.out in sigil.json stand in for the flags; every key is in the guide (${SIGIL_JSON_GUIDE})`,
       text: 'sigil package',
     },

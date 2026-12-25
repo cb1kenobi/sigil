@@ -1,6 +1,5 @@
-import { Breadcrumb } from '@/components/breadcrumb';
 import { DemoCard } from '@/components/demo-card';
-import { Glow } from '@/components/glow';
+import { PageHead } from '@/components/page-head';
 import { RecordingPlayer } from '@/components/recording-player';
 import { demosIn } from '@/lib/demo-data';
 import { DEMOS_LEDE, FOLDERS } from '@/lib/demos';
@@ -45,20 +44,13 @@ export default function Examples() {
   const sizes = recordings();
 
   return (
-    <div className="relative flex flex-1 flex-col">
-      <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-[460px]">
-        <Glow alpha={0.24} at="20% 0%" size="40% 70%" variant="radial" />
-      </div>
+    <div className="flex flex-1 flex-col">
+      <PageHead crumbs={[{ label: 'Examples' }]}>
+        <h1 className="text-[40px] leading-[1.05] sm:text-page-wide">Examples</h1>
+        <p className="lede-docs max-w-[40em]">{GALLERY_LEDE}</p>
+      </PageHead>
 
-      <div className="layout-page relative flex flex-col gap-14 pt-16 pb-24">
-        <div className="flex flex-col gap-5">
-          <Breadcrumb crumbs={[{ label: 'Examples' }]} />
-          <h1 className="text-[40px] leading-[1.05] tracking-[-0.03em] sm:text-page-wide">
-            Examples
-          </h1>
-          <p className="lede max-w-[40em] text-[18px]">{GALLERY_LEDE}</p>
-        </div>
-
+      <div className="layout-page flex flex-col gap-16 pt-12 pb-24">
         {GALLERY.map((entry) => {
           // `recordings()` throws for a missing file, so there is always one
           const size = sizes.get(entry.slug) as Recording;
@@ -84,10 +76,10 @@ export default function Examples() {
                 rows={size.rows}
                 src={recordingHref(entry.slug)}
               />
-              <p className="flex flex-wrap items-center gap-x-5 gap-y-2 text-small text-muted">
+              <p className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-small text-muted">
                 <code className="font-mono">{startCommand(entry.slug)}</code>
                 <a
-                  className="text-link hover:text-white"
+                  className="text-link hover:text-brand"
                   href={repoFileUrl(exampleRepoPath(entry.slug))}
                   rel="noreferrer"
                   target="_blank"
@@ -113,7 +105,7 @@ export default function Examples() {
               <ul className="flex flex-wrap gap-x-4 gap-y-1.5 font-mono text-[13px]">
                 {FOLDERS.map((folder) => (
                   <li key={folder.slug}>
-                    <a className="text-link hover:text-white" href={`#demos-${folder.slug}`}>
+                    <a className="text-link hover:text-brand" href={`#demos-${folder.slug}`}>
                       {folder.slug}
                     </a>
                   </li>

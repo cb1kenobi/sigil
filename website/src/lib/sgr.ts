@@ -102,9 +102,9 @@ const FILL = [
  * the terminal inverted, dark on light.
  */
 const INVERSE: Partial<Record<(typeof TEXT)[number], string>> = {
-  'text-term-green': 'bg-badge-pass text-brand-fg font-bold',
-  'text-term-red': 'bg-badge-fail text-brand-fg font-bold',
-  'text-term-yellow': 'bg-badge-beta text-brand-fg font-bold',
+  'text-term-green': 'bg-badge-pass text-badge-fg font-bold',
+  'text-term-red': 'bg-badge-fail text-badge-fg font-bold',
+  'text-term-yellow': 'bg-badge-beta text-badge-fg font-bold',
   'text-term-blue': 'bg-term-blue text-terminal',
 };
 

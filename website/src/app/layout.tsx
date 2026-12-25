@@ -128,7 +128,7 @@ export default function RootLayout({ children }: LayoutProps<'/'>) {
         {/* First in the tab order. Hidden until focused, then drawn over the header. */}
         <a
           href="#main"
-          className="sr-only rounded-control bg-surface-2 px-4 py-2 text-small font-medium text-fg focus:not-sr-only focus:fixed focus:top-4 focus:left-4 focus:z-50"
+          className="sr-only bg-surface-2 px-4 py-2 text-small font-medium text-fg focus:not-sr-only focus:fixed focus:top-4 focus:left-4 focus:z-50"
         >
           Skip to content
         </a>

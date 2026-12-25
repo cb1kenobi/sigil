@@ -72,17 +72,14 @@ describe('accessibility', () => {
   });
 
   it('should hide the decorative layers from assistive technology, and give them no text to copy', () => {
-    for (const file of ['src/components/glow.tsx']) {
+    for (const file of ['src/components/halftone.tsx']) {
       const text = read(file);
       assert.match(text, /aria-hidden="true"/u, file);
       // one self-closing element: nothing inside it to read or to select
-      assert.match(text, /<div\s[^>]*\/>/u, file);
+      assert.match(text, /<canvas\s[^>]*\/>/u, file);
     }
-    // the seal is hidden unless it is given a title, and the hero's large one is not
+    // the seal is hidden unless it is given a title
     assert.match(read('src/components/seal.tsx'), /\{ 'aria-hidden': true \}/u);
-    const hero = /<Seal\b[^>]*size=\{784\}[^>]*\/>/u.exec(read('src/app/page.tsx'))?.[0];
-    assert.ok(hero, 'no large seal on the home page');
-    assert.doesNotMatch(hero, /title=/u);
   });
 
   it('should name the icon-only links and buttons', () => {
@@ -95,13 +92,13 @@ describe('accessibility', () => {
     assert.match(menu, /aria-label="Close menu"/u);
   });
 
-  it('should draw a 2px #B7A2FF ring on whatever takes focus, scrollers included', () => {
-    assert.match(css, /--color-link: #b7a2ff;/u);
+  it('should draw a 2px #FF8CC8 ring on whatever takes focus, scrollers included', () => {
+    assert.match(css, /--color-brand-soft: #ff8cc8;/u);
     // not a list of elements: Chrome makes a scrolling box focusable without a
     // `tabindex`, and a list would leave it the browser's own 1px ring
     assert.match(
       css,
-      /:where\(:focus-visible\) \{\s*outline: 2px solid var\(--color-link\);\s*outline-offset: 2px;/u
+      /:where\(:focus-visible\) \{\s*outline: 2px solid var\(--color-brand-soft\);\s*outline-offset: 2px;/u
     );
   });
 
@@ -109,6 +106,7 @@ describe('accessibility', () => {
     for (const file of [
       'src/components/install-command.tsx',
       'src/components/component-output.tsx',
+      'src/components/examples-player.tsx',
     ]) {
       const text = read(file);
       for (const role of ['tablist', 'tab', 'tabpanel']) {

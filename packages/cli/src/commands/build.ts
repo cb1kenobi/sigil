@@ -121,6 +121,12 @@ const build: AnyCommand = command({
   // the native addons guide is where a package that loads a `.node` file is explained (SIG-1264); the
   // reference pages are generated from this, so a pointer is written here and not in the page
   examples: [
+    { label: 'Build the app in this directory into dist', text: 'sigil build' },
+    { label: 'Build an app in a monorepo from its root', text: 'sigil build apps/cli' },
+    {
+      label: 'Turn a feature on, and another off, for good in this build',
+      text: 'sigil build --features newDeploy,-legacyAuth',
+    },
     {
       label: `A flag beats sigil.json for one build; every key it takes, compileCache included, is in the guide (${SIGIL_JSON_GUIDE})`,
       text: 'sigil build --no-sourcemap',

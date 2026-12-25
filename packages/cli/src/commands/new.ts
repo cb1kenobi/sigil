@@ -243,8 +243,28 @@ const newApp: AnyCommand = command({
     },
   ],
   desc: 'Create a new app',
-  // the usage line names what the reader typed, which `create` changes
-  help: ({ generated }) => generated.replace('sigil new', newCommand),
+  examples: [
+    { label: 'Start an app; it asks about what no flag answers', text: 'sigil new my-cli' },
+    { label: 'Take every default, for a script or an agent', text: 'sigil new my-cli --yes' },
+    {
+      label: 'Add a CLI to a monorepo, as a package of the workspace',
+      text: 'sigil new @acme/cli --dir apps/cli --bin acme --yes',
+    },
+    {
+      label: 'Include a full-screen app, launched from a command',
+      text: 'sigil new my-cli --tui-command dashboard --yes',
+    },
+    {
+      label: 'Write one command, with no subcommands, in JavaScript',
+      text: 'sigil new my-cli --layout single --lang js --yes',
+    },
+    {
+      label: 'Make a standalone project inside a monorepo',
+      text: 'sigil new my-cli --no-workspace --yes',
+    },
+  ],
+  // the usage line and the examples name what the reader typed, which `create` changes
+  help: ({ generated }) => generated.replaceAll('sigil new', newCommand),
   options: {
     '--bin [name]': {
       desc: 'What the executable is called, defaulting to the name without its scope',

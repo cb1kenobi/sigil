@@ -27,7 +27,7 @@ export function FamilyFilter({ segments }: { segments: readonly FamilySegment[] 
 
   return (
     <nav aria-label="Families" className="mt-1 self-start">
-      <ul className="flex max-w-full flex-wrap gap-px overflow-hidden rounded-segment border border-line-tag bg-line-tag">
+      <ul className="flex max-w-full flex-wrap gap-px overflow-hidden border border-line-tag bg-line-tag">
         {segments.map((segment) => {
           const current = segment.id === active;
 
@@ -37,7 +37,7 @@ export function FamilyFilter({ segments }: { segments: readonly FamilySegment[] 
                 href={segment.href}
                 aria-current={current ? 'location' : undefined}
                 className={`flex h-11 grow items-center justify-center gap-2.5 px-[18px] text-small font-semibold focus-visible:-outline-offset-2 focus-visible:shadow-[inset_0_0_0_4px_var(--color-bg)] ${
-                  current ? 'bg-brand text-brand-fg' : 'bg-chip text-fg hover:text-white'
+                  current ? 'bg-brand text-brand-fg' : 'bg-chip text-fg hover:text-brand'
                 }`}
               >
                 {segment.title}

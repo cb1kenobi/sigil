@@ -1,0 +1,20 @@
+{
+  "columns": 80,
+  "runs": [
+    {
+      "command": "sigil check",
+      "cwd": "~/my-cli",
+      "output": "my-cli (src/index.ts): 1 command, no problems found"
+    },
+    {
+      "command": "sigil check --tree",
+      "cwd": "~/my-cli",
+      "output": "\u001b[1mCommand  Module                 Description\u001b[0m\nhello    src/commands/hello.ts  Say hello\n\nmy-cli (src/index.ts): 1 command, no problems found"
+    },
+    {
+      "command": "sigil check --json",
+      "cwd": "~/my-cli",
+      "output": "{\n  \"diagnostics\": [],\n  \"ok\": true,\n  \"types\": {\n    \"checked\": true,\n    \"skipped\": null\n  }\n}"
+    }
+  ]
+}

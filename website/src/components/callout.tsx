@@ -22,7 +22,7 @@ export interface CalloutProps {
 export function Callout({ children, icon }: CalloutProps) {
   return (
     <div
-      className="callout mt-5 flex gap-3.5 rounded-panel border border-line-input bg-surface px-[18px] py-4 text-[15px] leading-[1.65] text-fg-body"
+      className="callout mt-5 flex gap-3.5 border border-line-input bg-surface px-[18px] py-4 text-[15px] leading-[1.65] text-fg-body"
       role="note"
     >
       {icon ? (

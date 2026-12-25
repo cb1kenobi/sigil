@@ -71,9 +71,9 @@ export function ComponentOutput({
 
   return (
     <>
-      <div className="overflow-hidden rounded-b-panel border border-t-0 border-line-panel bg-terminal">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line-term py-1.5 pr-4 pl-2">
-          <div role="tablist" aria-label="Output" className="flex gap-1">
+      <div className="window mt-9">
+        <div className="window-bar flex-wrap">
+          <div role="tablist" aria-label="Output" className="flex">
             {views.map((view, index) => {
               const selected = view.id === current.id;
               return (
@@ -90,10 +90,10 @@ export function ComponentOutput({
                   tabIndex={selected ? 0 : -1}
                   onClick={() => choose(view)}
                   onKeyDown={(event) => onKeyDown(event, index)}
-                  className={`relative h-9 cursor-pointer rounded-segment border px-3.5 font-mono text-xs after:absolute after:inset-x-0 after:-inset-y-[5px] ${
+                  className={`relative h-9 cursor-pointer px-3.5 font-mono text-[13px] after:absolute after:inset-x-0 after:-inset-y-[4px] focus-visible:-outline-offset-2 ${
                     selected
-                      ? 'border-line-strong bg-surface-2 text-fg-strong'
-                      : 'border-transparent text-muted hover:text-fg-body'
+                      ? 'bg-terminal font-bold text-fg-strong'
+                      : 'text-muted hover:text-brand'
                   }`}
                 >
                   {view.label}
@@ -101,7 +101,7 @@ export function ComponentOutput({
               );
             })}
           </div>
-          <span className="ml-auto font-mono text-xs text-dim">{current.size}</span>
+          <span className="ml-auto pr-3.5 max-sm:hidden">{current.size}</span>
         </div>
         {views.map((view) => (
           <div
@@ -118,7 +118,7 @@ export function ComponentOutput({
           </div>
         ))}
       </div>
-      <p className="mt-3 text-[14px] leading-[1.55] text-muted">{current.caption}</p>
+      <p className="mt-8 text-[14px] leading-[1.55] text-muted">{current.caption}</p>
     </>
   );
 }

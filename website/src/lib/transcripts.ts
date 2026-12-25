@@ -1,3 +1,4 @@
+import { cliRuns } from './cli-captures.ts';
 import type { Lookup } from './terminal-rows.ts';
 import { strip } from '@ttylabs/sigil/ansi';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -15,6 +16,15 @@ import { join } from 'node:path';
 
 /** Where the captures are. */
 const DIR = join(process.cwd(), 'src', 'transcripts');
+
+/** The commands' captures, one file each. */
+function commandCaptures(): Capture[] {
+  const names = readdirSync(join(DIR, 'cli')).filter((name) => name.endsWith('.json'));
+  return names.map((name) => ({
+    guide: `website/src/reference/${name.slice(0, -5)}.md`,
+    runs: cliRuns(name.slice(0, -5)),
+  }));
+}
 
 /** One capture file. */
 export interface Capture {
@@ -64,7 +74,7 @@ export function captures(): Capture[] {
  * @param from - The captures to look in.
  * @returns The lookup.
  */
-export function lookup(from: readonly Capture[] = captures()): Lookup {
+export function lookup(from: readonly Capture[] = [...captures(), ...commandCaptures()]): Lookup {
   const byCommand = new Map<string, string[]>();
 
   for (const capture of from) {

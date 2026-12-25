@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 /** What `capture-transcripts.ts` captures, as its arguments name it. */
-export const KINDS = ['guides', 'home', 'components', 'demos'] as const;
+export const KINDS = ['guides', 'home', 'components', 'demos', 'cli', 'playback'] as const;
 
 export type Kind = (typeof KINDS)[number];
 
@@ -15,9 +15,11 @@ export type Selection = Partial<Record<Kind, 'all' | readonly string[]>>;
 
 /** The names a kind accepts, as the script lists them. `home` is one file and has no names. */
 export interface Names {
+  cli: readonly string[];
   components: readonly string[];
   demos: readonly string[];
   guides: readonly string[];
+  playback: readonly string[];
 }
 
 /** An argument the script cannot read. Its message says what would have been accepted. */
@@ -61,7 +63,14 @@ function canonical(kind: Kind, name: string): string {
  */
 export function parseSelection(args: readonly string[], names: Names): Selection {
   if (args.length === 0) {
-    return { components: 'all', demos: 'all', guides: 'all', home: 'all' };
+    return {
+      cli: 'all',
+      components: 'all',
+      demos: 'all',
+      guides: 'all',
+      home: 'all',
+      playback: 'all',
+    };
   }
 
   const chosen: Record<string, Set<string> | 'all'> = {};

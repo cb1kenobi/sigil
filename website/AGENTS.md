@@ -294,3 +294,64 @@ includes are still read on every call, and the page is parsed again when that te
 `next dev` sees an edit and there is nothing to clear. A `Guide` is therefore shared between
 callers: read it, do not change it. A module's page (`modulePage()`) is not kept, and is most of
 what is left.
+
+## The look: a low-resolution screen, drawn in whole cells (SIG-1396)
+
+The site was redesigned over six rounds of mock-ups, and what was turned down is as
+binding as what was kept.
+
+- **Every corner is square, and nothing is cut or slanted.** `globals.css` has no radius
+  token. The one shape is a window (`window`, `window-bar`, `window-label`): a double
+  border, a label at the left of its bar, and a halftone shadow. The shadow is an `::after`
+  outside the box, so a window never clips its own overflow; what is inside it does.
+- **A window is for a terminal, source or a recording.** The components index and the demo
+  lists are plain bordered boxes, because eighty shadows would be all anybody saw.
+- **The accent is a hot pink on a purple base, with dark ink on it.** White on it is under
+  4.5:1. A mint green was tried and turned down.
+- **The background is a halftone and not a smooth gradient** (`src/lib/halftone.ts`), one
+  function drawn on a canvas in the page and as an SVG on the social cards. It does not move.
+- **No heading has a small label over it**, and the home page's title says who sigil is for:
+  humans and AI agents. "Nothing else to install" and "write a command once" were both
+  turned down as the message.
+- **The hero is the one recording that plays by itself**, for the reasons in
+  `src/components/hero-player.tsx`: it has a pause button, it stops out of view, and it stays
+  on its poster under reduced motion.
+- **The hero is an app in the repository**, `src/content/home/hero-app.mjs`, recorded by
+  `packages/cli/test/recordings/home-hero.ts` into `public/home/hero.cast`. It is not in
+  `public/recordings/`, which `test/gallery.test.ts` holds to the gallery file for file.
+- **The home page types no output.** The `deploy` command and the agent's session are read
+  out of `packages/sigil/docs/agent-friendly.md` and its transcript, and the person's prompts
+  are a capture that `test/home.test.ts` holds to that command's own questions.
+- **The band at the top of a docs page is the page's**, so the lede in it is taken out of the
+  markdown by `remarkPart()` rather than drawn twice, and `docs-grid` places the band, the
+  sidebar, the content and the rail.
+
+## A command's page is its reference, led by what the site adds (SIG-1396)
+
+`src/reference/*.md` is still exactly what `sigil reference` writes. `withSite()` in `src/lib/reference.ts` composes the page from it:
+the overview in `src/content/cli/<command>.md`, then the command's own examples moved up from the end, then the tables. It is done to
+the Markdown and not in the component, so the `.md` copy, the corpora and search say what the page says.
+
+- **An example is declared on the command** (`packages/cli/src/commands/`), so `--help` has it too. Adding one there and running the
+  `reference` script in `packages/cli` is enough for it to be on the page as a line to type.
+- **Its output is captured**, by listing it in `CLI_EXAMPLES` (`scripts/lib/cli-capture.ts`) and running
+  `node scripts/capture-transcripts.ts cli`. Each is run in a directory made for it, with a `pnpm` that installs nothing first on
+  `PATH`, so that what is kept is sigil's words and not a package manager's.
+- **What differs between two right answers is marked `varies`.** `sizes` compares only the last line, since any change to the runtime
+  moves a file's size and hashed name. `machine` is `sigil package`: its binary is the machine's and its runtime may be a download, so
+  the test never runs it, and only a capture run refreshes it.
+
+## `/features` and `/docs/features` are two things (SIG-1396)
+
+`/features` says what sigil does; `src/lib/features.ts` is the whole of it, and `test/features.test.ts` follows every link to its
+heading. `/docs/features` is the guide to **feature flags**, and is titled that so the two do not read as one. A feature is a sentence
+and a link and not a box: the windows on the page are for what ran. Its screens are captures another page already has.
+
+## A guide plays what it builds, where there is something to watch (SIG-1396)
+
+`src/lib/guide-playback.ts` maps a guide to a recording, which its route draws before the Markdown, because the Markdown ships in the
+package and is read on GitHub. Four play a recording the site already had. Two are commands that ask something, which run piped as
+well, so they are not in `SESSIONS` (exactly the demos that need a terminal) but in `scripts/lib/guide-sessions.ts`, kept in
+`public/guide-sessions/` and made by the `playback` kind. A step with `film` keeps every redraw, which is how the progress bar is seen
+moving: the frames come from cutting the finished output at each redraw, and never from when a write arrived. Settings, testing and the
+update check have no recording, since their text already shows their output.

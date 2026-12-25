@@ -1,0 +1,25 @@
+{
+  "columns": 80,
+  "runs": [
+    {
+      "command": "sigil api createResource",
+      "cwd": "~/my-cli",
+      "output": "@ttylabs/sigil 0.0.1 (installed copy, /home/you/my-cli/node_modules/@ttylabs/sigil)\n\ncreateResource (value)\nimport: @ttylabs/sigil/renderer\n\nLoads a value from a key, for as long as the component that called it lives.\n\n`resource()` with the effect made by `createEffect()`: the load starts in the\nowner's scope, so the app's scheduler and error handler apply, and the owner's\ndisposal disposes it, which aborts the `AbortSignal` the load in flight was\ngiven. Nothing needs an `onCleanup()` or a check that the component is still\nthere after an `await`.\n\n@param key - What to load; the signals it reads are the dependencies.\n@param load - Loads from the key, and should stop when the signal fires.\n@param options - `initial`, and `equals` for the key.\n@returns The resource.\n\ndeclare function createResource<K, V>(key: () => K, load: (key: K, signal: AbortSignal) => V | PromiseLike<V>, options: Omit<ResourceOptions<K, V>, \"effect\"> & {\n  initial: V;\n}): Resource<V>;\ndeclare function createResource<K, V>(key: () => K, load: (key: K, signal: AbortSignal) => V | PromiseLike<V>, options?: Omit<ResourceOptions<K, V>, \"effect\">): Resource<V | undefined>;\n\nDocumented in:\n  docs/errors.md > Errors > SIGIL_BARE_EFFECT_IN_COMPONENT\n  docs/full-screen-apps.md > Building a full-screen app > The imports\n  docs/load-data.md > Load data in a full-screen app > The APIs it uses\n\n\u001b[2m# 19 more lines\u001b[22m"
+    },
+    {
+      "command": "sigil api ./signals",
+      "cwd": "~/my-cli",
+      "output": "@ttylabs/sigil 0.0.1 (installed copy, /home/you/my-cli/node_modules/@ttylabs/sigil)\n\n./signals (31 exports)\nimport: @ttylabs/sigil/signals\n\nComputed            value  A lazy, cached, automatically tracked derivation.\nEffectErrorHandler  type   Reports an error an effect threw.\nEffectOptions       type   What a caller may say about an effect it is creating.\nEffects             type   An independent set of effects: its own watcher, its own scheduler, its own queue.\nFlush               type   Runs the queued work.\nMakeEffect          type   Makes the effect a resource runs its loads from.\nResource            type   What a resource answers.\nResourceOptions     type   What `resource()` takes: the effect its loads run from, how two keys compare, and the value to hold before the first load settles.\nScheduler           type   Asks for `flush` to be called later.\n\u001b[2m# 22 more lines\u001b[22m"
+    },
+    {
+      "command": "sigil api WhichOptions --comments",
+      "cwd": "~/my-cli",
+      "output": "@ttylabs/sigil 0.0.1 (installed copy, /home/you/my-cli/node_modules/@ttylabs/sigil)\n\nWhichOptions (type)\nimport: @ttylabs/sigil/which\n\nWhere to look, when the environment is not the answer.\n\nexport interface WhichOptions {\n  /**\n   * What a relative `PATH` entry, and a relative name, resolve against.\n   * Defaults to the working directory.\n   */\n  readonly cwd?: string;\n  /**\n   * Leaves the working directory out: the look Windows gives it first, and every\n   * `PATH` entry that is empty or relative. For a caller that **runs** what it\n   * finds, where a `git` in a cloned repository would otherwise be the one run.\n   * A name that is a path, as `./git` is, still resolves against `cwd`.\n   */\n  readonly excludeCwd?: boolean;\n  /** The search path. Defaults to `PATH`. */\n  readonly path?: string;\n  /** The Windows extension list. Defaults to `PATHEXT`. */\n  readonly pathExt?: string;\n}"
+    },
+    {
+      "command": "sigil api which --json",
+      "cwd": "~/my-cli",
+      "output": "{\n  \"declarations\": [\n    {\n      \"declaredAs\": null,\n      \"doc\": \"Resolves an executable name against `PATH`.\\n\\n@param name - The name, or a path.\\n@param opts - Where to look.\\n@returns The first match, or `undefined`.\",\n      \"imports\": [\n        \"@ttylabs/sigil/which\"\n      ],\n      \"kind\": \"value\",\n      \"sections\": [],\n      \"signature\": \"export declare function which(name: string, opts?: WhichOptions): Promise<string | undefined>;\",\n      \"subpaths\": [\n        \"./which\"\n      ]\n    }\n  ],\n  \"name\": \"which\",\n  \"ok\": true,\n\u001b[2m# 7 more lines\u001b[22m"
+    }
+  ]
+}

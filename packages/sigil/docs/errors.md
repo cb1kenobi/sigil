@@ -390,7 +390,7 @@ A `default` is the app's own, so a mistake in it is a mistake in the schema and 
 
 A feature was declared, named or answered with something that is not one.
 
-A feature is a boolean the schema declares in `features`, with a name that is an identifier (a letter, `_` or `$`, then those and digits) and an object holding an optional `desc` string and an optional `default` that is `true` or `false`. This is raised when `features` is not an object of those, when a declaration's `feature` is not the name of one, when `decideFeatures` answers something that is not an object of booleans, and when `setFeature()` is given anything but `true` or `false`. A feature has two states, because a value with more is ordinary config. [Features](features.md#declare-a-feature-and-gate-by-it) shows a declaration.
+A feature is a boolean the schema declares in `features`, with a name that is an identifier (a letter, `_` or `$`, then those and digits) and an object holding an optional `desc` string and an optional `default` that is `true` or `false`. This is raised when `features` is not an object of those, when a declaration's `feature` is not the name of one, when `decideFeatures` answers something that is not an object of booleans, and when `setFeature()` is given anything but `true` or `false`. A feature has two states, because a value with more is ordinary config. [Feature flags](features.md#declare-a-feature-and-gate-by-it) shows a declaration.
 
 **Fix.** Declare each feature as `{ desc, default }`, write `feature: 'name'` with the name as a string, and answer `true` or `false`.
 
@@ -414,7 +414,7 @@ setFeature('newDeploy', true); // refused in a build that settled newDeploy
 
 A declaration or a call named a feature the schema does not declare.
 
-A command, an option or an argument is gated by `feature: 'name'`, and `setFeature('name', value)` writes one, and each has to name a feature in the schema's `features`. Reading one is more forgiving: `getFeature('name')` answers `false` for a name nothing declares, because a built app may have removed the feature. A built app that had a feature settled off is more forgiving still, since it has no declaration of that feature left: a gate that names one it does not declare is closed there rather than refused, which is what a gate on the feature that was removed has to be. A build that settled nothing off keeps the error. [Features](features.md#read-one-in-code) has the calls.
+A command, an option or an argument is gated by `feature: 'name'`, and `setFeature('name', value)` writes one, and each has to name a feature in the schema's `features`. Reading one is more forgiving: `getFeature('name')` answers `false` for a name nothing declares, because a built app may have removed the feature. A built app that had a feature settled off is more forgiving still, since it has no declaration of that feature left: a gate that names one it does not declare is closed there rather than refused, which is what a gate on the feature that was removed has to be. A build that settled nothing off keeps the error. [Feature flags](features.md#read-one-in-code) has the calls.
 
 **Fix.** Declare the feature, or correct the name -- the message quotes it and says what carried it.
 

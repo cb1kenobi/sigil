@@ -7,8 +7,9 @@ export interface TerminalBlockProps {
   /** What Copy puts on the clipboard. Defaults to the commands in `rows`. */
   readonly copy?: string;
   /**
-   * The working directory, on the left of the title bar. `''` leaves the left
-   * of the bar empty, for a block that ran nowhere in particular.
+   * The window's label, at the left of its title bar: the working directory, or
+   * what the terminal is an example of. `''` leaves it out, for a block that ran
+   * nowhere in particular.
    */
   readonly cwd?: string;
   /** What a screen reader calls it. Defaults to `Terminal, <cwd>`, or `Terminal` with none. */
@@ -65,12 +66,12 @@ export function TerminalBlock({
   return (
     <figure
       aria-label={label ?? (cwd ? `Terminal, ${cwd}` : 'Terminal')}
-      className="mt-4 overflow-hidden rounded-panel border border-line-panel bg-terminal"
+      className="window mt-5"
       data-copy-block=""
     >
-      <div className="flex items-center gap-3 border-b border-line-term py-2 pr-2 pl-[18px] font-mono text-xs text-dim">
-        <span className="min-w-0 flex-1 truncate">{cwd}</span>
-        <span className="shrink-0">{shell}</span>
+      <div className="window-bar">
+        {cwd ? <span className="window-label min-w-0 truncate">{cwd}</span> : null}
+        <span className="ml-auto shrink-0">{shell}</span>
         <CopyButton
           label={commands ? 'Copy the commands' : 'Copy the output'}
           language={language}

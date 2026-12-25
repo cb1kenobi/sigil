@@ -53,9 +53,9 @@ describe('sgrRows()', () => {
     assert.deepEqual(
       spans.filter((span) => span.className).map((span) => span.className),
       [
-        'bg-badge-pass text-brand-fg font-bold',
-        'bg-badge-fail text-brand-fg font-bold',
-        'bg-badge-beta text-brand-fg font-bold',
+        'bg-badge-pass text-badge-fg font-bold',
+        'bg-badge-fail text-badge-fg font-bold',
+        'bg-badge-beta text-badge-fg font-bold',
       ]
     );
   });

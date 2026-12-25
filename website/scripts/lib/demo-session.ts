@@ -35,6 +35,11 @@ export interface Step {
   readonly shows?: string | RegExp;
   /** How long the screen is left up afterwards, in recorded milliseconds. */
   readonly hold?: number;
+  /**
+   * Keeps every screen this step's output draws on the way, and not only the one it settles on, for
+   * a progress bar. The step's output has to be the same bytes on every run, in however many writes.
+   */
+  readonly film?: boolean;
   /** Marks this step's last frame as the one the card and the player's poster show. */
   readonly poster?: boolean;
   /** Raw bytes to write to stdin, for a report a key cannot say: the mouse. */
@@ -45,6 +50,8 @@ export interface Step {
 export interface Session {
   /** The demo, from the repository's root. */
   readonly demo: string;
+  /** What it is run with, for a demo that is a command. */
+  readonly argv?: readonly string[];
   /** The terminal's height. */
   readonly rows?: number;
   readonly steps: readonly Step[];
@@ -65,6 +72,15 @@ export const COLUMNS = 80;
 const KEY_MS = 450;
 const TYPE_MS = 110;
 const HOLD_MS = 900;
+
+/** How long each screen of a filmed step is left up. */
+const FILM_MS = 350;
+
+/**
+ * Where a filmed step's output is cut into screens: before a return that starts a line over, but not
+ * one straight after the line was erased, which is the same redraw.
+ */
+const REDRAW = new RegExp(String.raw`(?<!\u001b\[0J)(?=\r(?!\n))`, 'u');
 
 /**
  * How long a key is given to make the child write anything, which is what has to happen before
@@ -224,8 +240,8 @@ async function settled(run: TerminalRun, state: Answering, after?: number): Prom
 }
 
 /** The screen the child has drawn, whole, as the one write that puts it up. */
-function frameOf(run: TerminalRun, rows: number): { frame: string; screen: string } {
-  const screen = modelOf(run.output, rows).toSgr();
+function frameOf(output: string, rows: number): { frame: string; screen: string } {
+  const screen = modelOf(output, rows).toSgr();
   // home, clear, and each row: a frame is a screen and not a difference from the last
   return { frame: `\u001b[H\u001b[2J${screen.split('\n').join('\r\n')}`, screen };
 }
@@ -246,6 +262,7 @@ export async function recordSession(session: Session): Promise<Recorded> {
     // the colour is `color`'s, and the width is `columns`'s
     env: { ...env, COLUMNS: undefined, FORCE_COLOR: undefined },
     rows,
+    argv: session.argv,
     run: `${root}/${session.demo}`,
     stdin: true,
     timeout: 60_000,
@@ -258,7 +275,7 @@ export async function recordSession(session: Session): Promise<Recorded> {
 
   const take = async (after?: number): Promise<string> => {
     await settled(run, state, after);
-    const { frame, screen } = frameOf(run, rows);
+    const { frame, screen } = frameOf(run.output, rows);
     events.push({ at, text: frame });
     return screen;
   };
@@ -269,6 +286,7 @@ export async function recordSession(session: Session): Promise<Recorded> {
     let last = await take();
 
     for (const step of session.steps) {
+      const filmed = run.output.length;
       for (const key of step.keys ?? []) {
         const before = run.output.length;
         await run.press(key);
@@ -284,7 +302,20 @@ export async function recordSession(session: Session): Promise<Recorded> {
       if (step.shows !== undefined) {
         await run.waitFor(step.shows, { timeout: WAIT_MS });
         await settled(run, state);
-        const { frame, screen } = frameOf(run, rows);
+        if (step.film) {
+          // the frame the key took is of wherever the output had got to, which is the machine's
+          events.pop();
+          let output = run.output.slice(0, filmed);
+          for (const part of run.output.slice(filmed).split(REDRAW)) {
+            output += part;
+            const { frame } = frameOf(output, rows);
+            if (frame !== events.at(-1)?.text) {
+              events.push({ at, text: frame });
+              at += FILM_MS;
+            }
+          }
+        }
+        const { frame, screen } = frameOf(run.output, rows);
         if (frame !== events.at(-1)?.text) {
           events.push({ at, text: frame });
         }

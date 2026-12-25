@@ -8,6 +8,7 @@ import {
   write,
 } from '../../packages/cli/test/guides.ts';
 import { COMPONENTS } from '../src/lib/components.ts';
+import { GUIDE_SESSIONS_DIR } from '../src/lib/guide-playback.ts';
 import {
   parseSelection,
   plan,
@@ -15,10 +16,13 @@ import {
   SelectionError,
   store,
 } from './lib/capture-selection.ts';
+import { captureCommand, CLI_EXAMPLES } from './lib/cli-capture.ts';
 import { captureComponents } from './lib/component-capture.ts';
 import { capturedJson, captureDemosAlone, demoFiles, recordSessions } from './lib/demo-capture.ts';
+import { recordSession } from './lib/demo-session.ts';
 import { said } from './lib/demo-session.ts';
 import { SESSIONS } from './lib/demo-sessions.ts';
+import { GUIDE_SESSIONS } from './lib/guide-sessions.ts';
 import { captureHome } from './lib/home-capture.ts';
 import { strip } from '@ttylabs/sigil/ansi';
 import {
@@ -59,8 +63,7 @@ import { join, relative } from 'node:path';
  *   node scripts/capture-transcripts.ts
  *
  * The home page's terminals are captured the same way, from `lib/home-capture.ts`
- * -- prompts and components driven for real, the `todo` app the page shows the
- * source of, shell completion, and `sigil --help` -- into
+ * -- prompts driven for real, and `sigil --help` -- into
  * `src/transcripts/home/screens.json`. A subdirectory, because `captures()` reads
  * every `.json` beside the guides' and those have a `guide` and a list of runs.
  *
@@ -77,7 +80,13 @@ import { join, relative } from 'node:path';
  *
  *   node scripts/capture-transcripts.ts [<kind>[:<name>]...]
  *
- * A kind is `guides`, `home`, `components` or `demos`, and `kind:name` is one of it: a guide
+ * The command pages are the fifth, from `lib/cli-capture.ts`: the examples each command declares,
+ * run with the built toolchain, into `src/transcripts/cli/<command>.json`.
+ *
+ * The sixth is `playback`: the recordings of the two guides whose demo is a command, into
+ * `public/guide-sessions/`. The other guides play a recording the examples already have.
+ *
+ * A kind is `guides`, `home`, `components`, `demos`, `cli` or `playback`, and `kind:name` is one of it: a guide
  * file (`guides:getting-started.md`), a component's slug (`components:text-prompt`), or a demo as
  * `demos/` lists it (`demos:components/53-settled-answers`). `home` is one file and has no names.
  * Arguments add up, so `components:badge components:gauge demos:style/03-animation` is three
@@ -95,6 +104,8 @@ import { join, relative } from 'node:path';
 const OUT = join(import.meta.dirname, '../src/transcripts');
 
 const names = {
+  cli: Object.keys(CLI_EXAMPLES),
+  playback: GUIDE_SESSIONS.map(({ guide }) => guide),
   components: COMPONENTS.map((entry) => entry.slug),
   demos: demoFiles(),
   guides: GUIDES.map((guide) => guide.file),
@@ -261,4 +272,29 @@ if (demosPlan.run) {
   console.log(
     `  wrote ${relative(process.cwd(), demosDir)}/  ${Object.keys(demos).length} demos, ${Object.keys(sessions).length} recordings`
   );
+}
+
+const guideSessionsPlan = plan(selection, 'playback');
+if (guideSessionsPlan.run) {
+  const dir = join(import.meta.dirname, '../public', GUIDE_SESSIONS_DIR);
+  const chosen = GUIDE_SESSIONS.filter(
+    ({ guide }) => guideSessionsPlan.names?.includes(guide) ?? true
+  );
+  const files: Record<string, string> = {};
+  for (const { guide, ...session } of chosen) {
+    files[`${guide}.cast`] = (await recordSession(session)).cast;
+  }
+  await store([{ dir, files }], guideSessionsPlan.whole);
+  console.log(`  wrote ${relative(process.cwd(), dir)}/  ${chosen.length} recordings`);
+}
+
+const cliPlan = plan(selection, 'cli');
+if (cliPlan.run) {
+  const cliDir = join(OUT, 'cli');
+  const files: Record<string, string> = {};
+  for (const slug of cliPlan.names ?? names.cli) {
+    files[`${slug}.json`] = `${JSON.stringify(await captureCommand(slug), null, 2)}\n`;
+  }
+  await store([{ dir: cliDir, files }], cliPlan.whole);
+  console.log(`  wrote ${relative(process.cwd(), cliDir)}/  ${Object.keys(files).length} commands`);
 }

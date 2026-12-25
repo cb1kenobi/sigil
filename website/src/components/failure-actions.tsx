@@ -1,4 +1,4 @@
-import { Glow } from '@/components/glow';
+import { Halftone } from '@/components/halftone';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 
@@ -8,10 +8,10 @@ import type { ReactNode } from 'react';
  * alternative.
  */
 export const PRIMARY_BUTTON =
-  'inline-flex h-10 items-center justify-center rounded-control bg-brand px-4 text-small font-medium text-brand-fg transition-colors hover:brightness-110';
+  'inline-flex h-10 items-center justify-center bg-brand px-4 text-small font-medium text-brand-fg transition-colors hover:bg-brand-soft';
 
 export const SECONDARY_BUTTON =
-  'inline-flex h-10 items-center justify-center rounded-control border border-line-input px-4 text-small font-medium text-fg transition-colors hover:border-line-strong';
+  'inline-flex h-10 items-center justify-center border border-line-input px-4 text-small font-medium text-fg transition-colors hover:border-brand';
 
 /** One place to go: a label and a line saying what is there. */
 export function PlaceCard({
@@ -26,7 +26,7 @@ export function PlaceCard({
   label: string;
 }) {
   const className =
-    'block rounded-panel border border-line-panel bg-surface p-4 transition-colors hover:border-line-strong';
+    'block border border-line-panel bg-surface p-4 transition-colors hover:border-brand';
   const body = (
     <>
       <span className="block font-medium text-link">
@@ -50,7 +50,7 @@ export function PlaceCard({
 }
 
 /**
- * What the 404 and the error page share: the glow of a docs page
+ * What the 404 and the error page share: the home page's halftone
  * behind a two-column grid, text on the left and the terminal on the right,
  * stacked on a phone.
  *
@@ -61,7 +61,7 @@ export function PlaceCard({
 export function FailureLayout({ children }: { children: ReactNode }) {
   return (
     <div className="relative flex-1 overflow-hidden">
-      <Glow variant="top" />
+      <Halftone variant="glow" />
       <div className="layout-page relative grid grid-cols-1 content-start gap-x-12 gap-y-8 py-16 sm:py-24 lg:grid-cols-2">
         {children}
       </div>

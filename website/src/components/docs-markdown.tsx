@@ -1,7 +1,7 @@
 import { GithubLink } from '@/components/github-link';
 import { blockComponents, remarkCallouts, textOf } from '@/components/markdown-blocks';
 import { remarkBlockStyles } from '@/lib/block-styles';
-import { remarkDocPage } from '@/lib/markdown-doc';
+import { remarkDocPage, remarkPart } from '@/lib/markdown-doc';
 import Link from 'next/link';
 import type { ComponentProps } from 'react';
 import type { ExtraProps, Options } from 'react-markdown';
@@ -83,23 +83,29 @@ function anchor(resolve: (href: string | undefined) => string | undefined) {
  *
  * @param props.source - The markdown, title included.
  * @param props.link - Where a relative link in it goes on this site.
+ * @param props.part - Draw only the lede, or everything but it.
  * @param props.plugins - Remark plugins a kind of page adds after these: the command reference's
  *   option anchors.
  * @param props.wide - The About page's type: its `h2`s at `about-h2` rather than `docs-h2`.
  */
 export function DocsMarkdown({
   link,
+  part,
   plugins,
   source,
   wide = false,
 }: {
   link: (href: string | undefined) => string | undefined;
+  part?: 'lede' | 'rest';
   plugins?: Options['remarkPlugins'];
   source: string;
   wide?: boolean;
 }) {
+  // the lede is in the band above the article, and is not an article of its own
+  const Box = part === 'lede' ? 'div' : 'article';
+
   return (
-    <article className={wide ? 'prose-sigil prose-wide min-w-0' : 'prose-sigil min-w-0'}>
+    <Box className={wide ? 'prose-sigil prose-wide min-w-0' : 'prose-sigil min-w-0'}>
       <Markdown
         components={{
           ...blockComponents,
@@ -118,12 +124,13 @@ export function DocsMarkdown({
           remarkGfm,
           remarkCallouts,
           remarkDocPage,
+          ...(part ? [remarkPart(part)] : []),
           remarkBlockStyles,
           ...(plugins ?? []),
         ]}
       >
         {source}
       </Markdown>
-    </article>
+    </Box>
   );
 }

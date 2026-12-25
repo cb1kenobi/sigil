@@ -8,8 +8,6 @@ export interface HomeScreenProps {
   readonly copy?: string;
   readonly id: HomeScreenId;
   readonly label: string;
-  /** `hero` is the heavy shadow of a terminal that is the subject of a section. */
-  readonly shadow?: boolean;
   /** The shell named in the title bar, which is not part of the capture either. */
   readonly shell?: string;
   readonly size?: 'default' | 'hero';
@@ -29,7 +27,6 @@ export function HomeScreen({
   cwd,
   id,
   label,
-  shadow = false,
   shell = 'zsh',
   size = 'default',
   wrap = false,
@@ -38,11 +35,7 @@ export function HomeScreen({
 
   return (
     // `mt-0` because the block's own top margin is for a block in a flow of prose
-    <div
-      className={`min-w-0 [&>figure]:mt-0 ${
-        shadow ? '[&>figure]:shadow-[0_32px_64px_-32px_rgba(0,0,0,0.7)]' : ''
-      }`}
-    >
+    <div className="min-w-0 [&>figure]:mt-0">
       <TerminalBlock
         copy={copy}
         cwd={cwd}

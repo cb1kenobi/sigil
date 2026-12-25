@@ -19,7 +19,7 @@ export function ScreenPreview({ rows, size }: { rows: readonly Row[]; size: 'hom
       aria-hidden="true"
       className={`overflow-hidden border-b border-line-term bg-terminal font-mono text-fg-term ${
         size === 'home'
-          ? 'h-[124px] px-5 py-4 text-term-card'
+          ? 'h-[136px] px-5 py-4 text-term-card'
           : 'h-[100px] px-4 py-3.5 text-[12.5px] leading-[1.55]'
       }`}
     >
@@ -31,7 +31,7 @@ export function ScreenPreview({ rows, size }: { rows: readonly Row[]; size: 'hom
 /** The Accessible badge: the component has a line form a screen reader can follow. */
 export function AccessibleBadge() {
   return (
-    <span className="rounded-kbd bg-badge-a11y px-[7px] py-0.5 font-mono text-[11px] text-badge-a11y-fg">
+    <span className="bg-badge-a11y px-[7px] py-0.5 font-mono text-[11px] text-badge-a11y-fg">
       Accessible
     </span>
   );
@@ -42,7 +42,9 @@ export function AccessibleBadge() {
  * its name, and what it is for.
  *
  * The home page's Components section and the components index draw the same
- * card from the same metadata and the same capture, at two sizes. The whole card
+ * card from the same metadata and the same capture, at two sizes: a window on the
+ * home page, and a plain box in the index, where eighty halftone shadows would be
+ * the only thing anybody saw. The whole card
  * is the link, so its name is the link's name and the preview is hidden from a
  * screen reader.
  *
@@ -56,26 +58,37 @@ export function ComponentCard({ size, slug }: { size: 'home' | 'index'; slug: st
     throw new Error(`no component called "${slug}" in src/lib/components.ts`);
   }
 
-  return (
-    <Link
-      className="flex w-full min-w-0 flex-col overflow-hidden rounded-panel border border-line-panel bg-surface hover:border-line-strong"
-      href={componentHref(slug)}
-    >
-      <ScreenPreview rows={previewRows(slug)} size={size} />
-      <span
-        className={`flex flex-col gap-1.5 ${size === 'home' ? 'px-5 pt-4 pb-5' : 'px-4 pt-3.5 pb-4'}`}
+  if (size === 'home') {
+    return (
+      <Link
+        className="window group flex w-full min-w-0 flex-col hover:border-brand"
+        href={componentHref(slug)}
       >
-        <span className="flex flex-wrap items-center gap-2">
-          <span className="font-mono text-sm font-bold text-fg-strong">{entry.name}</span>
-          {size === 'index' && hasLineForm(slug) ? <AccessibleBadge /> : null}
+        <span className="window-bar">
+          <span className="window-label min-w-0 truncate group-hover:bg-brand group-hover:text-brand-fg">
+            {entry.name}
+          </span>
         </span>
-        <span
-          className={
-            size === 'home' ? 'text-small text-muted' : 'text-[13.5px] leading-[1.5] text-muted'
-          }
-        >
+        <ScreenPreview rows={previewRows(slug)} size="home" />
+        <span className="px-5 pt-4 pb-5 text-[15px] leading-[1.5] text-fg-body">
           {describeComponent(entry)}
         </span>
+      </Link>
+    );
+  }
+
+  return (
+    <Link
+      className="flex w-full min-w-0 flex-col overflow-hidden border border-line-panel bg-surface hover:border-brand"
+      href={componentHref(slug)}
+    >
+      <ScreenPreview rows={previewRows(slug)} size="index" />
+      <span className="flex flex-col gap-1.5 px-4 pt-3.5 pb-4">
+        <span className="flex flex-wrap items-center gap-2">
+          <span className="font-mono text-sm font-bold text-fg-strong">{entry.name}</span>
+          {hasLineForm(slug) ? <AccessibleBadge /> : null}
+        </span>
+        <span className="text-[13.5px] leading-[1.5] text-muted">{describeComponent(entry)}</span>
       </span>
     </Link>
   );

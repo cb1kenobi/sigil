@@ -38,7 +38,7 @@ export function DocsRail({
     // On this page).
     <nav
       aria-label="On this page"
-      className="sticky top-[65px] -mx-1 hidden max-h-[calc(100dvh-65px)] w-[208px] shrink-0 flex-col gap-2.5 scroll-py-2 self-start overflow-y-auto px-1 pt-14 pb-16 text-[13px] min-[1100px]:flex"
+      className="docs-rail sticky top-[65px] -mx-1 hidden max-h-[calc(100dvh-65px)] flex-col gap-2.5 scroll-py-2 self-start overflow-y-auto px-1 pt-10 pb-16 text-[13px] min-[1100px]:flex"
     >
       <p className="sidebar-label pb-1">On this page</p>
 
@@ -50,7 +50,7 @@ export function DocsRail({
             key={heading.id}
             href={`#${heading.id}`}
             aria-current={current ? 'location' : undefined}
-            className={current ? 'font-semibold text-link' : 'text-muted hover:text-white'}
+            className={current ? 'font-semibold text-fg-strong' : 'text-muted hover:text-brand'}
           >
             {heading.text}
           </a>

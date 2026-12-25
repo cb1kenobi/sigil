@@ -42,7 +42,7 @@ export function SearchTrigger({
         onActivate?.();
         openSearch();
       }}
-      className={`flex h-10 min-w-0 shrink pointer-coarse:h-11 items-center gap-2 rounded-control border border-line-input bg-surface pr-2.5 pl-3 text-small text-muted transition-colors hover:border-line-strong hover:text-fg ${className}`}
+      className={`flex h-10 min-w-0 shrink pointer-coarse:h-11 items-center gap-2 border border-line-input bg-surface pr-2.5 pl-3 text-small text-muted transition-colors hover:border-line-strong hover:text-fg ${className}`}
     >
       <svg
         width="16"
@@ -64,7 +64,7 @@ export function SearchTrigger({
           is noise on a phone, where there is no key. */}
       <kbd
         aria-hidden="true"
-        className="rounded-kbd border border-line-input px-1.5 py-px font-mono text-xs text-muted"
+        className="border border-line-input px-1.5 py-px font-mono text-xs text-muted"
       >
         {shortcut}
       </kbd>

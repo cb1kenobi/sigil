@@ -1,9 +1,9 @@
-import { Breadcrumb } from '@/components/breadcrumb';
 import { CodeBlock } from '@/components/code-block';
 import { AccessibleBadge } from '@/components/component-card';
 import { ComponentOutput, type OutputView } from '@/components/component-output';
 import { DocsPageLinks } from '@/components/docs-page-links';
 import { DocsRail } from '@/components/docs-rail';
+import { PageHead } from '@/components/page-head';
 import { TerminalBlock, TerminalRows } from '@/components/terminal-block';
 import {
   componentCapture,
@@ -49,7 +49,7 @@ function Prose({ text }: { text: string }) {
       {text.split(/(`[^`]+`)/).map((part, at) =>
         part.startsWith('`') && part.endsWith('`') && part.length > 1 ? (
           <code
-            className="rounded-kbd border border-line-panel bg-surface-2 px-[5px] py-px font-mono text-[0.88em] text-fg-code"
+            className="border border-line-panel bg-surface-2 px-[5px] py-px font-mono text-[0.88em] text-fg-code"
             // keyed by position, which is stable: the text never reorders
             key={at}
           >
@@ -78,7 +78,7 @@ function Section({ children, id, title }: { children: ReactNode; id: string; tit
 /** A badge beside the title: the family, or a property the component has. */
 function Badge({ children }: { children: ReactNode }) {
   return (
-    <span className="rounded-kbd border border-line-panel bg-surface-2 px-[7px] py-0.5 font-mono text-[11px] text-fg-body">
+    <span className="border border-line-panel bg-surface-2 px-[7px] py-0.5 font-mono text-[11px] text-fg-body">
       {children}
     </span>
   );
@@ -112,7 +112,7 @@ function outputViews(entry: ComponentEntry, views: Partial<Record<ViewId, View>>
 function OptionsTable({ options }: { options: readonly OptionDoc[] }) {
   return (
     <div
-      className="mt-4 overflow-x-auto rounded-panel border border-line-panel bg-surface"
+      className="mt-4 overflow-x-auto border border-line-panel bg-surface"
       // scrolls sideways on a phone, so it has to be reachable by keyboard
       tabIndex={0}
     >
@@ -179,7 +179,7 @@ function KeysList({ entry, rows }: { entry: ComponentEntry; rows: readonly KeyRo
             <dt className="flex min-w-[9rem] flex-wrap gap-1.5">
               {line.keys.map((key) => (
                 <kbd
-                  className="rounded-kbd border border-b-2 border-line-strong bg-surface-2 px-1.5 py-px font-mono text-xs text-fg-strong"
+                  className="border border-b-2 border-line-strong bg-surface-2 px-1.5 py-px font-mono text-xs text-fg-strong"
                   key={key}
                 >
                   {cap(key)}
@@ -237,16 +237,16 @@ export function ComponentPage({ slug }: { slug: string }) {
 
   return (
     <>
-      <div className="min-w-0 max-w-[760px] flex-1 pt-8 pb-24 md:pt-12">
-        <Breadcrumb
-          crumbs={[
-            { label: 'Components', href: COMPONENTS_HREF },
-            { label: home.title, href: familyHref(entry.family) },
-            { label: entry.name },
-          ]}
-        />
-
-        <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-3">
+      <PageHead
+        className="docs-head"
+        crumbs={[
+          { label: 'Components', href: COMPONENTS_HREF },
+          { label: home.title, href: familyHref(entry.family) },
+          { label: entry.name },
+        ]}
+        width="layout-docs"
+      >
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
           {/* `autocompleteMultiselect()` is one word to the browser, and wider than a
               phone: it may break before each capital, and anywhere at all
               before it pushes the page sideways. */}
@@ -262,7 +262,7 @@ export function ComponentPage({ slug }: { slug: string }) {
           </div>
         </div>
 
-        <p className="lede-docs mt-5 max-w-[40em]">
+        <p className="lede-docs max-w-[44em]">
           <Prose text={describeComponent(entry)} />
           {entry.lede ? (
             <>
@@ -271,8 +271,10 @@ export function ComponentPage({ slug }: { slug: string }) {
             </>
           ) : null}
         </p>
+      </PageHead>
 
-        <div className="mt-8 [&>figure]:mt-0 [&>figure]:rounded-b-none">
+      <div className="docs-body gutter pt-8 pb-24 md:px-0 md:pt-10">
+        <div className="[&>figure]:mt-0">
           <CodeBlock code={exampleSource(slug)} lang="javascript" title={`${slug}.mjs`} />
           <ComponentOutput component={slug} views={outputViews(entry, captured.views)} />
         </div>
@@ -287,7 +289,9 @@ export function ComponentPage({ slug }: { slug: string }) {
                 title={`${componentSubpath(slug).slice('@ttylabs/sigil/'.length)}.d.mts`}
               />
             </div>
-            <OptionsTable options={api.options} />
+            <div className="mt-9">
+              <OptionsTable options={api.options} />
+            </div>
             {api.shared.length > 0 ? (
               <p className="mt-3 text-[14px] leading-[1.55] text-muted">
                 {SHARED_OPTIONS}{' '}
@@ -316,7 +320,7 @@ export function ComponentPage({ slug }: { slug: string }) {
               <p className="mt-3 text-[16px] leading-[1.7] text-fg-body">
                 <Prose text={recipe.body} />
               </p>
-              <div className="mt-4 flex flex-wrap items-start gap-4 [&>*>figure]:mt-0">
+              <div className="mt-5 flex flex-wrap items-start gap-9 [&>*>figure]:mt-0">
                 <div className="min-w-0 flex-[1_1_440px]">
                   <CodeBlock
                     code={exampleSource(recipe.file)}
@@ -346,7 +350,7 @@ export function ComponentPage({ slug }: { slug: string }) {
             {related.map((it) => (
               <li className="flex min-w-0" key={it.slug}>
                 <Link
-                  className="flex w-full flex-col gap-1.5 rounded-panel border border-line-panel bg-surface px-4 py-3.5 hover:border-line-strong"
+                  className="flex w-full flex-col gap-1.5 border border-line-panel bg-surface px-4 py-3.5 hover:border-brand"
                   href={componentHref(it.slug)}
                 >
                   <span className="font-mono text-sm font-bold text-fg-strong">{it.name}</span>

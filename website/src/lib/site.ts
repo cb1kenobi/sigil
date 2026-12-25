@@ -44,10 +44,10 @@ export function repoFileUrl(path: string): string {
 export const REPO_NEW_ISSUE_URL = `${REPO_URL}/issues/new`;
 
 /** What sigil is in one line: the social cards' tagline and the site's description. */
-export const TAGLINE = 'Command-line apps in TypeScript, with nothing else to install.';
+export const TAGLINE = 'The terminal framework built for humans and AI agents.';
 
 /** The home page's title, which is also the default for any route that sets none. */
-export const HOME_TITLE = 'sigil: command-line apps in TypeScript';
+export const HOME_TITLE = 'sigil: the terminal framework for humans and AI agents';
 
 /** Every other page's title is its own, followed by the site's name. */
 export const TITLE_TEMPLATE = `%s · ${SITE_NAME}`;

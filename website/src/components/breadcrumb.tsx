@@ -15,12 +15,12 @@ export interface Crumb {
 export function Breadcrumb({ crumbs }: { crumbs: readonly Crumb[] }) {
   return (
     <nav aria-label="Breadcrumb">
-      <ol className="flex flex-wrap items-center gap-x-1.5 font-mono text-xs text-muted">
+      <ol className="flex flex-wrap items-center gap-x-1.5 font-mono text-[13px] text-fg-body">
         {crumbs.map((crumb, index) => (
           <li key={crumb.label} className="flex items-center gap-x-1.5">
             {index > 0 ? <span aria-hidden="true">/</span> : null}
             {crumb.href ? (
-              <Link href={crumb.href} className="hover:text-white">
+              <Link href={crumb.href} className="hover:text-brand">
                 {crumb.label}
               </Link>
             ) : (

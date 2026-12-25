@@ -39,6 +39,24 @@ sigil build [options] [dir]
 
 ## Examples
 
+Build the app in this directory into dist
+
+```
+sigil build
+```
+
+Build an app in a monorepo from its root
+
+```
+sigil build apps/cli
+```
+
+Turn a feature on, and another off, for good in this build
+
+```
+sigil build --features newDeploy,-legacyAuth
+```
+
 A flag beats sigil.json for one build; every key it takes, compileCache included, is in the guide (https://ttylabs.dev/docs/sigil-json)
 
 ```

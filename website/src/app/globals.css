@@ -15,75 +15,76 @@
  * class scan does not see: an inline `style`, the SVG logo, the social cards.
  * `scripts/check-contrast.ts` reads this file, so a colour is declared once and
  * checked where it is written.
+ *
+ * **Every corner is square** (SIG-1396). There is no radius token, no cut corner
+ * and no slanted edge: the look is a low-resolution screen, drawn in whole cells,
+ * and the one shape on it is a window (`window` below).
  */
 @theme static {
   /* Surfaces */
-  --color-bg: #131218;
-  --color-band: #17161d;
-  --color-surface: #1b1a22;
-  --color-surface-2: #24232c;
-  --color-table-head: #201f28;
-  --color-chip: #18171e;
-  --color-footer: #0f0e13;
-  --color-terminal: #0c0b10;
+  --color-bg: #0d0915;
+  --color-band: #26124f;
+  --color-surface: #150d29;
+  --color-surface-2: #2a1a4d;
+  --color-table-head: #22123f;
+  --color-chip: #1d1236;
+  /* The current page in a sidebar. */
+  --color-select: #3a2275;
+  --color-footer: #0d0915;
+  --color-terminal: #0c0718;
+  /* The title bar of a window, and the block at its left that names it. */
+  --color-bar: #22123f;
+  --color-label: #b494ff;
+  --color-label-fg: #160a30;
 
   /* Lines */
-  --color-line: #2a2833;
-  --color-line-panel: #2e2c37;
-  --color-line-term: #23212b;
-  --color-line-input: #34323d;
-  --color-line-tag: #3a3845;
-  --color-line-strong: #4a4756;
+  --color-line: #2f1f56;
+  --color-line-panel: #4b3380;
+  --color-line-term: #2f1c5c;
+  --color-line-input: #6a4bb8;
+  --color-line-tag: #4b3380;
+  --color-line-strong: #7d5bd6;
 
   /* Text */
   --color-fg-strong: #f4f2f8;
   --color-fg: #edebf3;
   --color-fg-code: #e4e2ea;
   --color-fg-term: #d9d7e0;
-  --color-fg-body: #c6c3cf;
-  --color-muted: #a19eac;
-  --color-dim: #8a8795;
+  --color-fg-body: #d0c6e4;
+  --color-muted: #ab9dc9;
+  --color-dim: #9a8bbb;
 
   /* Brand */
-  --color-brand: #7656db;
-  --color-brand-fg: #ffffff;
-  --color-link: #b7a2ff;
-  --color-term-accent: #a68bff;
+  --color-brand: #ff2d95;
+  --color-brand-fg: #1a0210;
+  /* The accent a step lighter: a hovered button, the focus ring, code on `band`. */
+  --color-brand-soft: #ff8cc8;
+  --color-link: #c3a6ff;
+  --color-term-accent: #b494ff;
 
   /* Terminal */
-  --color-term-green: #7fd69c;
-  --color-term-yellow: #e6c477;
-  --color-term-red: #f08a7a;
-  --color-term-blue: #8db4f0;
+  --color-term-green: #6fdd7c;
+  --color-term-yellow: #ffd166;
+  --color-term-red: #ff8066;
+  --color-term-blue: #6fc3ff;
   /* A selected item inside a terminal: dark on light, the terminal inverted. */
   --color-term-select: #f4f2f8;
-  --color-term-select-fg: #0c0b10;
+  --color-term-select-fg: #0c0718;
 
   /* Syntax. `syn-comment` is also italic, which a colour cannot say. */
-  --color-syn-keyword: #c4a7ff;
-  --color-syn-string: #9fd9a8;
-  --color-syn-function: #8ec5ff;
+  --color-syn-keyword: #c3a6ff;
+  --color-syn-string: #8fe388;
+  --color-syn-function: #6fc3ff;
   --color-syn-number: #f2b07a;
-  --color-syn-comment: #8a8795;
+  --color-syn-comment: #9a8bbb;
 
-  /* Badges. PASS, FAIL and beta carry bold white text (`brand-fg`). */
+  /* Badges. PASS, FAIL and beta carry bold white text (`badge-fg`). */
+  --color-badge-fg: #ffffff;
   --color-badge-pass: #2f7a4c;
   --color-badge-fail: #b83a2a;
   --color-badge-beta: #8a6a1f;
   --color-badge-a11y-fg: #8fe0aa;
   --color-badge-a11y: rgb(127 214 156 / 0.14);
-
-  /*
-   * Shape. **No pill shapes anywhere**, so there is no radius here above 12px
-   * and nothing for a pill to be built from; `rounded-full` is Tailwind's and
-   * is for a circle (a status dot), never for a control.
-   */
-  --radius-panel: 12px;
-  --radius-control: 8px;
-  --radius-segment: 6px;
-  --radius-btn-sm: 5px;
-  --radius-kbd: 4px;
-  --radius-tag: 3px;
 
   /* Content width: `max-w-page` and `max-w-docs`. */
   --container-page: 1280px;
@@ -93,12 +94,8 @@
    * The type scale, as size / line height. A name that is also a colour above
    * would be ambiguous in `text-*`, so none of these is.
    */
-  --text-display: 68px; /* home hero h1 */
-  --text-display--line-height: 1;
-  --text-headline: 48px; /* CLI hero h2 */
-  --text-headline--line-height: 1.05;
-  --text-section: 40px; /* home section h2 */
-  --text-section--line-height: 1.1;
+  --text-section: 46px; /* home section h2 */
+  --text-section--line-height: 1.05;
   --text-page-wide: 52px; /* components and about h1 */
   --text-page-wide--line-height: 1.05;
   --text-page: 46px; /* docs page h1 */
@@ -145,12 +142,20 @@
 @layer base {
   html {
     color-scheme: dark;
+    scrollbar-color: #4b2f8f transparent;
+  }
+
+  ::selection {
+    background: var(--color-brand);
+    color: var(--color-brand-fg);
   }
 
   body {
     background: var(--color-bg);
     color: var(--color-fg);
     font-family: var(--font-sans);
+    /* a window's shadow may reach a pixel past a phone's edge */
+    overflow-x: clip;
   }
 
   /*
@@ -183,7 +188,7 @@
   }
 
   /*
-   * A 2px `link` outline, offset by 2px, on everything that takes focus -- not
+   * A 2px `brand-soft` outline, offset by 2px, on everything that takes focus -- not
    * a list of elements, because Chrome makes a box that scrolls focusable on
    * its own (a table's scroll wrapper has no `tabindex`) and a list would hand
    * it the browser's 1px ring instead. `:where()` keeps it at no specificity,
@@ -194,7 +199,7 @@
    * finds any that do not.
    */
   :where(:focus-visible) {
-    outline: 2px solid var(--color-link);
+    outline: 2px solid var(--color-brand-soft);
     outline-offset: 2px;
   }
 }
@@ -218,18 +223,10 @@
 }
 
 /*
- * Type that is more than a size. `eyebrow`, `sidebar-label` and `wordmark` are
+ * Type that is more than a size. `sidebar-label` and `wordmark` are
  * a face, a case and a tracking together, and each is said once here so that a
  * page asking for one does not re-derive the numbers.
  */
-@utility eyebrow {
-  color: var(--color-muted);
-  font-family: var(--font-mono);
-  font-size: 12px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
 @utility sidebar-label {
   color: var(--color-dim);
   font-family: var(--font-mono);
@@ -243,6 +240,91 @@
   font-weight: 500;
   letter-spacing: -0.02em;
   text-transform: lowercase;
+}
+
+/*
+ * A window: a double border, and a halftone shadow in the cells a DOS window's
+ * shadow fell on. What is in it is a `window-bar`, whose `window-label` names it,
+ * and a body.
+ *
+ * The shadow is a pseudo-element drawn outside the border and clipped to the two
+ * strips that show, so it needs no `z-index` and covers nothing. A window must not
+ * clip its own overflow, or the shadow goes with it; a body that scrolls does its own.
+ */
+@utility window {
+  --shadow: 10px;
+  background: var(--color-terminal);
+  border: 4px double var(--color-line-strong);
+  position: relative;
+
+  @media (min-width: 56.25rem) {
+    --shadow: 14px;
+  }
+
+  &::after {
+    background: repeating-conic-gradient(#7a4fe0 0 25%, transparent 0 50%) 0 0 / 8px 8px;
+    clip-path: polygon(
+      calc(100% - var(--shadow)) 0,
+      100% 0,
+      100% 100%,
+      0 100%,
+      0 calc(100% - var(--shadow)),
+      calc(100% - var(--shadow)) calc(100% - var(--shadow))
+    );
+    content: '';
+    inset: var(--shadow) calc(-4px - var(--shadow)) calc(-4px - var(--shadow)) var(--shadow);
+    opacity: 0.8;
+    pointer-events: none;
+    position: absolute;
+  }
+}
+
+@utility window-bar {
+  align-items: center;
+  background: var(--color-bar);
+  color: var(--color-dim);
+  display: flex;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  gap: 12px;
+  min-height: 32px;
+}
+
+@utility window-label {
+  align-self: stretch;
+  background: var(--color-label);
+  color: var(--color-label-fg);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 32px;
+  padding-inline: 14px;
+}
+
+/*
+ * A band whose top and bottom edges dissolve into the page a cell at a time. The
+ * strips are outside its box, so it wants a margin of their height, 24px.
+ */
+@utility checkered {
+  position: relative;
+
+  &::before,
+  &::after {
+    background: repeating-conic-gradient(var(--color-band) 0 25%, transparent 0 50%) 0 0 / 12px 12px;
+    content: '';
+    height: 24px;
+    inset-inline: 0;
+    pointer-events: none;
+    position: absolute;
+  }
+
+  &::before {
+    bottom: 100%;
+  }
+
+  &::after {
+    top: 100%;
+  }
 }
 
 /* Ledes: hero 19 / 1.55, section 17 / 1.6, docs 18 / 1.65. */
@@ -291,6 +373,53 @@
 }
 
 /*
+ * A docs page: the head across the window, and under it the sidebar, the page and
+ * the rail, lined up with the header's 1440px container.
+ *
+ * A grid and not three boxes in a container, because the page draws the head and
+ * the layout draws the sidebar, and the head is wider than the container they
+ * share. On a phone they are one column: the head, the menu, the page. The rail is
+ * gone below 1100px, and so is its column.
+ */
+@utility docs-grid {
+  --gutter: max(32px, calc((100% - 1376px) / 2));
+  display: flex;
+  flex-direction: column;
+
+  @media (min-width: 48rem) {
+    display: grid;
+    grid-template-columns: var(--gutter) 240px 56px minmax(0, 816px) minmax(32px, 1fr);
+    grid-template-rows: auto 1fr;
+  }
+
+  @media (min-width: 1100px) {
+    grid-template-columns: var(--gutter) 240px 56px minmax(0, 816px) 56px 208px var(--gutter);
+  }
+}
+
+@utility docs-head {
+  grid-area: 1 / 1 / 2 / -1;
+  order: -1;
+}
+
+@utility docs-nav {
+  align-self: start;
+  grid-area: 2 / 2;
+  scrollbar-width: thin;
+  width: 100%;
+}
+
+@utility docs-body {
+  grid-area: 2 / 4;
+  min-width: 0;
+}
+
+@utility docs-rail {
+  align-self: start;
+  grid-area: 2 / 6;
+}
+
+/*
  * The generated command reference.
  *
  * Written here rather than with `@tailwindcss/typography`, which is a fourth
@@ -301,6 +430,7 @@
  */
 .prose-sigil {
   color: var(--color-fg-body);
+  overflow-wrap: break-word;
   font-size: var(--text-body-docs);
   line-height: var(--text-body-docs--line-height);
 }
@@ -332,6 +462,10 @@
   text-underline-offset: 3px;
 }
 
+.prose-sigil a:hover {
+  color: var(--color-brand);
+}
+
 .prose-sigil strong {
   color: var(--color-fg-strong);
 }
@@ -345,7 +479,6 @@
 .prose-sigil :not(pre) > code {
   background: var(--color-surface-2);
   border: 1px solid var(--color-line-panel);
-  border-radius: var(--radius-kbd);
   color: var(--color-fg-code);
   font-family: var(--font-mono);
   font-size: 0.88em;
@@ -363,6 +496,21 @@
   padding: 0;
 }
 
+/* The lede in the band at the top of a page, which spaces its own children. */
+.prose-sigil > .lede-docs:first-child {
+  margin-top: 0;
+}
+
+/* A table scrolls inside its box, which would cut a ring drawn outside a link. */
+.prose-sigil .table-scroll a:focus-visible {
+  outline-offset: -2px;
+}
+
+/* What follows a window starts clear of its shadow, and not of its border. */
+.prose-sigil > :is(.window, :has(> .window)):not(:last-child) {
+  margin-bottom: 2.25rem;
+}
+
 /* A callout's text sits on the callout's own padding, not on a paragraph's. */
 .prose-sigil .callout p:first-child {
   margin-top: 0;
@@ -378,9 +526,9 @@
 .prose-sigil .table-scroll {
   background: var(--color-surface);
   border: 1px solid var(--color-line-panel);
-  border-radius: var(--radius-panel);
   margin-top: 1rem;
   overflow-x: auto;
+  scroll-padding-inline: 8px;
 }
 
 .prose-sigil table {
@@ -493,6 +641,6 @@
 }
 
 .prose-sigil .github-button:hover {
-  border-color: var(--color-line-strong);
-  color: var(--color-fg-strong);
+  border-color: var(--color-brand);
+  color: var(--color-brand);
 }

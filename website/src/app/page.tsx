@@ -1,17 +1,26 @@
 import { CodeBlock } from '@/components/code-block';
 import { ComponentCard } from '@/components/component-card';
-import { Glow } from '@/components/glow';
+import { ExamplesPlayer } from '@/components/examples-player';
+import { Halftone } from '@/components/halftone';
+import { HeroPlayer } from '@/components/hero-player';
 import { HomeScreen } from '@/components/home-screen';
 import { InstallCommand } from '@/components/install-command';
-import { Seal } from '@/components/seal';
+import { TerminalBlock } from '@/components/terminal-block';
 import { COMPONENTS_HREF } from '@/lib/components';
+import { GALLERY_HREF } from '@/lib/gallery';
 import {
   ACCESSIBLE_MODE_HREF,
+  AGENT_SETUP_HREF,
+  agentRows,
+  COMMAND_FILES,
+  DEPLOY_FILE,
+  deploySource,
+  GENERATED,
+  heroRecording,
   HOME_COMPONENTS,
+  HOME_FACTS,
   HOME_LEDE,
-  TODO_FILE,
-  todoSource,
-  WRITING_CARD,
+  homeExamples,
 } from '@/lib/home';
 import { jsonLd, pageMetadata, softwareSourceCode } from '@/lib/seo';
 import Link from 'next/link';
@@ -19,69 +28,92 @@ import type { ReactNode } from 'react';
 
 export const metadata = pageMetadata({ path: '/', description: HOME_LEDE });
 
-/** The four tags over the hero's heading. */
-const TAGS = ['TypeScript', 'Zero dependencies', 'Batteries included', 'Open source'];
+/** The word in the lede a narrow column would break at its hyphen. */
+const KEPT_WHOLE = 'full-screen';
 
-/** Inline code in a lede, drawn the way the docs draw it. */
+/** Inline code on the agents band, where the docs' chip would be a box on a box. */
 function Code({ children }: { children: ReactNode }) {
-  return (
-    <code className="rounded-kbd border border-line-panel bg-surface-2 px-[5px] py-px font-mono text-[0.88em] text-fg-code">
-      {children}
-    </code>
-  );
+  return <code className="font-mono text-[0.9em] text-brand-soft">{children}</code>;
 }
 
-/** The small line over a section's heading. */
-function Eyebrow({ children, link = false }: { children: ReactNode; link?: boolean }) {
-  return <p className={link ? 'eyebrow text-link' : 'eyebrow'}>{children}</p>;
-}
-
-/** The eyebrow, heading and lede that open a section below the heroes. */
+/** The heading and lede that open a section. */
 function SectionIntro({
   children,
-  eyebrow,
   id,
   title,
 }: {
   children?: ReactNode;
-  eyebrow: string;
   id: string;
   title: string;
 }) {
   return (
-    <div className="flex max-w-[720px] min-w-0 flex-col gap-4">
-      <Eyebrow>{eyebrow}</Eyebrow>
-      <h2 className="text-section" id={id}>
+    <div className="flex max-w-[720px] min-w-0 flex-col gap-5">
+      <h2 className="text-[34px] leading-[1.05] sm:text-section" id={id}>
         {title}
       </h2>
-      {children}
+      {children ? <p className="lede">{children}</p> : null}
     </div>
   );
 }
 
-/** An arrow that is part of a link's look and not of its name. */
-function Arrow() {
-  return <span aria-hidden="true">→</span>;
-}
+/** A section's way on. */
+const SECONDARY =
+  'inline-flex h-[52px] items-center justify-center self-start bg-surface-2 px-7 text-[15px] font-bold text-fg-strong hover:bg-brand-soft hover:text-brand-fg';
 
-/** The outlined button: a second action beside a primary one, or a section's one action. */
-const OUTLINE_BUTTON =
-  'flex items-center gap-2 rounded-control border border-line-strong px-5 text-[15px] font-semibold text-fg hover:border-fg-body hover:text-fg-strong';
+const SECTION = 'layout-page flex flex-col gap-11 py-16 sm:py-24';
 
-/** A card in the Agents section. */
-const AGENT_CARD =
-  'flex min-w-0 flex-[1_1_420px] flex-col gap-4 rounded-panel border border-line-panel bg-surface p-7';
+/** What sigil does for an agent, beside the command that shows it. */
+const AGENT_NOTES: readonly { body: ReactNode; title: string }[] = [
+  {
+    body: (
+      <>
+        Add <Code>mcpCommand()</Code> and each one becomes a tool an agent can call.
+      </>
+    ),
+    title: 'Your commands, over MCP',
+  },
+  {
+    body: (
+      <>
+        <Code>sigil mcp</Code> lets an agent run one, press keys and read the screen.
+      </>
+    ),
+    title: 'Full-screen apps, too',
+  },
+  {
+    body: (
+      <>
+        <Code>sigil reference --skill</Code> writes it from your commands.
+      </>
+    ),
+    title: 'A skill for your app',
+  },
+  {
+    body: (
+      <>
+        Sigil ships its own skills, so an agent writes code for the version you have.{' '}
+        <Link className="text-link underline hover:text-fg-strong" href={AGENT_SETUP_HREF}>
+          Set up your agent
+        </Link>
+      </>
+    ),
+    title: 'Agents can build with it',
+  },
+];
 
 /**
- * The home page, in six sections.
+ * The home page: the framework, running; then what it does for an agent, for the
+ * person writing the commands, and for the person using them.
  *
- * Every terminal and sample on it is something the repository produced: the
- * screens are captures (`src/transcripts/home/screens.json`, written by
- * `scripts/capture-transcripts.ts`) and the source is `src/content/home/todo.mjs`,
- * the very file the parser, completion and agent screens were captured from.
- * Nothing here is typed output. The page renders inside the layout's `<main>`.
+ * Every terminal on it is something the repository produced: the hero and the
+ * examples are recordings (`packages/cli/test/recordings/`), the other screens are
+ * captures (`src/transcripts/`), and the command is the one in the guide that
+ * documents it. Nothing here is typed output. The page renders inside the layout's
+ * `<main>`.
  */
 export default function Home() {
+  const [before, after] = HOME_LEDE.split(KEPT_WHOLE);
+
   return (
     <>
       <script
@@ -89,151 +121,155 @@ export default function Home() {
         dangerouslySetInnerHTML={{ __html: jsonLd(softwareSourceCode()) }}
       />
 
-      {/* 1. The framework */}
-      <section aria-labelledby="hero-title" className="relative overflow-hidden">
-        <Glow at="76% 50%" size="42% 55%" variant="radial" />
-        <Seal
-          className="pointer-events-none absolute -top-[70px] -right-[150px] text-brand/14 max-sm:opacity-60"
-          size={784}
+      {/* The halftone runs up behind the header, which is clear until the page scrolls. */}
+      <section aria-labelledby="hero-title" className="relative -mt-[65px] overflow-hidden">
+        <Halftone variant="glow" />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-[140px] bg-linear-to-b from-transparent to-bg"
         />
-        <div className="layout-page relative flex flex-wrap items-center gap-16 pt-16 pb-20 sm:pt-[104px] sm:pb-28">
-          <div className="flex min-w-0 flex-[1_1_460px] flex-col gap-7">
-            <ul aria-label="Highlights" className="flex flex-wrap gap-2">
-              {TAGS.map((tag) => (
-                <li
-                  className="flex items-center gap-2 rounded-tag border border-line-tag bg-chip px-[11px] py-[5px] font-mono text-xs text-fg-body"
-                  key={tag}
-                >
-                  <span aria-hidden="true" className="size-1.5 bg-link" />
-                  {tag}
+        <div className="layout-page relative grid grid-cols-1 items-center gap-11 pt-[113px] pb-14 min-[1121px]:grid-cols-[minmax(0,470px)_minmax(0,1fr)] min-[1121px]:pt-[124px] min-[1121px]:pb-[72px]">
+          <div className="flex max-w-[680px] min-w-0 flex-col">
+            <h1
+              className="text-[clamp(40px,8vw,60px)] leading-none tracking-[-0.02em] min-[1121px]:text-[clamp(42px,3.65vw,53px)]"
+              id="hero-title"
+            >
+              The terminal framework built for humans and AI agents.
+            </h1>
+            <p className="lede-hero mt-5 text-balance">
+              {before}
+              <span className="whitespace-nowrap">{KEPT_WHOLE}</span>
+              {after}
+            </p>
+            <div className="mt-7 flex">
+              <InstallCommand location="home-hero" package="cli" />
+            </div>
+            <ul
+              aria-label="Highlights"
+              className="mt-6 flex flex-wrap gap-x-2 gap-y-2 font-mono text-[12px] text-fg-body"
+            >
+              {HOME_FACTS.map((fact, i) => (
+                <li className="flex gap-2" key={fact}>
+                  {fact}
+                  {i < HOME_FACTS.length - 1 ? (
+                    <span aria-hidden="true" className="text-line-strong">
+                      /
+                    </span>
+                  ) : null}
                 </li>
               ))}
             </ul>
-            <h1
-              className="text-[44px] leading-[1.05] tracking-[-0.035em] sm:text-display sm:leading-none"
-              id="hero-title"
-            >
-              Command-line apps in TypeScript, with nothing else to install.
-            </h1>
-            <p className="lede-hero max-w-[32em]">{HOME_LEDE}</p>
-            <div className="flex flex-wrap items-center gap-3">
-              <InstallCommand location="home-hero" package="framework" />
-              <Link
-                className="flex h-[50px] items-center rounded-control bg-brand px-[22px] text-[15px] font-semibold text-brand-fg hover:brightness-110"
-                href="/docs/getting-started"
-              >
-                Read the docs
-              </Link>
-            </div>
           </div>
-          <div className="min-w-0 flex-[1_1_520px]">
-            <HomeScreen
-              cwd="~/shop"
-              id="hero"
-              label="A prompt part of the way through being answered"
-              shadow
-              size="hero"
-            />
-          </div>
+          <HeroPlayer
+            {...heroRecording()}
+            label="A full-screen sigil app: the sigil logo, sparklines, progress bars, a line chart, a data table and a bar chart"
+          />
         </div>
       </section>
 
-      {/* 2. The CLI */}
-      <section
-        aria-labelledby="cli-title"
-        className="relative overflow-hidden border-t border-line bg-band"
-      >
-        <Glow at="24% 50%" size="38% 55%" variant="radial" />
-        {/* The text comes first, so a phone, a screen reader and the Tab key all
-            meet the heading before the terminal; `flex-row-reverse` puts the
-            terminal on the left where the two fit side by side. */}
-        <div className="layout-page relative flex flex-row-reverse flex-wrap items-center gap-16 py-16 sm:py-[104px]">
-          <div className="flex min-w-0 flex-[1_1_420px] flex-col gap-6">
-            <Eyebrow link>The sigil CLI</Eyebrow>
-            <h2
-              className="text-[34px] leading-[1.05] tracking-[-0.03em] sm:text-headline"
-              id="cli-title"
-            >
-              Create, build and package from the terminal.
-            </h2>
-            <p className="lede max-w-[30em] text-[18px]">
-              The sigil command creates an app, copies components into it so you own them, checks
-              it, builds it into a bundle that depends on nothing, and packages it as a single
-              executable.
-            </p>
-            <div className="flex flex-wrap items-center gap-3">
-              <InstallCommand location="home-cli" package="cli" />
-              <Link className={`h-[50px] ${OUTLINE_BUTTON}`} href="/reference">
-                CLI reference <Arrow />
-              </Link>
-            </div>
-          </div>
-          <div className="min-w-0 flex-[1_1_520px]">
-            <HomeScreen
-              cwd="~"
-              id="cli"
-              label="The sigil command's help screen"
-              shadow
-              size="hero"
-            />
-          </div>
-        </div>
+      <section aria-label="Examples" className="layout-page pt-2 pb-16 sm:pb-20">
+        <ExamplesPlayer examples={homeExamples()} moreHref={GALLERY_HREF} />
       </section>
 
-      {/* 3. The parser */}
-      <section aria-labelledby="parser-title" className="border-t border-line">
-        <div className="layout-page flex flex-col gap-10 py-16 sm:py-24">
-          <SectionIntro
-            eyebrow="The parser"
-            id="parser-title"
-            title="Write the commands once. Help and completion follow."
-          >
-            <p className="lede">
-              An alias in the name, like <Code>'list, ls'</Code>, shows in help and completion. One
-              in the <Code>alias</Code> property still runs the command but stays out of both.
-            </p>
+      <section aria-labelledby="agents-title" className="checkered my-6 bg-band">
+        <div className={SECTION}>
+          <SectionIntro id="agents-title" title="The same command works for people and agents.">
+            In a terminal, it asks. With no terminal, it says which option to pass, and{' '}
+            <Code>--json</Code> returns data instead of text.
           </SectionIntro>
-          <div className="flex flex-wrap items-start gap-6">
-            <div className="min-w-0 flex-[1_1_480px] [&>figure]:mt-0">
-              <CodeBlock code={todoSource()} lang="javascript" title={TODO_FILE} />
-            </div>
-            <div className="flex min-w-0 flex-[1_1_480px] flex-col gap-6">
-              <HomeScreen cwd="~/todo" id="parser" label="todo --help" />
+          <div className="grid grid-cols-1 gap-9 lg:grid-cols-2 [&_figure]:h-full [&>div>div]:h-full">
+            <div className="min-w-0 [&_.window-label]:bg-brand [&_.window-label]:text-brand-fg">
               <HomeScreen
-                copy="todo completion bash"
-                cwd="~/todo"
-                id="completion"
-                label="Shell completion for todo"
-                shell="bash"
+                cwd="human"
+                id="human"
+                label="my-cli deploy, run by a person: it asks for the region, then to confirm"
+                wrap
+              />
+            </div>
+            <div className="min-w-0 [&_.window-label]:bg-term-yellow [&_.window-label]:text-brand-fg [&>figure]:mt-0">
+              <TerminalBlock
+                cwd="agent"
+                label="my-cli deploy, run by an agent: it names the missing option, then returns JSON"
+                rows={agentRows()}
+                shell="no terminal"
+                wrap
               />
             </div>
           </div>
+          <div className="grid grid-cols-1 items-start gap-x-11 gap-y-12 lg:grid-cols-[minmax(0,1.9fr)_minmax(0,1fr)]">
+            <div className="min-w-0 [&>figure]:mt-0">
+              <CodeBlock code={deploySource()} lang="typescript" title={DEPLOY_FILE} />
+            </div>
+            <ul className="grid gap-7 sm:max-lg:grid-cols-2">
+              {AGENT_NOTES.map((note) => (
+                <li key={note.title}>
+                  <h3 className="text-[19px] text-fg-strong">{note.title}</h3>
+                  <p className="mt-1.5 text-base leading-[1.55] text-fg">{note.body}</p>
+                </li>
+              ))}
+            </ul>
+          </div>
         </div>
       </section>
 
-      {/* 4. Components */}
-      <section aria-labelledby="components-title" className="border-t border-line">
-        <div className="layout-page flex flex-col gap-10 py-16 sm:py-24">
-          <div className="flex flex-wrap items-end gap-6">
-            <div className="min-w-0 flex-[1_1_520px]">
-              <SectionIntro
-                eyebrow="Components"
-                id="components-title"
-                title="From one question to a full-screen app."
-              >
-                <p className="lede">
-                  Prompts, status output and full-screen elements share a layout engine and a style
-                  sheet, so a theme restyles all of them, help included.
-                </p>
-              </SectionIntro>
+      <section aria-labelledby="commands-title">
+        <div className={SECTION}>
+          <SectionIntro id="commands-title" title="Add a file. Get a command.">
+            Your folder is your command tree. sigil handles the routing, parsing, types, help and
+            completion, so what you write is the part that’s yours.
+          </SectionIntro>
+          <div className="grid grid-cols-1 gap-9 font-mono text-[14px] leading-[1.5] lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
+            <div className="window">
+              <div className="window-bar">
+                <span className="window-label">src</span>
+              </div>
+              <ul className="divide-y divide-line-term px-5 py-2.5">
+                {COMMAND_FILES.map((it) => (
+                  <li
+                    className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)] gap-3.5 py-2.5 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)_minmax(0,1.35fr)]"
+                    key={it.file}
+                  >
+                    <span className="text-term-yellow" style={{ paddingLeft: it.depth * 22 }}>
+                      {it.file}
+                    </span>
+                    <span className="font-bold text-fg-strong">{it.command}</span>
+                    <span className="text-muted max-sm:hidden">{it.note}</span>
+                  </li>
+                ))}
+              </ul>
             </div>
-            <Link className={`h-11 ${OUTLINE_BUTTON}`} href={COMPONENTS_HREF}>
-              All components <Arrow />
+            <div className="window">
+              <div className="window-bar">
+                <span className="window-label">generated</span>
+              </div>
+              <dl className="divide-y divide-line-term px-5 py-2.5">
+                {GENERATED.map((it) => (
+                  <div className="py-2.5" key={it.name}>
+                    <dt className="font-bold text-brand">{it.name}</dt>
+                    <dd className="text-fg-body">{it.what}</dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section aria-labelledby="components-title">
+        <div className={SECTION}>
+          <div className="flex flex-wrap items-end justify-between gap-7">
+            <SectionIntro id="components-title" title="More than 80 terminal components.">
+              From a single question to an app that fills the screen, with flexbox layout,
+              stylesheets, signals, mouse and focus. Copy any component into your app and it’s
+              yours.
+            </SectionIntro>
+            <Link className={SECONDARY} href={COMPONENTS_HREF}>
+              All components
             </Link>
           </div>
-          <ul className="flex flex-wrap gap-5">
+          <ul className="grid grid-cols-1 gap-9 sm:grid-cols-2 lg:grid-cols-3">
             {HOME_COMPONENTS.map((slug) => (
-              <li className="flex min-w-0 flex-[1_1_360px]" key={slug}>
+              <li className="flex min-w-0" key={slug}>
                 <ComponentCard size="home" slug={slug} />
               </li>
             ))}
@@ -241,79 +277,38 @@ export default function Home() {
         </div>
       </section>
 
-      {/* 5. Agents */}
-      <section aria-labelledby="agents-title" className="border-t border-line bg-band">
-        <div className="layout-page flex flex-col gap-10 py-16 sm:py-24">
-          <SectionIntro
-            eyebrow="Agents"
-            id="agents-title"
-            title="Easy for an agent to write, safe for an agent to run."
-          />
-          <div className="flex flex-wrap items-stretch gap-6">
-            <div className={AGENT_CARD}>
-              <h3>Writing sigil code</h3>
-              <p className="text-base leading-[1.65] text-fg-body">{WRITING_CARD.body}</p>
-              <Link
-                className="mt-auto self-start pt-2 text-[15px] font-semibold text-link hover:text-fg-strong"
-                href={WRITING_CARD.href}
-              >
-                {WRITING_CARD.link} <Arrow />
-              </Link>
-            </div>
-            <div className={AGENT_CARD}>
-              <h3>Running a sigil CLI</h3>
-              <p className="text-base leading-[1.65] text-fg-body">
-                A prompt with no terminal to read from fails at once with a message, instead of
-                waiting for a key that never comes. An agent running your CLI gets an error it can
-                act on, not a hang.
-              </p>
-              <HomeScreen cwd="~/todo" id="agent" label="A prompt failing with no terminal" wrap />
-            </div>
+      <section aria-labelledby="cli-title">
+        <div className="layout-page grid grid-cols-1 items-center gap-x-16 gap-y-11 py-16 sm:py-24 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
+          <div className="flex min-w-0 flex-col gap-8">
+            <SectionIntro id="cli-title" title="From new project to single executable.">
+              The sigil command scaffolds the app, checks it, builds it into a bundle with no
+              dependencies, and packages it as a binary people can just run.
+            </SectionIntro>
+            <Link className={SECONDARY} href="/reference">
+              CLI reference
+            </Link>
           </div>
+          <HomeScreen cwd="~" id="cli" label="The sigil command's help screen" />
         </div>
       </section>
 
-      {/* 6. Accessible mode */}
-      <section aria-labelledby="a11y-title" className="border-t border-line">
-        <div className="layout-page flex flex-wrap items-center gap-14 pt-16 pb-20 sm:pt-24 sm:pb-28">
-          <div className="flex min-w-0 flex-[1_1_380px] flex-col gap-4">
-            <Eyebrow>Accessible mode</Eyebrow>
-            <h2 className="text-section" id="a11y-title">
-              Every prompt has a form a screen reader can follow.
-            </h2>
-            <p className="lede">
-              A screen reader can't make sense of a region that redraws. With accessible mode on,
-              each prompt asks on plain lines instead: the question, the choices, then one line of
-              input. It's opt-in, never guessed from the terminal.
-            </p>
-            <a
-              className="self-start text-[15px] font-semibold text-link hover:text-fg-strong"
-              href={ACCESSIBLE_MODE_HREF}
-            >
-              Read about accessible mode <Arrow />
+      <section aria-labelledby="a11y-title">
+        <div className={`${SECTION} sm:pb-28`}>
+          <SectionIntro id="a11y-title" title="Humans who use a screen reader, too.">
+            With accessible mode on, each prompt asks on plain lines: the question, the choices,
+            then one line of input.{' '}
+            <a className="text-link underline hover:text-brand" href={ACCESSIBLE_MODE_HREF}>
+              Read about accessible mode
             </a>
-          </div>
-          <div className="flex min-w-0 flex-[1.4_1_560px] flex-wrap gap-5">
-            <div
-              aria-labelledby="a11y-rendered"
-              className="flex min-w-0 flex-[1_1_260px] flex-col gap-2.5"
-              role="group"
-            >
-              <p className="font-mono text-xs text-muted" id="a11y-rendered">
-                Rendered
-              </p>
-              <HomeScreen cwd="~" id="rendered" label="The prompt, rendered" wrap />
-            </div>
-            <div
-              aria-labelledby="a11y-accessible"
-              className="flex min-w-0 flex-[1_1_260px] flex-col gap-2.5"
-              role="group"
-            >
-              <p className="font-mono text-xs text-muted" id="a11y-accessible">
-                Accessible
-              </p>
-              <HomeScreen cwd="~" id="accessible" label="The prompt, in accessible mode" wrap />
-            </div>
+          </SectionIntro>
+          <div className="grid grid-cols-1 gap-9 md:grid-cols-2 [&>*>figure]:h-full">
+            <HomeScreen cwd="rendered" id="rendered" label="The prompt, rendered" wrap />
+            <HomeScreen
+              cwd="accessible"
+              id="accessible"
+              label="The prompt, in accessible mode"
+              wrap
+            />
           </div>
         </div>
       </section>

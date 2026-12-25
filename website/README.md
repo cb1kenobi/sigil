@@ -266,7 +266,7 @@ It drives the Chrome that is installed (`CHROME` names another) over the
 DevTools protocol with Node's own `WebSocket` (`scripts/lib/chrome.ts`), so it
 needs no Playwright. At 390, 768 and 1280px it fails on sideways scroll, on
 landmarks (one banner, main and contentinfo, every `nav` labelled), on a first
-tab stop that is not the skip link, on any tab stop without the 2px `link` ring
+tab stop that is not the skip link, on any tab stop without the 2px `brand-soft` ring
 or with the ring cut off by an ancestor's `overflow`, on a control without a
 name, on a touch target under 44px at 390px, and on anything still moving under
 `prefers-reduced-motion: reduce`. `test/launch.test.ts` holds what of the same
@@ -307,9 +307,6 @@ Decisions the pass made, so they are not undone:
   so a weight nothing uses is a request every visitor pays for. Barlow is 600
   alone: reading `document.fonts` after loading every page found 500 and 700
   drawn nowhere.
-- **The CLI hero's text comes first in the source**, with `flex-row-reverse`
-  putting the terminal on the left on a wide screen, so a phone, a screen reader
-  and the Tab key all meet its heading before its terminal.
 
 ## Getting Started
 
