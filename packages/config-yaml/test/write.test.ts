@@ -913,3 +913,43 @@ describe('deleting a key that overrides a merged one brought the merged one back
     expect(read(path)).toBe('b: &b {p: 1}\nc:\n  <<: *b\n  p: 3\n');
   });
 });
+
+describe('one object held twice was saved as an anchor, which the next save refused (SIG-1493)', () => {
+  const shared = { p: 1 };
+  const nan = { toJSON: () => shared };
+
+  it.each([
+    ['two new keys of a new mapping', { a: 1, x: { l: shared, r: shared } }, ['x', 'r']],
+    ['a list', { a: 1, x: [shared, shared] }, ['x', 1]],
+    ['one object answered by two toJSON', { a: 1, x: { l: nan, r: nan } }, ['x', 'r']],
+  ])('should write plain copies for %s, and save again', (_name, value, at) => {
+    for (const path of [absent(), file('a: 0\n'), file('a: 0\nx: null\n'), file('')]) {
+      const store = yaml(path);
+      store.writeSync(value);
+      expect(read(path)).not.toMatch(/[&*]/);
+
+      const next = store.readSync().value as any;
+      next[at[0]!][at[1]!].p = 2;
+      store.writeSync(next);
+      expect((store.readSync().value as any)[at[0]!][at[1]!].p).toBe(2);
+    }
+  });
+
+  it('should write plain copies where the value goes into a list the file has', () => {
+    const path = file('x:\n  - 0\n');
+    yaml(path).writeSync({ x: [{ l: shared, r: shared }] });
+
+    expect(read(path)).toBe('x:\n  - l:\n      p: 1\n    r:\n      p: 1\n');
+  });
+
+  it('should leave the anchors and aliases the file has', () => {
+    const source = 'b: &b {p: 1}\nc: *b\n';
+    const path = file(source);
+    const store = yaml(path);
+    const value = store.readSync().value as any;
+    value.x = { l: shared, r: shared };
+    store.writeSync(value);
+
+    expect(read(path)).toBe(`${source}x:\n  l:\n    p: 1\n  r:\n    p: 1\n`);
+  });
+});

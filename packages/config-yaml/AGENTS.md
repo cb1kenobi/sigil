@@ -299,6 +299,16 @@ reimplemented.
   the same edit removes every alias of it too, as `buried` already does for an
   anchor on a value: nothing counts the aliases that go.
 
+- **One object held twice is written as two plain copies (SIG-1493).** `yaml`
+  makes a node of a new value with `aliasDuplicateObjects` on, so the second
+  reference became an alias, and the next save refused to edit through it.
+  `applyInto()` makes each new collection's node itself with the option off.
+  That includes one it hands to `setIn()`, which otherwise stores the raw value
+  and `toString()` makes the node with the default. `setIn()`'s own path
+  building already turns it off. A leaf is still handed over raw, so the scalar
+  it is set onto keeps its quoting. Anchors and aliases the file holds are
+  nodes, which this does not reach.
+
 - **Every edit is checked before any is applied**, which is `Show`'s own rule:
   build first and touch nothing until there is something to put there, because
   that is the only order where a failure needs no undo. A refusal part way

@@ -774,6 +774,14 @@ export function applyInto(doc: Document, current: unknown, target: unknown, read
 
   openRoot(doc);
 
+  // an object held twice would be written as an anchor and an alias, which the
+  // next save refuses to edit through. A collection is made into a node here
+  // rather than handed over raw, or `toString()` makes one with the default
+  // that does that (SIG-1493). A leaf stays raw, so `setIn()` keeps the
+  // scalar it is set onto, with its quoting
+  const nodeOf = (value: unknown): unknown =>
+    isCollection(value) ? doc.createNode(value, { aliasDuplicateObjects: false }) : value;
+
   const fences = fencesOf(doc, read);
   for (const edit of edits) {
     assertEditable(edit, fences, read);
@@ -786,7 +794,7 @@ export function applyInto(doc: Document, current: unknown, target: unknown, read
       // kind changed, which for a config is a map becoming something else --
       // and `store.ts` has already refused anything but a map, so what is left
       // is a map that was empty and is not
-      doc.contents = doc.createNode(edit.value);
+      doc.contents = doc.createNode(edit.value, { aliasDuplicateObjects: false });
       continue;
     }
     const at = nativePath(doc, edit.at);
@@ -795,6 +803,6 @@ export function applyInto(doc: Document, current: unknown, target: unknown, read
       doc.deleteIn(at);
       continue;
     }
-    doc.setIn(at, edit.value);
+    doc.setIn(at, nodeOf(edit.value));
   }
 }
