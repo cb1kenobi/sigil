@@ -11200,6 +11200,15 @@ reading them here.
 that has tests, because a front matter the site cannot read is the failure mode a
 renderer alone would not catch.
 
+#### `SKILL.md` is escaped by the reference's own functions (SIG-1477)
+
+The skill's heading, table, descriptions and the program's name go through
+`code()`, `table()`, `cell()`, `paragraph()` and `text()` in `markdown.ts`. It
+had a `cell()` of its own that escaped only a bar, and put names between single
+backticks as they were, so a command named with a `|` added a column and one
+with a backtick ended its code span. The front matter is YAML, not markdown,
+and is a JSON string as before.
+
 #### The input schemas: a third artifact, for a machine that calls the app (SIG-717)
 
 `sigil reference --json-schema` prints every runnable command's input as a JSON

@@ -151,6 +151,35 @@ describe('an app skill', () => {
       );
     });
 
+    it('should keep a command name holding a bar in its own cell', async () => {
+      // SIG-1477: the bar ended the cell
+      const body = await skillOf({ commands: { 'foo|bar': { desc: 'x', run() {} } } });
+
+      expect(body).toContain('| `mycli foo\\|bar` | x | -- |');
+    });
+
+    it('should fence a command name holding a backtick with a longer run', async () => {
+      // SIG-1477: the backtick ended the code span
+      const body = await skillOf({ commands: { 'foo`bar': { run() {} } } });
+
+      expect(body).toContain('| ``mycli foo`bar`` | -- | -- |');
+    });
+
+    it('should escape the program name and the descriptions as the reference does', async () => {
+      // SIG-1477: each went into the markdown as it was typed
+      const body = await skillOf({
+        commands: { go: { desc: 'Build *.js files', run() {} } },
+        desc: '# of <things>',
+        name: 'my`cli',
+      });
+
+      expect(body).toContain('# ``my`cli``\n');
+      expect(body).toContain('\n\\# of \\<things\\>\n');
+      expect(body).toContain("from my\\`cli's own command declarations");
+      expect(body).toContain('| Build \\*.js files |');
+      expect(body).toContain('``my`cli schema`` prints every command');
+    });
+
     it('should leave out a hidden command and a namespace, which nobody runs', async () => {
       const body = await skillOf({
         commands: {

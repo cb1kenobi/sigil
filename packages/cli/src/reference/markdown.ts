@@ -222,7 +222,7 @@ export interface ReferencePage {
  * @param flat - One line, already through `descriptionLine()`.
  * @returns It, with nothing in it a renderer can read as markup.
  */
-function text(flat: string): string {
+export function text(flat: string): string {
   const escape = (prose: string): string => prose.replaceAll(INLINE, '\\$&');
   let out = '';
   let from = 0;
@@ -254,7 +254,7 @@ function text(flat: string): string {
  * @param raw - What the declaration said, or nothing.
  * @returns The one-line form, safe at the start of a line.
  */
-function paragraph(raw: string | undefined): string {
+export function paragraph(raw: string | undefined): string {
   const flat = text(descriptionLine(raw ?? ''));
 
   // what `text()` has not already escaped, which is the openers made of
@@ -287,7 +287,7 @@ function paragraph(raw: string | undefined): string {
  * @param raw - What the declaration said.
  * @returns The cell.
  */
-function cell(raw: string | undefined): string {
+export function cell(raw: string | undefined): string {
   return text(descriptionLine(raw ?? ''));
 }
 
@@ -331,7 +331,7 @@ function bars(text: string): string {
  * @param text - What to show.
  * @returns The code span, with the fence long enough. The bars are `table()`'s.
  */
-function code(text: string): string {
+export function code(text: string): string {
   const flat = descriptionLine(text);
   const longest = Math.max(0, ...[...flat.matchAll(/`+/gu)].map((m) => m[0].length));
   const fence = '`'.repeat(longest + 1);
@@ -518,7 +518,7 @@ function described(opt: SurfaceOption): string {
  * @param rows - The rows.
  * @returns The table's lines, or none.
  */
-function table(head: readonly string[], rows: readonly (readonly string[])[]): string[] {
+export function table(head: readonly string[], rows: readonly (readonly string[])[]): string[] {
   if (rows.length === 0) {
     return [];
   }
