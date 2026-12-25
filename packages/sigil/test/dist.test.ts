@@ -368,7 +368,8 @@ describe('what importing the package costs', () => {
     // the markers say what it must not reach and this says it reaches nothing
     // else at all, which is the only form that catches a parser module arriving
     // as a chunk of its own under a name nothing here could have predicted.
-    // Fifteen: the entry, `paths.mjs`, `i18n.mjs`, and the `transform`, `debug`,
+    // Seventeen: the entry, `assert-producible`, `diagnostic`, `paths.mjs`,
+    // `i18n.mjs`, and the `transform`, `debug`,
     // `env-value`, `mkdir-owner-sync`, `atomic`, `array-index`, `jsonc`,
     // `timer`, `error-message`, `escape-controls`, `sleep-sync` and `cli-error` chunks --
     // which is the module list the byte figure below is over, so the two
@@ -471,7 +472,7 @@ describe('what importing the package costs', () => {
     // onto it does. The **measured** figure is here and in src/config/AGENTS.md
     // and nowhere else, for the reason the root entry's is: two comments
     // disagreeing about one measurement leave a later reader with no way to
-    // tell which was measured. The README carries a rounded "about 44 kB over
+    // tell which was measured. The README carries a rounded "about 50 kB over
     // seventeen modules" for an app author deciding whether to import it, which
     // is a different statement and names the same seventeen. SIG-1511 raised the
     // ceiling from 48 KiB, which the entry had grown to within 528 B of

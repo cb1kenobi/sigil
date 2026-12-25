@@ -416,7 +416,9 @@ without destroying it is SIG-154's.
   typed values, and `checkValue()` accepts for each type only what that type
   produces from a string. `auto` and `json` are not judged, a non-string
   `default` still makes its choice reachable, and a setting has no `transform`,
-  so one written on it is not passed on to switch the check off.
+  so one written on it is not passed on to switch the check off. A `false` entry
+  is passed over as it is for an option, although no negated twin writes one here,
+  so `[false]` on an `int` is still accepted and then refuses every value.
 
 - **A scalar where a `multiple` setting was declared is refused rather than
   wrapped, and an environment value is wrapped.** Those are two answers to one
