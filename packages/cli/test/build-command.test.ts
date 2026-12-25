@@ -313,6 +313,11 @@ await main({ schema, argv: process.argv.slice(1) });`;
       join(fixtures, 'discover', 'keyed-directory'),
       'sigil-build-keyed-passthrough-'
     );
+    // an alias on the key, which no message names the command by
+    writeFileSync(
+      join(app, 'src', 'index.js'),
+      "export default { name: 'keyed-directory', baseDir: import.meta.dirname, commands: { 'db, d': './commands/db' } };\n"
+    );
     writeFileSync(
       join(app, 'src', 'commands', 'db', 'index.js'),
       "export default { passthrough: true, run({ passthrough }) { console.log(passthrough.join(' ')); } };\n"
@@ -329,7 +334,9 @@ await main({ schema, argv: process.argv.slice(1) });`;
 
     const beside = fromSource();
     expect(beside.status).not.toBe(0);
-    expect(beside.stderr).toContain('Cannot combine "passthrough" with "commands"');
+    expect(beside.stderr).toContain(
+      'Cannot combine "passthrough" with "commands" in the "db" command'
+    );
 
     for (const argv of [
       ['check', app],
