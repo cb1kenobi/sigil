@@ -13638,6 +13638,12 @@ not be published anywhere. So a binary checks nothing until you say what to
 check, and `sigil package` refuses to build one that imports this module and
 has not.
 
+A redirect is not followed. A check whose URL answers with one fails, naming the
+status, so point the checker at the address that answers: a `custom` URL that
+redirects, as a GitHub release asset's does, is not one that works. `check()`
+with `wait: true` rejects, and the automatic check says nothing, as for any
+other failure.
+
 Say it in the schema, where it sits beside the `updateCheck` that switches the
 check on -- `updateCheck: githubChecker({ repo: 'acme/mycli' })` -- and
 `sigil package` needs nothing more, because the app has said where to look.
