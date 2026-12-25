@@ -181,8 +181,11 @@ and `TextDecoder`, which is what the zero-dependency rule asks of it.
   press, drag and release alike, since a release in the legacy form is button 3 and would
   otherwise arrive with no press before it. They used to reach the child as a left click.
 - **A full reset clears the character REP repeats, and a soft one does not (SIG-1467).**
-  RIS blanks the screen, so `CSI b` after it has nothing to repeat. DECSTR leaves the screen
-  alone and is modes and the pen, so what was last printed is still there to repeat.
+  RIS starts the terminal over, so `CSI b` after it has nothing to repeat. This emulator
+  keeps the character across every other sequence, SGR, cursor motion and erases
+  included, and DECSTR is left with them. xterm differs: it forgets the character after
+  any control sequence, DECSTR among them. Matching that is a change to REP as a whole
+  and not to the soft reset alone.
 - **The cursor is the terminal's own, and only while the view has the focus**
   (SIG-825). It was drawn by inverting its cell, which never blinked and could not be a
   bar or an underline across a cell, and which screen readers and IMEs, that follow the
