@@ -2879,15 +2879,15 @@ vocabulary:
 }
 ```
 
-| property   | what it does                                                                                     |
-| ---------- | ------------------------------------------------------------------------------------------------ |
-| `type`     | one of `auto`, `bool`, `date`, `int`, `json`, `number`, `string`, `yesno`. `string` when omitted |
-| `choices`  | the values this setting accepts                                                                  |
-| `default`  | what `get()` answers when no layer and no variable did                                           |
-| `desc`     | a one-line description, for an app that lists its own settings                                   |
-| `env`      | environment variables that fill it, tried in order                                               |
-| `merge`    | `'replace'` (the default) or `'concat'`                                                          |
-| `multiple` | whether it holds a list                                                                          |
+| property   | what it does                                                                                         |
+| ---------- | ---------------------------------------------------------------------------------------------------- |
+| `type`     | one of `auto`, `bool`, `date`, `int`, `json`, `number`, `string`, `yesno`. `string` when omitted     |
+| `choices`  | the values it accepts, of its `type`; one the type cannot produce is refused when the schema is read |
+| `default`  | what `get()` answers when no layer and no variable did                                               |
+| `desc`     | a one-line description, for an app that lists its own settings                                       |
+| `env`      | environment variables that fill it, tried in order                                                   |
+| `merge`    | `'replace'` (the default) or `'concat'`                                                              |
+| `multiple` | whether it holds a list                                                                              |
 
 Both declarations mean the same thing by `int`, by `bool` and by a `choices`
 list, because both go through the same `transformValue()` and `assertChoices()`
@@ -12642,13 +12642,14 @@ import { createConfigSync, json, object } from '@ttylabs/sigil/config';
 ```
 
 It imports no parser module at all, which makes it usable from an app that does
-not use sigil's parser. The subpath is about 45 kB over fifteen modules — `paths`,
+not use sigil's parser. The subpath is about 49 kB over seventeen modules — `paths`,
 the type coercion, i18n, the debug logger, the environment-variable rule the
 parser shares, the directory creation the update cache shares, the atomic write
 the completion installer shares, the array-index rule the output formats share,
 the JSONC reader a routed directory's `commands.json` shares, the timer limit
 the input router shares, `errorMessage()`, `escapeControls()`, the blocking `sleepSync()` the renderer's exit path and the REPL history
-lock share, `CLIError`, and the module itself — which is a module
+lock share, `CLIError`, the check on a `choices` list and the coded error it
+raises, which the parser shares, and the module itself — which is a module
 rather than anything like `sigil/components`.
 
 ### `sigil/form`

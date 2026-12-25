@@ -1473,8 +1473,9 @@ stays 1.
   `transform` (it may return anything, uncoerced unless a string) are skipped, a
   choice equal to a non-string `default` or one of its members stands (`null` for
   "none"), and an `undefined` or `false` entry is passed over (a conditional
-  entry, or what a negated twin writes). Not covered: a config setting's
-  `choices`; a `type`, `choices`, `default` or `transform` a hook changes after
+  entry, or what a negated twin writes). A config setting is refused
+  by the same function where its schema is read (SIG-1511, in
+  [config](../config/AGENTS.md)), so it lives in `util/`. Not covered: a `type`, `choices`, `default` or `transform` a hook changes after
   the declaration is built; and a value of another type that a hook writes on
   `state.argv`, whose choice is refused although the hook could have produced it.
 - **A refused value is spelled the way a choice is (SIG-1497).** `Invalid value`
