@@ -4,7 +4,9 @@ import {
   openCommandLine,
   withReplCommands,
 } from '../src/completion/command-line.js';
+import { resolveHelp } from '../src/help/index.js';
 import { main } from '../src/index.js';
+import { parse } from '../src/parser/parse.js';
 import { Internal, type Schema } from '../src/types.js';
 import { removeTempDirs, tempDir } from './temp.js';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -197,6 +199,32 @@ describe('openCommandLine() and the usage', () => {
       '[options]',
       '[steps]',
     ]);
+  });
+});
+
+describe('openCommandLine() usage line, a passthrough command (SIG-1464)', () => {
+  const schema = (): Schema => ({
+    commands: {
+      exec: { passthrough: true, run: () => undefined },
+    },
+    completion: false,
+    name: 'ops',
+    options: { '--verbose': { desc: 'Say more' } },
+    schema: false,
+  });
+
+  it('should promise no [options], as --help does not', async () => {
+    const reader = await openCommandLine({ schema: schema(), session });
+    // at the name and past it
+    for (const line of ['exec', 'exec ', 'exec ls -l']) {
+      const parts = reader.place(line, line.length).usage?.parts.map((part) => part.text);
+      expect(parts, line).toEqual(['exec']);
+    }
+
+    // `--help` before the name, since after it the words are the command's own
+    const state = await parse({ argv: ['--help', 'exec'], schema: schema() });
+    const screen = await resolveHelp(state, { width: 72 });
+    expect(screen.split('\n')[0]).toBe('Usage: ops exec');
   });
 });
 
