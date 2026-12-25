@@ -574,12 +574,15 @@ export interface Embed extends PackageAddon {
  * package says it is for another platform is **left out**, so the binary for each target carries
  * exactly its own and the module the bundle holds for the rest finds nothing to load.
  *
+ * One file may be listed under more than one package and path, where a link gives it a second
+ * (SIG-1483): each is what some loader asks for it by, and the binary holds the bytes once.
+ *
  * @param discovered - What `addonsFor()` found for the target.
  * @param reached - What the bundle holds, as the plugin recorded it.
  * @param tree - The dependency tree, to read a reached addon's package against.
  * @param target - What is being packaged for.
  * @param libc - The libc of the target's binary.
- * @returns The addons, each once, sorted by package and path.
+ * @returns The addons, each package and path once, sorted by them.
  */
 export function embedsFor(
   discovered: readonly PackageAddon[],

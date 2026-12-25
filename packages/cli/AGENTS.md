@@ -10241,7 +10241,7 @@ about what a valid app is would be the worse half of the feature.
   so that two names for one folder both count; the limit is that several folders
   linked to each other are walked once per order, and a link to a large tree is
   walked whole. A listed package with no `.node` file anywhere was already warned
-  about, as a name no addon is reached from.
+  about, as a name no addon is reached from. The graph names a file by its real path, so whatever compares a carried file with a reached one follows the link first, the note counts by the name a file is written under, and a binary may list one file under two packages or paths, since each is what some loader asks for it by; the bytes are embedded once.
 
   **`sigil package` is unchanged, and does not read the list.** It carries
   every addon its dependencies hold for the one target it builds (SIG-1246, SIG-1258), and

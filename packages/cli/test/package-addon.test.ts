@@ -31,6 +31,7 @@ import {
   readdirSync,
   readFileSync,
   statSync,
+  rmSync,
   symlinkSync,
   truncateSync,
   writeFileSync,
@@ -1041,6 +1042,27 @@ module.exports = addon;`;
       expect(ran.status, ran.stderr).toBe(0);
       expect(ran.stdout).toContain('FALLBACK');
     }
+  }, 120_000);
+
+  it('should not call an addon unreached when the bundle reaches it and a link gives it a second path (SIG-1483)', async () => {
+    const root = withGypBuild(wsLikeApp());
+    const dir = join(root, 'node_modules', 'bufferutil');
+    const release = join(dir, 'build', 'Release');
+    const platform = join(dir, 'prebuilds', `${process.platform}-${process.arch}`);
+    mkdirSync(release, { recursive: true });
+    writeFileSync(join(release, 'bufferutil.node'), 'not an addon');
+    rmSync(platform, { force: true, recursive: true });
+    // a junction on Windows, which needs no permission to make
+    symlinkSync(release, platform, 'junction');
+    writeFileSync(
+      join(dir, 'index.js'),
+      "try { require('node-gyp-build-optional-packages'); module.exports = require('./build/Release/bufferutil.node'); } catch { module.exports = require('./fallback'); }"
+    );
+
+    const { err } = await pack(root);
+
+    expect(err).not.toContain('a native addon file the bundle does not reach');
+    expect(process.exitCode).toBeFalsy();
   }, 120_000);
 
   it.skipIf(!hasBun)(

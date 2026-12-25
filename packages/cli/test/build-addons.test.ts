@@ -495,6 +495,33 @@ module.exports = require(path.join(__dirname, 'prebuilds', process.platform + '-
 `;
   const real = exampleAddon();
 
+  it('should say one addon was carried for a file the graph reaches and a link names again', async () => {
+    const root = app(
+      {
+        native: {
+          files: {
+            'build/Release/addon.node': NATIVE,
+            'index.js': "module.exports = require('./build/Release/addon.node');",
+          },
+        },
+      },
+      {
+        config: { build: { addons: ['native'] } },
+        dependencies: { native: '1.0.0' },
+        entry: 'native',
+      }
+    );
+    const dir = join(root, 'node_modules', 'native');
+    symlinkSync(join(dir, 'build', 'Release'), join(dir, 'prebuilds'), 'junction');
+    const out = join(root, 'dist');
+
+    const { err } = await sigil('build', root);
+
+    expect(process.exitCode, err).toBeFalsy();
+    expect(flat(err)).toContain('Carried a native addon');
+    expect(tree(out).filter((name) => name.endsWith('.node'))).toHaveLength(1);
+  }, 60_000);
+
   it.skipIf(real === undefined)(
     'should carry it, and the built app should load it where nothing is installed',
     async () => {

@@ -835,7 +835,8 @@ function assertAddonsCarried(
     const reached = new Set(result.addons.map((addon) => realpathOf(addon.file)));
     const seen = new Set<string>();
     const unreached = [...carried.values()].flat().filter((one) => {
-      const fresh = !reached.has(one.file) && !seen.has(one.file);
+      // `file` may be a path through a link (SIG-1483)
+      const fresh = !reached.has(realpathOf(one.file)) && !seen.has(one.file);
       seen.add(one.file);
       return (
         fresh &&
