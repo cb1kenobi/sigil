@@ -42,7 +42,7 @@ import { atPath, isArrayIndex, isPlainObject } from '@ttylabs/sigil/config';
  * | value | `yaml` writes | reads back as |
  * | -- | -- | -- |
  * | `undefined` | `null` | `null` |
- * | `NaN` | `.nan` | `NaN`, which `checkValue()` refuses |
+ * | a new `NaN` | `.nan` | `NaN`, which `checkValue()` refuses |
  * | a `bigint` | `10` | the **number** 10 |
  * | an invalid `Date` | `null` | `null` |
  * | a `Map` | its entries | a plain object |
@@ -55,14 +55,22 @@ import { atPath, isArrayIndex, isPlainObject } from '@ttylabs/sigil/config';
  * path nor the file in it. The other eight are the silent-loss class every
  * decision in this package refuses.
  *
+ * A `NaN` the file **already** holds at the same place is not refused: writing
+ * it back changes nothing, and refusing it failed every save of a file that
+ * loaded (SIG-1459).
+ *
  * Not translated, which is the line `dotted.ts` draws in the runtime: a value
  * handed to `set()` is the **app's** own, and a user's file cannot hold anything
  * YAML cannot represent by construction -- so nothing a user writes reaches
  * this.
  */
 
-/** Why YAML cannot hold a value, or nothing where it can. */
-function why(value: unknown): string | undefined {
+/**
+ * Why YAML cannot hold a value, or nothing where it can.
+ *
+ * `held` is what the file holds at the same place.
+ */
+function why(value: unknown, held: unknown): string | undefined {
   switch (typeof value) {
     case 'bigint':
       // `String(10n)` is exact text, so unlike JSON -- which throws -- YAML
@@ -81,11 +89,12 @@ function why(value: unknown): string | undefined {
       // `Infinity` is `.inf` and reads back as itself, and `checkValue()` takes
       // one -- so it is allowed, which is the one place this store is wider
       // than JSON's. `NaN` is `.nan` and reads back as `NaN`, which
-      // `checkValue()` refuses on a `number` setting: writing one produces a
-      // config the next run cannot load, which is the same reasoning
-      // `@ttylabs/config-xml` records for the text spelling
+      // `checkValue()` refuses on a `number` setting, so a new one is not
+      // written. One the file already holds there is left where it is
       if (Number.isNaN(value)) {
-        return 'YAML writes NaN as .nan, which no load accepts';
+        return Number.isNaN(held)
+          ? undefined
+          : 'NaN is kept only where the file already holds it, and a new one is not written';
       }
       return inexactInteger(value);
     default:
@@ -209,9 +218,10 @@ function writtenAs(value: object): string {
  *
  * @param value - The value.
  * @param path - What to call it, which is a dotted path from the caller's own.
+ * @param held - What the file holds at the same place, where that is known.
  * @returns `true`, or a sentence saying why not.
  */
-export function yamlCanHold(value: unknown, path: string): true | string {
+export function yamlCanHold(value: unknown, path: string, held?: unknown): true | string {
   // the objects this walk is inside, added and removed around the recursion
   // rather than only added, which is `jsonCanHold()`'s own rule and for its
   // reason: a value referenced twice is a DAG that YAML writes twice, and only
@@ -221,7 +231,14 @@ export function yamlCanHold(value: unknown, path: string): true | string {
   // two `setIn()` calls `editsFor()` emits for two new keys write two plain
   // copies with no anchor at all -- measured. Neither loses a value, which is
   // all this guard is about
-  return look(value, path, new WeakSet<object>()) ?? true;
+  return look(value, path, new WeakSet<object>(), held) ?? true;
+}
+
+/** What a mapping or a sequence holds at a key, or nothing where it is neither. */
+export function under(held: unknown, key: string | number): unknown {
+  return (Array.isArray(held) || isPlainObject(held)) && Object.hasOwn(held, key)
+    ? (held as Record<string, unknown>)[key]
+    : undefined;
 }
 
 /** The walk, with the objects it is inside. */
@@ -229,10 +246,11 @@ function look(
   value: unknown,
   where: string,
   seen: WeakSet<object>,
+  held: unknown,
   unwrap = true
 ): string | undefined {
   const at = (answer: string): string => atPath(answer, where);
-  const answer = why(value);
+  const answer = why(value, held);
 
   if (answer !== undefined) {
     return at(answer);
@@ -286,7 +304,7 @@ function look(
     } catch (e: unknown) {
       return at(`its own toJSON threw: ${errorMessage(e).split('\n')[0] as string}`);
     }
-    return look(said, where, seen, false);
+    return look(said, where, seen, undefined, false);
   }
 
   const list = Array.isArray(value);
@@ -327,14 +345,21 @@ function look(
           return `YAML has no hole in a sequence; it writes one as null (at "${label}")`;
         }
 
-        const inner = look(value[i], label, seen);
+        // by the same kind only, which is where `editsFor()` leaves an equal
+        // leaf alone rather than replacing the collection around it
+        const inner = look(value[i], label, seen, under(Array.isArray(held) ? held : undefined, i));
         if (inner !== undefined) {
           return inner;
         }
       }
     } else {
       for (const [key, it] of Object.entries(value)) {
-        const inner = look(it, where === '' ? key : `${where}.${key}`, seen);
+        const inner = look(
+          it,
+          where === '' ? key : `${where}.${key}`,
+          seen,
+          under(isPlainObject(held) ? held : undefined, key)
+        );
         if (inner !== undefined) {
           return inner;
         }

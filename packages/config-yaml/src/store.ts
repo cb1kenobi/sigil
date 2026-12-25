@@ -1,7 +1,7 @@
 import { lossesOf } from './fidelity.js';
 import { PARSE_OPTIONS } from './options.js';
 import { assertReadable, rootOf, type ReadShape } from './read.js';
-import { yamlCanHold } from './represent.js';
+import { under, yamlCanHold } from './represent.js';
 import { candidates, reshape, shapeOf, type Shape } from './shape.js';
 import { applyInto } from './write.js';
 import {
@@ -228,7 +228,7 @@ export function yaml(path: string, opts: YamlStoreOptions = {}): WritableConfigS
     // the moment they were written -- and this one answers for the merged
     // document, or a part of `value` this write is not claiming would refuse a
     // write that never touches it
-    const ok = yamlCanHold(held, '');
+    const ok = yamlCanHold(held, '', current);
     if (ok !== true) {
       throw new Error(`Cannot write ${escapeControls(source)}: ${escapeControls(ok)}`);
     }
@@ -240,7 +240,15 @@ export function yaml(path: string, opts: YamlStoreOptions = {}): WritableConfigS
 
   return {
     canRepresent(value: unknown, at: string): true | string {
-      return yamlCanHold(value, at);
+      const ok = yamlCanHold(value, at);
+      if (ok === true) {
+        return ok;
+      }
+      // a `NaN` the file already holds is handed back with the list or mapping
+      // around it, so the file is asked: read here and only here, on the way
+      // to a refusal
+      const file = document(readTextSync(source)).value;
+      return yamlCanHold(value, at, at === '' ? file : at.split('.').reduce(under, file));
     },
     format,
     async read(): Promise<ConfigDocument> {

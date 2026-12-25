@@ -82,6 +82,21 @@ const VERSION = '1.2';
  * dependency decide.
  */
 export const PARSE_OPTIONS: DocumentOptions & ParseOptions & SchemaOptions = {
+  // `yaml` writes every `NaN` as `.nan`, and one the file already holds is left
+  // as it is spelled (SIG-1459)
+  customTags: (tags) =>
+    tags.map((tag) => {
+      if (typeof tag !== 'object' || !('test' in tag) || !tag.test?.test('.nan')) {
+        return tag;
+      }
+      return {
+        ...tag,
+        stringify: (item, ...rest) =>
+          typeof item.source === 'string' && tag.test!.test(item.source) && Number.isNaN(item.value)
+            ? item.source
+            : tag.stringify!(item, ...rest),
+      };
+    }),
   // where a repeated key is reported is worked out from these, in `read.ts`
   keepSourceTokens: true,
   merge: true,
