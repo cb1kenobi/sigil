@@ -482,11 +482,11 @@ describe('parsePatch() and what it keeps to write back', () => {
 
   it('should not take quadratic time on a diff --git line with many spaces', () => {
     /**
-     * The characters `run` read one at a time, or copied out of a string with
-     * `slice()` -- a count of the work, where a clock would be the machine's.
+     * The characters `run` read one at a time, copied out of a string, or asked
+     * `startsWith()` and `endsWith()` to compare -- a count of the work, where a clock would be the machine's.
      */
     const work = (run: () => void): number => {
-      const { at, charCodeAt, slice } = String.prototype;
+      const { at, charCodeAt, endsWith, slice, startsWith, substring } = String.prototype;
       let count = 0;
       // wrapped by hand: a spy would keep a record of millions of calls
       String.prototype.at = function (this: string, index: number) {
@@ -502,19 +502,37 @@ describe('parsePatch() and what it keeps to write back', () => {
         count += part.length;
         return part;
       };
+      String.prototype.substring = function (this: string, start: number, end?: number) {
+        const part = substring.call(this, start, end);
+        count += part.length;
+        return part;
+      };
+      String.prototype.startsWith = function (this: string, search: string, from?: number) {
+        count += search.length;
+        return startsWith.call(this, search, from);
+      };
+      String.prototype.endsWith = function (this: string, search: string, end?: number) {
+        count += search.length;
+        return endsWith.call(this, search, end);
+      };
       try {
         run();
       } finally {
-        Object.assign(String.prototype, { at, charCodeAt, slice });
+        const real = { at, charCodeAt, endsWith, slice, startsWith, substring };
+        Object.assign(String.prototype, real);
       }
       return count;
     };
     const spaces = ' '.repeat(5_000);
-    // one for each way of choosing the split: a shared tail, a rename, a binary file
+    const half = ' '.repeat(2_500);
+    // each way of choosing the split: a shared tail, a rename, a binary file, and
+    // for the last two a header that nearly fits at thousands of the spaces
     for (const said of [
       'old mode 100644\nnew mode 100755',
       `rename from ${spaces}\nrename to ${spaces}`,
       `Binary files ${spaces} and ${spaces} differ`,
+      `rename from ${half}\nrename to ${half}`,
+      `Binary files ${half} and ${half.slice(2)}x differ`,
     ]) {
       const patch = `diff --git ${spaces}\n${said}\n`;
       const count = work(() => parsePatch(patch));
