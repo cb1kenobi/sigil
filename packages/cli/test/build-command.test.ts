@@ -217,10 +217,16 @@ describe('sigil build', () => {
       "export default { name: 'index-commands', baseDir: import.meta.dirname, features: { beta: {} }, commands: './commands' };\n"
     );
 
-    const { err } = await sigil('build', app, '--out', out);
+    for (const argv of [
+      ['check', app],
+      ['build', app, '--out', out],
+    ]) {
+      process.exitCode = undefined;
+      const { err } = await sigil(...argv);
 
-    expect(process.exitCode).toBeTruthy();
-    expect(err).toContain('Cannot combine "passthrough" with "commands" in the "pass" command');
+      expect(process.exitCode, argv[0]).toBe(1);
+      expect(err).toContain('Cannot combine "passthrough" with "commands" in the "pass" command');
+    }
   }, 60_000);
 
   it('should refuse a route name the runtime refuses, and say which file', async () => {

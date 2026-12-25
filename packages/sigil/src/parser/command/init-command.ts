@@ -1099,7 +1099,7 @@ export async function loadCommandDir(cmd: InternalCommand): Promise<void> {
   // only a directory with something in it beside `index` has subcommands, so that one
   // without may claim the rest of argv (SIG-1489). A gated route counts: what the app
   // declares does not depend on what is on, and `sigil check` reads no feature
-  internal.walked = level.routes.length > 0 || internal.commands.size > 0;
+  internal.walked = level.routes.length > 0;
 
   // no package branch: a directory holding a `package.json` was resolved to its
   // entry module where it was discovered, so nothing that reaches here is one
