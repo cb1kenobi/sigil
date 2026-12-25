@@ -11614,11 +11614,11 @@ horizontal, three leaving the left to match the right.
 ```js
 declare({ padding: '1 2' }).paddingLeft; // 2
 declare({ flex: '1' }).flexGrow; // 1, shrink 1, basis 0 -- as in CSS
-declare({ flex: '0 0 10' }).flexBasis; // 10 cells, the same as 10ch
+declare({ flex: '0 0 10' }).flexBasis; // 10 cells: a third number is a basis in cells, which CSS refuses
 declare({ border: 'red' }).borderStyle; // 'single'
 ```
 
-That last one is the one deliberate divergence: in CSS a `border-color` with no
+That last one is a deliberate divergence too: in CSS a `border-color` with no
 style draws nothing, which surprises everyone. Here a border given only a colour
 is still a border.
 

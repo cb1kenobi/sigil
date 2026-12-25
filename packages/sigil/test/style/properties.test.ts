@@ -685,7 +685,7 @@ describe('a bare number in the basis position of flex was dropped', () => {
   it('should refuse what has no place, rather than drop it', () => {
     // a basis between the factors, a second basis, and a third number that
     // is not a length
-    for (const value of ['1 auto 1', '1 10ch 10', '10ch 0 auto', '0 0 1.5']) {
+    for (const value of ['1 auto 1', '1 10ch 2', '1 10ch 10', '10ch 0 auto', '0 0 1.5']) {
       expect(() => declare({ flex: value }), value).toThrow(StyleError);
     }
   });
