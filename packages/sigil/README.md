@@ -4481,7 +4481,8 @@ did the work. `false` means something had already, or there is no terminal, and 
 caller owes no matching call -- so a prompt inside a full-screen app does not undo
 what the app turned on. `restore()` writes the partners in the reverse order and is
 idempotent. `writeStatus(line)` writes a line to stderr that stays above whatever
-holds the live region, and is `writeErr()` when nothing does.
+holds the live region, and is `writeErr()` when nothing does. To a TTY, it and
+`createLiveRegion()` end each line with `\r\n`; a pipe or a file gets the `\n`.
 
 `Terminal` is the type of `terminal` and of what `createTerminal(options)` returns,
 and `TerminalOptions` is what that takes -- `stdout`, `stderr`, `stdin`, `env`,

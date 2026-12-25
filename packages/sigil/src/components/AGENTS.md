@@ -7670,9 +7670,8 @@ that a line can land above a live region without the caller holding it.
   second argument for it. This is the existing mechanism extended by a stream, not
   a second one. A stderr that is **not a screen** (`2> errors.log`) skips the erase
   and repaint: there is nothing to get out of the way of and it would only flicker.
-- **A carriage return goes with every line feed on a screen** -- the canvas
-  backend's `crlf()` reasoning: raw mode turns the terminal's own translation off
-  and this cannot see whether it is on.
+- **A carriage return goes with every line feed on a screen**, and
+  `writeStatus()` is what adds it: see `src/terminal/AGENTS.md` (SIG-1474).
 - **Quiet is per level.** `info`, `success`, `step` and `message` are progress and
   are dropped; `warn` and `error` are never dropped, because "a result is not a
   progress report" (`src/style/output.ts`) and a quiet run that swallowed an error
