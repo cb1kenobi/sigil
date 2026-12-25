@@ -1,6 +1,6 @@
 import { lossesOf } from './fidelity.js';
 import { PROCESSING_INSTRUCTION_NODE, type XmlNode } from './names.js';
-import { readDocument, type ReadShape } from './read.js';
+import { pathKey, readDocument, type ReadShape } from './read.js';
 import { nameable, xmlCanHold } from './represent.js';
 import { FRESH, reshape, type Shape, shapeOf } from './shape.js';
 import { firstForbidden } from './wellformed.js';
@@ -107,7 +107,7 @@ export interface XmlStoreOptions {
   schema?: ConfigSchema;
 }
 
-/** The dotted paths a schema declared `multiple`. */
+/** The paths a schema declared `multiple`, as `pathKey()` of their segments. */
 function multiplePaths(schema: ConfigSchema | undefined): ReadonlySet<string> {
   const out = new Set<string>();
 
@@ -122,11 +122,10 @@ function multiplePaths(schema: ConfigSchema | undefined): ReadonlySet<string> {
     // skipped rather than thrown over -- the store is not the right place to
     // report a schema somebody got wrong
     try {
-      segments(path);
+      out.add(pathKey(segments(path)));
     } catch {
       continue;
     }
-    out.add(path);
   }
 
   return out;
@@ -389,7 +388,7 @@ export function xml(path: string, opts: XmlStoreOptions = {}): WritableConfigSto
       throw new CLIError(__`${escapeControls(source)} must hold an object`);
     }
 
-    applyInto(el, current, held, '', writeShape(el, read, blank));
+    applyInto(el, current, held, [], writeShape(el, read, blank));
 
     return reshape(serializer.serializeToString(doc as never), shape);
   };
