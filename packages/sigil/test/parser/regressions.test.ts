@@ -3024,6 +3024,15 @@ describe('regressions', () => {
       expect(result.cmd?.name).to.equal('-Dfoo');
     });
 
+    it('should match a name that holds an =, and hand on the token', async () => {
+      const result = await parse({
+        argv: ['-a=b'],
+        schema: { commands: { '-a=b': { run() {} } } },
+      });
+      expect(result.cmd?.name).to.equal('-a=b');
+      expect(result.$.find((entry) => entry.type === 'Command')?.inputs).to.deep.equal(['-a=b']);
+    });
+
     it('should not read a topic path out of the first half', async () => {
       const schema = {
         commands: { '-a': { commands: { '-b': { run() {} } } } },

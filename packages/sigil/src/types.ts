@@ -895,7 +895,7 @@ export interface ParsedBase {
    * The token exactly as it appeared in argv, before `--opt=value` was split
    * into separate inputs. Whatever reads this token as something other than an
    * option -- an option's value, a positional argument, an extra argument after
-   * `--`, or a short option's attached value in `-Dfoo=bar` -- needs the
+   * `--`, a command name, or a short option's attached value in `-Dfoo=bar` -- needs the
    * original spelling back, otherwise the part after the `=` is silently lost.
    */
   orig?: string;
