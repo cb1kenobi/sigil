@@ -26,6 +26,7 @@ import { CommandRegistry } from './command-registry.js';
 import {
   defaultTypeMessage,
   hiddenTypeMessage,
+  passthroughConflictMessage,
   passthroughTypeMessage,
   ANNOTATIONS,
   annotationConflictMessage,
@@ -231,7 +232,7 @@ export async function initCommand(
         throw diagnostic(
           Error,
           'SIGIL_CONTRADICTORY_DECLARATION',
-          `Cannot combine "passthrough" with "${key}" in the "${escapeControls(decl.name)}" command: a passthrough command is handed the rest of argv untouched, so nothing in it is read as ${key === 'args' ? 'an argument' : key === 'options' ? 'an option' : key === 'commands' ? 'a subcommand' : 'a format request'}`
+          passthroughConflictMessage(key, decl.name)
         );
       }
     }
@@ -1094,6 +1095,11 @@ export async function loadCommandDir(cmd: InternalCommand): Promise<void> {
   for (const route of level.routes) {
     internal.commands.add(await routeCommand(route));
   }
+
+  // only a directory with something in it beside `index` has subcommands, so that one
+  // without may claim the rest of argv (SIG-1489). A gated route counts: what the app
+  // declares does not depend on what is on, and `sigil check` reads no feature
+  internal.walked = level.routes.length > 0 || internal.commands.size > 0;
 
   // no package branch: a directory holding a `package.json` was resolved to its
   // entry module where it was discovered, so nothing that reaches here is one

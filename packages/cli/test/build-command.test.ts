@@ -184,6 +184,8 @@ describe('sigil build', () => {
       // an `index` listing its own sibling: the walked command has no file to compare
       // once built, and took the whole of `tail` down
       [['tail', 'migrate'], 'migrated tail\n'],
+      // a directory holding only an `index` with `passthrough` (SIG-1489)
+      [['pass', '--x', 'y'], '--x y\n'],
     ] as const) {
       const result = run(...argv);
       expect(result.status, result.stderr).toBe(0);
@@ -193,6 +195,32 @@ describe('sigil build', () => {
     const help = run('tail', '--help');
     expect(help.status, help.stderr).toBe(0);
     expect(help.stdout).toContain('migrate');
+  }, 60_000);
+
+  it("should refuse an index module's passthrough beside a route, as from source", async () => {
+    // SIG-1489. The build said nothing, and the built app could only crash
+    const app = linkedFixture(
+      join(fixtures, 'discover', 'index-commands'),
+      'sigil-build-passthrough-'
+    );
+    // gated, so that nothing the app has on decides it
+    writeFileSync(
+      join(app, 'src', 'commands', 'pass', 'other.js'),
+      'export default { run() {} };\n'
+    );
+    writeFileSync(
+      join(app, 'src', 'commands', 'pass', 'commands.json'),
+      JSON.stringify({ other: { feature: 'beta' } })
+    );
+    writeFileSync(
+      join(app, 'src', 'index.ts'),
+      "export default { name: 'index-commands', baseDir: import.meta.dirname, features: { beta: {} }, commands: './commands' };\n"
+    );
+
+    const { err } = await sigil('build', app, '--out', out);
+
+    expect(process.exitCode).toBeTruthy();
+    expect(err).toContain('Cannot combine "passthrough" with "commands" in the "pass" command');
   }, 60_000);
 
   it('should refuse a route name the runtime refuses, and say which file', async () => {
