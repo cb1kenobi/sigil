@@ -7534,6 +7534,15 @@ unexporting: `codes` put back on `./ansi` fails the decided check, and `emit` pu
 `./template` fails it and `the toolchain's names` in `dist.test.ts`, which is the guard that a
 moved name does not come back through a barrel.
 
+**The plan names a file by its path from the app, a `..` one included
+(SIG-1475).** `shown` is `relative(root, to)`, so `--dir ../other` lists
+`../other/spinner.ts` under `into ../other`. It was a `startsWith()` of the two
+strings, which read a sibling of the app named `app1-other` as inside `app1` and
+printed `other/spinner.ts`. With `relative()` there is no inside or outside to
+ask about, so no `isInside()` call either; another Windows drive comes back
+absolute. A target outside the app that did not share the prefix used to be
+listed by its absolute path.
+
 ### `sigil package`: a binary, and which runtime is inside it
 
 `sigil build` produces an app that still needs a runtime installed.
