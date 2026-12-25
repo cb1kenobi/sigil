@@ -284,6 +284,22 @@ export function spinnerFrames(opts: SpinnerOptions = {}): SpinnerFrames {
 }
 
 /**
+ * How often a spinner draws its next frame: what was asked for, else what the set
+ * says, else 80 ms. A value that is not more than zero, or that no timer can
+ * wait, is passed over (SIG-1480) -- an interval of zero is a timer that never
+ * lets the process breathe. `tasks()` asks it for its own spinner.
+ *
+ * @param asked - The `interval` option.
+ * @param frames - The set being drawn.
+ * @returns Milliseconds.
+ */
+export function spinnerInterval(asked: number | undefined, frames: SpinnerFrames): number {
+  const usable = (ms: number | undefined): ms is number =>
+    ms !== undefined && ms > 0 && fitsTimer(ms);
+  return usable(asked) ? asked : usable(frames.interval) ? frames.interval : 80;
+}
+
+/**
  * A spinner, for work whose length is not known.
  *
  * Where there is no terminal there is nothing to animate, so no frame is drawn
@@ -298,15 +314,7 @@ export function spinnerFrames(opts: SpinnerOptions = {}): SpinnerFrames {
  */
 export function createSpinner(opts: SpinnerOptions = {}): Spinner {
   const frames = spinnerFrames(opts);
-  // a set of the caller's own is asked the same question as the option, since
-  // an interval of zero is a timer that never lets the process breathe
-  const usable = (ms: number | undefined): ms is number =>
-    ms !== undefined && ms > 0 && fitsTimer(ms);
-  const interval = usable(opts.interval)
-    ? opts.interval
-    : usable(frames.interval)
-      ? frames.interval
-      : 80;
+  const interval = spinnerInterval(opts.interval, frames);
   const state = spinnerState(opts.text ?? '');
   const running = new State(false);
   const terminal = opts.terminal ?? defaultTerminal;

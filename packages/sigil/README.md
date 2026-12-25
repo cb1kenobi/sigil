@@ -10148,9 +10148,13 @@ there for a component you write yourself too:
   than it.
 - `fitsTimer(delay)`, from `@ttylabs/sigil/renderer`, is whether a timer can
   wait that long: a finite number no greater than `MAX_TIMER_DELAY`. A
-  spinner's `interval`, a stopwatch or timer's `tick`, a typewriter's
-  `interval` and a decrypt's `interval` and `revealInterval` take their
-  default for one that does not fit, and a tooltip refuses such a `delay`.
+  spinner's and `tasks()`'s `interval`, a stopwatch or timer's `tick`, a
+  typewriter's `interval` and a decrypt's `interval` and `revealInterval` take
+  their default for one that does not fit, and a tooltip refuses such a `delay`,
+  as `tasks()` refuses such a retry `delay`.
+- `spinnerInterval(asked, frames)`, from `@ttylabs/sigil/components/spinner`,
+  is how often a spinner draws: the interval asked for, else the set's, else 80.
+  `tasks()` asks it for its spinner.
 - `COMPONENT_NAMES`, from `@ttylabs/sigil/renderer`, is the name of every component the
   framework exports -- `For`, `Show`, `ScrollBox` and the rest -- as a read-only array. An
   owner path on a coded error is `in <For> > <Row> > effect`, and each name in it is
@@ -11460,7 +11464,8 @@ what its paint and its measure read through `get()` is what it is repainted and 
 out again for, so no effect has to sit beside it. `createBranch()` makes a child owner
 and its disposer, which is what `Show` and `For` mount a branch into. `MAX_TIMER_DELAY`
 (2^31 - 1 ms) is the longest a `setTimeout()` can wait; a longer delay fires at once, so
-a timer that may be longer waits in pieces, and `fitsTimer(delay)` says whether it must. `COMPONENT_NAMES` is the framework's own
+a timer that may be longer waits in pieces. `fitsTimer(delay)` is whether a delay is a
+finite number within that limit. `COMPONENT_NAMES` is the framework's own
 component names, for a bundler's `mangle.reserved`, so an owner path in an error still
 reads `<For>`; `sigil build` passes it for you.
 

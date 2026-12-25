@@ -3359,19 +3359,10 @@ it.
   (SIG-1480). All ask `fitsTimer()` from `@ttylabs/sigil/renderer` now, and each
   does with such a value what it already did with a bad one: the default, or for
   the tooltip's `delay` the refusal. A frame set's own `interval` is held to the
-  same rule. A decrypt's `jumble` and `reveal` are durations and not delays, so
-  they may be longer than a timer. A toast's `timeout: Infinity` still starts no
-  timer.
-- **A size that is not finite is a size not given** (SIG-1479). `Infinity` and
-  `NaN` reached `repeat()` or a style value and threw from a paint or a layout,
-  naming no option. `finiteSize()`, beside `noSize()` in
-  `@ttylabs/sigil/element`, is asked by `rule()`, the progress bar's
-  `barWidth`, the outline's `width` and `indent`, the calendar's `indent`, the
-  toast's `width` and the debug overlay's `height`, and each then takes its
-  default, which is what `rule({ width: NaN })` and `barWidth: NaN` did already.
-  `renderBar()` has no default, and draws nothing, as it did for `NaN`. A
-  pager's `rows: Infinity` means all of them and does not ask. A finite size too
-  large to allocate is not caught.
+  same rule. `tasks()` draws a spinner too, so both ask `spinnerInterval()`, and
+  a task's retry `delay` is refused like the tooltip's. A decrypt's `jumble` and
+  `reveal` are durations and not delays, so they may be longer than a timer. A
+  toast's `timeout: Infinity` still starts no timer.
 - **No timer when nothing is revealing.** The last chunk schedules nothing, so a
   finished typewriter holds no timer, and a reveal that cannot animate starts none
   at all. **The timer is unref'd**, because a program that has finished should exit
@@ -19499,6 +19490,16 @@ duplicates, and each pair was compared before it was folded.
     `should import each subpath once` in `test/registry.test.ts` holds every
     entry to it, with `prompt`'s two imports of the input router -- on `main`
     already, in a file being rewritten elsewhere -- listed as the one exception.
+  - `finiteSize()` is `@ttylabs/sigil/element`'s, beside `noSize()`. A size that
+    is not finite is a size not given (SIG-1479): `Infinity` and `NaN` reached
+    `repeat()` or a style value and threw from a paint or a layout, naming no
+    option. `rule()`, the progress bar's `barWidth`, the outline's `width` and
+    `indent`, the calendar's `indent`, the toast's `width` and the debug
+    overlay's `height` ask it, and each then takes its default, which is what
+    `rule({ width: NaN })` and `barWidth: NaN` did already. `renderBar()` has no
+    default, and draws nothing. A pager's `rows: Infinity` means all of them and
+    does not ask. `note()`, `tree()` and `table()` do not ask yet and still
+    throw, and a finite size too large to allocate is not caught.
   - `decimalPlaces()` is the slider's own, defined in `slider.ts`, and `number()`
     imports it from there. No existing subpath both of them load has anything to
     do with numbers, and a new one for one function is the exception the root

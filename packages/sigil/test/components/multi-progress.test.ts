@@ -1050,7 +1050,10 @@ describe('a bar width that is not finite (SIG-1479)', () => {
     group.stop();
   });
 
-  it.each([Infinity, NaN])('should draw nothing from renderBar() at a width of %s', (width) => {
-    expect(renderBar(0.5, width, '#', '-')).to.equal('');
-  });
+  it.each([Infinity, -Infinity, NaN])(
+    'should draw nothing from renderBar() at a width of %s',
+    (width) => {
+      expect(renderBar(0.5, width, '#', '-')).to.equal('');
+    }
+  );
 });

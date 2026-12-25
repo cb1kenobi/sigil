@@ -11,6 +11,7 @@ export {
   type Spinner,
   type SpinnerFrames,
   spinnerFrames,
+  spinnerInterval,
   type SpinnerOptions,
   type SpinnerOutcome,
   type SpinnerState,
