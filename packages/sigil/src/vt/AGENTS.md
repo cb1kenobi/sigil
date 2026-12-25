@@ -196,7 +196,9 @@ and `TextDecoder`, which is what the zero-dependency rule asks of it.
   `write()`, `reset()`, `resize()` or `clearScrollback()` throws the first failure. Later
   ones from the same call are dropped. Nothing is skipped and nothing is applied twice,
   which dropping the rest of the chunk, or handing it back, could not both promise. A
-  listener that writes back in gets its own write's failure and not the one being held.
+  listener that writes back in gets its own write's failure and not the one being held,
+  and what it writes is read from ground: the parser leaves a sequence before it hands it on.
+  A `bell` is the exception, since a `BEL` inside a sequence does not end it.
   The `try` is around a listener, never around a byte.
 - **The cursor is the terminal's own, and only while the view has the focus**
   (SIG-825). It was drawn by inverting its cell, which never blinked and could not be a

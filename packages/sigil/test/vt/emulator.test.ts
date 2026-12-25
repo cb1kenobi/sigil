@@ -1458,16 +1458,16 @@ describe('a listener that throws', () => {
   });
 
   it.each([
-    ['resize()', (vt: Emulator) => vt.resize(30, 3)],
-    ['clearScrollback()', (vt: Emulator) => vt.clearScrollback()],
-  ])('should throw out of %s, after the call is done', (_, call) => {
+    ['resize()', (vt: Emulator) => vt.resize(30, 3), [30, 1]],
+    ['clearScrollback()', (vt: Emulator) => vt.clearScrollback(), [20, 0]],
+  ])('should throw out of %s, after the call is done', (_, call, size) => {
     const vt = make(20, 3);
     vt.write('1\r\n2\r\n3\r\n4');
     const off = vt.on('change', fail);
 
     expect(() => call(vt)).toThrow('boom');
     off();
-    expect(vt.cols === 30 || vt.scrollbackLength === 0).toBe(true);
+    expect([vt.cols, vt.scrollbackLength]).toEqual(size);
     // the failure was thrown once and is not kept for the next call
     expect(() => vt.write('x')).not.toThrow();
   });
@@ -1484,6 +1484,21 @@ describe('a listener that throws', () => {
     expect(() => vt.write('\x1b[5n\x1b[5n')).toThrow('boom');
     expect(replies).toEqual(['\x1b[0n', '\x1b[0n']);
   });
+
+  it.each([
+    ['title', 'BEL-ended', '\x1b]2;hi\x07'],
+    ['title', 'ST-ended', '\x1b]2;hi\x1b\\'],
+    ['reply', 'a status report', '\x1b[5n'],
+  ] as const)(
+    'should read what a %s listener writes back in as text, not as the sequence (%s)',
+    (event, _, sequence) => {
+      const vt = make(20, 3);
+      vt.on(event, () => vt.write('echo'));
+      vt.write(`a${sequence}b`);
+
+      expect(rows(vt)).toEqual(['aechob', '', '']);
+    }
+  );
 
   it('should keep its failure through a listener that writes back in', () => {
     const vt = make(20, 3);
