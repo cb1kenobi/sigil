@@ -546,6 +546,33 @@ export default {
     expect(failures[0]!.message).toContain('written more than once');
   });
 
+  it('should delete every entry of a key with the one gated off, so no earlier one is uncovered (SIG-1473)', () => {
+    const { code, failures } = declarations(
+      `export default { commands: { a: { run() {} }, b: {}, 'a': { feature: 'off' } } };`
+    );
+
+    expect(failures).toEqual([]);
+    expect(code).toBe(`export default { commands: { b: {} } };`);
+  });
+
+  it('should delete every `feature` with the last one settled on, so no earlier one is uncovered (SIG-1473)', () => {
+    const { code, failures } = declarations(
+      `export default { options: { '--a': { feature: 'free', desc: 'd', feature: 'on' } } };`,
+      NOTHING_OFF
+    );
+
+    expect(failures).toEqual([]);
+    expect(code).toBe(`export default { options: { '--a': { desc: 'd' } } };`);
+  });
+
+  it('should keep a `feature` settled on where a spread before it may hold another (SIG-1473)', () => {
+    const source = `export default (base) => ({ options: { '--a': { ...base, feature: 'on' } } });`;
+    const { code, failures } = declarations(source, NOTHING_OFF);
+
+    expect(failures).toEqual([]);
+    expect(code).toBe(source);
+  });
+
   it('should delete the entries of the features block that are settled off, and keep the others', () => {
     const { code, fold } = declarations(
       `export default { name: 'a', features: { off: { desc: 'o' }, on: { default: true }, free: {} }, commands: {} };`
