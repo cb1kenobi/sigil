@@ -10140,8 +10140,9 @@ there for a component you write yourself too:
 - `finiteSize(size)`, from `@ttylabs/sigil/element`, is the size, or
   `undefined` for one that is not finite. A size option that is `Infinity` or
   `NaN` is read as not given by `rule()`, a progress bar's `barWidth`,
-  `outline()`, `calendar()`'s `indent`, a toast's `width` and the debug
-  overlay's `height`. `renderBar()` draws nothing for one.
+  `outline()`, `note()`, `tree()`, `table()`'s `gap` and `indent`,
+  `markdown()`'s and `diff()`'s `width`, `calendar()`'s `indent`, a toast's
+  `width` and the debug overlay's `height`. `renderBar()` draws nothing for one.
 - `MAX_TIMER_DELAY`, from `@ttylabs/sigil/renderer`, is the longest a timer can
   be asked to wait, 2^31 - 1 milliseconds: past it the platform fires at once.
   The toast refuses a timeout past it and the clock waits in pieces no longer

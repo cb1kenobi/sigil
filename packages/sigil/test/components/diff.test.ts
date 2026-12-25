@@ -1139,5 +1139,11 @@ describe('diff()', () => {
         diffView({ new: 'a', old: '' }, { env: { COLUMNS: '17' }, width: Number.NaN }).width
       ).to.equal(17);
     });
+
+    it('should read an infinite width as no width (SIG-1496)', () => {
+      expect(
+        diffView({ new: 'a', old: '' }, { env: { COLUMNS: '17' }, width: Infinity }).width
+      ).to.equal(17);
+    });
   });
 });

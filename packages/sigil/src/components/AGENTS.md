@@ -19498,8 +19498,12 @@ duplicates, and each pair was compared before it was folded.
     overlay's `height` ask it, and each then takes its default, which is what
     `rule({ width: NaN })` and `barWidth: NaN` did already. `renderBar()` has no
     default, and draws nothing. A pager's `rows: Infinity` means all of them and
-    does not ask. `note()`, `tree()` and `table()` do not ask yet and still
-    throw, and a finite size too large to allocate is not caught.
+    does not ask. So do `note()`'s and `tree()`'s `width` and `indent`,
+    `table()`'s `gap` and `indent`, and the `width` of `markdown()` and `diff()`,
+    which threw for `Infinity` alone (SIG-1496). The chart's `step`, `image()`'s
+    `width` and `height` and a QR's `quietZone` refuse such a value with an error
+    that names the option, and do not ask. A finite size too large to allocate
+    is not caught.
   - `decimalPlaces()` is the slider's own, defined in `slider.ts`, and `number()`
     imports it from there. No existing subpath both of them load has anything to
     do with numbers, and a new one for one function is the exception the root
