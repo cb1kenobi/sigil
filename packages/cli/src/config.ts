@@ -33,8 +33,9 @@ import { CLIError } from '@ttylabs/sigil';
 import { createConfigSync, json, type ConfigLayer, type ConfigSchema } from '@ttylabs/sigil/config';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { FEATURE_NAME } from '@ttylabs/sigil/internal/toolchain';
+import { isInside } from '@ttylabs/sigil/paths';
 import { existsSync } from 'node:fs';
-import { isAbsolute, join } from 'node:path';
+import { isAbsolute, join, relative, resolve } from 'node:path';
 
 /**
  * The config file, which is `sigil.json` and may be `sigil.jsonc`.
@@ -486,7 +487,7 @@ export function readSigilConfig(root: string): SigilConfig {
     ...(build && { build: readBuild(build as BuildConfig, file) }),
     ...(compileCache !== undefined && { compileCache }),
     ...(components !== undefined && {
-      components: readRelative(components, 'components', file),
+      components: readComponents(components, root, file),
     }),
     ...(crashes !== undefined && { crashes }),
     ...(features && { features }),
@@ -620,6 +621,36 @@ function readName(value: unknown, field: string, file: string): string | undefin
 /**
  * The `components` field, which predates the rest of the file.
  *
+ * Relative to the app and inside it (SIG-1505): `sigil add` writes there
+ * without asking under `--yes`, and the value comes with the repository, so a
+ * path that climbs out is refused. A directory outside is what `--dir` is for,
+ * which somebody types. The check is of the path as written; where a link leads
+ * is `readConfig()`'s to ask.
+ *
+ * @param value - The non-empty name.
+ * @param root - The app root.
+ * @param file - The file that was read, for the message.
+ * @returns It, unchanged.
+ * @throws If it is absolute, or resolves outside the app.
+ */
+function readComponents(value: string, root: string, file: string): string {
+  readRelative(value, 'components', file);
+
+  const target = resolve(root, value);
+
+  // the app itself is inside the app, which `isInside()` leaves to its caller
+  if (relative(root, target) !== '' && !isInside(root, target)) {
+    throw new CLIError(
+      `${file}: "components" must name a directory inside the app, and "${escapeControls(value)}" is outside it; ` +
+        `to write there, pass --dir to sigil add.`
+    );
+  }
+  return value;
+}
+
+/**
+ * A path the file holds, which may not be absolute.
+ *
  * Relative to the app, which is the other thing a data type cannot say: it is a
  * fact about what the field is *for* rather than about what kind of value it
  * is.
@@ -640,7 +671,7 @@ function readRelative(value: string, field: string, file: string): string {
 /**
  * The `reference` section, whose two fields are both destinations.
  *
- * Relative to the app for `components`' own reason -- it is a fact about what
+ * Relative to the app for `components`' first reason -- it is a fact about what
  * the field is *for* rather than about what kind of value it is -- and the
  * reason is sharper here: a reference is a committed artifact, so an absolute
  * path in the config would be one machine's answer written into a file every

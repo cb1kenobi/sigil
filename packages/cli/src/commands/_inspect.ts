@@ -70,6 +70,7 @@ import {
   type TypeCheckResult,
 } from '../build/index.ts';
 import { CONFIG_FILES, readSigilConfig, type PackageConfig, type SigilConfig } from '../config.ts';
+import { readConfig } from '../registry/index.ts';
 import { plainText, reportLevel, writeDiagnostics, writeNote, writeSummary } from '../report.ts';
 import { SITE_URL } from '../scaffold/agents.ts';
 import { word } from '../shell.ts';
@@ -378,7 +379,8 @@ export function assertBuildable(found: Inspection, bin: string | undefined): voi
  * and a platform, which `sigil package` asks `parseSpec()` and `parseTarget()`,
  * and whether `updateCheck` can be baked, which `build` and `package` ask
  * `bakedUpdateCheck()`; those are asked here, by the same functions, so a file
- * either would refuse for them is one `check` refuses.
+ * either would refuse for them is one `check` refuses. The same for where
+ * `components` leads, which `sigil add` asks `readConfig()`.
  *
  * And the output directories are asked of `assertCleanable()`, with what `build`
  * and `package` do when they are given no flags: `build.out` and `package.out`
@@ -403,6 +405,9 @@ export function checkConfig(found: Inspection): Diagnostic[] {
     const config = readSigilConfig(root);
     const { package: packaging } = config;
     const packageName = found.app.manifest.name;
+
+    // a `components` that a link takes out of the app, which `add` refuses
+    readConfig(root);
 
     // what `build` and `package` both make of `updateCheck` before they bundle:
     // a `repo` that is not `owner/name`, and an npm check with no name to ask
