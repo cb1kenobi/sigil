@@ -1468,14 +1468,15 @@ stays 1.
   refused every value. `assertProducibleChoices()` throws
   `SIGIL_CONTRADICTORY_DECLARATION` from `initOption()` and `initArg()`, naming the
   first such choice. The choices are not coerced: the inferred type is built from
-  them as written. Only what is certain is refused: `auto` and a declaration with a
+  them as written. Only what is certain is refused: `auto`, `json` (`input`
+  from a program hands it any value as it is) and a declaration with a
   `transform` (it may return anything, uncoerced unless a string) are skipped, a
   choice equal to a non-string `default` or one of its members stands (`null` for
-  "none"), and an `undefined` entry is passed over. `json` is held to what
-  `JSON.parse` produces, though `input` from a program could hand it any object.
-  Not covered: a config setting's `choices`, and a `type`, `choices` or `default`
-  a hook changes after the declaration is built. A hook that adds a `transform`
-  later does not save a declaration that was already refused.
+  "none"), and an `undefined` or `false` entry is passed over (a conditional
+  entry, or what a negated twin writes). Not covered: a config setting's
+  `choices`; a `type`, `choices`, `default` or `transform` a hook changes after
+  the declaration is built; and a value of another type that a hook writes on
+  `state.argv`, whose choice is refused although the hook could have produced it.
 - **A refused value is spelled the way a choice is (SIG-1497).** `Invalid value`
   and `SIGIL_DEFAULT_INVALID` used `String()`, so a `json` object read
   `[object Object]` and a `date` came out in the machine's local time.

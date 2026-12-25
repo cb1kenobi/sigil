@@ -1,6 +1,6 @@
 import { diagnostic } from '../util/diagnostic.js';
 import { escapeControls } from '../util/escape-controls.js';
-import { isPlainObject, sameValue } from '../util/same-value.js';
+import { sameValue } from '../util/same-value.js';
 import { choiceToken } from '../util/transform.js';
 
 /**
@@ -8,10 +8,12 @@ import { choiceToken } from '../util/transform.js';
  * `{ type: 'int', choices: ['1'] }` was accepted and then refused every value,
  * the `1` it lists included, since the value is a number and the choice a string.
  *
- * Only what is certain is refused. `auto` guesses, and a `transform` may return
- * anything, so both are left alone. A `default` that is not a string is not
- * coerced, so a choice it equals, or one of its members, can be reached through
- * it. `undefined` is never judged, and is what a conditional entry leaves.
+ * Only what is certain is refused. `auto` guesses, a `json` value given as
+ * `input` is taken as it is, and a `transform` may return anything, so all three
+ * are left alone. A `default` that is not a string is not coerced, so a choice it
+ * equals, or one of its members, can be reached through it. `undefined` and
+ * `false` are never judged: a conditional entry (`cond && 'x'`) leaves either,
+ * and `false` is what a negated twin writes.
  *
  * @param decl - The option or argument, with its `type` settled.
  * @param label - What the message calls it, such as `option --n`.
@@ -41,6 +43,7 @@ export function assertProducibleChoices(
   for (const choice of choices) {
     if (
       choice !== undefined &&
+      choice !== false &&
       !canProduce(type, choice) &&
       !fallbacks.some((value) => sameValue(choice, value))
     ) {
@@ -63,7 +66,7 @@ export function assertProducibleChoices(
 
 /**
  * Whether reading a value as `type` can ever answer with this one. A type not
- * listed here, `auto` among them, is not judged.
+ * listed here, `auto` and `json` among them, is not judged.
  */
 function canProduce(type: string, value: unknown): boolean {
   switch (type) {
@@ -79,30 +82,12 @@ function canProduce(type: string, value: unknown): boolean {
       return typeof value === 'string';
     case 'date':
       return (
+        // the tag alone can be spoofed by an object with no `getTime()`
         Object.prototype.toString.call(value) === '[object Date]' &&
+        typeof (value as Date).getTime === 'function' &&
         !Number.isNaN((value as Date).getTime())
       );
-    case 'json':
-      return isJson(value, new Set());
     default:
       return true;
   }
-}
-
-/** Whether `JSON.parse()` can answer with a value equal to this one. */
-function isJson(value: unknown, seen: Set<unknown>): boolean {
-  if (value === null || typeof value === 'string' || typeof value === 'boolean') {
-    return true;
-  }
-  if (typeof value === 'number') {
-    // `1e400` parses to `Infinity`; nothing parses to `NaN`
-    return !Number.isNaN(value);
-  }
-  if (!(Array.isArray(value) || isPlainObject(value)) || seen.has(value)) {
-    return false;
-  }
-  seen.add(value);
-  const all = Object.values(value as object).every((member) => isJson(member, seen));
-  seen.delete(value);
-  return all;
 }

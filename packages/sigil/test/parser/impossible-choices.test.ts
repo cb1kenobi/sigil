@@ -28,8 +28,6 @@ const TYPES: [type: string, possible: unknown, impossible: unknown, shown: strin
   ['string', 'a', 1, '1'],
   ['date', DAY, '2024-06-15', '"2024-06-15"'],
   ['date', DAY, new Date(NaN), 'Invalid Date'],
-  ['json', { a: [1, null] }, DAY, '2024-06-15T00:00:00.000Z'],
-  ['json', [true], { a: undefined }, '{}'],
 ];
 
 describe('a choice the type cannot produce (SIG-1498)', () => {
@@ -59,6 +57,28 @@ describe('a choice the type cannot produce (SIG-1498)', () => {
       options: { '--n [v]': { choices: ['1', '2'], type: 'int' } },
     };
     await expect(parse({ argv: [], schema })).rejects.toThrow('The choice "1" of option --n');
+  });
+
+  it('should leave json alone, since input hands it any value', async () => {
+    const schema: Schema = {
+      name: 'app',
+      options: { '--n [v]': { choices: [DAY, NaN], type: 'json' } },
+    };
+    const { argv } = await parse({ input: { n: DAY }, schema });
+    expect(argv.n).toBe(DAY);
+  });
+
+  it('should pass over false, which a negated twin writes', async () => {
+    const schema: Schema = {
+      name: 'app',
+      options: { '--cheese [type]': { choices: ['brie', false] }, '--no-cheese': {} },
+    };
+    expect((await parse({ argv: ['--no-cheese'], schema })).argv.cheese).toBe(false);
+  });
+
+  it('should refuse a spoofed Date as a choice, not crash on it', async () => {
+    const spoof = { [Symbol.toStringTag]: 'Date' };
+    await expect(option({ choices: [spoof], type: 'date' })).rejects.toMatchObject({ code: CODE });
   });
 
   it('should leave auto and a transform alone', async () => {
