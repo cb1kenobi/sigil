@@ -1669,9 +1669,11 @@ makes it testable with a fixture directory and no bundler at all.
   JavaScript makes of it (SIG-1510)**: `1`, `1.0` and `[1]` are `'1'`, `0x10` is
   `'16'`, `1e3` is `'1000'` and a bigint `1n` is `'1'`, so `{ '1': a, 1: b }`
   built `a` where source runs `b`, and `{ 7: a }` was left out. `propertyKey()`
-  says so for every reader, so there is no second reading of a number. The order
-  needs nothing: help sorts by name, and the baked tree is an object literal too,
-  so both register integer keys first, as JavaScript lists them. A template literal value with no
+  says so for every reader, so there is no second reading of a number. A command
+  under a numeric key that cannot be read is left out with warnings, as under a
+  computed key, since the build used to leave it out. The baked tree is keyed by
+  the command's name, so where the name is the key, integer keys register first
+  in both. A placeholder `name` over an integer-like key can still reorder them. A template literal value with no
   substitutions is read for the same reason: it is a string somebody wrote. A
   non-boolean `hidden` is refused rather than read as truthy, because the runtime
   throws on one rather than coercing it: reading `hidden: 1` as `true` would bake

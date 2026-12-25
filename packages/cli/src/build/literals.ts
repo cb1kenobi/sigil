@@ -386,8 +386,8 @@ export type Member = ObjectExpression['properties'][number];
  * asks what an object spells should be asked of this list and not of the source
  * (SIG-433, SIG-434). What stays a spread is what is not a literal -- a name, a
  * call, a member, an import, a conditional whose arms are not all literals --
- * and what stays unread is a computed key that is not a string: `[key]`, `['de' +
- * 'sc']`, `[1]`, a symbol. Those are the members `mayCarry()` is asked about.
+ * and what stays unread is a computed key that is not a string or a number:
+ * `[key]`, `['de' + 'sc']`, a symbol. Those are the members `mayCarry()` is asked about.
  *
  * A spread of a **name** is a literal too when the caller can say which one it
  * is, and only then (SIG-440): `resolve` answers for a name, and answers only

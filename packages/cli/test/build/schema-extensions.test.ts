@@ -199,8 +199,8 @@ describe('what the object really says', () => {
     ]);
   });
 
-  // SIG-1034: `carries()` and `lacksKey()` compared a key with `propertyKey()`, which a number is not
-  // one of, so a spread that sets `'1'` was a spread that could not
+  // SIG-1034: `carries()` and `lacksKey()` compared a key with a `propertyKey()` that then read no
+  // number, so a spread that sets `'1'` was a spread that could not
   it.each(['1', '1.0', '0x1', '0b1', '1n', '1_0e-1'])(
     'should not call an entry a spread of a conditional replaces literal, when it sets %s',
     (spelled) => {
