@@ -29,6 +29,7 @@ import {
   targetLibc,
 } from './addons.ts';
 import { hostTarget, type Target } from './compile.ts';
+import { landsAt } from './discover.ts';
 import { CLIError } from '@ttylabs/sigil';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
 import {
@@ -38,7 +39,7 @@ import {
 } from '@ttylabs/sigil/internal/addon';
 import { byCodeUnit } from '@ttylabs/sigil/reference';
 import { createHash } from 'node:crypto';
-import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, join, relative, sep } from 'node:path';
 
 /** What a package says about where it runs. */
@@ -138,7 +139,9 @@ function readPackage(dir: string):
     })
   | undefined {
   try {
-    const real = realpathSync(dir);
+    // one spelling for every path compared below: `realpathSync` keeps a Windows short name
+    // (`RUNNER~1`) as it was asked, and the bundler may name the same file either way
+    const real = landsAt(dir);
     const manifest = JSON.parse(readFileSync(join(real, 'package.json'), 'utf-8')) as {
       cpu?: unknown;
       dependencies?: Record<string, unknown>;
@@ -249,7 +252,7 @@ export function dependencyTree(root: string, also: readonly string[] = []): Tree
  */
 function nodeFilesIn(dir: string): string[] {
   const files: string[] = [];
-  const root = realpathOf(dir);
+  const root = landsAt(dir);
   // the real folders on the way down to the one being read
   const open = new Set<string>();
 
@@ -271,7 +274,7 @@ function nodeFilesIn(dir: string): string[] {
       if (entry.isSymbolicLink()) {
         try {
           folder = statSync(path).isDirectory();
-          target = realpathSync(path);
+          target = landsAt(path);
         } catch {
           // a link to nothing
           continue;
@@ -594,7 +597,7 @@ export function embedsFor(
   const files = new Map<string, PackageAddon>(discovered.map((addon) => [addon.file, addon]));
 
   for (const one of reached) {
-    const file = realpathOf(one.file);
+    const file = landsAt(one.file);
     const ownedBy = ownerDir(file, tree);
     const owner = tree.find((pkg) => pkg.dir === ownedBy);
 
@@ -636,15 +639,6 @@ function ownerDir(file: string, tree: readonly TreePackage[]): string | undefine
   return tree
     .filter((pkg) => file.startsWith(`${pkg.dir}${sep}`))
     .sort((a, b) => b.dir.length - a.dir.length)[0]?.dir;
-}
-
-/** A path with its symlinks resolved, or as it was when it cannot be. */
-function realpathOf(path: string): string {
-  try {
-    return realpathSync(path);
-  } catch {
-    return path;
-  }
 }
 
 /**

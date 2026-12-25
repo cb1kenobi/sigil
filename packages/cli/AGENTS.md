@@ -10243,6 +10243,13 @@ about what a valid app is would be the worse half of the feature.
   walked whole. A listed package with no `.node` file anywhere was already warned
   about, as a name no addon is reached from. The graph names a file by its real path, so whatever compares a carried file with a reached one follows the link first, the note counts by the name a file is written under, and a binary may list one file under two packages or paths, since each is what some loader asks for it by; the bytes are embedded once.
 
+  **Every path compared here is spelled by `landsAt()`.** `realpathSync` keeps a name as it was
+  asked for, a Windows short name (`RUNNER~1`) included, and the bundler may name the same file
+  another way, so `sigil package` reported an addon the bundle had reached as one it did not. CI
+  found it on Windows; macOS shows the same through a name asked for in another case, which is what
+  `should not call an addon unreached when the app is spelled another way than the disk has it`
+  does.
+
   **`sigil package` is unchanged, and does not read the list.** It carries
   every addon its dependencies hold for the one target it builds (SIG-1246, SIG-1258), and
   `build.addons` neither limits nor widens that. What a binary carries and how it loads it
