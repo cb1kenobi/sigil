@@ -1,4 +1,4 @@
-import { spawnBashSync } from '../../sigil/test/bash.ts';
+import { BASH_BOUND, BASH_TEST, bashError, spawnBashSync } from '../../sigil/test/bash.ts';
 import { writeExecutable } from '../../sigil/test/executable.ts';
 import { assertToolchain, label, outputName, parseTarget } from '../src/build/compile.ts';
 import { agentInstructionsSource, SITE_URL } from '../src/scaffold/agents.ts';
@@ -450,24 +450,24 @@ describe('the command, end to end', { timeout: SPAWNED_CASE }, () => {
     expect(existsSync(join(dir, 'apps', 'demo', 'package.json'))).toBe(true);
   });
 
-  it('should quote the cd of a standalone project under a folder with a space', () => {
-    // SIG-1476: only a workspace's `cd` was quoted. A shell is asked, rather
-    // than the quoting spelled here; `&` would split the line as the space does
-    const result = run(
-      'new',
-      'demo',
-      '--cwd',
-      'My Projects & Co',
-      '--yes',
-      '--no-install',
-      '--no-git'
-    );
-    expect(result.status, result.stderr).toBe(0);
+  // `&` splits a line as a space does, and `cd` reads a leading `-` as an option
+  it.each(['My Projects & Co', './-x'])(
+    'should print a cd a shell follows for a standalone project under %s',
+    { timeout: BASH_TEST },
+    (cwd) => {
+      // SIG-1476: only a workspace's `cd` was quoted. A shell is asked, rather
+      // than the quoting spelled here
+      const result = run('new', 'demo', '--cwd', cwd, '--yes', '--no-install', '--no-git');
+      expect(result.status, result.stderr).toBe(0);
 
-    const cd = result.stdout.split('\n').find((line) => line.startsWith('  cd '));
-    const shell = spawnBashSync('bash', ['-c', `${cd} && test -f package.json`], { cwd: dir });
-    expect(shell.status, cd).toBe(0);
-  });
+      const cd = result.stdout.split('\n').find((line) => line.startsWith('  cd '));
+      const args = ['-c', `${cd} && test -f package.json`];
+      const shell = spawnBashSync('bash', args, { cwd: dir, timeout: BASH_BOUND });
+      if (shell.status !== 0) {
+        throw bashError('bash', args, shell);
+      }
+    }
+  );
 
   it('should say where it put it, and give a cd that works', () => {
     // the file listing used to be the only thing naming the destination, and
