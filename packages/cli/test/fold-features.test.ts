@@ -555,6 +555,15 @@ export default {
     expect(code).toBe(`export default { commands: { b: {} } };`);
   });
 
+  it('should write nothing back into an earlier entry it deletes, which held a gated option (SIG-1473)', () => {
+    const { code, failures } = declarations(
+      `export default { commands: { 1: { options: { '--x': { feature: 'off' } } }, b: {}, 1: { feature: 'off' } } };`
+    );
+
+    expect(failures).toEqual([]);
+    expect(code).toBe(`export default { commands: { b: {} } };`);
+  });
+
   it('should delete every `feature` with the last one settled on, so no earlier one is uncovered (SIG-1473)', () => {
     const { code, failures } = declarations(
       `export default { options: { '--a': { feature: 'free', desc: 'd', feature: 'on' } } };`,

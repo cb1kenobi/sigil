@@ -51,6 +51,7 @@ import {
   literalString,
   objectLiteral,
   propertyKey,
+  spelledKey,
   unwrapShallow,
   type Property,
 } from './literals.ts';
@@ -380,7 +381,7 @@ export function foldDeclarations(
       if (heldBy(parents.get(parent)!) === 'commands') {
         // with every earlier entry of its key, which deleting this one alone would uncover
         const map = parents.get(parent) as ObjectExpression;
-        const key = propertyKey(parent as Property);
+        const key = keyOf(parent as Property);
         for (const entry of map.properties.slice(0, map.properties.indexOf(parent as Property))) {
           if (key !== undefined && entry.type !== 'SpreadElement' && keyOf(entry) === key) {
             doom(map, entry);
@@ -663,7 +664,13 @@ export function foldDeclarations(
     }
   }
 
+  // an option closed inside a declaration that is deleted whole, which writing its closed form
+  // would put back into the gap (SIG-1473)
+  const gone = [...doomed.values()].flatMap((items) => [...items]);
   for (const edit of overwritten) {
+    if (gone.some((node) => node.start <= edit.start && edit.end <= node.end)) {
+      continue;
+    }
     edited.overwrite(edit.start, edit.end, edit.text);
   }
 
@@ -681,7 +688,7 @@ export function foldDeclarations(
 /** The key of a property, a computed one included where it is a string written out. */
 function keyOf(member: { computed: boolean; key: Node }): string | undefined {
   const key = member.key as Expression;
-  return member.computed ? literalString(key) : propertyKey(member as never);
+  return member.computed ? literalString(key) : spelledKey(member as never);
 }
 
 /** Failures in source order, which is the order an author fixes them in. */
