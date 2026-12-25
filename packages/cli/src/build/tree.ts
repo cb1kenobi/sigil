@@ -60,6 +60,7 @@ import { escapeControls } from '@ttylabs/sigil/error-handler';
 import {
   type DirectoryRoutes,
   MANIFEST_FILES,
+  parseName,
   passthroughConflictMessage,
   readPackage,
   readRoutes,
@@ -435,7 +436,8 @@ export function resolveDirectory(
             diagnostics,
             facts,
             route.desc !== undefined,
-            inside.routes.length > 0 ? route.name : undefined
+            // a key's name string may carry aliases, and the runtime says the name
+            inside.routes.length > 0 ? parseName(route.name).name : undefined
           )
         : {}
     ),
