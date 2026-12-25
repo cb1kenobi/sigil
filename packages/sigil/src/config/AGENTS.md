@@ -774,8 +774,10 @@ without destroying it is SIG-154's.
   (SIG-1462).** With `paths`, an array, a `null` or a string read as an object
   lacking each claimed key, so the keys were deleted; without, `json()` wrote the
   value and then refused to read its own file. Refused before the render returns,
-  so nothing is written. A class instance is not a root either, with a `toJSON`
-  or without, which is what the XML and YAML stores already said.
+  so nothing is written. A class instance is not a root, which is what the XML
+  and YAML stores already said, and neither is an object with a `toJSON`
+  method: `jsonCanHold()` passes one unwalked, so `toJSON: () => [1, 2]` wrote a
+  file the next read refused.
 
 - **A file that is not there, and a file holding nothing but whitespace, both
   read as an empty document.** The first is the ordinary state of a config file --

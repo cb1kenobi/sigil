@@ -16,7 +16,6 @@ import {
   type WriteOptions,
 } from '@ttylabs/sigil/config';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
-import { __ } from '@ttylabs/sigil/i18n';
 import { expand } from '@ttylabs/sigil/paths';
 import { Document, LineCounter, parseDocument, type ToStringOptions } from 'yaml';
 

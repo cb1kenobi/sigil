@@ -1839,6 +1839,8 @@ describe('a non-object root handed to a store (SIG-1462)', () => {
     ['a number', 42],
     ['nothing', undefined],
     ['a class instance', new Map()],
+    ['an object whose toJSON answers a list', { toJSON: () => [1, 2] }],
+    ['an object whose toJSON answers an object', { toJSON: () => ({ a: 5 }) }],
   ];
 
   it.each(roots)('should refuse %s and leave the file as it was', async (_, value) => {

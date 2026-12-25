@@ -204,7 +204,9 @@ export function readTextSync(source: string): string | undefined {
  * A `value` that is not a plain object is refused, with or without a claim: a
  * config file's root is an object, so there is nothing else a store can write,
  * and to `overlay()` a value with no keys is one that lacks every claimed one,
- * which is a delete.
+ * which is a delete. A `toJSON` method is refused at the root for the same
+ * reason: JSON would write what it answers, which need not be an object and
+ * has none of the keys `overlay()` reads.
  *
  * @param theirs - What the file holds, which is modified.
  * @param value - What the caller is writing.
@@ -219,7 +221,7 @@ export function claim(
   paths: readonly string[] | undefined,
   source: string
 ): unknown {
-  if (!isPlainObject(value)) {
+  if (!isPlainObject(value) || typeof value.toJSON === 'function') {
     throw new CLIError(__`${escapeControls(source)} must hold an object`);
   }
 
