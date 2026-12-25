@@ -27,6 +27,20 @@ function toolchainVersion(): string {
 /** Annotated rather than inferred, which `--isolatedDeclarations` requires of a default export. */
 const mcp: AnyCommand = command({
   desc: 'Serve a full-screen app to an agent over MCP: start it, press keys, read the screen',
+  examples: [
+    {
+      label: 'Give the server to Claude Code',
+      text: 'claude mcp add sigil -- npx -y @ttylabs/cli mcp',
+    },
+    {
+      label: 'Let it run programs in this directory, and nowhere outside it',
+      text: 'claude mcp add sigil -- npx -y @ttylabs/cli mcp --cwd .',
+    },
+    {
+      label: 'Let it start only the app you are working on',
+      text: 'claude mcp add sigil -- npx -y @ttylabs/cli mcp --allow ./dist/my-cli.mjs',
+    },
+  ],
   options: {
     '--allow [command]': {
       desc: 'Start only this command, as written or as PATH resolves it. It limits which program starts, not what the program does',

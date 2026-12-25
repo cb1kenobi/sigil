@@ -1,7 +1,6 @@
-import { Breadcrumb } from '@/components/breadcrumb';
 import { ComponentCard } from '@/components/component-card';
 import { FamilyFilter } from '@/components/family-filter';
-import { Glow } from '@/components/glow';
+import { PageHead } from '@/components/page-head';
 import { COMPONENTS_LEDE } from '@/lib/component-data';
 import { COMPONENTS_HREF, FAMILIES, componentsOf, familyHref } from '@/lib/components';
 import { guideHref } from '@/lib/nav';
@@ -22,8 +21,6 @@ export const metadata = pageMetadata({
  * (`isDocsPath()`), and the family filter where a sidebar would be. The list is
  * `src/lib/components.ts`, which `test/components.test.ts` holds to the barrel,
  * and every preview is that component's example as it was run.
- *
- * The glow is the top 460px, from the top left.
  */
 export default function ComponentsIndex() {
   const segments = FAMILIES.map((family) => ({
@@ -34,26 +31,16 @@ export default function ComponentsIndex() {
   }));
 
   return (
-    <div className="relative flex flex-1 flex-col">
-      <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-[460px]">
-        <Glow alpha={0.24} at="20% 0%" size="40% 70%" variant="radial" />
-      </div>
+    <div className="flex flex-1 flex-col">
+      <PageHead
+        crumbs={[{ label: 'Docs', href: guideHref('getting-started') }, { label: 'Components' }]}
+      >
+        <h1 className="text-[40px] leading-[1.05] sm:text-page-wide">Components</h1>
+        <p className="lede-docs max-w-[40em]">{COMPONENTS_LEDE}</p>
+        <FamilyFilter segments={segments} />
+      </PageHead>
 
-      <div className="layout-page relative flex flex-col gap-14 pt-16 pb-24">
-        <div className="flex flex-col gap-5">
-          <Breadcrumb
-            crumbs={[
-              { label: 'Docs', href: guideHref('getting-started') },
-              { label: 'Components' },
-            ]}
-          />
-          <h1 className="text-[40px] leading-[1.05] tracking-[-0.03em] sm:text-page-wide">
-            Components
-          </h1>
-          <p className="lede max-w-[40em] text-[18px]">{COMPONENTS_LEDE}</p>
-          <FamilyFilter segments={segments} />
-        </div>
-
+      <div className="layout-page flex flex-col gap-14 pt-12 pb-24">
         {FAMILIES.map((family) => (
           <section
             aria-labelledby={`${family.id}-title`}

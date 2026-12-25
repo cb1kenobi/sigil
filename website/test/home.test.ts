@@ -1,14 +1,20 @@
 import { componentEntry, componentHref } from '../src/lib/components.ts';
 import {
+  AGENT_COMMANDS,
+  AGENT_SETUP_HREF,
+  agentRows,
+  COMMAND_FILES,
+  deploySource,
+  heroRecording,
   HOME_COMPONENTS,
   HOME_LEDE,
   HOME_SCREENS,
+  homeExamples,
   homeRows,
   homeScreens,
-  todoSource,
-  WRITING_CARD,
 } from '../src/lib/home.ts';
 import { TAGLINE } from '../src/lib/site.ts';
+import { plainText } from '../src/lib/terminal-rows.ts';
 import { strip } from '@ttylabs/sigil/ansi';
 import * as components from '@ttylabs/sigil/components';
 import assert from 'node:assert/strict';
@@ -23,7 +29,7 @@ function printed(id: string): string {
 
 describe('the home page', () => {
   it('should describe itself with the hero lede, which is not the tagline', () => {
-    assert.ok(HOME_LEDE.startsWith('A command parser, interactive prompts'));
+    assert.ok(HOME_LEDE.startsWith('Build commands, prompts and full-screen TUIs'));
     assert.notEqual(HOME_LEDE, TAGLINE);
   });
 
@@ -38,28 +44,19 @@ describe('the home page', () => {
     const colour = (id: Parameters<typeof homeRows>[0]) =>
       homeRows(id).rows.some((row) => row.spans.some((span) => span.className));
 
-    for (const id of ['hero', 'rendered'] as const) {
+    for (const id of ['human', 'rendered'] as const) {
       assert.ok(colour(id), `${id} has colour`);
     }
   });
 
-  it('should show the todo source it captured the help, completion and prompt from', () => {
-    assert.match(todoSource(), /alias: 'rm'/);
-    assert.match(todoSource(), /'list, ls'/);
-  });
-});
-
-describe('the parser section', () => {
-  it('should say an alias in the name shows in help and completion, which the captures show', () => {
-    assert.match(printed('parser'), /^ {2}list, ls {4}List the tasks$/m);
-    assert.match(printed('completion'), /\blist {2}ls\b/);
-  });
-
-  it('should say an alias in the property stays out of both, which the captures show', () => {
-    // `rm` is declared on `remove` and works, and neither listing names it
-    assert.match(todoSource(), /alias: 'rm'/);
-    assert.doesNotMatch(printed('parser'), /\brm\b/);
-    assert.doesNotMatch(printed('completion'), /\brm\b/);
+  it('should play a hero recording and five examples, each with a poster', () => {
+    const hero = heroRecording();
+    assert.equal(hero.src, '/home/hero.cast');
+    for (const recording of [hero, ...homeExamples()]) {
+      assert.ok(recording.columns > 0 && recording.rows > 0, `${recording.src} has a size`);
+      assert.ok(recording.poster > 0, `${recording.src} has a poster`);
+    }
+    assert.equal(homeExamples().length, 5);
   });
 });
 
@@ -91,23 +88,38 @@ describe('the components section', () => {
 });
 
 describe('the agents section', () => {
-  it('should link the writing card to the agent section of Getting started', () => {
-    assert.equal(WRITING_CARD.href, '/docs/getting-started#agents');
-    assert.equal(WRITING_CARD.link, 'Set up your agent');
-    assert.match(WRITING_CARD.body, /also served as Markdown at the same address/);
-    assert.match(WRITING_CARD.body, /paste into your project's AGENTS\.md/);
+  it('should link to the agent section of Getting started', () => {
+    assert.equal(AGENT_SETUP_HREF, '/docs/getting-started#agents');
   });
 
-  it('should show a prompt failing with no terminal and then succeeding with an argument', () => {
-    const [failed, passed] = homeScreens().agent!.runs;
+  it('should ask a person what the command beside it asks', () => {
+    const [asked, confirmed] = homeScreens().human!.runs;
 
-    assert.equal(failed!.command, 'todo add < /dev/null');
-    assert.match(
-      strip(failed!.output),
-      /^Error: Cannot prompt for "Title" because the input is not a terminal$/
-    );
-    assert.equal(passed!.command, 'todo add "Renew passport"');
-    assert.equal(strip(passed!.output), 'Added "Renew passport"');
+    assert.match(deploySource(), /message: 'Which region\?'/);
+    assert.match(deploySource(), /choices: \['us', 'eu'\]/);
+    assert.match(deploySource(), /message: `Ship to \$\{region\}\?`/);
+    assert.equal(strip(asked!.output), '? Which region?\n  us\n❯ eu');
+    assert.match(strip(confirmed!.output), /^\? Which region\? eu\n\? Ship to eu\? \(Y\/n\)$/);
+  });
+
+  it('should tell an agent which option is missing and then return data', () => {
+    const shown = plainText(agentRows());
+
+    for (const command of AGENT_COMMANDS) {
+      assert.ok(shown.includes(`$ ${command}`), command);
+    }
+    assert.match(shown, /--region/);
+    assert.match(shown, /"region": "eu"/);
+  });
+});
+
+describe('the commands section', () => {
+  it('should show a file per command, named for it', () => {
+    for (const { command, file } of COMMAND_FILES) {
+      if (file !== 'index.ts' && command) {
+        assert.equal(command.split(' ').at(-1), file.replace(/(?:\.ts|\/)$/u, ''));
+      }
+    }
   });
 });
 

@@ -41,6 +41,24 @@ sigil package [options] [dir]
 
 ## Examples
 
+Make a binary for this machine, with Bun inside
+
+```
+sigil package --runtime bun
+```
+
+Make one with Node.js inside
+
+```
+sigil package --runtime node
+```
+
+Make a release for three platforms from one machine
+
+```
+sigil package --runtime bun --target darwin-arm64 --target linux-x64 --target windows-x64
+```
+
 package.runtime, package.target and package.out in sigil.json stand in for the flags; every key is in the guide (https://ttylabs.dev/docs/sigil-json)
 
 ```

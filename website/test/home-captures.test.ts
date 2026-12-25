@@ -8,14 +8,12 @@ import { describe, it } from 'node:test';
  *
  * `transcripts.test.ts` can compare a capture with a guide's text because a
  * guide holds the text. The home page's screens have no text of their own to
- * compare: they are what a prompt drew, what `todo --help` printed, what bash
- * offered for a tab, what `sigil --help` printed. So this runs them all again
- * and compares the whole result, which is the only check that notices a
- * component whose output changed, a command whose description was reworded, or
- * an edit to `src/content/home/todo.mjs` -- the three ways a page stops being
- * true without anything looking broken.
+ * compare: they are what a prompt drew and what `sigil --help` printed. So this
+ * runs them again and compares the whole result, which is the only check that
+ * notices a component whose output changed or a command whose description was
+ * reworded.
  *
- * It needs `@ttylabs/sigil` and `@ttylabs/cli` built, and `bash`.
+ * It needs `@ttylabs/sigil` and `@ttylabs/cli` built.
  */
 describe('the home page captures', () => {
   it('should be what the programs print now; if not, run `node scripts/capture-transcripts.ts`', async () => {

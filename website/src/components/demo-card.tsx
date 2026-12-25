@@ -18,7 +18,7 @@ import Link from 'next/link';
 export function DemoCard({ demo }: { demo: Demo }) {
   return (
     <Link
-      className="flex w-full min-w-0 flex-col overflow-hidden rounded-panel border border-line-panel bg-surface hover:border-line-strong"
+      className="flex w-full min-w-0 flex-col overflow-hidden border border-line-panel bg-surface hover:border-brand"
       href={demoHref(demo.folder, demo.name)}
     >
       <ScreenPreview rows={demoPreviewRows(demo)} size="index" />

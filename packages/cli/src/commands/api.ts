@@ -49,6 +49,18 @@ const api: AnyCommand = command({
     },
   ],
   desc: 'Look an export of the installed @ttylabs/sigil up, or list a subpath: its subpath, signature and docs',
+  examples: [
+    {
+      label: 'Find which subpath exports a name, and what it takes',
+      text: 'sigil api createResource',
+    },
+    { label: 'List what a subpath exports', text: 'sigil api ./signals' },
+    {
+      label: "Keep the notes on an interface's members",
+      text: 'sigil api WhichOptions --comments',
+    },
+    { label: 'Answer as data, for an agent or a script', text: 'sigil api which --json' },
+  ],
   // it reads the installed package and writes nothing
   idempotent: true,
   format: true,

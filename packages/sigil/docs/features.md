@@ -1,4 +1,4 @@
-# Features: commands, options and arguments that stay off until turned on
+# Feature flags
 
 A feature is a boolean the app declares, and a command, an option or an argument that names it is **absent** until it is on. Until then it is out of help, out of completion, out of "did you mean" and out of `schema`, and typing it is an error. It is how a half-built command ships in a build and stays off for everyone until somebody turns it on.
 

@@ -528,7 +528,7 @@ here with this version's number filled in.
   prompt and a full-screen app.
 - [Making a CLI agent-friendly](agent-friendly.md): `--json`, `schema`, exit codes and what an
   agent needs from a command line.
-- [Features](features.md): commands, options and arguments that stay absent until turned on.
+- [Feature flags](features.md): commands, options and arguments that stay absent until turned on.
 - [Telemetry](telemetry.md): opt-in usage telemetry, with the `afterRun` and `beforeError` hooks.
 - [Letting users install extensions](installing-extensions.md): `extensionsCommand()`, so people
   add and remove the extensions an app mounts.

@@ -27,3 +27,35 @@ sigil add [options] [components...]
 | `--dir [path]` | `string` | Where they land, overriding sigil.json and the convention |
 | `--force` | `bool` | Overwrite a file that is already there |
 | `-y, --yes` | `bool` | Write without asking |
+
+## Examples
+
+List what there is to copy
+
+```
+sigil add
+```
+
+Copy one, without being asked first
+
+```
+sigil add spinner --yes
+```
+
+Copy several into a directory you name
+
+```
+sigil add select-key badge --dir src/ui --yes
+```
+
+Replace a copy you have with the current one
+
+```
+sigil add spinner --force --yes
+```
+
+Copy from another package's registry
+
+```
+sigil add @acme/ui/button
+```

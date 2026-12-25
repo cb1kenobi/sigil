@@ -1,5 +1,6 @@
 import { POSTER, readCast, writeCast } from './recordings/cast.ts';
 import { EXAMPLES, hasNoScreen } from './recordings/examples.ts';
+import { HOME_HERO_CAST, homeHero } from './recordings/home-hero.ts';
 import { SCRIPTS } from './recordings/index.ts';
 import { record, type Recorder, type Script } from './recordings/recorder.ts';
 import { useApp } from '@ttylabs/sigil/app';
@@ -321,5 +322,29 @@ describe('the recordings of the examples', () => {
         expect(Buffer.byteLength(text), name).toBeLessThan(100_000);
       }
     });
+  });
+});
+
+/**
+ * The recording in the home page's hero. Not one of the examples', so it is kept outside
+ * their directory, and it repaints for as long as it plays, so it has a bound of its own.
+ */
+describe('the recording in the home page hero', () => {
+  it('should be what its script records now; if not, run `pnpm record`', async () => {
+    await expect(await record(homeHero)).toMatchFileSnapshot(HOME_HERO_CAST);
+  }, 60_000);
+
+  it('should mark one poster, on a screen of its own size', () => {
+    const { events, header } = readCast(readFileSync(HOME_HERO_CAST, 'utf-8'));
+
+    expect({ columns: header.width, rows: header.height }).toEqual({
+      columns: homeHero.columns,
+      rows: homeHero.rows,
+    });
+    expect(events.filter(([, kind]) => kind === 'm')).toHaveLength(1);
+  });
+
+  it('should stay small enough to be fetched by every visitor to the home page', () => {
+    expect(Buffer.byteLength(readFileSync(HOME_HERO_CAST))).toBeLessThan(300_000);
   });
 });

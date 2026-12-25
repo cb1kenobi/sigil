@@ -17,9 +17,11 @@ import { afterEach, beforeEach, describe, it } from 'node:test';
 const SCRIPT = join(import.meta.dirname, '../scripts/capture-transcripts.ts');
 
 const NAMES = {
+  cli: ['add', 'new'],
   components: ['badge', 'gauge'],
   demos: ['demos/components/53-settled-answers.js', 'demos/style/03-animation.js'],
   guides: ['getting-started.md', 'testing.md'],
+  playback: ['confirm-destructive'],
 };
 
 /** Every file under a directory, by relative name, with its text. */
@@ -42,10 +44,12 @@ function snapshot(dir: string): Record<string, string> {
 describe('the arguments of the capture script', () => {
   it('should capture every kind whole when there are none', () => {
     assert.deepEqual(parseSelection([], NAMES), {
+      cli: 'all',
       components: 'all',
       demos: 'all',
       guides: 'all',
       home: 'all',
+      playback: 'all',
     });
   });
 
@@ -139,7 +143,7 @@ describe('what a run does for each kind', () => {
   it('should do nothing for a kind that was not asked for', () => {
     const selection = parseSelection(['components:badge'], NAMES);
 
-    for (const kind of ['guides', 'home', 'demos'] as const) {
+    for (const kind of ['guides', 'home', 'demos', 'cli', 'playback'] as const) {
       assert.equal(plan(selection, kind).run, false, kind);
     }
   });
@@ -166,8 +170,8 @@ describe('what a run does for each kind', () => {
     const source = readFileSync(SCRIPT, 'utf-8');
 
     // a literal here is a swap that nothing above would notice: a named run replacing a directory
-    assert.equal(source.match(/\bstore\(/gu)?.length, 2);
-    assert.equal(source.match(/\.whole\b/gu)?.length, 2);
+    assert.equal(source.match(/\bstore\(/gu)?.length, 4);
+    assert.equal(source.match(/\.whole\b/gu)?.length, 4);
     assert.doesNotMatch(source, /=== 'all'|\bstore\([^)]*\b(?:true|false)\)/u);
   });
 });

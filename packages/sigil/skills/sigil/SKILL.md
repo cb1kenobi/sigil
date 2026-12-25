@@ -79,7 +79,7 @@ examples on GitHub (`cb1kenobi/sigil`).
 | Confirm before a destructive command               | `confirm()` with `option: '--yes'`, `destructive: true` | [Confirm destructive](../../docs/confirm-destructive.md)                                                                    |
 | Test a full-screen screen                          | `@ttylabs/sigil/testing`                                | [Test a screen](../../docs/test-a-screen.md)                                                                                |
 | Check for a newer version                          | `updateCheck` on the schema                             | [Update check](../../docs/update-check.md)                                                                                  |
-| Ship a command that stays off until turned on      | `features` on the schema, `getFeature()`                | [Features](../../docs/features.md)                                                                                          |
+| Ship a command that stays off until turned on      | `features` on the schema, `getFeature()`                | [Feature flags](../../docs/features.md)                                                                                     |
 
 ## Use sigil instead of adding a package
 

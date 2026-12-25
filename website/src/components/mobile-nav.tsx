@@ -16,11 +16,10 @@ const DESKTOP_QUERY = '(min-width: 768px)';
  * handles Esc, and makes the rest of the page inert without extra code.
  *
  * One list of places to go, every row the same size: the destinations are the
- * header's four, and a menu that set some a size down would read as secondary
+ * header's own, and a menu that set some a size down would read as secondary
  * links to pages that are anything but.
  */
-const ROW =
-  'block rounded-control px-3 py-2.5 text-base font-medium hover:bg-surface-2 hover:text-white';
+const ROW = 'block px-3 py-2.5 text-base font-medium hover:bg-surface-2 hover:text-brand';
 
 export function MobileNav({ active }: { active: Section | undefined }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -64,7 +63,7 @@ export function MobileNav({ active }: { active: Section | undefined }) {
           ref.current?.showModal();
           setOpen(true);
         }}
-        className="ml-auto grid size-11 place-items-center rounded-control border border-line-input text-fg-body hover:text-white md:hidden"
+        className="ml-auto grid size-11 place-items-center border border-line-input text-fg-body hover:text-brand md:hidden"
       >
         <svg
           viewBox="0 0 24 24"
@@ -95,7 +94,7 @@ export function MobileNav({ active }: { active: Section | undefined }) {
             type="button"
             onClick={close}
             aria-label="Close menu"
-            className="grid size-11 place-items-center rounded-control text-fg-body hover:text-white"
+            className="grid size-11 place-items-center text-fg-body hover:text-brand"
           >
             <svg
               viewBox="0 0 24 24"
@@ -123,7 +122,7 @@ export function MobileNav({ active }: { active: Section | undefined }) {
                     href={item.href}
                     onClick={close}
                     aria-current={current ? 'page' : undefined}
-                    className={`${ROW} ${current ? 'text-link' : 'text-fg-body'}`}
+                    className={`${ROW} font-mono ${current ? 'text-brand' : 'text-fg-body'}`}
                   >
                     {item.label}
                   </Link>

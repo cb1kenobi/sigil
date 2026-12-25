@@ -100,6 +100,25 @@ const PAIRS: [string, string, number][] = [
   ['link', 'chip', TEXT],
   // Primary buttons and the active segment.
   ['brand-fg', 'brand', TEXT],
+  ['brand-fg', 'brand-soft', TEXT],
+  // The accent as text: the current nav item, and whatever is hovered.
+  ['brand', 'bg', TEXT],
+  ['brand', 'surface', TEXT],
+  ['brand', 'terminal', TEXT],
+  ['brand', 'bar', TEXT],
+  ['brand-soft', 'band', TEXT],
+  // A window's title bar, and the block that names it.
+  ['label-fg', 'label', TEXT],
+  ['brand-fg', 'term-yellow', TEXT],
+  ['dim', 'bar', TEXT],
+  ['muted', 'bar', TEXT],
+  ['fg-strong', 'bar', TEXT],
+  ['fg-strong', 'chip', TEXT],
+  ['fg-strong', 'select', TEXT],
+  ['fg-strong', 'band', TEXT],
+  ['muted', 'terminal', TEXT],
+  ['fg-body', 'terminal', TEXT],
+  ['fg-code', 'terminal', TEXT],
   // Terminal glyphs and statuses.
   ['term-accent', 'terminal', TEXT],
   ['term-green', 'terminal', TEXT],
@@ -132,14 +151,15 @@ const PAIRS: [string, string, number][] = [
   ['syn-number', 'terminal', TEXT],
   ['syn-comment', 'terminal', TEXT],
   // Badges: bold white text on each fill.
-  ['brand-fg', 'badge-pass', TEXT],
-  ['brand-fg', 'badge-fail', TEXT],
-  ['brand-fg', 'badge-beta', TEXT],
+  ['badge-fg', 'badge-pass', TEXT],
+  ['badge-fg', 'badge-fail', TEXT],
+  ['badge-fg', 'badge-beta', TEXT],
   ['badge-a11y-fg', 'badge-a11y@bg', TEXT],
   ['badge-a11y-fg', 'badge-a11y@surface', TEXT],
   // Non-text (WCAG 1.4.11): the focus ring, and the fill of a primary button.
-  ['link', 'bg', LARGE_OR_UI],
-  ['link', 'surface', LARGE_OR_UI],
+  ['brand-soft', 'bg', LARGE_OR_UI],
+  ['brand-soft', 'surface', LARGE_OR_UI],
+  ['brand-soft', 'band', LARGE_OR_UI],
   ['brand', 'bg', LARGE_OR_UI],
 ];
 

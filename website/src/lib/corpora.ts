@@ -61,7 +61,12 @@ export const CORPORA = [
   {
     id: 'toolchain',
     title: 'Toolchain, testing and extensions',
-    when: 'Testing, shipping and extending an app: the testing guide, telemetry, mounting and installing extensions, native addons under `sigil build` and `sigil package`, the `sigil` command reference, the config, paths, which, trash and update-check modules, and the API modules for testing, extensions and `sigil reference`.',
+    when: 'Testing, shipping and extending an app: the testing guide, telemetry, mounting and installing extensions, native addons under `sigil build` and `sigil package`, the `sigil` command reference, and the API modules for testing, extensions and `sigil reference`.',
+  },
+  {
+    id: 'system',
+    title: 'Settings, files and updates',
+    when: 'What an app does on the machine it runs on: keeping settings in a config file, telling users about a new version, and the config, paths, which, trash and updates modules.',
   },
 ] as const;
 
@@ -105,10 +110,10 @@ const GUIDES: Record<(typeof GUIDE_SLUGS)[number], CorpusId> = {
   'form-that-saves': 'full-screen',
   'load-data': 'full-screen',
   'prompt-and-progress': 'cli',
-  'settings-file': 'cli',
+  'settings-file': 'system',
   'confirm-destructive': 'cli',
   'test-a-screen': 'toolchain',
-  'update-check': 'cli',
+  'update-check': 'system',
   features: 'cli',
   testing: 'toolchain',
   telemetry: 'toolchain',
@@ -132,7 +137,7 @@ const GROUPS: Record<ModuleGroupId, CorpusId> = {
   drawing: 'drawing',
   'running-an-app': 'full-screen',
   'command-lines': 'cli',
-  system: 'toolchain',
+  system: 'system',
 };
 
 /**

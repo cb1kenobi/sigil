@@ -17,7 +17,7 @@ function Icon({ children }: { children: React.ReactNode }) {
   );
 }
 
-const LINK = 'flex items-center gap-1.5 text-muted hover:text-white';
+const LINK = 'flex items-center gap-1.5 text-muted hover:text-brand';
 
 /**
  * A docs page's two ways out: Edit on GitHub, which is the page's own source

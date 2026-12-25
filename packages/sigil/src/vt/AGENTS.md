@@ -923,9 +923,8 @@ interface rather than inventing one. They are written for the surface
     `cli/src/commands/new.ts`, `scripts/temp-leaks.mjs` and
     `packages/sigil/scripts/base-checkout.mjs` are `spawnSync` or an awaited `close` with
     the same wait.
-  - The tests that spawn `['ignore', 'pipe', 'inherit']`, and
-    `website/scripts/lib/home-capture.ts`, make their own process's stderr blocking, which
-    is harmless because its reader keeps reading. `demos/mcp/01-server.js` is the same.
+  - The tests that spawn `['ignore', 'pipe', 'inherit']` make their own process's stderr
+    blocking, which is harmless because its reader keeps reading. `demos/mcp/01-server.js` is the same.
   - The cap tests' flood grandchild (`test/vt/flood.ts`, SIG-1202) is the one reader of a
     shared stdin: it waits on it for end of file and reads no data, and libuv reads only
     after the file is ready, so its parent exiting and putting the file back to blocking

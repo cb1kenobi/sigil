@@ -2579,10 +2579,9 @@ would" in `docs/parser.md`; what follows is why it is that grammar.
   only run off Windows, and are routed so that "every test that starts a bash" is one claim.
   Left: `completion-words.test.ts` (it reads the shell's output as bytes, which the helper does not
   give, and `findShells()` finds nothing on Windows), every zsh spawn (zsh is not on the runner),
-  `completion-live-interrupt.test.ts` and the interactive pty block in `completion.test.ts` (a bun
-  harness starts the shell, and both were skipped on the Windows job SIG-1234 read), and
-  `website/scripts/lib/home-capture.ts` (spawned from `website/test/home-captures.test.ts`, which
-  the Check job runs on Ubuntu and the Windows matrix does not run). `bash.test.ts` reads the
+  and `completion-live-interrupt.test.ts` and the interactive pty block in `completion.test.ts` (a
+  bun harness starts the shell, and both were skipped on the Windows job SIG-1234 read). The
+  website's home captures were a fourth until SIG-1396 took the shell completion off the home page. `bash.test.ts` reads the
   tests' source under `packages/*/test` and fails for a spawn of `bash`, or of a `shell` that may
   be one, that is not the helper's, with that one file named and its reason held.
 

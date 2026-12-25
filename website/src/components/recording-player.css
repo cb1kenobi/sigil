@@ -1,36 +1,66 @@
 /*
- * The gallery's player, in the site's own colours.
+ * The site's players, in the site's own colours.
  *
  * `asciinema-player` draws a terminal from sixteen colours and a foreground and
  * background, named by a class on the player: `asciinema-player-theme-<name>`.
- * These are the tokens `globals.css` gives a terminal block -- its ground, its
- * foreground and its green, yellow, red and blue -- so a recording looks like
- * the other terminals on the site. The brights are lighter steps of the same
- * hues, and the bright black is the dim grey sigil draws a border and a hint in,
- * which has to stay readable on the ground and stay quieter than the text.
+ * These are the tokens `globals.css` gives a terminal block, so a recording looks
+ * like the other terminals on the site. There is no cyan among them, so cyan is a
+ * step of the accent, and the bright black is `dim`, which has to stay readable on
+ * the ground and stay quieter than the text.
  */
 .asciinema-player-theme-sigil {
-  --term-color-foreground: #d9d7e0;
-  --term-color-background: #0c0b10;
-  --term-color-0: #2a2833;
-  --term-color-1: #f08a7a;
-  --term-color-2: #7fd69c;
-  --term-color-3: #e6c477;
-  --term-color-4: #8db4f0;
-  --term-color-5: #a68bff;
-  --term-color-6: #7fd0d6;
-  --term-color-7: #d9d7e0;
-  --term-color-8: #6c697a;
-  --term-color-9: #ff9d8f;
-  --term-color-10: #9be8b3;
-  --term-color-11: #f4d68d;
-  --term-color-12: #a8c8f8;
-  --term-color-13: #bda8ff;
-  --term-color-14: #9fe0e5;
-  --term-color-15: #f4f2f8;
+  --term-color-foreground: var(--color-fg-term);
+  --term-color-background: var(--color-terminal);
+  --term-color-0: var(--color-surface-2);
+  --term-color-1: var(--color-term-red);
+  --term-color-2: var(--color-term-green);
+  --term-color-3: var(--color-term-yellow);
+  --term-color-4: var(--color-term-blue);
+  --term-color-5: var(--color-term-accent);
+  --term-color-6: var(--color-term-accent);
+  --term-color-7: var(--color-fg-term);
+  --term-color-8: var(--color-dim);
+  --term-color-9: var(--color-term-red);
+  --term-color-10: var(--color-term-green);
+  --term-color-11: var(--color-term-yellow);
+  --term-color-12: var(--color-term-blue);
+  --term-color-13: var(--color-link);
+  --term-color-14: var(--color-link);
+  --term-color-15: var(--color-fg-strong);
 }
 
 /* The terminal is the page's, so the player's own box has no ground of its own to show. */
 .recording .ap-player {
   border-radius: 0;
+}
+
+.recording .ap-player .ap-control-bar {
+  background: var(--color-bar);
+}
+
+/* A player held to the shape of its terminal, with its control bar over the last row. */
+.recording-fill .ap-wrapper,
+.recording-fill .ap-player {
+  height: 100% !important;
+}
+
+/*
+ * The site's focus ring on the player's own controls, drawn inside each, because the
+ * player clips what is outside it; and 44px for a finger, which the control bar's 32px
+ * are not, grown upward over the terminal without moving anything.
+ */
+.recording .ap-player :focus-visible,
+.recording .ap-wrapper:focus-visible {
+  outline: 2px solid var(--color-brand-soft);
+  outline-offset: -2px;
+}
+
+.recording .ap-control-bar .ap-button {
+  position: relative;
+}
+
+.recording .ap-control-bar .ap-button::before {
+  content: '';
+  inset: -12px -6px 0;
+  position: absolute;
 }

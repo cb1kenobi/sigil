@@ -12242,7 +12242,7 @@ the server, `screen.ts` the screen as text, `tools.ts` the tools and `server.ts`
 signal handling around `serveTools()`.
 
 - **It is the toolchain's and not an app's.** The toolchain is a devDependency and may
-  depend on anything, so the runtime gains nothing, and `claude mcp add sigil -- npx sigil mcp`
+  depend on anything, so the runtime gains nothing, and `claude mcp add sigil -- npx -y @ttylabs/cli mcp`
   is the whole setup. The alternative the ticket named, an export of `@ttylabs/mcp`, would
   have made every app that wants an agent to see its screen add a package and a command; the
   program being driven is not the app's to serve. It is **not** `mcpCommand()`, and the
@@ -12258,7 +12258,7 @@ signal handling around `serveTools()`.
   and a closed stdin both abort what a call holds -- a child process there, a wait here --
   and `mcp.test.ts`'s 27 cases, written against the old loop, pass unchanged.
 - **`@ttylabs/pty` is a dependency, loaded on the first `app_start`.** Not optional, because
-  `npx sigil mcp` has to work and an optional peer is a second install step an agent cannot see
+  `npx -y @ttylabs/cli mcp` has to work and an optional peer is a second install step an agent cannot see
   the reason for; it has no install script and its prebuilt addon is an optional dependency
   per platform, so the cost is one small binary. Not at import, so `initialize` and
   `tools/list` answer on a machine whose addon is missing and `app_start` says what to do
@@ -12719,7 +12719,7 @@ same `structuredContent`. The code is `src/drive/screenshot.ts`.
   wants it, that is where it moves.
 - **A dependency, loaded on the first PNG.** `@ttylabs/screenshot` is in `dependencies` (pinned
   `workspace:*` like the others) and in `sigil.json`'s `external`, for the reason `@ttylabs/pty`
-  is a dependency: `npx sigil mcp` has to work, and an optional peer is a second install step an
+  is a dependency: `npx -y @ttylabs/cli mcp` has to work, and an optional peer is a second install step an
   agent cannot see the reason for. It costs about two megabytes of fonts in every install of the
   toolchain, which the ticket weighed and which is the price of the one tool that needs them.
   External rather than inlined because it reads its fonts from a directory beside its `dist/`,

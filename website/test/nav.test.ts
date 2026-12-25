@@ -36,6 +36,11 @@ describe('the current section', () => {
     assert.equal(activeSection('/examples/spinner'), 'examples');
   });
 
+  it('should be Features for the features page, and not for the guide about feature flags', () => {
+    assert.equal(activeSection('/features'), 'features');
+    assert.equal(activeSection('/docs/features'), 'docs');
+  });
+
   it('should be none on the home page and on a page outside every section', () => {
     assert.equal(activeSection('/'), undefined);
     assert.equal(activeSection('/nope'), undefined);

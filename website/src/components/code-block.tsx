@@ -13,13 +13,12 @@ export interface CodeBlockProps {
 }
 
 /**
- * A file: source code, highlighted at build time, with its name and a Copy
+ * A file: source code, highlighted at build time, with its name and a copy
  * button in a title bar.
  *
- * Deliberately unlike a `TerminalBlock` -- `surface` rather than `terminal`, a
- * file name rather than a working directory, `fg-code` rather than `fg-term` --
- * because the site is mostly these two and a reader should never have to work
- * out which one they are reading.
+ * The same window as a `TerminalBlock`, told apart by what it says: a file name
+ * for its label where a terminal has a directory, a shell and a size, and source
+ * in `fg-code` with no prompt in it.
  *
  * The body is a `<pre>` with newlines, which is what a file is; it is the
  * terminal that needs one element per row. It scrolls sideways **inside** the
@@ -31,13 +30,9 @@ export function CodeBlock({ code, event, lang, title }: CodeBlockProps) {
   const name = title ?? lang;
 
   return (
-    <figure
-      aria-label={name ?? 'Code'}
-      className="mt-4 overflow-hidden rounded-panel border border-line-panel bg-surface"
-      data-copy-block=""
-    >
-      <div className="flex items-center gap-3 border-b border-line py-2 pr-2 pl-[18px] font-mono text-xs text-muted">
-        <span className="min-w-0 flex-1 truncate">{name}</span>
+    <figure aria-label={name ?? 'Code'} className="window mt-5" data-copy-block="">
+      <div className="window-bar justify-between">
+        <span className="window-label min-w-0 truncate">{name ?? 'code'}</span>
         <CopyButton
           event={event}
           label={title ? `Copy ${title}` : 'Copy the code'}

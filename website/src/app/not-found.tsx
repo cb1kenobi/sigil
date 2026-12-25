@@ -37,8 +37,7 @@ export default function NotFound() {
   return (
     <FailureLayout>
       <div className="lg:col-start-1 lg:row-start-1">
-        <p className="eyebrow">404</p>
-        <h1 className="mt-3">Page not found</h1>
+        <h1>Page not found</h1>
         <p className="lede-docs mt-4 max-w-prose">
           The address you followed does not exist on this site. It may have moved, or the link may
           have a typo.

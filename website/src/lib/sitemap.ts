@@ -1,6 +1,7 @@
 import { COMPONENTS, COMPONENTS_HREF, componentHref } from './components.ts';
 import { demos } from './demo-data.ts';
 import { demoHref, demoRepoPath } from './demos.ts';
+import { FEATURES_HREF } from './features.ts';
 import { GALLERY_HREF } from './gallery.ts';
 import { markdownPages } from './guides.ts';
 import { lastModified } from './last-modified.ts';
@@ -145,8 +146,22 @@ function gallery(): Entry[] {
   ];
 }
 
+/** The Features page, dated by the list it is made of. */
+function features(): Entry[] {
+  const modified = lastModified('src/lib/features.ts');
+  return [{ url: absoluteUrl(FEATURES_HREF), ...(modified ? { lastModified: modified } : {}) }];
+}
+
 /** Every section, in the order its entries are listed. */
-const SECTIONS: readonly (() => Entry[])[] = [home, docs, components, modules, gallery, reference];
+const SECTIONS: readonly (() => Entry[])[] = [
+  home,
+  features,
+  docs,
+  components,
+  modules,
+  gallery,
+  reference,
+];
 
 /** @returns The entries, absolute and without duplicates. */
 export function sitemapEntries(): Entry[] {

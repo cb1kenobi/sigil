@@ -37,7 +37,7 @@ import { useEffect, useRef, useState } from 'react';
  * it is under and the path is what both sides of hydration have.
  */
 
-const LINK = 'block rounded-segment px-3 py-[7px] transition-colors';
+const LINK = 'block px-3 py-[7px] transition-colors';
 
 /** Whether `child` is inside `box`'s visible area. */
 function visibleIn(box: HTMLElement, child: HTMLElement): boolean {
@@ -87,14 +87,14 @@ export function DocsSidebar({
   return (
     <div
       ref={column}
-      className="w-full shrink-0 md:sticky md:top-[65px] md:-mx-1 md:max-h-[calc(100dvh-65px)] md:w-[240px] pt-6 md:scroll-py-2 md:overflow-y-auto md:px-1 md:pt-10 md:pb-16"
+      className="docs-nav gutter pt-6 md:sticky md:top-[65px] md:-mx-1 md:max-h-[calc(100dvh-65px)] md:scroll-py-2 md:overflow-y-auto md:px-1 md:pt-10 md:pb-16"
     >
       <button
         type="button"
         aria-controls="docs-nav"
         aria-expanded={open}
         onClick={() => setOpenOn(open ? null : pathname)}
-        className="flex min-h-11 w-full items-center gap-2 rounded-control border border-line-input bg-surface px-3 py-2.5 text-small font-medium text-fg-body hover:text-white md:hidden"
+        className="flex min-h-11 w-full items-center gap-2 border border-line-input bg-surface px-3 py-2.5 text-small font-medium text-fg-body hover:text-brand md:hidden"
       >
         <svg
           viewBox="0 0 24 24"
@@ -148,8 +148,8 @@ export function DocsSidebar({
                       aria-current={current ? 'page' : undefined}
                       className={`${LINK} ${link.mono ? 'font-mono text-[13px]' : ''} ${
                         current
-                          ? 'bg-surface-2 font-semibold text-fg-strong'
-                          : 'text-muted hover:text-white'
+                          ? 'bg-select font-semibold text-fg-strong'
+                          : 'text-muted hover:bg-chip hover:text-fg-strong'
                       }`}
                     >
                       {link.label}

@@ -37,7 +37,7 @@ describe('pageMetadata', () => {
   it('should leave the home page’s title to the layout’s default', () => {
     const home = pageMetadata({ path: '/', description: 'x' });
     assert.equal('title' in home, false);
-    assert.equal(home.openGraph?.title, 'sigil: command-line apps in TypeScript');
+    assert.equal(home.openGraph?.title, 'sigil: the terminal framework for humans and AI agents');
   });
 });
 

@@ -1,17 +1,18 @@
 'use client';
 
+import { CopyIcon } from '@/components/copy-icon';
 import { capture, type AnalyticsEvents } from '@/lib/analytics';
 import { copyText } from '@/lib/clipboard';
 import type { CopyEventName } from '@/lib/fence';
 import { useEffect, useRef, useState } from 'react';
 
-/** How long the button says what happened before it goes back to "Copy". */
+/** How long the button shows what happened before it goes back to the copy icon. */
 const SETTLED_FOR = 2000;
 
 /** What the button is saying. */
 type Said = 'idle' | 'copied' | 'selected';
 
-const LABEL: Record<Said, string> = { copied: 'Copied', idle: 'Copy', selected: 'Selected' };
+const LABEL: Record<Exclude<Said, 'idle'>, string> = { copied: 'Copied', selected: 'Selected' };
 
 /**
  * An event to send in place of `command_copied`, with its properties: worked
@@ -35,11 +36,12 @@ export interface CopyButtonProps {
 }
 
 /**
- * The Copy button in a code or terminal block's title bar.
+ * The copy button in a code or terminal block's title bar: an icon, named for a
+ * screen reader by `label`.
  *
  * Copies `text` -- which the block worked out on the server, so what reaches the
  * clipboard is exactly the text and none of the spans it is drawn with -- and
- * says "Copied" for two seconds.
+ * draws a check for two seconds.
  *
  * When the clipboard refuses, the block's body is **selected** instead and the
  * button says "Selected": the reader's own Ctrl+C then does what the button
@@ -91,14 +93,18 @@ export function CopyButton({ event, label, language, location, text }: CopyButto
     <>
       <button
         aria-label={said === 'idle' ? label : LABEL[said]}
-        // 30px drawn and 44px to a finger: the title bar is 46px, so the
-        // target grows into its padding without moving anything.
-        className="relative h-[30px] shrink-0 cursor-pointer rounded-btn-sm border border-line-input bg-surface-2 px-2.5 font-mono text-xs text-fg-body after:absolute after:inset-x-0 after:-inset-y-[8px] hover:border-line-strong hover:text-fg-strong"
+        // the title bar's own height, and 44px to a finger: the target grows past
+        // the bar without moving anything
+        className="relative flex h-8 min-w-11 shrink-0 cursor-pointer items-center justify-center text-fg-body after:absolute after:inset-x-0 after:-inset-y-[6px] hover:text-brand focus-visible:-outline-offset-2"
         onClick={onClick}
         ref={button}
         type="button"
       >
-        {LABEL[said]}
+        {said === 'selected' ? (
+          <span className="px-2.5 font-mono text-xs">Selected</span>
+        ) : (
+          <CopyIcon copied={said === 'copied'} />
+        )}
       </button>
       <span aria-live="polite" className="sr-only">
         {said === 'copied' ? 'Copied' : said === 'selected' ? 'Selected; press Ctrl+C to copy' : ''}

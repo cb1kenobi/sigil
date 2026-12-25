@@ -47,8 +47,7 @@ export default function ErrorPage({
   return (
     <FailureLayout>
       <div className="lg:col-start-1 lg:row-start-1">
-        <p className="eyebrow">Error</p>
-        <h1 className="mt-3">Something went wrong</h1>
+        <h1>Something went wrong</h1>
         <p className="lede-docs mt-4 max-w-prose">
           This page failed to render. It is not something you did, and trying again often works.
         </p>

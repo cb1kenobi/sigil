@@ -1,8 +1,7 @@
-import { Breadcrumb } from '@/components/breadcrumb';
 import { CodeBlock } from '@/components/code-block';
 import { DemoProse } from '@/components/demo-prose';
-import { Glow } from '@/components/glow';
 import { InlineCode } from '@/components/inline-code';
+import { PageHead } from '@/components/page-head';
 import { RecordingPlayer } from '@/components/recording-player';
 import { TerminalBlock } from '@/components/terminal-block';
 import {
@@ -131,39 +130,35 @@ export default async function DemoPage({ params }: PageProps<'/examples/[folder]
   const siblings = demosIn(demo.folder);
 
   return (
-    <div className="relative flex flex-1 flex-col">
-      <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-[460px]">
-        <Glow alpha={0.24} at="20% 0%" size="40% 70%" variant="radial" />
-      </div>
+    <div className="flex flex-1 flex-col">
+      <PageHead
+        crumbs={[
+          { label: 'Examples', href: GALLERY_HREF },
+          { label: folder?.title ?? demo.folder, href: `${GALLERY_HREF}#demos-${demo.folder}` },
+          { label: demoTitle(demo.name) },
+        ]}
+      >
+        <h1 className="font-mono text-[30px] leading-[1.1] font-bold tracking-[-0.02em] break-words text-fg-strong sm:text-[44px]">
+          {demoTitle(demo.name)}
+        </h1>
+        <p className="lede-docs max-w-[40em]">
+          <InlineCode text={demo.sentence} />
+        </p>
+        <p className="flex flex-wrap items-center gap-x-5 gap-y-2 text-small text-fg-body">
+          <code className="font-mono">{path}</code>
+          <a
+            className="text-link hover:text-brand"
+            href={repoFileUrl(path)}
+            rel="noreferrer"
+            target="_blank"
+          >
+            Source on GitHub
+          </a>
+        </p>
+      </PageHead>
 
-      <div className="layout-page relative pt-16 pb-24">
+      <div className="layout-page pb-24">
         <div className="max-w-[820px]">
-          <Breadcrumb
-            crumbs={[
-              { label: 'Examples', href: GALLERY_HREF },
-              { label: folder?.title ?? demo.folder, href: `${GALLERY_HREF}#demos-${demo.folder}` },
-              { label: demoTitle(demo.name) },
-            ]}
-          />
-
-          <h1 className="mt-5 font-mono text-[30px] leading-[1.1] font-bold tracking-[-0.02em] break-words text-fg-strong sm:text-[44px]">
-            {demoTitle(demo.name)}
-          </h1>
-          <p className="lede-docs mt-5 max-w-[40em]">
-            <InlineCode text={demo.sentence} />
-          </p>
-          <p className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-small text-muted">
-            <code className="font-mono">{path}</code>
-            <a
-              className="text-link hover:text-white"
-              href={repoFileUrl(path)}
-              rel="noreferrer"
-              target="_blank"
-            >
-              Source on GitHub
-            </a>
-          </p>
-
           {demo.prose ? (
             <Section id="what" title="What it shows">
               <div className="mt-4">
@@ -244,7 +239,7 @@ export default async function DemoPage({ params }: PageProps<'/examples/[folder]
                       </span>
                     ) : (
                       <Link
-                        className="text-link hover:text-white"
+                        className="text-link hover:text-brand"
                         href={demoHref(sibling.folder, sibling.name)}
                       >
                         {demoTitle(sibling.name)}

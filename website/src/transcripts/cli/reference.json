@@ -1,0 +1,30 @@
+{
+  "columns": 80,
+  "runs": [
+    {
+      "command": "sigil reference",
+      "cwd": "~/my-cli",
+      "output": "# `my-cli`\n\nWhat my-cli does\n\n## Usage\n\n```\nmy-cli [options] <command>\n```\n\nLists the commands under it and takes no action of its own.\n\n## Options\n\n| Option | Type | Description |\n| --- | --- | --- |\n| `-v, --verbose` | `bool` | Say more |\n\n## Subcommands\n\n| Command | Description |\n| --- | --- |\n| `my-cli hello` | Say hello |\n\n---\n\n# `my-cli hello`\n\n\u001b[2m# 15 more lines\u001b[22m"
+    },
+    {
+      "command": "sigil reference --out docs/reference",
+      "cwd": "~/my-cli",
+      "output": "my-cli (src/index.ts): 2 files into docs/reference"
+    },
+    {
+      "command": "sigil reference --json --out command-surface.json --check",
+      "cwd": "~/my-cli",
+      "output": "my-cli (src/index.ts): the command reference is up to date"
+    },
+    {
+      "command": "sigil reference --json-schema",
+      "cwd": "~/my-cli",
+      "output": "{\n  \"commands\": [\n    {\n      \"description\": \"Say hello\",\n      \"inputSchema\": {\n        \"$schema\": \"https://json-schema.org/draft/2020-12/schema\",\n        \"additionalProperties\": false,\n        \"properties\": {\n          \"verbose\": {\n            \"type\": \"boolean\",\n            \"description\": \"Say more\",\n            \"default\": false\n          },\n          \"who\": {\n            \"type\": \"string\",\n            \"description\": \"Who to greet\"\n          }\n        },\n        \"type\": \"object\"\n      },\n      \"path\": [\n        \"hello\"\n      ]\n    }\n  ],\n  \"program\": \"my-cli\"\n}"
+    },
+    {
+      "command": "sigil reference --skill",
+      "cwd": "~/my-cli",
+      "output": "my-cli (src/index.ts): 2 files into skills/my-cli"
+    }
+  ]
+}

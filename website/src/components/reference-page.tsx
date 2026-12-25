@@ -20,26 +20,28 @@ const CODE = 'font-mono text-[0.9em] text-fg-strong';
 
 /**
  * What the index says before the root command's own page: what the toolchain
- * is, and the box that starts an app with it.
+ * is, which ends by pointing at the box that starts an app with it.
  *
  * Here and not in `src/reference/index.md`, which `sigil reference` writes and
  * the drift test holds to the schema: the generator documents commands, and
  * this is the site introducing them.
  */
+const LEDE = (
+  <p className="lede-docs">
+    <code className={CODE}>sigil</code> is the toolchain a sigil app is made with.{' '}
+    <code className={CODE}>new</code> starts one, <code className={CODE}>check</code> and{' '}
+    <code className={CODE}>build</code> turn it into a bundle that depends on nothing,{' '}
+    <code className={CODE}>package</code> compiles that into a single executable, and{' '}
+    <code className={CODE}>add</code> copies a component in for the app to own. An app has it as a
+    dev dependency, so none of it ships. Start one straight from the registry:
+  </p>
+);
+
+/** What the index has before the root command's page: the box that starts an app. */
 const INTRO = (
-  <>
-    <p className="lede-docs mt-5">
-      <code className={CODE}>sigil</code> is the toolchain a sigil app is made with.{' '}
-      <code className={CODE}>new</code> starts one, <code className={CODE}>check</code> and{' '}
-      <code className={CODE}>build</code> turn it into a bundle that depends on nothing,{' '}
-      <code className={CODE}>package</code> compiles that into a single executable, and{' '}
-      <code className={CODE}>add</code> copies a component in for the app to own. An app has it as a
-      dev dependency, so none of it ships. Start one straight from the registry:
-    </p>
-    <div className="mt-6">
-      <InstallCommand location="reference" package="cli" variant="title-bar" />
-    </div>
-  </>
+  <div className="mb-10">
+    <InstallCommand location="reference" package="cli" variant="title-bar" />
+  </div>
 );
 
 /**
@@ -81,6 +83,7 @@ export function ReferencePage({ doc }: { doc: ReferenceDoc }) {
       }
       headings={headings.filter((it) => it.depth === 2 && it.id !== '')}
       intro={root ? INTRO : undefined}
+      lede={root ? LEDE : undefined}
       link={referenceLink}
       mono
       pager={pagerAround(commandLinks(), href)}

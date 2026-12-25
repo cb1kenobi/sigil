@@ -287,6 +287,29 @@ export function remarkDocPage() {
   };
 }
 
+/** Whether a node is the paragraph `remarkDocPage()` marked. */
+function isLede(node: RootContent): boolean {
+  const names = node.data?.hProperties?.className;
+  return Array.isArray(names) && names.includes('lede-docs');
+}
+
+/**
+ * Keeps a page's lede alone, or everything but it: the lede is drawn in the band
+ * at the top of a docs page and the rest under it. Goes after `remarkDocPage()`,
+ * which marks the paragraph. A link's definition is kept in both, since either
+ * half may be the one that uses it.
+ *
+ * @param part - Which half to keep.
+ * @returns The transform.
+ */
+export function remarkPart(part: 'lede' | 'rest') {
+  return () => (tree: Root) => {
+    tree.children = tree.children.filter(
+      (node) => node.type === 'definition' || isLede(node) === (part === 'lede')
+    );
+  };
+}
+
 /**
  * A page's markdown with every link's destination replaced, and nothing else
  * touched.

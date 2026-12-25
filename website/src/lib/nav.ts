@@ -9,7 +9,7 @@ import { MODULES_HREF, MODULE_GROUPS, moduleGroupHref, type ModuleGroupId } from
  * disagree about either, and so the matching is a function a test can call.
  */
 
-export type Section = 'docs' | 'components' | 'cli' | 'examples';
+export type Section = 'features' | 'docs' | 'components' | 'cli' | 'examples';
 
 export interface NavItem {
   section: Section;
@@ -19,6 +19,7 @@ export interface NavItem {
 
 /** In the order the header shows them. */
 export const NAV_ITEMS: readonly NavItem[] = [
+  { section: 'features', label: 'Features', href: '/features' },
   { section: 'docs', label: 'Docs', href: '/docs/getting-started' },
   { section: 'components', label: 'Components', href: COMPONENTS_HREF },
   // The generated command reference, `/reference`.
@@ -54,6 +55,9 @@ export function activeSection(pathname: string): Section | undefined {
   }
   if (under(pathname, '/reference')) {
     return 'cli';
+  }
+  if (under(pathname, '/features')) {
+    return 'features';
   }
   if (under(pathname, '/examples')) {
     return 'examples';

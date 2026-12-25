@@ -30,3 +30,29 @@ Read-only: it changes nothing. Idempotent: running it again with the same input 
 | `--dir [dir]` | `string` | Resolve @ttylabs/sigil from here instead of the working directory |
 | `--format [name]` | `string` | Present the result in this format |
 | `--json` | `bool` | Present the result as JSON |
+
+## Examples
+
+Find which subpath exports a name, and what it takes
+
+```
+sigil api createResource
+```
+
+List what a subpath exports
+
+```
+sigil api ./signals
+```
+
+Keep the notes on an interface's members
+
+```
+sigil api WhichOptions --comments
+```
+
+Answer as data, for an agent or a script
+
+```
+sigil api which --json
+```

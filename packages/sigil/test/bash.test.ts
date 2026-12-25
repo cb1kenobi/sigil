@@ -385,8 +385,8 @@ describe('every spawn of a bash in a test', () => {
   // a heuristic, and a narrow one: a spawn whose program is `bash`, a variable of that name, or a
   // `shell` (which is what a test that takes either name is handed). `exec()`, `shell: true`, a bash
   // under another variable name and `.mjs` fixtures are not seen. A sweep for SIG-1234 found one
-  // spawn outside this tree, `website/scripts/lib/home-capture.ts`, and it runs on the Ubuntu
-  // check job rather than on Windows. The bun pty drivers are skipped there too
+  // spawn outside this tree, in the website's home captures, and SIG-1396 removed it. The bun pty
+  // drivers are skipped there too
   const START =
     /\b(?:spawnSync|spawn|execFileSync|execFile)\(\s*(?:['"`](?:\/bin\/)?bash['"`]|bash\b|shell\b)/u;
 

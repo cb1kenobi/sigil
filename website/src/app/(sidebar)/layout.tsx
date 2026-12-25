@@ -1,5 +1,4 @@
 import { DocsSidebar } from '@/components/docs-sidebar';
-import { Glow } from '@/components/glow';
 import { componentFamilies, docsSidebar, moduleGroups } from '@/lib/docs-sidebar';
 
 /**
@@ -12,13 +11,11 @@ import { componentFamilies, docsSidebar, moduleGroups } from '@/lib/docs-sidebar
  * element that survives from page to page, with its scroll and its disclosure
  * where the reader left them.
  *
- * Three columns inside the 1440px container: the sidebar here, and the content
- * and the rail from the page, as siblings of it. They wrap rather than squeeze:
- * the rail is gone below 1100px and the sidebar is a menu above the content
- * below 768px.
- *
- * The glow is the top 520px of every docs page, behind everything and fading
- * downward.
+ * A grid (`docs-grid` in `globals.css`): the sidebar here, and the head, the
+ * content and the rail from the page, as siblings of it. The head is the width of
+ * the window and the three under it line up with the 1440px container. The rail is
+ * gone below 1100px, and below 768px the sidebar is a menu between the head and
+ * the content.
  *
  * A component's page (SIG-264) has the same sidebar scoped to its family, which
  * the sidebar works out from the path: `componentSidebar()` in `nav.ts`. A
@@ -26,16 +23,13 @@ import { componentFamilies, docsSidebar, moduleGroups } from '@/lib/docs-sidebar
  */
 export default function SidebarLayout({ children }: LayoutProps<'/'>) {
   return (
-    <div className="relative flex flex-1 flex-col">
-      <Glow variant="top" />
-      <div className="layout-docs relative flex flex-1 flex-col md:flex-row md:items-start md:gap-14">
-        <DocsSidebar
-          families={componentFamilies()}
-          groups={moduleGroups()}
-          sections={docsSidebar()}
-        />
-        {children}
-      </div>
+    <div className="docs-grid flex-1">
+      <DocsSidebar
+        families={componentFamilies()}
+        groups={moduleGroups()}
+        sections={docsSidebar()}
+      />
+      {children}
     </div>
   );
 }

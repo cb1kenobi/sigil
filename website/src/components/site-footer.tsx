@@ -16,7 +16,7 @@ export function SiteFooter() {
           Developed by{' '}
           <Link
             href={ABOUT_HREF}
-            className="text-fg underline decoration-[#5a5766] underline-offset-[3px]"
+            className="text-fg underline decoration-line-strong hover:text-brand underline-offset-[3px]"
           >
             TTY Labs
           </Link>

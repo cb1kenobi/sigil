@@ -15,7 +15,9 @@
  * title only a human could find -- none of that would be possible.
  */
 
+import { cliOverview, cliRuns, type CliRun } from './cli-captures.ts';
 import { SITE_URL } from './site.ts';
+import { strip } from '@ttylabs/sigil/ansi';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -115,7 +117,7 @@ function read(slug: string, raw: string): ReferenceDoc {
   const matter = end === -1 ? {} : parseMatter(text.slice(4, end));
 
   return {
-    body: withBuiltIns(slug, end === -1 ? text : text.slice(end + 5).trimStart()),
+    body: withSite(slug, end === -1 ? text : text.slice(end + 5).trimStart()),
     description: typeof matter.description === 'string' ? matter.description : undefined,
     path: Array.isArray(matter.path) ? (matter.path as string[]) : [],
     slug,
@@ -123,16 +125,62 @@ function read(slug: string, raw: string): ReferenceDoc {
   };
 }
 
+/** The heading the generator puts a command's examples under, which is its page's last section. */
+const EXAMPLES = '\n## Examples\n';
+
+/** The heading the generated page opens with, which the site's own words go before. */
+const USAGE = '\n## Usage\n';
+
 /**
- * A page's markdown as the site shows it: the index is followed by the built-in
- * commands.
+ * An example as the site shows it: a transcript where it was run, and a line to type where it
+ * was not. The fence is longer than any inside the output, since `sigil api` prints markdown.
+ */
+function exampleFence(command: string, runs: readonly CliRun[]): string {
+  const ran = runs.find((run) => run.command === command);
+  if (ran === undefined) {
+    return `\`\`\`sh cwd=""\n${command}\n\`\`\``;
+  }
+  const output = strip(ran.output);
+  const longest = Math.max(2, ...[...output.matchAll(/`{3,}/gu)].map((match) => match[0].length));
+  const fence = '`'.repeat(longest + 1);
+  return `${fence}console cwd=${ran.cwd}\n$ ${command}\n${output}\n${fence}`;
+}
+
+/**
+ * A page's markdown as the site shows it.
+ *
+ * The index is followed by the built-in commands. A command's page is led by what the command is
+ * for (`src/content/cli/`) and by its examples, moved up from the end and shown with what they
+ * printed: a reader arrives wanting to know what to type, and the tables are what they look up
+ * afterwards. The `.md` copy and the corpora read this too, so an agent gets the same page.
  *
  * @param slug - The route segment.
  * @param body - The generated markdown.
  * @returns The markdown.
  */
-function withBuiltIns(slug: string, body: string): string {
-  return slug === 'index' ? `${body.trimEnd()}\n\n${BUILT_INS}` : body;
+function withSite(slug: string, body: string): string {
+  if (slug === 'index') {
+    return `${body.trimEnd()}\n\n${BUILT_INS}`;
+  }
+
+  const usage = body.indexOf(USAGE);
+  if (usage === -1) {
+    return body;
+  }
+  const at = body.indexOf(EXAMPLES);
+  const tables = body.slice(usage, at === -1 ? undefined : at).trim();
+  const runs = cliRuns(slug);
+  const examples =
+    at === -1
+      ? undefined
+      : body
+          .slice(at)
+          .trim()
+          .replaceAll(/^```\n(.+)\n```$/gmu, (_, command: string) => exampleFence(command, runs));
+
+  return `${[body.slice(0, usage).trim(), cliOverview(slug), examples, tables]
+    .filter((part) => part !== undefined)
+    .join('\n\n')}\n`;
 }
 
 /**

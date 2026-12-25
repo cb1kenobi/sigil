@@ -1,0 +1,25 @@
+{
+  "columns": 80,
+  "runs": [
+    {
+      "command": "sigil add",
+      "cwd": "~/my-cli",
+      "output": "@ttylabs/sigil 0.0.1\n\n\u001b[1mComponent          Description\u001b[0m\nautocomplete       autocomplete() and autocompleteMultiselect(): type to filter a list, or search an async source\nbadge              A short status label: PASS, FAIL or beta, in a state role colour, usable as a table cell\nbutton             A button: a label that Enter, Space or a click presses, bracketed while it has the focus\nchart              Charts: a sparkline, bars, a braille line chart and a gauge, printed or live -- fed from signals and sized by the layout -- and the Series ring buffer that feeds them\ncheckbox           A checkbox: [x] or [ ] beside a label, ticked with Space or a click, for a form\nclock              A stopwatch and a timer: a count as signals, with a readout that ticks only where it can draw\ncode-view          A code view: highlighted lines with an optional gutter of line numbers, cut or folded to a width\ncollapsible        A collapsible section: a focusable title that opens and closes its body, alone or as an accordion\ndata-table         A data table: a list view with a sortable heading, columns fitted to the width, and live rows that keep the selection\ndate               A date prompt: year, month and day segments, with min and max\ndebug-overlay      A debug overlay: captured console output and frame stats, inside the app\n\u001b[2m# 61 more lines\u001b[22m"
+    },
+    {
+      "command": "sigil add spinner --yes",
+      "cwd": "~/my-cli",
+      "output": "From @ttylabs/sigil 0.0.1 into src/components:\n\n  src/components/spinner.ts\n\nThese draw with .sigil-accent, .sigil-spinner, .sigil-spinner-frame,\n.sigil-spinner-text, .sigil-symbol -- restyling those needs no copy, and keeps\nthe component up to date.\n\nCopied 1 file. They are yours now -- edit them freely, and note that they no\nlonger follow @ttylabs/sigil when it changes."
+    },
+    {
+      "command": "sigil add select-key badge --dir src/ui --yes",
+      "cwd": "~/my-cli",
+      "output": "From @ttylabs/sigil 0.0.1 into src/ui:\n\n  src/ui/select-key.ts\n  src/ui/badge.ts\n\nThese draw with .sigil-accent, .sigil-badge, .sigil-badge-, .sigil-choice,\n.sigil-choice-heading, .sigil-choice-hint, .sigil-choice-key,\n.sigil-choice-pointer, .sigil-choice-separator, .sigil-error, .sigil-info,\n.sigil-muted, .sigil-prompt, .sigil-prompt-hint, .sigil-success, .sigil-warn --\nrestyling those needs no copy, and keeps the component up to date.\n\nCopied 2 files. They are yours now -- edit them freely, and note that they no\nlonger follow @ttylabs/sigil when it changes."
+    },
+    {
+      "command": "sigil add spinner --force --yes",
+      "cwd": "~/my-cli",
+      "output": "From @ttylabs/sigil 0.0.1 into src/components:\n\n  src/components/spinner.ts  (overwrites)\n\nThese draw with .sigil-accent, .sigil-spinner, .sigil-spinner-frame,\n.sigil-spinner-text, .sigil-symbol -- restyling those needs no copy, and keeps\nthe component up to date.\n\nCopied 1 file. They are yours now -- edit them freely, and note that they no\nlonger follow @ttylabs/sigil when it changes."
+    }
+  ]
+}

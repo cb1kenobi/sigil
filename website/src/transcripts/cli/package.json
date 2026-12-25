@@ -1,0 +1,15 @@
+{
+  "columns": 80,
+  "runs": [
+    {
+      "command": "sigil package --runtime bun",
+      "cwd": "~/my-cli",
+      "output": "\u001b[1mBinary  Target            Size  Signed\u001b[0m\nmy-cli  darwin-arm64  136.4 MB  ad-hoc\n\nmy-cli (src/index.ts): 1 command into 1 bun binary, release"
+    },
+    {
+      "command": "sigil package --runtime node",
+      "cwd": "~/my-cli",
+      "output": "\u001b[1mBinary  Target            Size  Signed\u001b[0m\nmy-cli  darwin-arm64  140.0 MB  ad-hoc\n\nmy-cli (src/index.ts): 1 command into 1 node binary, release"
+    }
+  ]
+}

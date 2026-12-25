@@ -18,7 +18,7 @@
  *   `nav` labelled, with no two sharing a label.
  * - **The skip link** is the first stop and lands on `#main`.
  * - **Keyboard.** Tab is pressed until focus comes back round, and every stop
- *   must be visible, carry the 2px `link` ring, and not have that ring cut off
+ *   must be visible, carry the 2px `brand-soft` ring, and not have that ring cut off
  *   by an ancestor's `overflow`. No positive `tabindex`.
  * - **Names.** A link, button or tab with no text must have a label.
  * - **Touch targets**, at the phone width: every button, tab, input and
@@ -39,12 +39,14 @@ import { fileURLToPath } from 'node:url';
 
 const PAGES = [
   '/',
+  '/features',
   '/docs/getting-started',
   '/docs/parser',
   '/docs/components',
   '/docs/components/select',
   '/reference',
   '/reference/add',
+  '/docs/prompt-and-progress',
   '/this-page-does-not-exist',
 ];
 
@@ -54,8 +56,8 @@ const WIDTHS = [
   { name: 'desktop', width: 1280, height: 800, mobile: false },
 ] as const;
 
-/** The focus ring `globals.css` gives every interactive element: 2px of `--color-link`. */
-const RING = { color: 'rgb(183, 162, 255)', width: 2 };
+/** The focus ring `globals.css` gives every interactive element: 2px of `--color-brand-soft`. */
+const RING = { color: 'rgb(255, 140, 200)', width: 2 };
 
 /** The smallest touch target, in CSS pixels, on each side. */
 const TOUCH = 44;

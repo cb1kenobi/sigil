@@ -70,6 +70,12 @@ import { resolve } from 'node:path';
 const check: AnyCommand = command({
   args: [{ desc: "The app's root, defaulting to the working directory", name: '[dir]' }],
   desc: 'Check an app without building it',
+  examples: [
+    { label: 'Check the app in this directory', text: 'sigil check' },
+    { label: 'See the commands it found, and the file behind each', text: 'sigil check --tree' },
+    { label: 'Report as data, for CI or an agent', text: 'sigil check --json' },
+    { label: 'Check an app in a monorepo from its root', text: 'sigil check apps/cli' },
+  ],
   // it reads the app and reports, and writes nothing of its own -- `clean()` is
   // the build's -- so an agent may run it freely, and as often as it likes
   // (SIG-718). Measured rather than read: an app copied to a fresh directory is

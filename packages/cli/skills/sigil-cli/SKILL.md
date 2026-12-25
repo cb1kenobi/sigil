@@ -605,7 +605,7 @@ drawn as text. It is not for `sigil`'s own commands -- an agent runs `check` and
 serves an app's commands and runs each call in a fresh process.
 
 ```sh
-claude mcp add sigil -- npx sigil mcp
+claude mcp add sigil -- npx -y @ttylabs/cli mcp
 ```
 
 The tools are `app_start` (a `command`, `args`, `cwd`, `env`, `cols`, `rows`; answers
@@ -648,7 +648,7 @@ layout, colour and alignment (a screen over 20,000 cells is refused, and it take
 - **By default it runs any program the user can run**, in any directory they can reach.
   The client's own approval of each tool call is the control. Two flags on the server
   narrow that, and they are the host's to set, in the server's arguments
-  (`claude mcp add sigil -- npx sigil mcp --cwd . --allow node`), not the agent's:
+  (`claude mcp add sigil -- npx -y @ttylabs/cli mcp --cwd . --allow node`), not the agent's:
   `--cwd <dir>` holds every session's working directory to that directory or inside it
   (a symlink or `..` that leaves it is refused, and `cwd` is relative to it), and
   `--allow <command>`, repeatable, starts only the commands it names, as written or as

@@ -39,3 +39,41 @@ sigil new [options] [project-name]
 | `--tui` | `bool` | Include a full-screen app, launched from the app itself |
 | `--tui-command [name]` | `string` | Include a full-screen app, launched from a command of this name |
 | `-y, --yes` | `bool` | Take the defaults for anything not passed. The name has none, so it is still required |
+
+## Examples
+
+Start an app; it asks about what no flag answers
+
+```
+sigil new my-cli
+```
+
+Take every default, for a script or an agent
+
+```
+sigil new my-cli --yes
+```
+
+Add a CLI to a monorepo, as a package of the workspace
+
+```
+sigil new @acme/cli --dir apps/cli --bin acme --yes
+```
+
+Include a full-screen app, launched from a command
+
+```
+sigil new my-cli --tui-command dashboard --yes
+```
+
+Write one command, with no subcommands, in JavaScript
+
+```
+sigil new my-cli --layout single --lang js --yes
+```
+
+Make a standalone project inside a monorepo
+
+```
+sigil new my-cli --no-workspace --yes
+```

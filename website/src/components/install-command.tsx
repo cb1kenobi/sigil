@@ -1,5 +1,6 @@
 'use client';
 
+import { CopyIcon } from '@/components/copy-icon';
 import { capture, type PackageManager } from '@/lib/analytics';
 import { copyText } from '@/lib/clipboard';
 import {
@@ -100,11 +101,7 @@ export function InstallCommand({ package: pkg, variant = 'box', location }: Inst
                   'h-10 pointer-coarse:h-11'
                 : // 34px drawn and 44px to a finger, over the space around the box
                   'h-[34px] after:absolute after:inset-x-0 after:-inset-y-[5px]'
-            } ${
-              selected
-                ? 'text-fg-strong shadow-[inset_0_-2px_0_var(--color-link)]'
-                : 'text-muted hover:text-fg-body'
-            }`}
+            } ${selected ? 'font-bold text-brand' : 'text-muted hover:text-fg-body'}`}
           >
             {name}
           </button>
@@ -119,18 +116,14 @@ export function InstallCommand({ package: pkg, variant = 'box', location }: Inst
       manager={manager}
       package={pkg}
       location={location}
-      className={
-        titleBar
-          ? 'h-[30px] rounded-btn-sm px-2.5 after:-inset-y-[8px]'
-          : 'h-[38px] rounded-segment px-3 after:-inset-y-[4px]'
-      }
+      className={titleBar ? 'h-8 after:-inset-y-[6px]' : 'h-[38px] after:-inset-y-[4px]'}
     />
   );
 
   if (titleBar) {
     return (
-      <div className="overflow-hidden rounded-panel border border-line-panel bg-terminal">
-        <div className="flex items-center border-b border-line-term pr-2 pl-2.5">
+      <div className="window">
+        <div className="window-bar">
           {tabs}
           <span className="grow" />
           {copy}
@@ -151,13 +144,13 @@ export function InstallCommand({ package: pkg, variant = 'box', location }: Inst
   }
 
   return (
-    <div className="flex max-w-full min-w-0 flex-col rounded-control border border-line-input bg-terminal">
+    <div className="flex max-w-full min-w-0 flex-col border border-line-strong bg-terminal/95">
       {tabs}
       <div
         role="tabpanel"
         id={`${id}-panel`}
         aria-labelledby={`${id}-tab-${manager}`}
-        className="flex h-[50px] min-w-0 items-center gap-3.5 pr-1.5 pl-[18px] font-mono text-[15px] text-fg"
+        className="flex h-[50px] min-w-0 items-center gap-3.5 pr-1 pl-[18px] font-mono text-[14px] text-fg"
       >
         <span aria-hidden="true" className="text-term-accent">
           $
@@ -186,7 +179,7 @@ export function InstallCommand({ package: pkg, variant = 'box', location }: Inst
   );
 }
 
-/** How long "Copied" stays up before the button says "Copy" again. */
+/** How long the check stays up before the button is the copy icon again. */
 const COPIED_MS = 2000;
 
 function CopyButton({
@@ -203,7 +196,7 @@ function CopyButton({
   className: string;
 }) {
   // The command that was copied rather than a flag, so switching manager
-  // while "Copied" is up reads as "Copy" again: it is a different command.
+  // while the check is up is the copy icon again: it is a different command.
   const [copiedCommand, setCopiedCommand] = useState<string>();
   const copied = copiedCommand === command;
 
@@ -229,9 +222,9 @@ function CopyButton({
         type="button"
         onClick={onClick}
         aria-label="Copy the install command"
-        className={`relative min-w-[4.5rem] shrink-0 cursor-pointer border border-line-input bg-surface font-mono text-[12px] text-fg-body after:absolute after:inset-x-0 hover:text-fg-strong ${className}`}
+        className={`relative flex w-11 shrink-0 cursor-pointer items-center justify-center text-fg-body after:absolute after:inset-x-0 hover:text-brand focus-visible:-outline-offset-2 ${className}`}
       >
-        {copied ? 'Copied' : 'Copy'}
+        <CopyIcon copied={copied} />
       </button>
       {/* Outside the button, whose label would otherwise be what is announced. */}
       <span aria-live="polite" className="sr-only">

@@ -51,7 +51,7 @@ export function GithubLink({
       aria-label={name}
       title="GitHub"
       onClick={() => captureBeforeLeaving('github_link_clicked', { location })}
-      className={`flex shrink-0 items-center gap-3 rounded-control text-fg-body transition-colors hover:text-white ${className}`}
+      className={`flex shrink-0 items-center gap-3 text-fg-body transition-colors hover:text-brand ${className}`}
     >
       <GithubMark />
       {children}

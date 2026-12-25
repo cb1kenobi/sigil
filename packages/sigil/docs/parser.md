@@ -240,22 +240,22 @@ something on a root -- `desc`, `args`, `options`, `commands`, `run`, `hooks`,
 `extensions` and the `readOnly`, `destructive` and `idempotent` annotations -- and
 these of its own:
 
-| Property         | Type                                  | Notes                                                                                   |
-| ---------------- | ------------------------------------- | --------------------------------------------------------------------------------------- |
-| `name`           | `string`                              | The program's name, as usage lines and the `<NAME>_FEATURES` variable spell it          |
-| `version`        | `string \| () => string`              | Adds `-v, --version`; a function is called only when `--version` is used                |
-| `settings`       | `Settings`                            | See [Settings](#settings)                                                               |
-| `features`       | `Record<string, { desc?, default? }>` | The features a command, option or argument can be gated by; see [Features](features.md) |
-| `baseDir`        | `string`                              | What the schema's relative `commands` and `extensions` paths resolve against            |
-| `formats`        | `Record<string, (value) => string>`   | Serializers by the name `--format` takes; `json` is built in                            |
-| `topicSeparator` | `' ' \| ':'`                          | See [Topic separator](#topic-separator)                                                 |
-| `help`           | `boolean`                             | `false` adds neither `--help` nor the `help` command                                    |
-| `completion`     | `boolean`                             | `false` adds no `completion` command                                                    |
-| `schema`         | `boolean`                             | `false` adds no `schema` command                                                        |
-| `quiet`          | `boolean`                             | `false` adds no `-q, --quiet`                                                           |
-| `updateCheck`    | `boolean \| checker \| object`        | Say so when a newer version exists; see [the update check](update-check.md)             |
-| `locales`        | `Record<string, () => Promise<…>>`    | A catalog loader per locale; see [Translating](../README.md#translating)                |
-| `defaultLocale`  | `string`                              | The locale used when nothing else names one                                             |
+| Property         | Type                                  | Notes                                                                                        |
+| ---------------- | ------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `name`           | `string`                              | The program's name, as usage lines and the `<NAME>_FEATURES` variable spell it               |
+| `version`        | `string \| () => string`              | Adds `-v, --version`; a function is called only when `--version` is used                     |
+| `settings`       | `Settings`                            | See [Settings](#settings)                                                                    |
+| `features`       | `Record<string, { desc?, default? }>` | The features a command, option or argument can be gated by; see [Feature flags](features.md) |
+| `baseDir`        | `string`                              | What the schema's relative `commands` and `extensions` paths resolve against                 |
+| `formats`        | `Record<string, (value) => string>`   | Serializers by the name `--format` takes; `json` is built in                                 |
+| `topicSeparator` | `' ' \| ':'`                          | See [Topic separator](#topic-separator)                                                      |
+| `help`           | `boolean`                             | `false` adds neither `--help` nor the `help` command                                         |
+| `completion`     | `boolean`                             | `false` adds no `completion` command                                                         |
+| `schema`         | `boolean`                             | `false` adds no `schema` command                                                             |
+| `quiet`          | `boolean`                             | `false` adds no `-q, --quiet`                                                                |
+| `updateCheck`    | `boolean \| checker \| object`        | Say so when a newer version exists; see [the update check](update-check.md)                  |
+| `locales`        | `Record<string, () => Promise<…>>`    | A catalog loader per locale; see [Translating](../README.md#translating)                     |
+| `defaultLocale`  | `string`                              | The locale used when nothing else names one                                                  |
 
 The schema's `hooks` take two more than a command's, `beforeParse` and `afterParse`; see
 [Hooks](#hooks). A `run` on the schema is what the app does when argv named no
@@ -668,7 +668,7 @@ what they mean on a placeholder declared by hand:
 - `default: true` runs the command when argv names none of its siblings, and it
   still routes and lists under its own name. Two entries both `default` throw.
 - `feature` gates the command by a feature the schema declares, before its module
-  loads, so it is absent until the feature is on; see [Features](features.md#a-routed-command).
+  loads, so it is absent until the feature is on; see [Feature flags](features.md#a-routed-command).
 
 A directory command is described in its parent's `commands.json`, under its own
 name, and what is inside it in its own. Each level's file is read when that level
@@ -1449,14 +1449,14 @@ export default {
 
 Beside `schema` and `settings`, `main()` takes these, all optional:
 
-| Option                     | Effect                                                                                                                  |
-| -------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `argv`                     | The tokens to parse; defaults to `process.argv.slice(2)`                                                                |
-| `input`                    | Values for the command's options and arguments as data, keyed by destination; see below                                 |
-| `importModule`             | Imports each module the app declared, in place of `import()`; for a test whose runner compiles what node cannot         |
-| `stdout`, `stderr`         | Where this call writes help, `--version`, a formatted result and a rendered error, in place of the process's            |
-| `locale`                   | The locale to render the framework's own messages in, outranking every environment variable                             |
-| `config`, `decideFeatures` | Where a feature reads `features.<name>` from, and a function that decides features in code; see [Features](features.md) |
+| Option                     | Effect                                                                                                                       |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `argv`                     | The tokens to parse; defaults to `process.argv.slice(2)`                                                                     |
+| `input`                    | Values for the command's options and arguments as data, keyed by destination; see below                                      |
+| `importModule`             | Imports each module the app declared, in place of `import()`; for a test whose runner compiles what node cannot              |
+| `stdout`, `stderr`         | Where this call writes help, `--version`, a formatted result and a rendered error, in place of the process's                 |
+| `locale`                   | The locale to render the framework's own messages in, outranking every environment variable                                  |
+| `config`, `decideFeatures` | Where a feature reads `features.<name>` from, and a function that decides features in code; see [Feature flags](features.md) |
 
 `input` is for a caller that holds a tool call's arguments as JSON, such as an MCP
 server, and would otherwise turn them back into argv, which cannot say a positional
