@@ -41,7 +41,7 @@
 
 import {
   lacksResolver,
-  mentions,
+  spreadsOf,
   sealedResolver,
   soleSchemaWith,
   spellingIn,
@@ -830,6 +830,12 @@ function readInline(
       return [readCommand(name, value, from, parsed, diagnostics)];
     }
 
+    // a value that is neither a path nor a literal has nothing to read
+    if (literalString(value) === undefined && !objectLiteral(value)) {
+      diagnostics.push(leftOut(parsed, value, name));
+      return [];
+    }
+
     const found: Diagnostic[] = [];
     let command: ResolvedCommand | undefined;
     try {
@@ -848,13 +854,24 @@ function readInline(
       return [command];
     }
 
-    diagnostics.push(...found.map((each) => ({ ...each, severity: 'warning' as const })), {
-      ...locate(parsed, value.start),
-      message: `the "${escapeControls(name)}" command cannot be read, so the built app does not have it`,
-      severity: 'warning',
-    });
+    diagnostics.push(
+      ...found.map((each) => ({ ...each, severity: 'warning' as const })),
+      leftOut(parsed, value, name)
+    );
     return [];
   });
+}
+
+/**
+ * The warning for a command a spread or a computed key declares that the build
+ * leaves out, which has the last word over what was said while reading it.
+ */
+function leftOut(parsed: ParsedModule, value: Expression, name: string): Diagnostic {
+  return {
+    ...locate(parsed, value.start),
+    message: `the "${escapeControls(name)}" command cannot be read, so the built app leaves it out altogether`,
+    severity: 'warning',
+  };
 }
 
 /**
@@ -875,8 +892,7 @@ function commandsResolver(parsed: ParsedModule): (name: string) => ObjectExpress
         )
       : false;
 
-    // the declaration and this spread
-    return shares && mentions(parsed, name) > 2 ? undefined : object;
+    return shares && spreadsOf(parsed.program, name) > 1 ? undefined : object;
   };
 }
 

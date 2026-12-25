@@ -72,6 +72,8 @@ describe('a spread after a command the build could not read said nothing of repl
   it.each([
     ['a spread carries', '...{ late: { path: name() } }'],
     ['a computed key declares', "['late']: { path: name() }"],
+    ['a computed key gives a computed value', "['late']: name()"],
+    ['a spread gives a computed value', '...{ late: name() }'],
     ['a spread of a missing module carries', "...{ late: './commands/gone.js' }"],
     ['a spread of a module that does not parse carries', "...{ late: './commands/a.js' }"],
   ])('should leave out, without failing the build, a command %s', async (what, entry) => {
@@ -89,7 +91,7 @@ describe('a spread after a command the build could not read said nothing of repl
         expect(commands).toMatchObject({ commands: [] });
         expect(diagnostics.map((d) => d.severity)).not.toContain('error');
         expect(diagnostics.at(-1)?.message).toBe(
-          'the "late" command cannot be read, so the built app does not have it'
+          'the "late" command cannot be read, so the built app leaves it out altogether'
         );
       },
       module

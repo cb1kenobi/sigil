@@ -323,29 +323,6 @@ export function sealedResolver(
 }
 
 /**
- * How many identifiers in a module have this name.
- *
- * A binding that is only declared and default-exported is mentioned twice, so a
- * third is something else being done with it.
- *
- * @param parsed - The module.
- * @param name - The name.
- * @returns The count.
- */
-export function mentions(parsed: ParsedModule, name: string): number {
-  let count = 0;
-
-  walk(parsed.program, (node) => {
-    if (node.type === 'Identifier' && node.name === name) {
-      count++;
-    }
-    return true;
-  });
-
-  return count;
-}
-
-/**
  * `spellingOf()` over what this module can show: a spread of a `const` that is
  * only ever spread is its literal's members, and a spread of one that visibly
  * holds no `key` is not a spread that may carry it.
@@ -703,7 +680,7 @@ function exportedParts(
 }
 
 /** How many object spreads of `name` there are anywhere inside a node. */
-function spreadsOf(inside: Node, name: string): number {
+export function spreadsOf(inside: Node, name: string): number {
   let count = 0;
   walk(inside, (node) => {
     if (node.type === 'ObjectExpression') {
