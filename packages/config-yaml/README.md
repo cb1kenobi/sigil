@@ -111,9 +111,10 @@ staging.host     -> 'staging.example.com'
 mirror.retries   -> 3
 ```
 
-`merge: true` is on because without it a `<<` reads as a literal key spelled
+Merge keys are on because without them a `<<` reads as a literal key spelled
 `<<` — a file that reads **wrong** rather than one that errors, which is the
-worst of the three outcomes available.
+worst of the three outcomes available. A quoted `"<<"` is an ordinary key: it
+stays quoted through a save, and a `<<` key that a save adds is written quoted.
 
 ### A write that touches one is refused
 

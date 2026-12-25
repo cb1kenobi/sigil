@@ -77,6 +77,14 @@ the diff and the three write refusals, `src/fidelity.ts` is `wouldLose`,
 - **`merge: true` is the one thing that is deliberately not 1.2 core.** Without
   it a `<<` is a literal key spelled `<<` -- a file that reads **wrong** rather
   than one that errors, which is the worst of the three outcomes available.
+- **The merge key is this package's own tag, so that a string `<<` stays a
+  string (SIG-1502).** `yaml`'s merge tag writes every scalar holding `<<` as a
+  bare `<<`, so a save of anything turned a quoted `"<<"` key into a real merge,
+  and the next read gave different data. `options.ts` replaces its `stringify`:
+  a merge key (a symbol) and a plain `<<` that was a value are written as they
+  were, and any other one is a string, which keeps its quotes, or is quoted where
+  the save added it, key or value. A value set over an existing plain scalar keeps
+  that plain style, which reads back as the string it is.
 
 - **"Unique" means "the same path segment", which is a collision `yaml` does not
   have.** It checks uniqueness by comparing scalar values with `===`, which is
@@ -513,6 +521,14 @@ reimplemented.
   JSON store has the same hole and closing it there is a change to what every
   app's `set()` accepts, taken inside a sibling package's ticket -- so this store
   refuses one value its sibling allows and says so rather than quietly diverging.
+- **A cycle through `toJSON` is a cycle (SIG-1503).** The object is held as one
+  the walk is inside while its answer is walked, so an answer that leads back to
+  it is refused with its path, and it used to overflow the stack. A `toJSON` that
+  answers its own object is not one, since `yaml` calls it once. One that answers
+  a new object every time has no identity to catch, so more than 1000 nested
+  answers are refused. An endless chain of getters with no `toJSON` still
+  overflows. The core JSON store does not walk a `toJSON` value at all, and
+  `JSON.stringify` throws `RangeError` for both.
 
 #### `.yml` and `.yaml` are one store, and the option exists to say so
 

@@ -238,12 +238,25 @@ export function under(held: unknown, key: string | number): unknown {
     : undefined;
 }
 
+/**
+ * How many `toJSON` answers may be nested before the value is taken to have no
+ * end: one that answers a new object every time has no identity to catch.
+ */
+const MAX_TO_JSON_DEPTH = 1000;
+
+/** The `toJSON` answers the walk is inside: how many, and where the first was. */
+interface Unwrapped {
+  depth: number;
+  where: string;
+}
+
 /** The walk, with the objects it is inside. */
 function look(
   value: unknown,
   where: string,
   seen: WeakSet<object>,
   held: unknown,
+  outer?: Unwrapped,
   unwrap = true
 ): string | undefined {
   const at = (answer: string): string => atPath(answer, where);
@@ -295,13 +308,30 @@ function look(
   // application, which is what `unwrap` defaulting back to true on the
   // recursion below means
   if (unwrap && typeof (value as { toJSON?: unknown }).toJSON === 'function') {
+    const inside = { depth: (outer?.depth ?? 0) + 1, where: outer?.where ?? where };
+    if (inside.depth > MAX_TO_JSON_DEPTH) {
+      return atPath(
+        `its toJSON answers nest more than ${MAX_TO_JSON_DEPTH} deep, so it may never end`,
+        inside.where
+      );
+    }
+
     let said: unknown;
     try {
       said = (value as { toJSON: () => unknown }).toJSON();
     } catch (e: unknown) {
       return at(`its own toJSON threw: ${errorMessage(e).split('\n')[0] as string}`);
     }
-    return look(said, where, seen, undefined, false);
+    // the answer is inside this value, so one that leads back here is a cycle
+    // (SIG-1503). A `toJSON` that answers itself is not: `yaml` calls it once
+    if (said !== value) {
+      seen.add(value);
+    }
+    try {
+      return look(said, where, seen, undefined, inside, false);
+    } finally {
+      seen.delete(value);
+    }
   }
 
   const list = Array.isArray(value);
@@ -344,7 +374,13 @@ function look(
 
         // by the same kind only, which is where `editsFor()` leaves an equal
         // leaf alone rather than replacing the collection around it
-        const inner = look(value[i], label, seen, under(Array.isArray(held) ? held : undefined, i));
+        const inner = look(
+          value[i],
+          label,
+          seen,
+          under(Array.isArray(held) ? held : undefined, i),
+          outer
+        );
         if (inner !== undefined) {
           return inner;
         }
@@ -355,7 +391,8 @@ function look(
           it,
           where === '' ? key : `${where}.${key}`,
           seen,
-          under(isPlainObject(held) ? held : undefined, key)
+          under(isPlainObject(held) ? held : undefined, key),
+          outer
         );
         if (inner !== undefined) {
           return inner;
