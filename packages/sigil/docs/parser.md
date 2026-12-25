@@ -852,7 +852,7 @@ even when a later one is missing.
 
 | Property    | Type                     | Notes                                                            |
 | ----------- | ------------------------ | ---------------------------------------------------------------- |
-| `choices`   | `unknown[]`              | Allowed values; validated when present                           |
+| `choices`   | `unknown[]`              | Allowed values; a `Date` or a `json` one is compared by value    |
 | `complete`  | `function`               | Suggests values; never validates                                 |
 | `default`   | `unknown`                | Used when the argument is absent                                 |
 | `desc`      | `string \| () => string` | Description for help                                             |

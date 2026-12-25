@@ -5511,10 +5511,9 @@ the half a list and a highlight need.
   `offeredChoices()` leaves out a choice the check refuses rather than offering
   it. Hiding one is the smaller loss; where it hides them all, `select()` rejects
   by name, which is the right answer for a declaration with no value argv can
-  reach. A `date` or a `json` declaration with `choices` is exactly that, because
-  `assertChoices()` compares a `Date` and an object by **identity** -- which is
-  true of a command line too, and is one of the parser's oddities this inherits on
-  purpose rather than papers over.
+  reach, such as a string choice on an `int`. A `date` or a `json` choice is
+  reached by its ISO or JSON spelling, `choiceToken()`, and compared by value,
+  `sameValue()`, as the parser does (SIG-1463).
 
 - **A positional value the parser would read as an option is refused, and that is
   the parser's property surfaced rather than a rule this invents.**

@@ -13295,7 +13295,13 @@ costs about two seconds on node 24 and later, and up to six on node 22 for a fil
 Turns a string into a value of a declared data type, the way the parser does.
 
 ```js
-import { daysInMonth, envValue, transformValue } from '@ttylabs/sigil/coerce';
+import {
+  choiceToken,
+  daysInMonth,
+  envValue,
+  sameValue,
+  transformValue,
+} from '@ttylabs/sigil/coerce';
 
 transformValue('8080', 'int'); // 8080
 transformValue('yes', 'bool'); // true
@@ -13303,9 +13309,17 @@ transformValue('2024-06-15', 'date'); // a Date
 transformValue('eight', 'int'); // throws: Invalid integer: eight
 daysInMonth(2024, 2); // 29
 envValue({ PORT: '', APP_PORT: '80' }, ['PORT', 'APP_PORT']); // '80': the first set and not empty
+sameValue(new Date(0), new Date(0)); // true: what `choices` is compared with
+choiceToken({ a: 1 }, 'json'); // '{"a":1}': what a choice is typed as
 ```
 
-It is the function behind `--port 8080`, so whatever it accepts is what the
+`sameValue()` is how the parser compares a value with `choices`: a `Date` by its
+time, a plain object or an array by what is in it, anything else by identity (with
+`NaN` equal to itself and `0` to `-0`). `choiceToken(choice, type)` is how a
+declared choice is spelled on a command line: a `Date` as its ISO string and a
+`json` choice as JSON.
+
+`transformValue()` is the function behind `--port 8080`, so whatever it accepts is what the
 command line accepts, and the sentence it throws is the parser's. That is what
 `number()`, `date()` and the command palette rely on, and why `sigil add` can
 copy them into an app: an ejected prompt asks the same function the parser does,

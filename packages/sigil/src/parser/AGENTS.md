@@ -1447,6 +1447,19 @@ stays 1.
   there is right by accident. Config
   files are separate and unchanged: `createConfig()` throws its own plain
   `Invalid value` for a default outside its choices.
+- **`choices` is membership by value, not by identity (SIG-1463).** A `date` or
+  `json` value is a new object on every parse, so `includes()` refused every
+  `Date` and object choice while the JSON Schema `enum` listed it.
+  `outsideChoices()` asks `sameValue()`: a `Date` by its time, a plain object or
+  array by contents, a class instance by identity. A declaration that is not
+  `multiple` may hold an array choice, so the whole value is asked first and then
+  its members, as before; a `multiple` one is judged member by member. A choice is
+  spelled by `choiceToken()` (ISO for a date, JSON for `json`, a string one
+  included, quotes and all) wherever it is offered or listed, and
+  `@ttylabs/sigil/coerce` publishes both for ejected components. **Not covered:** a
+  choice of another type than the declaration's, such as the string
+  `'2024-06-15'` on a `date` or `'1'` on an `int`, still matches nothing.
+  Refusing it when the schema is built was not done.
 - **A string a `transform` returns is still judged by the type.** The wrap is on
   the coercion, so `transform: () => 'bug'` on an `int` is `invalid-value`
   whatever wrote the string. Narrower than wrapping the transform call itself,

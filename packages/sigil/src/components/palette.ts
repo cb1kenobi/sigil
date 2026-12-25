@@ -31,7 +31,7 @@ import { box, type Element, text as textNode, toDisplayText } from '../element/i
 import { __ } from '../i18n/index.js';
 import { terminal as defaultTerminal } from '../terminal/index.js';
 import type { OptionDataType } from '../types.js';
-import { transformValue } from '../util/coerce.js';
+import { sameValue, transformValue } from '../util/coerce.js';
 import { errorMessage } from '../util/error-message.js';
 import {
   type CatalogOptions,
@@ -150,10 +150,8 @@ function tokenOf(value: unknown, type: OptionDataType): string {
  *
  * Hiding a choice is the smaller loss, and where it hides **every** choice the
  * list is empty and `select()` rejects by name -- which is the right answer for
- * a declaration with no value argv can reach. A `date` or a `json` declaration
- * with `choices` is exactly that: `assertChoices()` compares a `Date` and an
- * object by identity, so no token can match one, which this file already records
- * as true of a command line too.
+ * a declaration with no value argv can reach, such as a string choice on an
+ * `int`.
  *
  * @param slot - What is being asked for.
  * @returns The tokens, in declaration order.
@@ -177,10 +175,8 @@ const OPTION_LIKE_RE = /^--?\w/;
  * the string goes into argv and the parser coerces it again, which is what keeps
  * the parser the only producer.
  *
- * `choices` is compared against the coerced value, which is what `assertChoices()`
- * does. That means a `date` declaration with `choices` can never match, because
- * `includes()` compares `Date` objects by identity -- true of a command line too,
- * and being wrong in the same way is the point.
+ * `choices` is compared against the coerced value with `sameValue()`, which is
+ * how `assertChoices()` compares, so a line refused here is one the parser would.
  *
  * A positional value the parser would read as an **option** is refused, and that
  * is not a rule this invents: `optionLikeRE` is `/^--?\w/`, so `-5` and `-foo`
@@ -210,7 +206,7 @@ export function checkSlotValue(slot: PaletteSlot, value: string): string | undef
     return errorMessage(error);
   }
 
-  if (slot.choices && !slot.choices.includes(coerced)) {
+  if (slot.choices && !slot.choices.some((choice) => sameValue(choice, coerced))) {
     return `Invalid value "${value}" for ${slot.label}`;
   }
 }

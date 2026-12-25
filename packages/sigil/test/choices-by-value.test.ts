@@ -1,0 +1,169 @@
+import { valuesFor } from '../src/completion/typed.js';
+import { checkSlotValue } from '../src/components/palette.js';
+/**
+ * `choices` holding a `Date` or a JSON object could never match, while the JSON
+ * Schema `enum` listed them (SIG-1463).
+ */
+import { multiselect, select } from '../src/components/prompt.js';
+import { createConfig } from '../src/config/index.js';
+import { parse } from '../src/parser/parse.js';
+import { commandSurface, inputSchema } from '../src/reference/index.js';
+import type { Schema } from '../src/types.js';
+import { screenSetup } from './components/helpers.js';
+import { describe, expect, it } from 'vitest';
+
+const WHEN = '2024-06-15T12:00:00.000Z';
+const OTHER = '2024-06-16T12:00:00.000Z';
+
+const options: Schema['options'] = {
+  '--when [at]': { choices: [new Date(WHEN)], type: 'date' },
+  '--data [json]': { choices: [{ a: 1, b: [2] }, [3, 4]], type: 'json' },
+  '--list [json]': { choices: [{ a: 1 }, [3, 4]], multiple: true, type: 'json' },
+};
+
+async function argv(args: string[], env: Record<string, string> = {}) {
+  return (await parse({ argv: args, env, schema: { name: 'app', options } })).argv;
+}
+
+describe('a Date or JSON choice (SIG-1463)', () => {
+  it('should accept a date choice however its instant is written', async () => {
+    expect((await argv(['--when', WHEN])).when).toEqual(new Date(WHEN));
+    expect((await argv(['--when', '2024-06-15T13:00:00+01:00'])).when).toEqual(new Date(WHEN));
+    await expect(argv(['--when', OTHER])).rejects.toThrow(/Invalid value/);
+  });
+
+  it('should accept an object or array choice with the same contents', async () => {
+    expect((await argv(['--data', '{"b":[2],"a":1}'])).data).toEqual({ a: 1, b: [2] });
+    expect((await argv(['--data', '[3,4]'])).data).toEqual([3, 4]);
+    await expect(argv(['--data', '{"a":1,"b":[5]}'])).rejects.toThrow(/Invalid value/);
+    await expect(argv(['--data', '{"a":1,"b":[2],"c":0}'])).rejects.toThrow(/Invalid value/);
+    await expect(argv(['--data', '[4,3]'])).rejects.toThrow(/Invalid value/);
+  });
+
+  it('should check each use of a multiple option as one value', async () => {
+    const parsed = await argv(['--list', '{"a":1}', '--list', '[3,4]']);
+    expect(parsed.list).toEqual([{ a: 1 }, [3, 4]]);
+    await expect(argv(['--list', '{"a":2}'])).rejects.toThrow(/Invalid value/);
+    // 3 and 4 are not choices, though the list they would make is one
+    await expect(argv(['--list', '3', '--list', '4'])).rejects.toThrow(/Invalid value/);
+  });
+
+  it('should accept them from a default and the environment', async () => {
+    const schema: Schema = {
+      name: 'app',
+      options: {
+        '--when [at]': { choices: [new Date(WHEN)], default: WHEN, type: 'date' },
+        '--data [json]': { choices: [{ a: 1 }], env: 'DATA', type: 'json' },
+      },
+    };
+    const state = await parse({ argv: [], env: { DATA: '{"a":1}' }, schema });
+    expect(state.argv).toMatchObject({ data: { a: 1 }, when: new Date(WHEN) });
+  });
+
+  it('should accept them in a config file', async () => {
+    const read = () => ({ value: { data: { a: 1 }, when: WHEN } });
+    const config = await createConfig({
+      env: {},
+      layers: [
+        { name: 'o', store: { format: 'object', read: async () => read(), readSync: read } },
+      ],
+      schema: {
+        data: { choices: [{ a: 1 }], type: 'json' },
+        when: { choices: [new Date(WHEN)], type: 'date' },
+      },
+    });
+    expect(config.get('when')).toEqual(new Date(WHEN));
+    expect(config.get('data')).toEqual({ a: 1 });
+  });
+
+  it('should list in the schema enum what a caller sends, and accept it', async () => {
+    const app = await commandSurface({
+      name: 'app',
+      options: {
+        ...options,
+        '--any [v]': { choices: [new Date(WHEN), '2024-06-15'], type: 'auto' },
+        '--day [at]': { choices: ['2024-06-15', new Date(WHEN)], type: 'date' },
+      },
+    });
+    const schema = inputSchema(app, app.commands[0]);
+    expect(schema.properties?.when.enum).toStrictEqual([WHEN]);
+    expect(schema.properties?.day.enum).toStrictEqual([WHEN]);
+    expect(schema.properties?.any.enum).toStrictEqual([WHEN]);
+    expect(schema.properties?.data.enum).toStrictEqual([{ a: 1, b: [2] }, [3, 4]]);
+
+    for (const value of schema.properties?.data.enum ?? []) {
+      await parse({ input: { data: value }, schema: { name: 'app', options } });
+    }
+    await parse({ input: { when: WHEN }, schema: { name: 'app', options } });
+  });
+
+  it('should offer each as the text the parser reads back', () => {
+    expect(valuesFor('date', [new Date(WHEN)])).toEqual([WHEN]);
+    expect(valuesFor('json', [{ a: 1 }, 'x'])).toEqual(['{"a":1}', '"x"']);
+    expect(valuesFor('auto', [new Date(WHEN), [1]])).toEqual([WHEN, '[1]']);
+  });
+
+  it('should be accepted by the command palette', () => {
+    const slot = { label: '[at]', multiple: false, required: false };
+    expect(
+      checkSlotValue({ ...slot, choices: [new Date(WHEN)], type: 'date' }, WHEN)
+    ).toBeUndefined();
+    expect(
+      checkSlotValue({ ...slot, choices: [{ a: 1 }], type: 'json' }, '{"a":1}')
+    ).toBeUndefined();
+    expect(checkSlotValue({ ...slot, choices: [{ a: 1 }], type: 'json' }, '{"a":2}')).toMatch(
+      /Invalid value/
+    );
+  });
+
+  it('should answer a prompt with the choice it equals', async () => {
+    const ui = screenSetup({ inputTTY: false, isTTY: false });
+    const day = new Date(WHEN);
+    const data = { a: 1 };
+    const state = await parse({
+      argv: ['--when', WHEN, '--data', '{"a":1}'],
+      schema: {
+        name: 'app',
+        options: { '--when [at]': { type: 'date' }, '--data [json]': { type: 'json' } },
+      },
+    });
+
+    const picked = await select({
+      choices: [{ label: 'day', value: day }],
+      message: 'When?',
+      option: '--when',
+      state,
+      terminal: ui.terminal,
+    });
+    expect(picked).toBe(day);
+
+    const many = await multiselect({
+      choices: [{ label: 'data', value: data }],
+      message: 'Data?',
+      option: '--data',
+      state,
+      terminal: ui.terminal,
+    });
+    expect(many[0]).toBe(data);
+  });
+
+  it('should say what to pass as text the parser reads back', async () => {
+    const ui = screenSetup({ inputTTY: false, isTTY: false });
+    const state = await parse({
+      argv: [],
+      schema: {
+        name: 'app',
+        options: { '--when [at]': { choices: [new Date(WHEN)], type: 'date' } },
+      },
+    });
+    await expect(
+      select({
+        choices: [{ label: 'day', value: new Date(WHEN) }],
+        message: 'When?',
+        option: '--when',
+        state,
+        terminal: ui.terminal,
+      })
+    ).rejects.toThrow(`--when <${WHEN}>`);
+  });
+});
