@@ -8,14 +8,17 @@
  * `packages=true` or `packages=false`, the form `$GITHUB_OUTPUT` takes.
  *
  * The matrix can be skipped only when every changed file is under `website/`,
- * which no package imports. Even there, three files are read by the package
- * suite, so a change to one of them still needs it. If a package test starts
- * reading another website file, add it to `PACKAGE_READS`.
+ * which no package imports. The package suite still reads parts of the site, in
+ * one of two ways, and each read belongs to one of them (SIG-1482):
  *
- * What a website-only PR still needs from the package suite is
- * `packages/sigil/test/sources.test.ts`, which reads every tracked file for raw
- * control characters. The `check` job runs that file on every PR, so it is
- * not this script's concern.
+ * - A test that reads named files has them in `PACKAGE_READS`, so that a change
+ *   to one of them runs the matrix.
+ * - A test that reads whatever is under `website/` (every source, every
+ *   markdown file, every tsconfig) would put the whole site in that list, so the
+ *   `check` job, which runs on every PR, runs it instead.
+ *
+ * `packages/cli/test/ci-scope.test.ts` lists every package test file that names
+ * the site or asks git for the tracked files, and fails on a new one.
  */
 
 import { readFileSync } from 'node:fs';
@@ -33,6 +36,11 @@ export const PACKAGE_READS = [
   'website/package.json',
   // `cli.test.ts` checks the build hash through turbo's dry run.
   'website/turbo.json',
+  // `agents.test.ts` checks the site's address against what `sigil new` writes.
+  'website/src/lib/site.ts',
+  // `recordings.test.ts` runs the home page's app and compares its recording.
+  'website/src/content/home/hero-app.mjs',
+  'website/public/home/hero.cast',
 ];
 
 function readByPackages(file) {
