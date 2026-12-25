@@ -284,8 +284,7 @@ function buildTaskLog(opts: TaskLogOptions): TaskLog {
       const lines = failureLines(kept, dropped, INDENT);
       if (lines.length > 0) {
         // `\r\n` because this bypasses the backend that writes it for every other
-        // line, and a bare `\n` only reaches column zero if the line discipline is
-        // translating -- which raw mode turns off
+        // line, and nothing here can see whether a bare `\n` is translated
         terminal.write(`${lines.join('\r\n')}\r\n`);
       }
     },

@@ -213,7 +213,7 @@ describe('a multi-line status line', () => {
   });
 
   it('should end each line with a carriage return on a screen and not in a file', () => {
-    // raw mode turns the terminal's own translation off, and a prompt's is on
+    // nothing here can see whether the terminal translates a bare line feed
     const screen = split();
     createLog({ colorLevel: 0, terminal: screen.terminal }).info('a\nb');
     expect(screen.raw.join('')).toBe(`${LOG_SYMBOLS.info} a\r\n  b\r\n`);

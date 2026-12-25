@@ -182,7 +182,8 @@ export interface Terminal {
    *   what `writeStatus()` calls while this claim is held. A holder that draws
    *   in place has to take part, because only it knows how to get out of the
    *   way and back; one that does not say gets the line written straight
-   *   through.
+   *   through. For a stderr that is a TTY the line arrives ended, with `\r\n`;
+   *   otherwise it is the caller's string, which may lack a newline.
    * @param pause - How to get off the screen while the process is stopped, and back.
    * @returns The claim.
    */

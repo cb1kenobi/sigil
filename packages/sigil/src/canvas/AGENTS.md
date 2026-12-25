@@ -340,8 +340,8 @@ the entry it belongs to.
   rather than a screen.
 - **What a backend writes ends its lines with CRLF.** A bare `\n` reaches column
   zero only because the line discipline translates it, and this cannot see whether
-  it does (see `crlf()` in `src/terminal/sequences.ts`, which is the one rule
-  for every writer of lines to a screen). Untranslated,
+  it does (see `crlf()` in `src/terminal/sequences.ts`, which the live
+  region and `writeStatus()` share). Untranslated,
   the second line of anything written starts under the end of the first. Found by
   the screen model rather than reasoned out: the model implements the strict
   reading, which is the one a terminal in raw mode gives. The plain-text path a
