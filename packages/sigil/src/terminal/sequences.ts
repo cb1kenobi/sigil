@@ -218,3 +218,20 @@ export const POP_KEYBOARD_FLAGS: string = `${ESC}[<u`;
 export function crlf(text: string): string {
   return text.replace(/\r?\n/g, '\r\n');
 }
+
+/**
+ * Text ended for the stream it goes to: a screen gets `crlf()`, and anything
+ * else the bytes it was given.
+ *
+ * @param terminal - The terminal, asked about the one stream.
+ * @param text - What is being written.
+ * @param to - Stdout unless this says stderr.
+ * @returns What to write.
+ */
+export function crlfFor(
+  terminal: { isTTY: boolean; stderr: { isTTY?: boolean } },
+  text: string,
+  to?: 'stderr'
+): string {
+  return (to === 'stderr' ? terminal.stderr.isTTY : terminal.isTTY) ? crlf(text) : text;
+}

@@ -1,6 +1,6 @@
 import { stringWidth } from '../width/index.js';
 import { type LiveClaim, type Terminal, terminal as defaultTerminal } from './index.js';
-import { crlf, CURSOR_HOME, cursorUp, ERASE_DOWN } from './sequences.js';
+import { crlf, crlfFor, CURSOR_HOME, cursorUp, ERASE_DOWN } from './sequences.js';
 
 /**
  * How many rows a frame occupies once the terminal has wrapped it.
@@ -309,8 +309,7 @@ export function createLiveRegion(opts: LiveRegionOptions = {}): LiveRegion {
     write(text: string, to?: 'stderr'): void {
       const ended = text.endsWith('\n') ? text : `${text}\n`;
       // asked of the stream the line goes to: a file keeps its bare line feeds
-      const screen = to === 'stderr' ? terminal.stderr.isTTY : terminal.isTTY;
-      const line = screen ? crlf(ended) : ended;
+      const line = crlfFor(terminal, ended, to);
       const out = (chunk: string): void => {
         if (to === 'stderr') {
           terminal.writeErr(chunk);
