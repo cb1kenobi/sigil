@@ -238,7 +238,12 @@ export type ConfigMerge = 'concat' | 'replace';
 
 /** One setting, declared by dotted path. */
 export interface ConfigSetting {
-  /** The values this setting accepts, if it is not open. */
+  /**
+   * The values this setting accepts, if it is not open. Each has to be one the
+   * `type` can produce (`[1, 2]` on an `int`, not `['1']`), or the schema is
+   * refused; `auto` and `json` are not judged, and a `default` that is not a
+   * string keeps the choice it equals.
+   */
   choices?: readonly unknown[];
   /**
    * What `get()` answers when no layer and no environment variable did.
