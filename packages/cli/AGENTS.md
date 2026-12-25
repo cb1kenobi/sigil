@@ -535,6 +535,20 @@ makes it testable with a fixture directory and no bundler at all.
   `test/build-command.test.ts`, which runs both and compares, and by the
   `package-names` fixture for the refusals.
 
+- **A directory a schema key points at is walked, as a routed one is
+  (SIG-1487).** The runtime walks it (`commandAtPath()`), and the build resolved
+  the string to the directory's `index` module alone, dropping every other route
+  with no warning, or failed where there was none. `keyedDirectory()` in
+  `discover.ts` calls `resolveDirectory()`, the directory branch of the walk in
+  `tree.ts`, so the route reader, `commands.json` and the walked-commands marker
+  are the ones a routed directory command gets, and the key names it. It is asked
+  after the package question, so a package is still one command, and before a
+  file of the same name, as the runtime takes the directory. A directory with
+  nothing in it that could be a command is the runtime's refusal and an error
+  here. `--bin` refuses a walked command at any depth, since it bundles the
+  schema as written. This is about a key's string value: a `path` property is
+  imported as a file.
+
 - **The build reads a routed directory's `commands.json` through the runtime's
   reader and bakes it.** SIG-324. `readRoutes()` reads the file out of the
   listing it already has and applies each entry to its route, so `tree.ts`

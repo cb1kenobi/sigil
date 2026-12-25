@@ -2416,8 +2416,8 @@ resolution.
   on what is on. `sigil build` and `sigil check` refuse a literal
   `passthrough: true` in the `index` of a directory with routes, in the runtime's
   words (`passthroughConflictMessage()`): a built app could only report it as a
-  crash. A computed one is left to the runtime, and only a walked directory is
-  asked: one named by a path under a key is built as its `index` module alone.
+  crash. A computed one is left to the runtime. A directory named by a path under
+  a key is walked too (SIG-1487), and is asked the same.
 - **Every other place siblings arrive was already ordered.** A directory is
   walked one route at a time in `resolveRoutes()`'s sorted order, both when the
   schema is built and in `loadCommandDir()`; a placeholder's registry is handed

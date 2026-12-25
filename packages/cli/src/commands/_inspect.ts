@@ -350,7 +350,9 @@ export function assertBuildable(found: Inspection, bin: string | undefined): voi
   // `kind` is `inline` for a command the schema wrote out and one of the route
   // kinds for one a directory walk found -- so a walked tree beside a `--bin`
   // is the router, which cannot survive bundling
-  const walked = found.commands.find((cmd) => cmd.kind !== 'inline');
+  const walked = [...walkTree(found.commands)].find(
+    ({ command }) => command.kind !== 'inline'
+  )?.command;
   if (walked) {
     // a walked name is a file's name, and `main()` prints this as it stands
     throw new CLIError(

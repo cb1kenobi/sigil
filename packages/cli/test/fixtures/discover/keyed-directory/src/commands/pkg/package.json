@@ -1,0 +1,5 @@
+{
+  "name": "packaged",
+  "type": "module",
+  "exports": "./main.js"
+}

@@ -1,0 +1,7 @@
+{
+  "name": "keyed-directory",
+  "type": "module",
+  "dependencies": {
+    "@ttylabs/sigil": "*"
+  }
+}
