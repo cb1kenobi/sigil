@@ -635,7 +635,8 @@ makes it testable with a fixture directory and no bundler at all.
   list's spread of one included (SIG-1529); a map or a list the module also
   writes to (a member assigned, a `push()`, `Object.assign()`) is warned of as
   computed as well, and a read of it is not. Another `const` name for it, or for
-  a member of it, is no write; that name's writes are what count. A member handed
+  a member of it, is no write, and nor is destructuring it into `const` names; the
+  writes to those names are what count. A member handed
   to a function is a write as the whole is, unless it is written down as a string,
   a number or a function. A loop over it, or over its `Object.values()` or
   `Object.entries()`, and a list's method that takes a callback are writes too,

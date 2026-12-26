@@ -54,6 +54,7 @@
 import {
   calleeName,
   constInit,
+  constNames,
   importBindings,
   reachable,
   unwrap,
@@ -459,14 +460,13 @@ export function mayWriteTo(
     } else if (node.type === 'UnaryExpression' && node.operator === 'delete') {
       found ||= holds(node.argument);
     } else if (node.type === 'VariableDeclarator') {
-      // another `const` of it, or of a member, is another name for it, so what is
-      // done to that one is what counts
+      // another `const` of it, or of a member, is another name for it, and so is
+      // each name one destructures, so what is done to those is what counts
       if (node.init && shares(node.init)) {
-        const { id } = node;
         found ||=
-          id.type !== 'Identifier' ||
-          constInit(parsed, id.name) !== node.init ||
-          (!seen.has(id.name) && mayWriteTo(parsed, id.name, seen));
+          constNames(parsed, node)?.some(
+            (each) => !seen.has(each) && mayWriteTo(parsed, each, seen)
+          ) ?? true;
       }
     } else if (node.type === 'NewExpression') {
       found ||= node.arguments.some(handsOn);
