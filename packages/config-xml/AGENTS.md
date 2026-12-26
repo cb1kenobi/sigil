@@ -234,6 +234,26 @@ five things core had deliberately not published, which is the entry below.
   `createConfig()` is about to refuse it with a better message and a store is not
   the right place to report a schema somebody got wrong.
 
+  **A path is matched by its segments, never by its dotted spelling
+  (SIG-1495).** A setting `a.b` is `a` then `b`, and an element or an attribute
+  may itself be called `a.b`, which a joined string cannot tell apart: the
+  element was read as a list, and a `write()` of a scalar to it was refused. So
+  `multiple` holds `pathKey()` of each setting's `segments()`, and the read,
+  the write and `canRepresent()` all carry segments, with the dotted spelling
+  kept for messages alone. A name with a dot in it has no setting that could
+  declare it, so a list of fewer than two under one is refused without offering
+  to.
+
+  **A list index is not part of that path (SIG-1504).** `plugin.tags` is the
+  `tags` of every `<plugin>`, however deep the repeats go, so the walk in
+  `canRepresent()` leaves the path alone on the way into a list item, as the
+  read and `applyInto()` do. It did not, and a `multiple` setting inside a
+  repeated element read correctly and then refused every save, asking for
+  `plugin.0.tags` to be declared. The dotted spelling in a message keeps the
+  index, to say where the value is, and the advice to declare a path has none.
+  No element name can be taken for an index: a name cannot start with a digit,
+  and the parser refuses `<0>`.
+
 - **An empty occurrence at a `multiple` path is the empty list**, which is what
   makes `[] -> <plugins/> -> []` hold. Zero elements is the key being _absent_,
   which merges as nothing and lets the layer below show through rather than

@@ -1,3 +1,4 @@
+import { displayPath } from '../src/build/diagnostic.js';
 import {
   CONFIG_FILE,
   DEFAULT_REGISTRY,
@@ -9,9 +10,18 @@ import {
   type Registry,
 } from '../src/registry/index.js';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -189,6 +199,13 @@ describe('planning an add', () => {
     expect(plan.entries).toStrictEqual(['spinner']);
     expect(plan.files.map((file) => file.shown)).toStrictEqual(['src/components/spinner.ts']);
     expect(plan.files[0]?.exists).toBe(false);
+  });
+
+  it("should not read a sibling named with the app's name as a prefix as inside the app", () => {
+    // SIG-1475: a string prefix made `<app>-other/spinner.ts` into `other/spinner.ts`
+    const sibling = `${basename(root)}-other`;
+    const plan = planAdd(registry(), ['spinner'], join(dirname(root), sibling), root);
+    expect(plan.files.map((file) => file.shown)).toStrictEqual([`../${sibling}/spinner.ts`]);
   });
 
   it('should report an entry the registry does not have', () => {
@@ -534,6 +551,123 @@ describe('the command, end to end', () => {
     // the plan is still on screen, since it is what --yes would write, and nothing was
     expect(result.stdout).toContain('spinner');
     expect(existsSync(join(root, 'components', 'spinner.ts'))).toBe(false);
+  });
+
+  it('should write to an absolute --dir itself, not to a copy of it inside the app', () => {
+    // `join()` put `/tmp/target` under the app while the heading named
+    // `/tmp/target`, and exited 0
+    const outside = realpathSync(mkdtempSync(join(tmpdir(), 'sigil-add-dir-')));
+
+    try {
+      const result = run('add', 'spinner', '--dir', outside, '--yes');
+      const file = join(outside, 'spinner.ts');
+      // the child's own root is the real path of the one made here
+      const listed = displayPath(relative(realpathSync(root), file));
+
+      expect(result.status).toBe(0);
+      expect(existsSync(file)).toBe(true);
+      expect(existsSync(join(root, outside))).toBe(false);
+      expect(result.stdout).toContain(`into ${outside}:`);
+      expect(result.stdout).toContain(listed);
+
+      const again = run('add', 'spinner', '--dir', outside, '--yes');
+      expect(again.status).toBe(1);
+      expect(again.stderr).toContain(`${listed} already exists`);
+
+      const forced = run('add', 'spinner', '--dir', outside, '--force', '--yes');
+      expect(forced.status).toBe(0);
+      expect(forced.stdout).toContain(`${listed}  (overwrites)`);
+    } finally {
+      rmSync(outside, { force: true, recursive: true });
+    }
+  });
+
+  it("should take a relative --dir from the app's root, wherever it is run", () => {
+    const sub = join(root, 'deep');
+    mkdirSync(sub);
+
+    const result = spawnSync(process.execPath, [cli, 'add', 'spinner', '--dir', 'ui', '--yes'], {
+      cwd: sub,
+      encoding: 'utf-8',
+    });
+
+    expect(result.status).toBe(0);
+    expect(existsSync(join(root, 'ui', 'spinner.ts'))).toBe(true);
+  });
+
+  it('should refuse a components that climbs out of the app, and obey a typed --dir', () => {
+    // SIG-1505: the file is the repository's and --yes writes unasked
+    const climbed = `${root}-climbed`;
+    writeFileSync(
+      join(root, CONFIG_FILE),
+      JSON.stringify({ components: `../${basename(climbed)}` })
+    );
+
+    try {
+      const result = run('add', 'spinner', '--yes');
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('"components" must name a directory inside the app');
+      expect(existsSync(climbed)).toBe(false);
+
+      expect(run('add', 'spinner', '--dir', climbed, '--yes').status).toBe(0);
+      expect(existsSync(join(climbed, 'spinner.ts'))).toBe(true);
+    } finally {
+      rmSync(climbed, { force: true, recursive: true });
+    }
+  });
+
+  it('should refuse a components that a link takes out of the app', () => {
+    const outside = mkdtempSync(join(tmpdir(), 'sigil-add-linked-'));
+    // a junction, which Windows makes without privileges
+    symlinkSync(outside, join(root, 'linked'), 'junction');
+
+    try {
+      for (const components of ['linked', 'linked/ui']) {
+        writeFileSync(join(root, CONFIG_FILE), JSON.stringify({ components }));
+        const result = run('add', 'spinner', '--yes');
+        expect(result.status, components).toBe(1);
+        expect(result.stderr).toContain('on disk, which is outside it');
+      }
+      expect(readdirSync(outside)).toEqual([]);
+
+      expect(run('add', 'spinner', '--dir', 'linked', '--yes').status).toBe(0);
+      expect(existsSync(join(outside, 'spinner.ts'))).toBe(true);
+    } finally {
+      rmSync(outside, { force: true, recursive: true });
+    }
+  });
+
+  it.each(['components', 'src/components', 'src'])(
+    'should refuse a conventional %s that is a link out (SIG-1505)',
+    (linked) => {
+      // only a directory sigil.json named was asked where it leads
+      const outside = mkdtempSync(join(tmpdir(), 'sigil-add-linked-'));
+      mkdirSync(dirname(join(root, linked)), { recursive: true });
+      // a junction, which Windows makes without privileges
+      symlinkSync(outside, join(root, linked), 'junction');
+
+      try {
+        const result = run('add', 'spinner', '--yes');
+        expect(result.status).toBe(1);
+        expect(result.stderr).toContain('on disk, which is outside the app');
+        expect(result.stderr).not.toContain(CONFIG_FILE);
+        expect(readdirSync(outside)).toEqual([]);
+
+        const dir = linked === 'src' ? 'src/components' : linked;
+        expect(run('add', 'spinner', '--dir', dir, '--yes').status).toBe(0);
+      } finally {
+        rmSync(outside, { force: true, recursive: true });
+      }
+    }
+  );
+
+  it('should write to a components link that stays inside the app', () => {
+    mkdirSync(join(root, 'real'));
+    symlinkSync(join(root, 'real'), join(root, 'linked'), 'junction');
+    writeFileSync(join(root, CONFIG_FILE), JSON.stringify({ components: 'linked' }));
+
+    expect(run('add', 'spinner', '--yes').status).toBe(0);
+    expect(existsSync(join(root, 'real', 'spinner.ts'))).toBe(true);
   });
 
   it('should say where it decided to put things', () => {

@@ -342,7 +342,7 @@ describe.skipIf(process.platform === 'win32')('a stop with SIGTSTP (SIG-1448)', 
       expect(stdout.take()).toBe('');
 
       proc.emit('SIGCONT');
-      expect(stdout.take()).toBe(HIDE_CURSOR + 'three\nfour');
+      expect(stdout.take()).toBe(HIDE_CURSOR + 'three\r\nfour');
       region.stop();
     });
 
@@ -368,7 +368,7 @@ describe.skipIf(process.platform === 'win32')('a stop with SIGTSTP (SIG-1448)', 
 
       region.done();
 
-      expect(stdout.take()).toContain('working\n');
+      expect(stdout.take()).toContain('working\r\n');
     });
 
     it('should draw the newest frame after a line was written while stopped', () => {
@@ -416,7 +416,7 @@ describe.skipIf(process.platform === 'win32')('a stop with SIGTSTP (SIG-1448)', 
 
       region.done('done');
 
-      expect(stdout.take()).toContain('done\n');
+      expect(stdout.take()).toContain('done\r\n');
     });
   });
 

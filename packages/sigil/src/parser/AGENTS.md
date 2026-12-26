@@ -1447,6 +1447,49 @@ stays 1.
   there is right by accident. Config
   files are separate and unchanged: `createConfig()` throws its own plain
   `Invalid value` for a default outside its choices.
+- **`choices` is membership by value, not by identity (SIG-1463).** A `date` or
+  `json` value is a new object on every parse, so `includes()` refused every
+  `Date` and object choice while the JSON Schema `enum` listed it.
+  `outsideChoices()` asks `sameValue()`: a `Date` by its time, a plain object or
+  array by contents, a class instance by identity. A declaration that is not
+  `multiple` may hold an array choice, so the whole value is asked first; failing
+  that an array's members are matched by identity, which keeps `[1,2]` passing
+  for the choices `1` and `2` as it did and lets no array or object member through; `[]` has no members and passes, as
+  it did. A
+  `multiple` one is judged member by member. A choice is spelled by
+  `choiceToken()` (ISO for a date, JSON for `json`, a string one included, quotes
+  and all) in completion, the palette, the command reference and a prompt's
+  "pass ..." message -- help writes it as it writes any value -- and
+  `@ttylabs/sigil/coerce` publishes both for ejected components. A choice of
+  another type than the declaration's is refused where the option or argument is
+  built, the entry below.
+- **A choice the type can never produce is refused (SIG-1498).** The string
+  `'2024-06-15'` on a `date` or `'1'` on an `int` matched nothing, so the option
+  refused every value. `assertProducibleChoices()` throws
+  `SIGIL_CONTRADICTORY_DECLARATION` from `initOption()` and `initArg()`, naming the
+  first such choice. The choices are not coerced: the inferred type is built from
+  them as written. Only what is certain is refused: `auto`, `json` (`input`
+  from a program hands it any value as it is) and a declaration with a
+  `transform` (it may return anything, uncoerced unless a string) are skipped, a
+  choice equal to a non-string `default` or one of its members stands (`null` for
+  "none"), and an `undefined` or `false` entry is passed over (a conditional
+  entry, or what a negated twin writes). Not covered: a config setting's
+  `choices`; a `type`, `choices`, `default` or `transform` a hook changes after
+  the declaration is built; and a value of another type that a hook writes on
+  `state.argv`, whose choice is refused although the hook could have produced it.
+- **A refused value is spelled the way a choice is (SIG-1497).** `Invalid value`
+  and `SIGIL_DEFAULT_INVALID` used `String()`, so a `json` object read
+  `[object Object]` and a `date` came out in the machine's local time.
+  `refusedToken()` spells the value with `choiceToken()` and escapes it where it is
+  thrown, for options, arguments, defaults and config settings. A `json` string
+  therefore keeps its quotes, as in the list. A `json` or `auto` list that a
+  declaration which is not `multiple` refuses is named whole; for any other type
+  a list comes from a `transform` or the app, and the first member outside the
+  choices is named as before. A prompt's own refusal of a value it did not offer
+  (`notAnAnswer()`) is a separate message and is unchanged. Two limits, both from
+  following the list: a `date` is printed as its ISO instant, which in a zone east
+  of UTC names the day before the one typed, and an object or `Date` that a
+  `transform` puts on any other type is still `String()` of it.
 - **A string a `transform` returns is still judged by the type.** The wrap is on
   the coercion, so `transform: () => 'bug'` on an `int` is `invalid-value`
   whatever wrote the string. Narrower than wrapping the transform call itself,
@@ -3138,6 +3181,11 @@ and a built app that answers `deploy` in `build-command.test.ts`.
   (`-D"foo"` is `foo`), and quotes after more of a group are part of the value
   (`-Dfoo"bar"` is `foo"bar"`). That asymmetry is recorded in `docs/parser.md`
   and was left alone here.
+- **A command name is matched on the token as typed too** (SIG-1461), and so is
+  what `help` is handed. Only a command whose name starts with a dash could be
+  matched on the first half: `-Dfoo=bar` ran `-Dfoo`, a `:` path was walked
+  from the half, and `help -xy=z` asked about `-xy z`. `whole()` lives in
+  `whole.ts` so that `help.ts`, which `parse.ts` imports, reads it from there.
 - **A walk builds a new list and never splices `state.$`.** A splice shifts
   everything after it, and a walk spliced once per consumed value, once per
   gobbled positional and once per short option group, so it was quadratic in
@@ -3671,7 +3719,7 @@ purpose.
   the extra module is the 75 B entry, since the components now import
   `../util/coerce.js`.
 - **`transformValue()` and `daysInMonth()`, not the file.** The entry is
-  `src/util/coerce.ts`, a two-name re-export, and not `transform.ts` itself. That
+  `src/util/coerce.ts`, a re-export of a few names, and not `transform.ts` itself. That
   module also holds `DATA_TYPES`, `OPTION_DATA_TYPES`, `checkValue()` and
   `assertChoices()`, which are the parser's and a config schema's business, and
   publishing the file would make each of them a contract by the act of exporting

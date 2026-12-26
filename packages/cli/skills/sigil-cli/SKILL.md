@@ -530,7 +530,8 @@ Copies a component's source from the registry in the app's installed
   changes.
 - With no component named, it lists what the registry has.
 - It writes to `components` in `sigil.json`, else a conventional directory,
-  and prints which. `--dir` overrides both.
+  and prints which. `components` must stay inside the app. `--dir` overrides
+  both, and may name anywhere.
 - It needs `--yes` without a terminal. It refuses to overwrite a file that is
   there unless `--force`; read the existing file first, since it was probably
   edited.

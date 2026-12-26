@@ -73,6 +73,7 @@ import {
 import { runAsComponentBody } from '../signals/effect.js';
 import { type Cascade, parseStylesheet, type Stylesheet } from '../style/index.js';
 import { type Terminal, terminal as defaultTerminal } from '../terminal/index.js';
+import { crlfFor } from '../terminal/sequences.js';
 import { parseTheme, themedCascade } from '../theme/index.js';
 import { CLIError } from '../util/cli-error.js';
 import { diagnostic } from '../util/diagnostic.js';
@@ -801,7 +802,7 @@ export function runApp(component: () => Element, opts: AppOptions = {}): App {
     } else if (rendering) {
       early.push({ text: line, to: 'stderr' });
     } else {
-      terminal.writeErr(line);
+      direct(line, 'stderr');
     }
   }
   /** What was written while `render()` was still running, in the order it was. */
@@ -838,23 +839,29 @@ export function runApp(component: () => Element, opts: AppOptions = {}): App {
    * reader is behind -- is queued for a loop that never comes round again, and the
    * rest of a long replay is dropped: 65,536 bytes of it, exactly a pipe's buffer.
    * A stream without a descriptor (a test terminal's) has nothing to wait on and
-   * is written the ordinary way. See `writeAll()`.
+   * is written the ordinary way. Either way the lines end as `direct()` ends
+   * them. See `writeAll()`.
    */
   function flush(text: string, to?: 'stderr'): void {
     const fd = ((to === 'stderr' ? terminal.stderr : terminal.stdout) as { fd?: unknown }).fd;
     if (typeof fd === 'number') {
-      writeAll(fd, text);
+      writeAll(fd, crlfFor(terminal, text, to));
     } else {
       direct(text, to);
     }
   }
 
-  /** Straight to the terminal, for once the backend has gone or never was. */
+  /**
+   * Straight to the terminal, for once the backend has gone or never was. A
+   * backend ends its own lines, and these go past it, so they are ended here for
+   * the stream each one goes to.
+   */
   function direct(text: string, to?: 'stderr'): void {
+    const ended = crlfFor(terminal, text, to);
     if (to === 'stderr') {
-      terminal.writeErr(text);
+      terminal.writeErr(ended);
     } else {
-      terminal.write(text);
+      terminal.write(ended);
     }
   }
 

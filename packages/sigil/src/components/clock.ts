@@ -1,5 +1,5 @@
 import { type Element, text as textNode } from '../element/index.js';
-import { createEffect, MAX_TIMER_DELAY, timed } from '../renderer/index.js';
+import { createEffect, fitsTimer, MAX_TIMER_DELAY, timed } from '../renderer/index.js';
 import { State, untrack } from '../signals/index.js';
 import { type MountOptions, mountLevel } from './mount.js';
 import { formatLine } from './note.js';
@@ -136,7 +136,7 @@ export function clockView(clock: Pick<Clock, 'live' | 'text'>): Element {
  */
 function createClock(limit: number | undefined, opts: ClockOptions): Timer {
   const now = opts.now ?? ((): number => performance.now());
-  const tick = opts.tick && opts.tick > 0 ? opts.tick : 1000;
+  const tick = opts.tick && opts.tick > 0 && fitsTimer(opts.tick) ? opts.tick : 1000;
   const format = opts.format ?? 'words';
 
   /**
