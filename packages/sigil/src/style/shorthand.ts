@@ -215,11 +215,14 @@ const SHORTHANDS = {
   }),
 
   /**
-   * `flex: <grow> <shrink> <basis>`, with the CSS shorthand's defaults.
+   * `flex: none | [<grow> <shrink>? || <basis>]`, with the CSS shorthand's defaults.
    *
    * `flex: 1` means grow 1, shrink 1, basis 0 -- not basis auto. That surprises
    * people every time and it is the behavior everyone's muscle memory expects,
    * so it is what this does.
+   *
+   * A third number is the basis, as a number of cells: `0 0 10` is
+   * `0 0 10ch`. A part with no place is refused, not dropped.
    */
   flex: shorthand(FLEX, (v) => {
     if (v.length === 0 || v.length > 3) {
@@ -244,15 +247,16 @@ const SHORTHANDS = {
       }
     }
 
-    // CSS is `none | [ <grow> <shrink>? || <basis> ]`, so a part that is a
-    // length rather than a plain number is the basis wherever it sits.
-    // `flex: auto` is the second most typed value after `flex: 1` and used to
-    // throw as an invalid grow factor
+    // CSS is `none | [ <grow> <shrink>? || <basis> ]`: the two factors sit
+    // together and the basis goes before them or after. A plain number that
+    // cannot be a factor is the basis, in cells, where that is still to be had
     const numbers: string[] = [];
     let basis: string | undefined;
 
-    for (const part of v) {
-      if (NUMBER.test(part)) {
+    for (const [at, part] of v.entries()) {
+      // a shrink follows its grow at once, so a basis between them closes the pair
+      const together = numbers.length === 0 || (numbers.length === 1 && NUMBER.test(v[at - 1]!));
+      if (together && NUMBER.test(part)) {
         numbers.push(part);
         continue;
       }

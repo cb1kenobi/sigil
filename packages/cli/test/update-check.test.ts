@@ -1033,6 +1033,7 @@ describe('whether the schema asks for an update check', () => {
     ['a message and no checker of its own', 'updateCheck: { message: () => "update" }'],
     ['a computed value', 'updateCheck: process.env.CHECK === "1"'],
     ['a quoted key', '"updateCheck": true'],
+    ['a computed key written as a string', "['updateCheck']: true"],
   ])('should see %s', (_what, body) => {
     expect(wants(body)).toBe(true);
   });
@@ -1051,7 +1052,7 @@ describe('whether the schema asks for an update check', () => {
       "updateCheck: { type: 'x', path: ['v'], url: 'https://e.com' }",
     ],
     // a key this cannot read is a key it will not refuse over
-    ['a computed key', "['updateCheck']: true"],
+    ['a computed key', '[key]: true'],
     ['a method', 'updateCheck() { return true; }'],
   ])('should not refuse over %s', (_what, body) => {
     expect(wants(body)).toBe(false);
@@ -1082,6 +1083,11 @@ describe('whether the schema names its own checker', () => {
     ['one written out', "updateCheck: { type: 'x', path: ['v'], url: 'https://e.com' }"],
   ])('should see %s', (_what, body) => {
     expect(reads(body)).toBe('names');
+  });
+
+  it('should read the last of an `updateCheck` written twice, not the first (SIG-1473)', () => {
+    expect(reads('updateCheck: false, updateCheck: true')).toBe('asks');
+    expect(reads('updateCheck: true, updateCheck: false')).toBeUndefined();
   });
 
   it('should see a builder imported under another name', () => {

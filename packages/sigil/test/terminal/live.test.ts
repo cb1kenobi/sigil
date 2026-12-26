@@ -49,13 +49,13 @@ function createStream(opts: { columns?: number; isTTY?: boolean } = {}) {
   };
 }
 
-function setup(opts: { columns?: number; isTTY?: boolean } = {}) {
+function setup(opts: { columns?: number; isTTY?: boolean; stderrTTY?: boolean } = {}) {
   const stdout = createStream(opts);
   // a fake `stderr` as well as a fake `stdout`, or the terminal's EPIPE guard
   // goes on the real `process.stderr` -- which under vitest is one stream shared
   // by every test in the worker, so the file's twenty-eight terminals trip
   // Node's ten-listener warning on a stream this test never meant to touch
-  const stderr = createStream(opts);
+  const stderr = createStream({ ...opts, isTTY: opts.stderrTTY ?? opts.isTTY });
   const proc = { on() {}, removeListener() {}, listenerCount: () => 0 };
   const terminal = createTerminal({
     env: {},
@@ -238,7 +238,7 @@ describe('createLiveRegion()', () => {
       stdout.written.length = 0;
       region.done('done!');
 
-      expect(stdout.output).to.equal(repaint(1) + 'done!' + '\n' + SHOW_CURSOR);
+      expect(stdout.output).to.equal(repaint(1) + 'done!' + '\r\n' + SHOW_CURSOR);
       expect(region.active).to.equal(false);
     });
 
@@ -249,7 +249,7 @@ describe('createLiveRegion()', () => {
       stdout.written.length = 0;
       region.done();
 
-      expect(stdout.output).to.equal('\n' + SHOW_CURSOR);
+      expect(stdout.output).to.equal('\r\n' + SHOW_CURSOR);
     });
 
     it('should be safe to stop twice', () => {
@@ -273,7 +273,7 @@ describe('createLiveRegion()', () => {
       stdout.written.length = 0;
       region.write('a log line');
 
-      expect(stdout.output).to.equal(repaint(1) + 'a log line\n' + 'spinner');
+      expect(stdout.output).to.equal(repaint(1) + 'a log line\r\n' + 'spinner');
     });
 
     it('should add the newline the caller left off', () => {
@@ -281,7 +281,7 @@ describe('createLiveRegion()', () => {
 
       region.write('no newline');
 
-      expect(stdout.output).to.equal('no newline\n');
+      expect(stdout.output).to.equal('no newline\r\n');
     });
 
     it('should not add a second newline', () => {
@@ -289,7 +289,7 @@ describe('createLiveRegion()', () => {
 
       region.write('has one\n');
 
-      expect(stdout.output).to.equal('has one\n');
+      expect(stdout.output).to.equal('has one\r\n');
     });
 
     it('should write straight through when nothing is drawn', () => {
@@ -297,7 +297,67 @@ describe('createLiveRegion()', () => {
 
       region.write('plain');
 
-      expect(stdout.output).to.equal('plain\n');
+      expect(stdout.output).to.equal('plain\r\n');
+    });
+  });
+
+  // a bare line feed leaves the cursor in its column on a terminal that does not
+  // translate it, so each line started under the end of the last (SIG-1474)
+  describe('line endings', () => {
+    it('should end every line with a carriage return on a screen', () => {
+      const { region, stdout } = setup();
+
+      region.render('one\ntwo');
+      region.write('log\nmore');
+      region.done('end\nlast');
+
+      expect(stdout.output).to.equal(
+        HIDE_CURSOR +
+          'one\r\ntwo' +
+          repaint(2) +
+          'log\r\nmore\r\n' +
+          'one\r\ntwo' +
+          repaint(2) +
+          'end\r\nlast\r\n' +
+          SHOW_CURSOR
+      );
+    });
+
+    it('should not double a carriage return the text already has', () => {
+      const { region, stdout } = setup();
+
+      region.render('one\r\ntwo');
+      region.write('log\r\n');
+      region.done();
+
+      expect(stdout.output).not.to.contain('\r\r\n');
+      expect(stdout.output).to.contain('log\r\n');
+    });
+
+    it('should leave a pipe its bare line feeds', () => {
+      const { region, stderr, stdout } = setup({ isTTY: false });
+
+      region.render('one\ntwo');
+      region.write('log');
+      region.write('status', 'stderr');
+      region.done('end\nlast');
+
+      expect(stdout.output).to.equal('one\ntwo\nlog\nend\nlast\n');
+      expect(stderr.output).to.equal('status\n');
+    });
+
+    it('should ask stderr, not stdout, what a stderr line ends with', () => {
+      const piped = setup({ stderrTTY: false });
+      piped.region.render('spin');
+      piped.region.write('a\nb', 'stderr');
+
+      expect(piped.stderr.output).to.equal('a\nb\n');
+
+      const screen = setup({ isTTY: false, stderrTTY: true });
+      screen.region.render('spin');
+      screen.region.write('a\nb', 'stderr');
+
+      expect(screen.stderr.output).to.equal('a\r\nb\r\n');
     });
   });
 
