@@ -1122,7 +1122,7 @@ function readUnnamed(
  * Whether a `commands` value writes a relative path, anywhere in it.
  *
  * @param value - The value.
- * @param resolve - The object literal a spread name holds.
+ * @param parsed - The module the value is in.
  * @returns Whether it does.
  */
 function hasRelativePaths(value: Expression, parsed: ParsedModule): boolean {
@@ -1156,7 +1156,7 @@ function hasRelativePaths(value: Expression, parsed: ParsedModule): boolean {
  * the module it is written in, and is not one.
  *
  * @param value - The command.
- * @param resolve - The object literal a spread name holds.
+ * @param parsed - The module the value is in.
  * @returns Whether it does.
  */
 function isRelativeEntry(value: Expression, parsed: ParsedModule): boolean {
@@ -1427,7 +1427,7 @@ function readCommand(
         `the "${escapeControls(name)}" command is computed rather than a literal, so nothing about it can be read at build time` +
         (bare
           ? ''
-          : ', and a built app would not have any subcommands it has; write it as a literal, here or in a `const` of this module that nothing changes'),
+          : ", and a built app would have nothing it declares; give its module's path instead of the command, or write it as a literal, here or in a `const` of this module that nothing changes"),
       severity: bare ? 'warning' : 'error',
     });
     return { commands: [], kind: 'inline', name };
