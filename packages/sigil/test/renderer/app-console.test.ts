@@ -539,6 +539,34 @@ describe('runApp() and the console', () => {
     });
   });
 
+  // the replay goes past the backend, which is what ends a line, so a screen got
+  // bare line feeds and each line started under the end of the last (SIG-1506)
+  describe('the line endings of a replay', () => {
+    // no case for a piped stdout: the app refuses to start on one
+    it.each([
+      ['both screens', true],
+      ['a piped stderr', false],
+    ])('should suit each stream, with %s', async (_name, err) => {
+      const { term, writes } = watch();
+      term.terminal.stderr.isTTY = err;
+      const app = runApp(() => text('x'), { detect: false, terminal: term.terminal });
+      apps.push(app);
+      console.log('o1\no2');
+      console.error('e1\ne2');
+
+      app.exit(1);
+      await app.exited;
+
+      const got = (stream: Write['stream']) =>
+        writes
+          .filter((w) => w.stream === stream && /[oe][12]/.test(w.text))
+          .map((w) => w.text)
+          .join('');
+      expect(got('stdout')).toBe('o1\r\no2\r\n');
+      expect(got('stderr')).toBe(err ? 'e1\r\ne2\r\n' : 'e1\ne2\n');
+    });
+  });
+
   describe('inline', () => {
     it('should write a captured line above the region at once, to the stream the console uses', async () => {
       const { app, term, writes } = start(() => text('live'), { fullscreen: false });
@@ -760,6 +788,32 @@ describe('runApp() when the process ends under it', () => {
     const failed = child(`console.log('kept'); process.exit(3);`, { before });
     expect(failed.raw).toEqual(['early handler speaks']);
     expect(plain(failed.writes)).toEqual(['stdout: kept']);
+  });
+
+  // `flush()`, which writes to the descriptor where the stream has one
+  it.each([
+    ['a screen', true],
+    ['a pipe', false],
+  ])('should end a line to stderr as %s ends it on the way out of the process', (_name, tty) => {
+    const source = `
+      Object.defineProperty(process.stdout, 'isTTY', { configurable: true, value: true });
+      Object.defineProperty(process.stderr, 'isTTY', { configurable: true, value: ${tty} });
+      const { runApp } = await import(${JSON.stringify(`${dist}app.mjs`)});
+      const E = await import(${JSON.stringify(`${dist}element.mjs`)});
+      const T = await import(${JSON.stringify(`${dist}testing.mjs`)});
+      runApp(() => E.text('x'), { detect: false, stdin: T.createTestTerminal().stdin });
+      console.log('o1\\no2');
+      console.error('e1\\ne2');
+      process.exit(3);
+    `;
+    const ran = spawnSync(process.execPath, ['--input-type=module', '-e', source], {
+      encoding: 'utf8',
+    });
+
+    const eol = tty ? '\r\n' : '\n';
+    expect(ran.status).toBe(3);
+    expect(ran.stdout).toContain('o1\r\no2\r\n');
+    expect(ran.stderr).toBe(`e1${eol}e2${eol}`);
   });
 
   it('should write what was waiting for a backend when the process exits during the first frame', () => {

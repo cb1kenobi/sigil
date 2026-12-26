@@ -5,7 +5,12 @@ import {
   type Painter,
   wipeMask,
 } from '../../src/canvas/index.js';
-import { createTerminal, type Terminal } from '../../src/terminal/index.js';
+import {
+  createTerminal,
+  ENTER_ALT_SCREEN,
+  LEAVE_ALT_SCREEN,
+  type Terminal,
+} from '../../src/terminal/index.js';
 import { Screen, screenStream } from '../../src/testing/screen.js';
 import { describe, expect, it } from 'vitest';
 
@@ -101,6 +106,83 @@ describe.each([
       expect(bytes.err).toContain(n === 1 ? `e1${eol(err)}e2${eol(err)}` : `e3${eol(err)}`);
     }
     expect(out ? bytes.err : bytes.out).not.toContain('\r');
+  });
+});
+
+// a full-screen canvas kept its held lines until its own `stop()` after it had lost
+// the screen, so what was written after that was printed ahead of them (SIG-1507)
+describe('a full-screen backend that lost the screen with lines held', () => {
+  /** Both streams in one list, so that the order across them can be read. */
+  function ordered() {
+    const writes: string[] = [];
+    const stream = (name: 'err' | 'out', isTTY: boolean) => ({
+      columns: 20,
+      isTTY,
+      on: () => {},
+      removeListener: () => {},
+      rows: 6,
+      write: (chunk: string) => {
+        writes.push(`${name}:${chunk}`);
+        return true;
+      },
+    });
+    const terminal = createTerminal({
+      env: {},
+      proc: { on() {}, pid: 1, removeListener() {} } as never,
+      stderr: stream('err', false) as never,
+      stdin: undefined,
+      stdout: stream('out', true) as never,
+    });
+    /** The lines these tests write, in the order the streams got them. */
+    const written = () => writes.join('').match(/(out:|err:)?[aeh]\d/g) ?? [];
+    return { terminal, writes, written };
+  }
+
+  it.each([
+    ['an inline canvas', (terminal: Terminal) => createInlineCanvas({ terminal }).render(() => {})],
+    [
+      'another full-screen canvas',
+      (terminal: Terminal) => createFullscreenCanvas({ terminal }).render(lines('b')),
+    ],
+    ['terminal.restore()', (terminal: Terminal) => terminal.restore()],
+  ])('should write them as it leaves, once, when %s takes it', (_name, take) => {
+    const { terminal, writes, written } = ordered();
+    const backend = createFullscreenCanvas({ terminal });
+    backend.render(lines('frame'));
+    backend.write('h1');
+    backend.write('e1', 'stderr');
+
+    take(terminal);
+    expect(written()).toEqual(['out:h1', 'err:e1']);
+    // on the main screen: after the switch back, and before anybody switches again
+    const main = writes.join('').split(LEAVE_ALT_SCREEN)[1]?.split(ENTER_ALT_SCREEN)[0];
+    expect(main).toContain('h1');
+    expect(main).toContain('e1');
+
+    backend.write('a2');
+    backend.write('e2', 'stderr');
+    backend.stop();
+    expect(written()).toEqual(['out:h1', 'err:e1', 'out:a2', 'err:e2']);
+  });
+
+  it('should keep them while the alternate screen it drew on is not its own to leave', () => {
+    const { terminal, writes, written } = ordered();
+    terminal.enterAltScreen();
+    const backend = createFullscreenCanvas({ terminal });
+    backend.render(lines('frame'));
+    backend.write('h1');
+
+    createInlineCanvas({ terminal }).render(() => {});
+    expect(written()).toEqual([]);
+
+    // a line written into that screen does not take them with it
+    backend.write('a2');
+    expect(written()).toEqual(['out:a2']);
+
+    terminal.leaveAltScreen();
+    backend.stop();
+    expect(written()).toEqual(['out:a2', 'out:h1']);
+    expect(writes.join('').split(LEAVE_ALT_SCREEN)[1]).toContain('h1');
   });
 });
 
