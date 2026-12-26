@@ -86,6 +86,13 @@ import type { Expression, ObjectExpression } from 'oxc-parser';
  */
 export type CommandKind = RouteKind | 'inline';
 
+/** What one key of a command map may hold. */
+interface Member {
+  /** Whether the key is there whatever the conditions come to. */
+  readonly certain: boolean;
+  readonly values: ReadonlySet<Expression>;
+}
+
 /** One command in a resolved tree. */
 export interface ResolvedCommand {
   /**
@@ -659,10 +666,11 @@ export function refuseRelativePaths(
     refuse(value, 'commands');
   };
   // what a spread or a whole `commands` brings, through a condition's branches:
-  // each value it can be is handed to `read`, and anything it cannot read is said
-  const spread = (value: Expression, read: (literal: Expression) => boolean): void => {
+  // each value it can be is handed to `read`, and anything it cannot read is
+  // said. Says whether a condition picks among them
+  const spread = (value: Expression, read: (literal: Expression) => boolean): boolean => {
     if (branches(value, (leaf) => spread(leaf, read))) {
-      return;
+      return true;
     }
     const node = unwrapShallow(held(value, 'commands'));
     if (
@@ -672,6 +680,7 @@ export function refuseRelativePaths(
     ) {
       computed(value, 'commands');
     }
+    return false;
   };
   const list = (node: Extract<Expression, { type: 'ArrayExpression' }>, listed: boolean): void => {
     if (open.has(node)) {
@@ -693,27 +702,41 @@ export function refuseRelativePaths(
     }
     open.delete(node);
   };
-  // the members of a map, a spread's among them; the last spelling of a key is
-  // the one the object holds
-  const members = (map: ObjectExpression): (readonly [string | object, Expression])[] => {
+  // the values each key of a map may come to hold, a spread's among them. The
+  // last one that is certain to be there is the only one, while one a condition
+  // may or may not bring stands beside what it would replace
+  const members = (map: ObjectExpression): Map<string | object, Member> => {
+    const found = new Map<string | object, Member>();
     if (open.has(map)) {
-      return [];
+      return found;
     }
     open.add(map);
-    const found = flatten(map, resolver).flatMap((member) => {
+    const add = (key: string | object, values: Iterable<Expression>, certain: boolean) => {
+      const before = certain ? undefined : found.get(key);
+      found.set(key, {
+        certain: certain || (before?.certain ?? false),
+        values: new Set([...(before?.values ?? []), ...values]),
+      });
+    };
+    for (const member of flatten(map, resolver)) {
       if (member.type !== 'SpreadElement') {
-        return [[propertyKey(member) ?? member, member.value as Expression] as const];
+        add(propertyKey(member) ?? member, [member.value as Expression], true);
+        continue;
       }
-      const inside: (readonly [string | object, Expression])[] = [];
-      spread(member.argument, (literal) => {
+      const maps: ObjectExpression[] = [];
+      const picked = spread(member.argument, (literal) => {
         const inner = objectLiteral(literal);
         if (inner) {
-          inside.push(...members(inner));
+          maps.push(inner);
         }
         return inner !== undefined;
       });
-      return inside;
-    });
+      for (const inner of maps) {
+        for (const [key, { certain, values }] of members(inner)) {
+          add(key, values, certain && !picked);
+        }
+      }
+    }
     open.delete(map);
     return found;
   };
@@ -729,10 +752,12 @@ export function refuseRelativePaths(
     spread(property.value as Expression, (value) => {
       const map = objectLiteral(value);
       if (map) {
-        const last = new Map(members(map));
-        last.delete('__proto__');
-        for (const member of last.values()) {
-          entry(member, false);
+        const found = members(map);
+        found.delete('__proto__');
+        for (const { values } of found.values()) {
+          for (const each of values) {
+            entry(each, false);
+          }
         }
       } else if (value.type === 'ArrayExpression') {
         list(value, listed);
