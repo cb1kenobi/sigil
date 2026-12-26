@@ -193,6 +193,20 @@ describe('writing text', () => {
     expect(rows(vt)[0]).toBe('xxxx');
   });
 
+  it('should have nothing for REP to repeat after a full reset (SIG-1467)', () => {
+    const vt = make();
+    vt.write('X\x1bc\x1b[4b');
+
+    expect(rows(vt)[0]).toBe('');
+  });
+
+  it('should still repeat on REP after a soft reset, which leaves the screen alone', () => {
+    const vt = make();
+    vt.write('X\x1b[!p\x1b[2b');
+
+    expect(rows(vt)[0]).toBe('XXX');
+  });
+
   it('should draw line characters under the DEC special graphics set, and ASCII again after', () => {
     const vt = make();
     vt.write('\x1b(0lqk\x1b(Bq\x0e');
@@ -923,6 +937,40 @@ describe('hyperlinks and titles', () => {
 
     expect(titles).toEqual(['my title', 'second']);
     expect(vt.title).toBe('second');
+  });
+
+  it.each([
+    ['ESC c', (vt: Emulator) => vt.write('\x1bc')],
+    ['reset()', (vt: Emulator) => vt.reset()],
+  ])('should say a title is gone when %s clears it', (_name, reset) => {
+    const vt = make();
+    const titles: string[] = [];
+    const seen: string[] = [];
+    vt.on('title', (title) => {
+      titles.push(title);
+      seen.push(`${vt.title}|${rows(vt)[0]}`);
+    });
+    vt.write('\x1b]2;hello\x07x');
+    seen.length = 0;
+
+    reset(vt);
+    reset(vt);
+
+    expect(titles).toEqual(['hello', '']);
+    expect(seen).toEqual(['|']);
+  });
+
+  it('should not report a title a reset had none of to clear', () => {
+    const vt = make();
+    const titles: string[] = [];
+    vt.on('title', (title) => titles.push(title));
+    vt.write('x\x1bc');
+    vt.reset();
+    expect(titles).toEqual([]);
+
+    // a program that set its title to nothing has none to clear either
+    vt.write('\x1b]2;\x07\x1bc');
+    expect(titles).toEqual(['']);
   });
 
   it('should ring the bell, and not print it', () => {

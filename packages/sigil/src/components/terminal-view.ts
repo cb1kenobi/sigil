@@ -920,10 +920,7 @@ export function TerminalView(props: TerminalViewProps): Element {
         return;
       }
       const report: MouseReport = {
-        button:
-          event.button === 'left' || event.button === 'middle' || event.button === 'right'
-            ? event.button
-            : undefined,
+        button: event.button,
         ctrl: event.ctrl,
         kind,
         meta: event.meta,
