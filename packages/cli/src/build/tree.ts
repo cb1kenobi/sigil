@@ -53,6 +53,7 @@ import { escapeControls } from '@ttylabs/sigil/error-handler';
 import {
   type DirectoryRoutes,
   MANIFEST_FILES,
+  parseName,
   passthroughConflictMessage,
   readPackage,
   readRoutes,
@@ -345,39 +346,7 @@ function resolve(
   facts: boolean
 ): ResolvedCommand {
   if (route.kind === 'directory') {
-    // read once and used twice, for its routes and for its index: reading it
-    // again per half is the cost the runtime's own walk is careful to pay only
-    // once, in the comment that says both halves come from one `readdir`
-    const inside = readRoutes(route.path);
-    if (!inside) {
-      throw new CLIError(`Command directory not found: ${escapeControls(route.path)}`);
-    }
-
-    warnManifest(inside, diagnostics);
-
-    // the directory is described in its *parent's* file, under its own name --
-    // its own file describes what is inside it
-    return {
-      commands: inside.routes.map((child) =>
-        resolve(child, manifestName(inside), diagnostics, facts)
-      ),
-      ...described(
-        route,
-        inside.index
-          ? read(
-              inside.index,
-              walkedBy(route, file, true),
-              diagnostics,
-              facts,
-              route.desc !== undefined,
-              inside.routes.length > 0
-            )
-          : {}
-      ),
-      kind: route.kind,
-      module: inside.index,
-      name: route.name,
-    };
+    return resolveDirectory(route, () => walkedBy(route, file, true), diagnostics, facts);
   }
 
   // a package describes itself in its `package.json`, and that is the
@@ -411,6 +380,63 @@ function resolve(
 }
 
 /**
+ * Resolves a directory route into the one command it is: its routes are its
+ * subcommands and its `index` module, if it has one, is the command.
+ *
+ * Asked by the walk, and by a schema key whose string value is a directory
+ * (`commands: { db: './commands/db' }`, SIG-1487), which the runtime walks
+ * the same way.
+ *
+ * @param route - The directory.
+ * @param routedBy - How its `index` module is reached, asked with the module.
+ * @param diagnostics - Where to report.
+ * @param facts - Whether to read modules.
+ * @returns The command.
+ * @throws If it is not a directory, or two routes in it claim one name.
+ */
+export function resolveDirectory(
+  route: Route,
+  routedBy: (index: string) => RoutedBy | undefined,
+  diagnostics: Diagnostic[],
+  facts = true
+): ResolvedCommand {
+  // read once and used twice, for its routes and for its index: reading it
+  // again per half is the cost the runtime's own walk is careful to pay only
+  // once, in the comment that says both halves come from one `readdir`
+  const inside = readRoutes(route.path);
+  if (!inside) {
+    throw new CLIError(`Command directory not found: ${escapeControls(route.path)}`);
+  }
+
+  warnManifest(inside, diagnostics);
+
+  // the directory is described in its *parent's* file, under its own name --
+  // its own file describes what is inside it
+  return {
+    commands: inside.routes.map((child) =>
+      resolve(child, manifestName(inside), diagnostics, facts)
+    ),
+    ...described(
+      route,
+      inside.index
+        ? read(
+            inside.index,
+            routedBy(inside.index),
+            diagnostics,
+            facts,
+            route.desc !== undefined,
+            // a key's name string may carry aliases, and the runtime says the name
+            inside.routes.length > 0 ? parseName(route.name).name : undefined
+          )
+        : {}
+    ),
+    kind: route.kind,
+    module: inside.index,
+    name: route.name,
+  };
+}
+
+/**
  * Reads one module for what it says about itself.
  *
  * @param file - The module.
@@ -424,18 +450,19 @@ function resolve(
  *   `desc` and `hidden` would have shown -- the rule `moduleFacts()` in
  *   `discover.ts` follows for a placeholder with a `desc`. What it declares
  *   that cannot route is said either way.
- * @param hasSubcommands - Whether the module is the `index` of a directory with
- *   routes beside it, which its `passthrough` contradicts (SIG-1489). Said as
- *   the runtime says it, since a built app can only report it as a crash.
+ * @param withRoutes - The command's name, where the module is the `index` of a
+ *   directory with routes beside it, which its `passthrough` contradicts
+ *   (SIG-1489). Said as the runtime says it, since a built app can only report
+ *   it as a crash.
  * @returns Its facts, or nothing when reading is off.
  */
 function read(
   file: string,
-  routedBy: RoutedBy,
+  routedBy: RoutedBy | undefined,
   diagnostics: Diagnostic[],
   facts: boolean,
   entryDescribed: boolean,
-  hasSubcommands = false
+  withRoutes?: string
 ): CommandFacts {
   if (!facts) {
     return {};
@@ -452,12 +479,12 @@ function read(
   }
   diagnostics.push(...extracted.routing);
 
-  if (hasSubcommands && extracted.object) {
+  if (withRoutes !== undefined && extracted.object) {
     const { declared, replaced } = spellingIn(parsed, extracted.object, 'passthrough', true);
     if (declared && !replaced && literalBoolean(declared.value) === true) {
       diagnostics.push({
         ...locate(parsed, declared.start),
-        message: passthroughConflictMessage('commands', routedBy.manifest?.key ?? routedBy.name),
+        message: passthroughConflictMessage('commands', withRoutes),
         severity: 'error',
       });
     }
