@@ -333,7 +333,8 @@ export function mentions(parsed: ParsedModule, name: string): number {
  * holds nothing to write to. What `Object.values()` and `Object.entries()` return
  * holds the members themselves, so a loop over them, or over the name, may write to
  * them, and so may a list's method that is not known to only read, since it hands
- * them to a callback or returns them.
+ * them to a callback or returns them. A list or an object literal it is put in
+ * is judged as it is. The runtime's own `command()` and `main()` only read.
  *
  * @param parsed - The module.
  * @param name - The name.
@@ -367,12 +368,15 @@ export function mayWriteTo(
     node.callee.property.type === 'Identifier'
       ? node.callee.property.name
       : undefined;
+  const identity = importBindings(parsed, RUNTIME, 'command');
+  const mains = importBindings(parsed, RUNTIME, 'main');
   // a list of its members, or the thing itself handed back
   const listed = (node: Node): boolean => {
     const bare = unwrapShallow(node as Expression);
     return (
       bare.type === 'CallExpression' &&
-      /^(entries|freeze|values)$/.test(objectMethod(bare) ?? '') &&
+      (/^(entries|freeze|values)$/.test(objectMethod(bare) ?? '') ||
+        calleeName(bare.callee, identity) !== undefined) &&
       bare.arguments.some(handsOn)
     );
   };
@@ -410,6 +414,11 @@ export function mayWriteTo(
     if (bare.type === 'ArrayExpression') {
       return bare.elements.some(handsOn);
     }
+    if (bare.type === 'ObjectExpression') {
+      return bare.properties.some((member) =>
+        member.type === 'SpreadElement' ? handsOn(member) : shares(member.value)
+      );
+    }
     if (listed(bare)) {
       return true;
     }
@@ -439,7 +448,7 @@ export function mayWriteTo(
 
   walk(parsed.program, (node) => {
     if (node.type === 'AssignmentExpression') {
-      found ||= targets(node.left);
+      found ||= targets(node.left) || shares(node.right);
     } else if (node.type === 'ForOfStatement') {
       found ||= targets(node.left) || shares(node.right);
     } else if (node.type === 'ForInStatement') {
@@ -473,10 +482,12 @@ export function mayWriteTo(
         shares(callee.object) &&
         declaredAs(callee.object)?.type !== 'ObjectExpression';
       const reads =
-        callee.type === 'MemberExpression' &&
-        callee.object.type === 'Identifier' &&
-        (callee.object.name === 'console' ||
-          /^(entries|freeze|hasOwn|keys|values)$/.test(objectMethod(node) ?? ''));
+        calleeName(callee, identity) !== undefined ||
+        calleeName(callee, mains) !== undefined ||
+        (callee.type === 'MemberExpression' &&
+          callee.object.type === 'Identifier' &&
+          (callee.object.name === 'console' ||
+            /^(entries|freeze|hasOwn|keys|values)$/.test(objectMethod(node) ?? '')));
       found ||=
         (ofList && !/^(includes|indexOf|join|keys|lastIndexOf|toString)$/.test(method)) ||
         (!reads && node.arguments.some(handsOn));

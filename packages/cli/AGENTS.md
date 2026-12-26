@@ -639,7 +639,10 @@ makes it testable with a fixture directory and no bundler at all.
   to a function is a write as the whole is, unless it is written down as a string,
   a number or a function. A loop over it, or over its `Object.values()` or
   `Object.entries()`, and a list's method that takes a callback are writes too,
-  whatever the loop or the callback does. A condition or a `||`/`??`, whether
+  whatever the loop or the callback does. So is putting it in an object or a list
+  that is handed on or written to, and assigning it to another name or property;
+  `command()` and `main()` of the runtime only read. What a function returns, and
+  what another module does to an exported one, is not followed. A condition or a `||`/`??`, whether
   it is the whole `commands`, an entry, a spread or a `const`, is judged branch
   by branch, and the left of `&&` brings nothing. A spread into a map or a list that
   cannot be followed is warned of too. A `commands`

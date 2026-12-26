@@ -1258,6 +1258,12 @@ ${end}`,
       either: `${map}const c = process.env.UP ? commands.up : commands.down;\nc.path = '../x.js';\n`,
       keys: `${map}for (const k in commands) commands[k].path = '../x.js';\n`,
       spread: `import register from '../made.js';\n${list}register(...commands);\n`,
+      wrapped: `import register from '../made.js';\n${map}register({ commands });\n`,
+      nested: `import register from '../made.js';\n${map}register({ a: [{ ...commands }] });\n`,
+      copied: `${map}const copy = { ...commands };\ncopy.up.path = '../x.js';\n`,
+      boxed: `${map}const box = { c: commands };\nbox.c.up.path = '../x.js';\n`,
+      assigned: `${map}let alias;\nalias = commands;\nalias.up = '../x.js';\n`,
+      shared: `${map}globalThis.sigilTestCommands = commands;\n`,
       made: `${map}class Patch { constructor(c) { c.up.path = '../x.js'; } }\nnew Patch(commands);\n`,
     };
     const reads = {
@@ -1265,6 +1271,12 @@ ${end}`,
       shown: `${map}console.log(Object.entries(commands), Object.values(commands).length);\n`,
       asked: `${list}console.log(commands.includes(1), commands.indexOf(2), commands.length);\n`,
       ran: `const commands = { up: { run() {} } };\nexport const go = () => commands.up.run();\n`,
+    };
+    // each with an export of its own
+    const wholes = {
+      identity: `import { command } from '@ttylabs/sigil';\n${map}export default command({ commands });\n`,
+      schema: `import { command } from '@ttylabs/sigil';\n${map}const schema = { desc: 'x', commands };\nexport default command(schema);\n`,
+      other: `import { main } from '@ttylabs/sigil';\n${map}export const go = () => main({ schema: { commands } });\n${end}`,
     };
     const app = moduleApp('sigil-build-command-loops-', {
       'index.ts': tree,
@@ -1274,6 +1286,9 @@ ${end}`,
           `commands/${name}.js`,
           `${text}${end}`,
         ])
+      ),
+      ...Object.fromEntries(
+        Object.entries(wholes).map(([name, text]) => [`commands/${name}.js`, text])
       ),
     });
 
