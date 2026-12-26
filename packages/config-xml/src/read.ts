@@ -62,7 +62,8 @@ import { __ } from '@ttylabs/sigil/i18n';
 /** What a read needs to know that the document cannot say. */
 export interface ReadShape {
   /**
-   * The dotted paths a schema declared `multiple`.
+   * The paths a schema declared `multiple`, each as `pathKey()` of its
+   * segments: an element called `a.b` is one segment, and a setting `a.b` is two.
    *
    * Which is the one thing the mapping cannot infer, and leaving it out is a
    * **real app failing to start**: an XML list of one occurrence is a scalar,
@@ -89,6 +90,17 @@ export interface ReadShape {
   readonly what: string;
 }
 
+/**
+ * What a path is looked up by. Not the dotted spelling, which one element or
+ * attribute name can imitate.
+ *
+ * @param at - The path, as segments.
+ * @returns The key.
+ */
+export function pathKey(at: readonly string[]): string {
+  return JSON.stringify(at);
+}
+
 /** Where a refusal happened, as far as the parser can say. */
 function at(node: XmlNode, what: string): string {
   const line = node.lineNumber ?? undefined;
@@ -105,8 +117,8 @@ function at(node: XmlNode, what: string): string {
  * empty string -- those are the same bytes, so the format cannot hold both and
  * the one it holds is the one a round trip needs.
  */
-function wrap(value: unknown, path: string, shape: ReadShape): unknown {
-  if (!shape.multiple.has(path)) {
+function wrap(value: unknown, at: readonly string[], shape: ReadShape): unknown {
+  if (!shape.multiple.has(pathKey(at))) {
     return value;
   }
   if (Array.isArray(value)) {
@@ -143,12 +155,12 @@ function put(out: Record<string, unknown>, name: string, value: unknown): void {
  * Reads an element's value.
  *
  * @param el - The element.
- * @param path - Its dotted path, empty at the root.
+ * @param path - Its path as segments, empty at the root.
  * @param shape - What the document cannot say.
  * @returns The value.
  * @throws If the document has two answers for one setting, or mixed content.
  */
-export function readElement(el: XmlNode, path: string, shape: ReadShape): unknown {
+export function readElement(el: XmlNode, path: readonly string[], shape: ReadShape): unknown {
   const attrs = settingAttrs(el);
   const children = elementChildren(el);
   const text = ownText(el);
@@ -203,7 +215,7 @@ export function readElement(el: XmlNode, path: string, shape: ReadShape): unknow
       );
     }
     from[name] = 'attribute';
-    put(out, name, wrap((attr.value ?? '').trim(), path === '' ? name : `${path}.${name}`, shape));
+    put(out, name, wrap((attr.value ?? '').trim(), [...path, name], shape));
   }
 
   // grouped by name in document order, so that a repeat is an array at the
@@ -251,7 +263,7 @@ export function readElement(el: XmlNode, path: string, shape: ReadShape): unknow
     }
     from[name] = 'element';
 
-    const here = path === '' ? name : `${path}.${name}`;
+    const here = [...path, name];
     const values = nodes.map((node) => readElement(node, here, shape));
 
     put(out, name, nodes.length > 1 ? values : wrap(values[0], here, shape));
@@ -288,7 +300,7 @@ export function readDocument(root: XmlNode, shape: ReadShape): Record<string, un
     }
   }
 
-  const value = readElement(root, '', shape);
+  const value = readElement(root, [], shape);
 
   if (!isRecord(value)) {
     throw new CLIError(__`${shape.what} must hold an object`);

@@ -3354,6 +3354,15 @@ it.
   already fell back to the default through the same comparison. `Number.isFinite`
   makes it one question rather than two answers to it. Found by review, and the kind
   of asymmetry a guard acquires when it is written for the input somebody reported.
+  It stopped at `Infinity`, so a finite delay past the limit still ran flat out,
+  here and in the spinner, the clock's `tick`, the decrypt and the tooltip
+  (SIG-1480). All ask `fitsTimer()` from `@ttylabs/sigil/renderer` now, and each
+  does with such a value what it already did with a bad one: the default, or for
+  the tooltip's `delay` the refusal. A frame set's own `interval` is held to the
+  same rule. `tasks()` draws a spinner too, so both ask `spinnerInterval()`, and
+  a task's retry `delay` is refused like the tooltip's. A decrypt's `jumble` and
+  `reveal` are durations and not delays, so they may be longer than a timer. A
+  toast's `timeout: Infinity` still starts no timer.
 - **No timer when nothing is revealing.** The last chunk schedules nothing, so a
   finished typewriter holds no timer, and a reveal that cannot animate starts none
   at all. **The timer is unref'd**, because a program that has finished should exit
@@ -5490,7 +5499,7 @@ the half a list and a highlight need.
 
   Every value a **field** collects goes through it, **including a declared
   choice**, and for one commit
-  it did not: the choices branch spelled a choice with `tokenOf()` and offered it
+  it did not: the choices branch spelled a choice with a function of its own and offered it
   unchecked, so a `yesno` argument declaring `choices: [true, false]` was offered
   as `true` and `transformValue('true', 'yesno')` throws -- the palette agreeing
   to a value the parse then refused, which is the one divergence the whole design
@@ -5506,15 +5515,14 @@ the half a list and a highlight need.
   a universal claim about a function with four callers, falsified by reading the
   fourth.
 
-  Two things came out of that. `tokenOf()` is **type-aware** -- a `yesno` boolean
+  Two things came out of that. `choiceToken()` is **type-aware** -- a `yesno` boolean
   is `yes`/`no`, because that is the vocabulary the type takes -- and
   `offeredChoices()` leaves out a choice the check refuses rather than offering
   it. Hiding one is the smaller loss; where it hides them all, `select()` rejects
   by name, which is the right answer for a declaration with no value argv can
-  reach. A `date` or a `json` declaration with `choices` is exactly that, because
-  `assertChoices()` compares a `Date` and an object by **identity** -- which is
-  true of a command line too, and is one of the parser's oddities this inherits on
-  purpose rather than papers over.
+  reach, such as a string choice on an `int`. A `date` or a `json` choice is
+  reached by its ISO or JSON spelling, `choiceToken()`, and compared by value,
+  `sameValue()`, as the parser does (SIG-1463).
 
 - **A positional value the parser would read as an option is refused, and that is
   the parser's property surfaced rather than a rule this invents.**
@@ -6174,6 +6182,8 @@ ticket's three questions are answered here.
   -- an entry holding the separator, an empty entry, space around an entry, a
   pattern that does not take `', '` -- the prompt rejects with a `PromptError`
   rather than showing a list the first Enter would change.
+- **The settled line is `joinList()`'s too (SIG-1478)**, as the field and the default hint
+  are: joined with `', '` it read as a different list under another separator.
 - **No quoting, no escape.** An entry cannot contain its own separator. A caller who
   needs one picks another separator; quoting rules are a parser in a text field.
 - **A paste is `pastedLine()`'s**: line breaks become spaces, so a block pasted one
@@ -12218,6 +12228,9 @@ exported beside them as pure functions.
   and leaving every file but a rename to the agreeing split lost the names of two
   different binaries and of prefixes like `a/x/` and `b/y/` (round 3). The names
   are read once the header is, because those lines come after `diff --git`.
+  Choosing the split is linear in the line (SIG-1486): a space is judged from
+  what one pass over the line found, never by building its two halves, which
+  was quadratic on a line of many spaces.
   `diffView()` draws none of them, not even their names, so its output for
   any patch is what it was. This changes what `parsePatch()` returns for a patch
   of nothing but a binary file, from `[]` to one file, and it was taken knowingly:
@@ -14197,6 +14210,27 @@ is recorded in that directory's file.
   `sigil reference` writes at the top of every page it gives a file of its own, so
   the renderer the ticket names as a consumer would have drawn each of them with a
   heading reading `description: ...`. A `---` that never closes is markdown.
+- **A block is front matter only when it opens with a key (SIG-1484).** Without a
+  YAML parser, two rules with prose between them looked the same, and the prose
+  was dropped. The first line inside that is neither blank nor a comment (`#`)
+  must be `key:` followed by a space or the end of the line, at column 0, the key
+  holding no white space unless it is quoted. So a block with no such line --
+  empty, blank, or comments only -- is markdown: an empty one is two rules, and a
+  `#` line is a heading somebody wrote, so nothing is lost either way. The
+  errors are chosen to be that way round: front matter opening with a spaced bare
+  key (`last updated: x`) or a list is drawn, and prose whose first word ends in a
+  colon (`Note: x`) between two rules is still taken for front matter.
+- **A setext underline is never a lazy line, and a fence is one test (SIG-1485).**
+  `- foo`, `[^1]: foo` or `> foo` followed by `===` or `--` is a paragraph
+  `foo ===` in the container. A container hands its lines to `blocks()` with its
+  prefix off, where the lazy line looks like any underline, so the ones that would
+  read as one are recorded in a set of line indexes, passed down through nested
+  containers, and skipped by the paragraph's setext check. A `---` is still a
+  rule, which ends the container. As any lazy line does here, it stays in the
+  container even where no paragraph is open to continue (`- # a`, `===`), a
+  simplification this keeps. `openingFence()` is what both a fence and
+  `interrupts()` ask, so backticks whose info string holds a backtick end no
+  paragraph.
 - **Emphasis and links are CommonMark's own algorithm, because nothing else gets
   the edge cases right.** A recursive "find the closing `*`" is shorter and wrong
   in exactly the cases the ticket listed as edge cases: delimiter runs with their
@@ -19480,6 +19514,16 @@ duplicates, and each pair was compared before it was folded.
     `should import each subpath once` in `test/registry.test.ts` holds every
     entry to it, with `prompt`'s two imports of the input router -- on `main`
     already, in a file being rewritten elsewhere -- listed as the one exception.
+  - `finiteSize()` is `@ttylabs/sigil/element`'s, beside `noSize()`. A size that
+    is not finite is a size not given (SIG-1479): `Infinity` and `NaN` reached
+    `repeat()` or a style value and threw from a paint or a layout, naming no
+    option. `rule()`, the progress bar's `barWidth`, the outline's `width` and
+    `indent`, the calendar's `indent`, the toast's `width` and the debug
+    overlay's `height` ask it, and each then takes its default, which is what
+    `rule({ width: NaN })` and `barWidth: NaN` did already. `renderBar()` has no
+    default, and draws nothing. A pager's `rows: Infinity` means all of them and
+    does not ask. `note()`, `tree()` and `table()` do not ask yet and still
+    throw, and a finite size too large to allocate is not caught.
   - `decimalPlaces()` is the slider's own, defined in `slider.ts`, and `number()`
     imports it from there. No existing subpath both of them load has anything to
     do with numbers, and a new one for one function is the exception the root
@@ -20395,6 +20439,13 @@ is where a schema meets it.
   editor, which "Not done" below declines with a caller in hand, and with rows held `step()`
   already refuses to walk the history, so there is no Up left to give. Backspace is the one
   gesture the mistake needs. Ctrl-C clears all.
+- **A search's caret is read from the match the search made (SIG-1465).** `matchAt()` answers
+  an offset into the entry as written, and both finding an entry and placing the caret ask it:
+  a second lookup lowercased a case-sensitive search, counted U+0130 as the two code units it
+  is in lower case, and read the flattened line, where a space in the query matches a line
+  break. The caret can only be in the line being edited, so **a first match on a held row puts
+  it at the start of that line**, the nearest place to it, where Backspace joins upwards.
+  Backspace in the query takes a whole grapheme, by `deleteBefore()` as the fields do.
 - **Ctrl-R with nothing to match puts the line back.** An empty query, or one nothing
   matches, ended by Enter or any other key is `cancelSearch()` and not an accept: there
   is no entry to take, and accepting one read `undefined` out of the history and threw

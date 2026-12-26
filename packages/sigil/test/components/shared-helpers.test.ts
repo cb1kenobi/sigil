@@ -28,8 +28,8 @@ import {
 import { decimalPlaces } from '../../src/components/slider.js';
 import { DIGIT_COLUMNS } from '../../src/components/table.js';
 import { TREE_FIXED } from '../../src/components/tree.js';
-import { noSize, renderToString, text } from '../../src/element/index.js';
-import { MAX_TIMER_DELAY } from '../../src/renderer/index.js';
+import { finiteSize, noSize, renderToString, text } from '../../src/element/index.js';
+import { fitsTimer, MAX_TIMER_DELAY } from '../../src/renderer/index.js';
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -284,6 +284,8 @@ describe('the shared constants', () => {
     expect(MAX_TIMER_DELAY).toBe(2147483647);
     expect(DIGIT_COLUMNS).toBe(9);
     expect(noSize()).toEqual({ height: 0, width: 0 });
+    expect([finiteSize(3), finiteSize(Infinity)]).toEqual([3, undefined]);
+    expect([fitsTimer(MAX_TIMER_DELAY), fitsTimer(MAX_TIMER_DELAY + 1)]).toEqual([true, false]);
     expect(TREE_FIXED).toEqual({ 'flex-shrink': 0, 'white-space': 'nowrap' });
   });
 
@@ -322,6 +324,8 @@ describe('one definition of each', () => {
     ['the percentage a bar shows', /Math\.floor\(whole \/ /],
     ['how many columns a digit sorts', /\bDIGIT(?:S|_COLUMNS)\b\s*=/],
     ['a raw element that takes no room', /function noSize\b/],
+    ['a size that is not finite', /function finiteSize\b/],
+    ['whether a timer can wait it', /function fitsTimer\b/],
     ['a run of a tree drawn at its own width', /\b(?:TREE_)?FIXED\b\s*(?::[^=]*)?=/],
     // `tokenClasses()` in `token.ts`; the prompt's layer and the text area's wrote it
     // out beside the code view's until SIG-597

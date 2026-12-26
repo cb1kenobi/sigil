@@ -847,6 +847,11 @@ toolchain's one reader.
   normal` did and `font-weight: bold` did not, so a `bold` left an earlier `dim`
   standing. Same rule as `border` and `flex-flow`, and the same bug in a third
   place.
+- **`flex` is CSS's grammar, but a third number is a basis in cells
+  (SIG-1470).** CSS wants a unit there; a bare number is cells everywhere else
+  here. The two factors sit together and the basis goes on either side, so
+  `1 auto 1` is refused as CSS refuses it, and no part is dropped: `0 0 10` was
+  read as a basis of `0`.
 - **`none` parses only where "no limit" is a thing to say.** Accepting it on all
   fourteen length properties made `width: none` and `margin: none` parse and then
   behave as `auto` or as zero -- not CSS, and not what the author meant.
