@@ -670,6 +670,47 @@ export default { commands: { up } };\n`
     expect(result.stdout).toBe('up\n');
   }, 60_000);
 
+  it('should read a map or a list of commands held in a const as the inline one (SIG-1529)', async () => {
+    // the built app crashed and the build said nothing
+    const app = moduleApp('sigil-build-const-commands-', {
+      'index.ts': `export default {
+  name: 'index-commands',
+  baseDir: import.meta.dirname,
+  commands: { tree: './commands' },
+};\n`,
+      'more/up.js': 'export default { run() {} };\n',
+      'commands/map.js': 'const m = { up: "../more/up.js" };\nexport default { commands: m };\n',
+      'commands/list.js': 'const l = ["../more/up.js"];\nexport default { commands: [...l] };\n',
+      'commands/entry.js':
+        'const up = { path: "../more/up.js" };\nexport default { commands: { up } };\n',
+      'commands/changed.js':
+        'const commands = {};\ncommands.up = "../more/up.js";\nexport default { commands };\n',
+      'commands/imported.js':
+        "import made from '../made.js';\nexport default { commands: made };\n",
+      'made.js': 'export default { a: { run() {} } };\n',
+    });
+
+    for (const command of [
+      ['check', app],
+      ['build', app, '--out', out],
+    ]) {
+      const { err } = await sigil(...command);
+      for (const file of ['map.js', 'list.js', 'entry.js']) {
+        expect(err).toMatch(
+          new RegExp(`${file.replace('.', '\\.')}:1:\\d+: error: .*the path "../more/up.js"`)
+        );
+      }
+      for (const file of ['changed.js', 'imported.js']) {
+        expect(err).toMatch(
+          new RegExp(`${file.replace('.', '\\.')}:\\d+:\\d+: warning: .*computes a path`)
+        );
+      }
+      expect(err.match(/computes a path/g)).toHaveLength(2);
+      expect(process.exitCode).toBe(1);
+      process.exitCode = 0;
+    }
+  }, 60_000);
+
   it('should warn of a computed path in a command module, which a built app may not follow', async () => {
     // SIG-1515. The build said nothing, and the built app crashed on the command
     const app = moduleApp('sigil-build-computed-paths-', {
@@ -717,12 +758,14 @@ await main({ schema, argv: process.argv.slice(2) });\n`
         ['templated.js', 3, 'commands'],
         ['joined.js', 3, 'commands'],
         ['pathed.js', 2, 'path'],
+        // a list the build cannot follow may hold one (SIG-1529)
+        ['listed.js', 2, 'commands'],
       ] as const) {
         expect(err).toContain(`${displayPath(join('src', 'commands', file))}:${line}:`);
         expect(err).toContain(`computes a path in "${key}"`);
       }
-      expect(err.match(/computes a path/g)).toHaveLength(4);
-      expect(err).toContain('4 warnings');
+      expect(err.match(/computes a path/g)).toHaveLength(5);
+      expect(err).toContain('5 warnings');
       expect(process.exitCode).toBeFalsy();
     }
 
@@ -799,6 +842,76 @@ await main({ schema, argv: process.argv.slice(2) });\n`
       }
       expect(err).toContain('11 errors');
       expect(process.exitCode).toBe(1);
+    }
+  }, 60_000);
+
+  it('should refuse passthrough beside anything the runtime refuses it beside, across the object and its module', async () => {
+    // SIG-1530. The build warned that `args` were left out, built, and the built
+    // app ran what the app refuses from source
+    const passes = 'export default { passthrough: true, run() {} };\n';
+    const app = moduleApp('sigil-build-passthrough-keys-', {
+      'index.ts': `export default {
+  name: 'index-commands',
+  baseDir: import.meta.dirname,
+  commands: {
+    args: { path: './passes.js', args: ['<x>'] },
+    opts: { path: './passes.js', options: { '-y': 'y' } },
+    fmt: { path: './passes.js', format: ['json'] },
+    'named <x>': './passes.js',
+    spelled: { name: 'spelled <x>', path: './passes.js' },
+    own: { passthrough: true, path: './takes.js' },
+    both: { passthrough: true, args: ['<x>'], path: './plain.js' },
+    inline: { passthrough: true, name: 'inline <x>', path: './plain.js' },
+  },
+};\n`,
+      'passes.js': passes,
+      'plain.js': 'export default { run() {} };\n',
+      'takes.js': "export default { args: ['<y>'], options: { '-y': 'y' }, run() {} };\n",
+    });
+    writeFileSync(
+      join(app, 'dev.js'),
+      `import { main } from '@ttylabs/sigil';
+import schema from './src/index.ts';
+// one command at a time, since a pair on the object alone refuses the whole schema
+const [name] = process.argv.slice(2);
+await main({ schema: { ...schema, commands: { [name]: schema.commands[name] } }, argv: [name.split(' ')[0]] });\n`
+    );
+
+    const refused = [
+      ['args', 'args'],
+      ['opts', 'options'],
+      ['fmt', 'format'],
+      ['named', 'args'],
+      ['spelled', 'args'],
+      ['own', 'args'],
+      ['own', 'options'],
+      ['both', 'args'],
+    ] as const;
+    for (const command of [
+      ['check', app],
+      ['build', app, '--out', out],
+    ]) {
+      process.exitCode = 0;
+      const { err } = await sigil(...command);
+      for (const [name, key] of refused) {
+        expect(err).toContain(`Cannot combine "passthrough" with "${key}" in the "${name}"`);
+      }
+      expect(err).toContain('Cannot combine "passthrough" with inline arguments in the "inline"');
+      // an error for it is all that is said of it
+      expect(err).not.toContain('SIG-320');
+      expect(err).toContain('9 errors');
+      expect(process.exitCode).toBe(1);
+    }
+
+    // and from source the same words
+    for (const name of ['args', 'opts', 'fmt', 'named', 'spelled']) {
+      const result = spawnSync(
+        process.execPath,
+        ['dev.js', name === 'named' ? 'named <x>' : name],
+        { cwd: app, encoding: 'utf-8' }
+      );
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(`in the "${name}" command`);
     }
   }, 60_000);
 

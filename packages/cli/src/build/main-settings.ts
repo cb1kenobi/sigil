@@ -315,6 +315,33 @@ export function mentions(parsed: ParsedModule, name: string): number {
 }
 
 /**
+ * How many of those mentions use the name as a binding, rather than as the name
+ * of a property: `{ m }` is one, and neither `{ m: 1 }` nor `x.m` is any.
+ *
+ * @param parsed - The module.
+ * @param name - The name.
+ * @returns The count.
+ */
+export function bindingMentions(parsed: ParsedModule, name: string): number {
+  let count = mentions(parsed, name);
+
+  walk(parsed.program, (node) => {
+    const key =
+      node.type === 'Property' && !node.computed
+        ? node.key
+        : node.type === 'MemberExpression' && !node.computed
+          ? node.property
+          : undefined;
+    if (key?.type === 'Identifier' && key.name === name) {
+      count--;
+    }
+    return true;
+  });
+
+  return count;
+}
+
+/**
  * The runners an app calls `main()` from that the build never bundles.
  *
  * @param app - The app.

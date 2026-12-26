@@ -57,6 +57,7 @@ import {
   propertyKey,
   unwrapShallow,
 } from './literals.ts';
+import { bindingMentions } from './main-settings.ts';
 import { locate, parseModule, type ParsedModule } from './parse-module.ts';
 import { CLIError } from '@ttylabs/sigil';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
@@ -64,6 +65,7 @@ import {
   type DirectoryRoutes,
   MANIFEST_FILES,
   parseName,
+  PASSTHROUGH_CONFLICTS,
   passthroughConflictMessage,
   readPackage,
   readRoutes,
@@ -455,7 +457,10 @@ export function resolveDirectory(
               // a `passthrough` beside routes is said by the caller, of the
               // object that declares it
               beside: {
-                commands: inside.routes.length > 0 || beside.commands,
+                declares: new Set([
+                  ...(beside.declares ?? []),
+                  ...(inside.routes.length ? (['commands'] as const) : []),
+                ]),
                 passthrough: inside.routes.length ? undefined : beside.passthrough,
               },
             }
@@ -510,11 +515,7 @@ export function refuseRelativePaths(
   const refuse = (at: Expression, key: 'commands' | 'path') => {
     const path = stringOf(at);
     if (path === undefined && computesPath(parsed, at, key)) {
-      diagnostics.push({
-        ...locate(parsed, at.start),
-        message: `the "${escapeControls(name)}" command's ${walked ? 'index module' : 'module'} computes a path in "${key}", which the build cannot read; from source a relative one is relative to the module, and a built app has no file there, so the command works built only if the path is absolute and the file is where the app runs; declare the command with a "load" that imports its module to be sure`,
-        severity: 'warning',
-      });
+      computed(at, key);
     }
     if (path !== undefined && !isAbsolute(path)) {
       // a package is never walked, so only a `load` can stand in for its path
@@ -531,6 +532,37 @@ export function refuseRelativePaths(
     }
   };
 
+  // a value held in a `const` of the module is read as one written where it is
+  // used (SIG-1529). One named anywhere else too may be changed there, which is
+  // said, and what it is written as is read all the same
+  const followed = new Set<Expression>();
+  const held = (value: Expression): Expression => {
+    const node = unwrapShallow(value);
+    if (node.type !== 'Identifier') {
+      return value;
+    }
+    const init = constInit(parsed, node.name);
+    if (!init || followed.has(init)) {
+      return value;
+    }
+    const inner = unwrapShallow(init);
+    if (inner.type !== 'ArrayExpression' && inner.type !== 'Identifier' && !objectLiteral(inner)) {
+      return value;
+    }
+    followed.add(init);
+    if (bindingMentions(parsed, node.name) > 2) {
+      computed(node, 'commands');
+    }
+    return held(init);
+  };
+  const computed = (at: Expression, key: 'commands' | 'path') => {
+    diagnostics.push({
+      ...locate(parsed, at.start),
+      message: `the "${escapeControls(name)}" command's ${walked ? 'index module' : 'module'} computes a path in "${key}", which the build cannot read; from source a relative one is relative to the module, and a built app has no file there, so the command works built only if the path is absolute and the file is where the app runs; declare the command with a "load" that imports its module to be sure`,
+      severity: 'warning',
+    });
+  };
+
   const command = (declared: ObjectExpression) => {
     const path = lastPlain(declared, 'path', resolver);
     if (path) {
@@ -539,7 +571,7 @@ export function refuseRelativePaths(
     commands(declared, false);
   };
   const entry = (value: Expression, listed: boolean) => {
-    const declared = objectLiteral(value);
+    const declared = objectLiteral(held(value));
     if (declared) {
       command(declared);
       return;
@@ -558,7 +590,8 @@ export function refuseRelativePaths(
       return;
     }
 
-    const value = property.value as Expression;
+    const written = property.value as Expression;
+    const value = held(written);
     const map = objectLiteral(value);
     if (map) {
       // the last spelling of a key is the one the object holds
@@ -573,14 +606,32 @@ export function refuseRelativePaths(
       for (const member of held.values()) {
         entry(member, false);
       }
-    } else if (value.type === 'ArrayExpression') {
-      for (const element of value.elements) {
+    } else if (unwrapShallow(value).type === 'ArrayExpression') {
+      const list = unwrapShallow(value) as Extract<Expression, { type: 'ArrayExpression' }>;
+      for (const element of list.elements) {
         if (element && element.type !== 'SpreadElement') {
           entry(element, listed);
+        } else if (element) {
+          const spread = unwrapShallow(held(element.argument));
+          if (spread.type === 'ArrayExpression') {
+            for (const each of spread.elements) {
+              if (each && each.type !== 'SpreadElement') {
+                entry(each, listed);
+              }
+            }
+          }
         }
       }
-    } else {
+    } else if (
+      stringOf(value) !== undefined ||
+      isUndefined(value) ||
+      literalType(value) !== undefined ||
+      computesPath(parsed, value, 'commands')
+    ) {
       entry(value, listed);
+    } else {
+      // a map or a list this cannot follow may hold any path
+      computed(value, 'commands');
     }
   };
 
@@ -711,20 +762,20 @@ export function declaresValue(
 
 /** What an object that names a module declares, which the module is merged over. */
 export interface Placeholder {
-  /** Whether there are subcommands beside the module's own. */
-  readonly commands?: boolean;
+  /** What it has that `passthrough` is refused beside, its subcommands among them. */
+  readonly declares?: ReadonlySet<(typeof PASSTHROUGH_CONFLICTS)[number]>;
   /** Its `passthrough`, which applies where the module declares none. */
   readonly passthrough?: boolean;
 }
 
 /**
- * Refuses `passthrough` beside `commands` where one of them is a command
- * module's (SIG-1489, SIG-1516). Said as the runtime says it, since a built app
+ * Refuses `passthrough` beside `args`, `options`, `commands` or `format`
+ * where one of the two is a command module's (SIG-1489, SIG-1516, SIG-1530). Said as the runtime says it, since a built app
  * can only report it as a crash.
  *
  * The runtime merges the module over the object that names it: the module's
- * `passthrough` and `commands` win where it declares them, and the object's
- * apply where it does not. A pair that is the object's own is the caller's to
+ * own keys win where it declares them, and the object's apply where it does
+ * not. A pair that is the object's own is the caller's to
  * report, since the runtime refuses it before any module is loaded.
  *
  * @param parsed - The module.
@@ -752,20 +803,23 @@ export function refusePassthroughConflict(
     return;
   }
 
-  const commands = spellingIn(parsed, object, 'commands');
-  const spelled = commands.replaced ? undefined : commands.declared;
-  // a getter's value is whatever it returns, which may be `undefined`
-  const declared =
-    spelled?.kind === 'init' && declaresValue(parsed, spelled.value as Expression)
-      ? spelled
-      : undefined;
-  const at = own === true && (declared || beside.commands) ? passthrough.declared : declared;
-  if (at) {
-    diagnostics.push({
-      ...locate(parsed, at.start),
-      message: passthroughConflictMessage('commands', name),
-      severity: 'error',
-    });
+  for (const key of PASSTHROUGH_CONFLICTS) {
+    const spelling = spellingIn(parsed, object, key);
+    const spelled = spelling.replaced ? undefined : spelling.declared;
+    // a getter's value is whatever it returns, which may be `undefined`
+    const declared =
+      spelled?.kind === 'init' && declaresValue(parsed, spelled.value as Expression)
+        ? spelled
+        : undefined;
+    const at =
+      own === true && (declared || beside.declares?.has(key)) ? passthrough.declared : declared;
+    if (at) {
+      diagnostics.push({
+        ...locate(parsed, at.start),
+        message: passthroughConflictMessage(key, name),
+        severity: 'error',
+      });
+    }
   }
 }
 
