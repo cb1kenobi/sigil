@@ -93,6 +93,7 @@ import {
   descTypeMessage,
   hiddenTypeMessage,
   invalidAlias,
+  assertRouteName,
   moduleName,
   type PackageRoute,
   packageRouteName,
@@ -105,7 +106,7 @@ import {
 } from '@ttylabs/sigil/internal/routes';
 import { splitDiagnostic } from '@ttylabs/sigil/internal/toolchain';
 import { readFileSync, statSync } from 'node:fs';
-import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, extname, isAbsolute, join, parse, resolve } from 'node:path';
 import type { Expression, ObjectExpression, SpreadElement } from 'oxc-parser';
 
 /**
@@ -736,8 +737,15 @@ export function readAppCommands(app: DiscoveredApp): {
       );
     }
 
+    // the runtime takes a path to one file as one command named by the file
+    const target = resolve(schemaDir, asPath);
+    const commands: AppCommands =
+      !isDirectory(target) && resolveSpecifier(schemaDir, target) !== undefined
+        ? { commands: readFileCommand(target, declared.value, parsed, diagnostics), kind: 'inline' }
+        : { dir: target, kind: 'directory' };
+
     return {
-      commands: { dir: resolve(schemaDir, asPath), kind: 'directory' },
+      commands,
       diagnostics,
       found: true,
       root: false,
@@ -761,6 +769,47 @@ export function readAppCommands(app: DiscoveredApp): {
     found: true,
     root: false,
   };
+}
+
+/**
+ * Reads the schema's `commands` where it names one file, which is one command
+ * named by the file, as a key naming that file is.
+ *
+ * @param file - What the path resolves to.
+ * @param value - The path, to point at.
+ * @param parsed - The schema's module.
+ * @param diagnostics - Where to report.
+ * @returns The command, or none where no command may have the file's name.
+ */
+function readFileCommand(
+  file: string,
+  value: Expression,
+  parsed: ParsedModule,
+  diagnostics: Diagnostic[]
+): ResolvedCommand[] {
+  // as the runtime names it, which takes no other file: a declaration file is
+  // no module. A `.jsx` or `.tsx` one is warned about rather than refused
+  const stem = /\.[jt]sx$/.test(file) ? parse(file).name : moduleName(file);
+  try {
+    // a swapped or added extension is `readCommand()`'s to say
+    if (stem === undefined && isFile(file)) {
+      throw new CLIError(
+        `"commands" names "${displayPath(file)}", which the app refuses as a command module`
+      );
+    }
+    const name = assertRouteName(
+      stem ?? parse(file).name,
+      `the file "${escapeControls(displayPath(file))}"`
+    );
+    return [readCommand(name, value, dirname(parsed.file), parsed, diagnostics)];
+  } catch (err) {
+    diagnostics.push({
+      ...locate(parsed, value.start),
+      message: oneLine(err),
+      severity: 'error',
+    });
+    return [];
+  }
 }
 
 /**
@@ -860,11 +909,13 @@ function readCommand(
       return walked;
     }
 
-    const module = resolveSpecifier(from, asPath);
-    // the runtime adds no extension, and takes no file without one here. A file
-    // that is there under an extension of its own is not asked about
-    if (module !== undefined && !moduleName(dir) && !(isFile(dir) && extname(dir))) {
-      refuseExtensionless(name, asPath, module, { at: value, diagnostics, parsed });
+    // a path with no `./` is relative too, never a package
+    const module = resolveSpecifier(from, dir);
+    // the runtime takes the file that is written and no other
+    if (module !== undefined && !(isFile(dir) && extname(dir))) {
+      refuseGuessed(name, asPath, module, { at: value, diagnostics, parsed });
+    } else if (module !== undefined) {
+      warnUnloadable(name, asPath, module, 'string', { at: value, diagnostics, parsed });
     }
     return {
       commands: [],
@@ -935,12 +986,10 @@ function readCommand(
   }
   const beside: Placeholder = contradicts ? {} : { commands: subcommands, passthrough };
 
-  // a `path` naming a directory is that directory, or its package's entry, as
-  // the runtime reads it; a `load` is an `import()`, which is neither
-  const target =
-    specifier !== undefined && !loaded && (specifier.startsWith('.') || isAbsolute(specifier))
-      ? resolve(from, specifier)
-      : undefined;
+  // a `path` is relative whether or not it says `./`, and one naming a
+  // directory is that directory, or its package's entry, as the runtime reads
+  // it; a `load` is an `import()`, which is none of that
+  const target = specifier && !loaded ? resolve(from, specifier) : undefined;
   let pkg: PackageRoute | undefined;
   if (target !== undefined && isDirectory(target)) {
     try {
@@ -986,15 +1035,14 @@ function readCommand(
     }
   }
 
-  const module = pkg?.entryFile ?? (specifier ? resolveSpecifier(from, specifier) : undefined);
-  if (
-    target !== undefined &&
-    module !== undefined &&
-    !pkg &&
-    !isFile(target) &&
-    !moduleName(target)
-  ) {
-    refuseExtensionless(named, specifier!, module, { at: value, diagnostics, parsed });
+  const module =
+    pkg?.entryFile ?? (specifier ? resolveSpecifier(from, target ?? specifier) : undefined);
+  if (target !== undefined && module !== undefined && !pkg) {
+    if (isFile(target)) {
+      warnUnloadable(named, specifier!, module, 'object', { at: value, diagnostics, parsed });
+    } else {
+      refuseGuessed(named, specifier!, module, { at: value, diagnostics, parsed });
+    }
   }
   const facts = moduleFacts(
     module,
@@ -1057,15 +1105,15 @@ function isDirectory(path: string): boolean {
 }
 
 /**
- * Refuses a declared path with no extension that only the build could follow,
- * since the runtime adds none.
+ * Refuses a declared path that only the build could follow, since the runtime
+ * adds no extension and swaps none: `./data.js` is not `data.ts`.
  *
  * @param nameString - The command.
  * @param specifier - What was written.
  * @param module - The file the build found for it.
  * @param context - The schema's module, where to report, and the node to point at.
  */
-function refuseExtensionless(
+function refuseGuessed(
   nameString: string,
   specifier: string,
   module: string,
@@ -1073,11 +1121,52 @@ function refuseExtensionless(
 ): void {
   const { at, diagnostics, parsed } = context;
   const extension = extname(module);
+  const written = extname(specifier);
+  // found by adding an extension, or by swapping the one written
+  const swapped = !module.endsWith(basename(specifier) + extension);
+  const suggestion = swapped
+    ? specifier.slice(0, -written.length) + extension
+    : specifier + extension;
   diagnostics.push({
     ...locate(parsed, at.start),
-    message: `the "${escapeControls(commandName(nameString).name)}" command's path "${escapeControls(specifier)}" names no module when the app runs from source, which adds no extension; write the file's name${extension ? `, such as "${escapeControls(specifier + extension)}"` : ' with its extension'}`,
+    message: `the "${escapeControls(commandName(nameString).name)}" command's path "${escapeControls(specifier)}" names no module when the app runs from source, which ${swapped ? 'swaps' : 'adds'} no extension; write the file's name${extension ? `, such as "${escapeControls(suggestion)}"` : ' with its extension'}`,
     severity: 'error',
   });
+}
+
+/**
+ * Warns of a declared path to a `.jsx` or `.tsx` module, which the build
+ * compiles and nothing loads from source (SIG-1524). For `sigil check` alone:
+ * an app written in JSX may only ever be run built.
+ *
+ * @param nameString - The command.
+ * @param specifier - What was written.
+ * @param module - The file it names.
+ * @param context - The schema's module, where to report, and the node to point at.
+ */
+function warnUnloadable(
+  nameString: string,
+  specifier: string,
+  module: string,
+  written: 'object' | 'string',
+  context: { at: { start: number }; diagnostics: Diagnostic[]; parsed: ParsedModule }
+): void {
+  const { at, diagnostics, parsed } = context;
+  const extension = extname(module);
+  // the runtime refuses the extension of a string as it builds the schema, and
+  // imports an object's `path` only when its command loads
+  const effect =
+    written === 'string'
+      ? 'which the app refuses when it runs from source, every command of it included, so it runs only once built'
+      : 'which node cannot load when the app runs from source, so there the command does not work';
+  if (extension === '.jsx' || extension === '.tsx') {
+    diagnostics.push({
+      ...locate(parsed, at.start),
+      checkOnly: true,
+      message: `the "${escapeControls(commandName(nameString).name)}" command's path "${escapeControls(specifier)}" is a ${extension} module, ${effect}`,
+      severity: 'warning',
+    });
+  }
 }
 
 /**

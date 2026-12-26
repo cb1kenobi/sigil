@@ -369,6 +369,42 @@ export default { commands: { ...base, extra: ${JSON.stringify(join(app, 'src', '
     return app;
   }
 
+  /**
+   * Builds an app and runs it from source and built, expecting the same of both.
+   *
+   * @returns What each printed for the last invocation.
+   */
+  async function bothRun(
+    app: string,
+    cases: readonly (readonly [readonly string[], string | undefined])[]
+  ): Promise<string[]> {
+    writeFileSync(
+      join(app, 'dev.js'),
+      `import { main } from '@ttylabs/sigil';
+import schema from './src/index.ts';
+await main({ schema, argv: process.argv.slice(2) });\n`
+    );
+
+    const { err } = await sigil('build', app, '--out', out);
+    expect(process.exitCode, err).toBeFalsy();
+
+    let printed: string[] = [];
+    for (const [argv, stdout] of cases) {
+      printed = ['dev.js', join(out, 'index-commands.mjs')].map((script) => {
+        const result = spawnSync(process.execPath, [script, ...argv], {
+          cwd: app,
+          encoding: 'utf-8',
+        });
+        expect(result.status, `${script} ${argv.join(' ')}: ${result.stderr}`).toBe(0);
+        if (stdout !== undefined) {
+          expect(result.stdout).toBe(stdout);
+        }
+        return result.stdout;
+      });
+    }
+    return printed;
+  }
+
   it('should refuse a relative path in any command module the build reads', async () => {
     // SIG-1512. Only an `index` module was judged, so the rest built cleanly and
     // the built app crashed on the command each names
@@ -799,6 +835,125 @@ await main({ schema, argv: process.argv.slice(2) });\n`
     expect(err).toContain('the "other" command declares "down"');
     expect(err).toContain('3 errors');
     expect(process.exitCode).toBe(1);
+  }, 60_000);
+
+  it('should refuse a .js path to a .ts module, which the app cannot follow from source', async () => {
+    // SIG-1524. The build swapped the extension, and the app from source did not
+    const app = moduleApp('sigil-build-path-swap-', {
+      'index.ts': `export default {
+  name: 'index-commands',
+  baseDir: import.meta.dirname,
+  commands: {
+    data: './data.js',
+    other: { path: './data.js' },
+  },
+};\n`,
+      'data.ts': 'export default { run() {} };\n',
+    });
+
+    for (const command of [
+      ['build', app, '--out', out],
+      ['check', app],
+    ]) {
+      process.exitCode = 0;
+      const { err } = await sigil(...command);
+      const at = displayPath(join('src', 'index.ts'));
+      expect(err).toContain(`${at}:5:`);
+      expect(err).toContain(`${at}:6:`);
+      expect(err).toContain('the "data" command\'s path "./data.js" names no module');
+      expect(err).toContain('which swaps no extension');
+      expect(err).toContain('such as "./data.ts"');
+      expect(err).toContain('2 errors');
+      expect(process.exitCode).toBe(1);
+    }
+  }, 60_000);
+
+  it('should say in check alone that a .jsx or .tsx path loads only once built', async () => {
+    // SIG-1524. Nothing said it, and an app that only ever runs built is not wrong
+    const app = moduleApp('sigil-build-path-jsx-', {
+      'index.ts': `export default {
+  name: 'index-commands',
+  baseDir: import.meta.dirname,
+  commands: {
+    ui: './ui.jsx',
+    typed: { path: './typed.tsx' },
+    loaded: { load: () => import('./ui.jsx') },
+  },
+};\n`,
+      'ui.jsx': "export default { run() { console.log('ui'); } };\n",
+      'typed.tsx': "export default { run() { console.log('typed'); } };\n",
+    });
+
+    const checked = await sigil('check', app);
+    expect(process.exitCode).toBeFalsy();
+    const at = displayPath(join('src', 'index.ts'));
+    expect(checked.err).toContain(`${at}:5:`);
+    expect(checked.err).toContain(`${at}:6:`);
+    expect(checked.err).toContain(
+      'path "./ui.jsx" is a .jsx module, which the app refuses when it runs from source'
+    );
+    expect(checked.err).toContain('path "./typed.tsx" is a .tsx module, which node cannot load');
+    expect(checked.err).toContain('2 warnings');
+
+    const built = await sigil('build', app, '--out', out);
+    expect(built.err).not.toContain('cannot load');
+    expect(built.err).not.toContain('warning');
+    expect(process.exitCode).toBeFalsy();
+  }, 60_000);
+
+  it('should refuse a commands naming a declaration file, as the app does', async () => {
+    // SIG-1525. It built as a command called `one.d`, which the app from source refuses
+    const app = moduleApp('sigil-build-commands-declaration-', {
+      'index.ts':
+        "export default { name: 'index-commands', baseDir: import.meta.dirname, commands: './one.d.ts' };\n",
+      'one.d.ts': 'export default {};\n',
+    });
+
+    const { err } = await sigil('check', app);
+    expect(err).toContain('which the app refuses as a command module');
+    expect(process.exitCode).toBe(1);
+  }, 60_000);
+
+  it('should resolve a path with no ./ as the app does from source', async () => {
+    // SIG-1525. The build read it as a package's name and could not resolve it
+    const app = moduleApp('sigil-build-path-bare-', {
+      'index.ts': `export default {
+  name: 'index-commands',
+  baseDir: import.meta.dirname,
+  commands: {
+    db: { path: 'cmds/db' },
+    file: { path: 'cmds/one.js' },
+    keyed: 'cmds/one.js',
+    dir: 'cmds/db',
+  },
+};\n`,
+      'cmds/db/index.js': "export default { run() { console.log('db'); } };\n",
+      'cmds/one.js': "export default { run() { console.log('one'); } };\n",
+    });
+    await bothRun(app, [
+      [['db'], 'db\n'],
+      [['file'], 'one\n'],
+      [['keyed'], 'one\n'],
+      [['dir'], 'db\n'],
+    ]);
+  }, 60_000);
+
+  it('should build a commands that names one file as the command the app has', async () => {
+    // SIG-1525. The build took every string for a directory
+    const app = moduleApp('sigil-build-commands-file-', {
+      'index.ts': `export default {
+  name: 'index-commands',
+  baseDir: import.meta.dirname,
+  commands: './one.js',
+};\n`,
+      'one.js': "export default { desc: 'The one', run() { console.log('one'); } };\n",
+    });
+    const help = await bothRun(app, [
+      [['one'], 'one\n'],
+      [['one', '--help'], undefined],
+    ]);
+    expect(help[0]).toContain('The one');
+    expect(help[0]).toBe(help[1]);
   }, 60_000);
 
   it("should refuse an index module's passthrough beside a route, as from source", async () => {
