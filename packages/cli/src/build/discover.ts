@@ -802,7 +802,7 @@ export function readAppCommands(app: DiscoveredApp): {
     return { diagnostics, found: true, root: false };
   }
 
-  if (unreadable && hasRelativePaths(declared.value, resolver)) {
+  if (unreadable && hasRelativePaths(declared.value, parsed)) {
     diagnostics.push(unreadableBaseDir());
   }
 
@@ -1112,13 +1112,14 @@ function readUnnamed(
 }
 
 /**
- * Whether a `commands` value writes a relative path, anywhere in it.
+ * Whether a `commands` value writes a relative path, anywhere in it, through the
+ * spreads the build reads. One it cannot read may bring one, so it counts.
  *
  * @param value - The value.
- * @param resolve - The object literal a spread name holds.
- * @returns Whether it does.
+ * @param parsed - The module it is in.
+ * @returns Whether it does, or may.
  */
-function hasRelativePaths(value: Expression, resolve: ReturnType<typeof sealedResolver>): boolean {
+function hasRelativePaths(value: Expression, parsed: ParsedModule): boolean {
   const node = unwrapShallow(value);
   const asPath = literalString(node);
   if (asPath !== undefined) {
@@ -1128,16 +1129,16 @@ function hasRelativePaths(value: Expression, resolve: ReturnType<typeof sealedRe
   if (node.type === 'ArrayExpression') {
     return node.elements.some(
       (element) =>
-        element !== null && element.type !== 'SpreadElement' && isRelativeEntry(element, resolve)
+        element !== null && element.type !== 'SpreadElement' && isRelativeEntry(element, parsed)
     );
   }
 
   const object = objectLiteral(node);
   return (
     object !== undefined &&
-    flatten(object, resolve).some(
+    flatten(object, sealedResolver(parsed)).some(
       (property) =>
-        property.type !== 'SpreadElement' && isRelativeEntry(property.value as Expression, resolve)
+        property.type === 'SpreadElement' || isRelativeEntry(property.value as Expression, parsed)
     )
   );
 }
@@ -1148,10 +1149,10 @@ function hasRelativePaths(value: Expression, resolve: ReturnType<typeof sealedRe
  * the module it is written in, and is not one.
  *
  * @param value - The command.
- * @param resolve - The object literal a spread name holds.
- * @returns Whether it does.
+ * @param parsed - The module it is in.
+ * @returns Whether it does, or may.
  */
-function isRelativeEntry(value: Expression, resolve: ReturnType<typeof sealedResolver>): boolean {
+function isRelativeEntry(value: Expression, parsed: ParsedModule): boolean {
   const node = unwrapShallow(value);
   const object = objectLiteral(node);
   if (!object) {
@@ -1159,9 +1160,9 @@ function isRelativeEntry(value: Expression, resolve: ReturnType<typeof sealedRes
     return asPath !== undefined && !isAbsolute(asPath);
   }
 
-  return object.properties.some((property) => {
+  return flatten(object, sealedResolver(parsed)).some((property) => {
     if (property.type === 'SpreadElement') {
-      return false;
+      return ['commands', 'path'].some((key) => mayCarry(property, key, lacksResolver(parsed)));
     }
     const key = propertyKey(property);
     const inner = property.value as Expression;
@@ -1169,7 +1170,7 @@ function isRelativeEntry(value: Expression, resolve: ReturnType<typeof sealedRes
       const asPath = literalString(inner);
       return asPath !== undefined && !isAbsolute(asPath);
     }
-    return key === 'commands' && hasRelativePaths(inner, resolve);
+    return key === 'commands' && hasRelativePaths(inner, parsed);
   });
 }
 
@@ -1212,10 +1213,15 @@ function readInline(
     if (property.type === 'SpreadElement') {
       // an error, as a list's is, unless it visibly brings no command (SIG-1535)
       if (mayCarry(property, undefined)) {
+        const operand = unwrapShallow(property.argument);
+        // a const it could read, but for being spread elsewhere too
+        const shared =
+          operand.type === 'Identifier' && sealedResolver(parsed)(operand.name) !== undefined;
         diagnostics.push({
           ...locate(parsed, property.start),
-          message:
-            '"commands" spreads another object the build cannot read, so a built app would not have it',
+          message: shared
+            ? `"commands" spreads "${escapeControls(operand.name)}", which holds commands and is spread more than once, so the build does not read it and a built app would not have them; spread it once, or write the commands in each place`
+            : '"commands" spreads another object the build cannot read, so a built app would not have it',
           severity: 'error',
         });
       }
@@ -1259,7 +1265,15 @@ function readInline(
 
     // a value that is neither a path nor a literal has nothing to read
     if (literalString(value) === undefined && !objectLiteral(value)) {
-      diagnostics.push(leftOut(parsed, value, name));
+      diagnostics.push(
+        spread
+          ? {
+              ...locate(parsed, value.start),
+              message: `the "${escapeControls(name)}" command is computed rather than a path or an object literal, so a built app would not have it`,
+              severity: 'error',
+            }
+          : leftOut(parsed, value, name)
+      );
       return [];
     }
 
@@ -1587,19 +1601,14 @@ function readCommand(
     declares.add('args');
   }
   // one refused beside `passthrough` is not also one a built app leaves out
+  const refused = new Set<string>(contradicts ? declares : []);
   const settle = (command: ResolvedCommand) => {
-    const refused = new Set(
-      PASSTHROUGH_CONFLICTS.filter((key) => {
-        const message = passthroughConflictMessage(key, commandName(named).name);
-        return diagnostics.slice(mark).some((each) => each.message === message);
-      })
-    );
     const unbaked: Diagnostic[] = [];
     warnUnbaked(object, parsed, unbaked, named, refused);
     diagnostics.splice(mark, 0, ...unbaked);
     return command;
   };
-  const beside: Placeholder = contradicts ? {} : { declares, passthrough };
+  const beside: Placeholder = contradicts ? {} : { declares, passthrough, refused };
 
   // a `path` is relative whether or not it says `./`, and one naming a
   // directory is that directory, or its package's entry, as the runtime reads
@@ -1642,6 +1651,7 @@ function readCommand(
           diagnostics,
           parsed,
           passthrough,
+          refused,
           routing,
         })
       );
@@ -1824,10 +1834,11 @@ function besideDirectory(
     diagnostics: Diagnostic[];
     parsed: ParsedModule;
     passthrough: boolean | undefined;
+    refused: Set<string>;
     routing: ReturnType<typeof placeholderRouting>;
   }
 ): ResolvedCommand {
-  const { at, contradicts, diagnostics, parsed, passthrough, routing } = context;
+  const { at, contradicts, diagnostics, parsed, passthrough, refused, routing } = context;
   const { name } = commandName(walked.name);
 
   // one object literal cannot hold both and would keep the last. Asked whatever
@@ -1848,6 +1859,7 @@ function besideDirectory(
   }
 
   if (passthrough === true && walked.commands.length && !contradicts) {
+    refused.add('commands');
     diagnostics.push({
       ...locate(parsed, at.start),
       message: passthroughConflictMessage('commands', name),
