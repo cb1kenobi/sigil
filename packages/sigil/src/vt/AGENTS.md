@@ -186,6 +186,9 @@ and `TextDecoder`, which is what the zero-dependency rule asks of it.
   included, and DECSTR is left with them. xterm differs: it forgets the character after
   any control sequence, DECSTR among them. Matching that is a change to REP as a whole
   and not to the soft reset alone.
+- **A full reset that clears a title says so (SIG-1500).** `ESC c` and `reset()` emit `title`
+  with `''`, once, after the reset is complete, so whoever shows the child's title does not
+  keep the old one. With no title to clear they emit nothing.
 - **The cursor is the terminal's own, and only while the view has the focus**
   (SIG-825). It was drawn by inverting its cell, which never blinked and could not be a
   bar or an underline across a cell, and which screen readers and IMEs, that follow the

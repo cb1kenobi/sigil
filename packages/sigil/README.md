@@ -13579,7 +13579,7 @@ instead the host hangs up every child it still holds when it exits or is sent `S
   events the program asked to be told about -- `'none'`, `'x10'`, `'normal'`, `'button'` or
   `'any'` -- and `MouseEncoding` is how a report is written: `'x10'`, `'utf8'` or `'sgr'`.
 - `EmulatorEvents` is what `vt.on()` listens for, with what each is called: `bell`, `change`,
-  `reply(data)` and `title(title)`.
+  `reply(data)` and `title(title)`. `title` is also sent with `''` when a full reset clears a title.
 - `KeyModes` is the part of the modes `encodeKey()` reads, `appCursor` and an optional `keyboard`:
   `vt.modes` fits it, and so does a literal. `MouseReport` is what `encodeMouse()` takes, a pointer
   event for the child in the terminal's own cells: `kind` (`'press'`, `'release'`, `'move'` or

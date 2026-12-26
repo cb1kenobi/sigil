@@ -939,6 +939,40 @@ describe('hyperlinks and titles', () => {
     expect(vt.title).toBe('second');
   });
 
+  it.each([
+    ['ESC c', (vt: Emulator) => vt.write('\x1bc')],
+    ['reset()', (vt: Emulator) => vt.reset()],
+  ])('should say a title is gone when %s clears it', (_name, reset) => {
+    const vt = make();
+    const titles: string[] = [];
+    const seen: string[] = [];
+    vt.on('title', (title) => {
+      titles.push(title);
+      seen.push(`${vt.title}|${rows(vt)[0]}`);
+    });
+    vt.write('\x1b]2;hello\x07x');
+    seen.length = 0;
+
+    reset(vt);
+    reset(vt);
+
+    expect(titles).toEqual(['hello', '']);
+    expect(seen).toEqual(['|']);
+  });
+
+  it('should not report a title a reset had none of to clear', () => {
+    const vt = make();
+    const titles: string[] = [];
+    vt.on('title', (title) => titles.push(title));
+    vt.write('x\x1bc');
+    vt.reset();
+    expect(titles).toEqual([]);
+
+    // a program that set its title to nothing has none to clear either
+    vt.write('\x1b]2;\x07\x1bc');
+    expect(titles).toEqual(['']);
+  });
+
   it('should ring the bell, and not print it', () => {
     const vt = make();
     let rang = 0;
