@@ -50,7 +50,7 @@ import { canReadKeys } from '@ttylabs/sigil/input';
 import { writeOut } from '@ttylabs/sigil/output';
 import { byCodeUnit } from '@ttylabs/sigil/reference';
 import { copyFileSync, mkdirSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 /**
  * Prints what a registry has, which is what `add` with no entries does.
@@ -210,7 +210,8 @@ const add: AnyCommand = command({
       registry,
       parsed.map((p) => p.entry),
       config.target,
-      root
+      root,
+      config.typed
     );
 
     if (plan.missing.length > 0) {
@@ -280,13 +281,21 @@ const add: AnyCommand = command({
  * either way -- a guess nobody can see is the kind that costs an afternoon, and
  * this one writes files.
  *
+ * A relative `--dir` is from the app's root and an absolute one is where it
+ * says. `components` is always relative and inside the app: `readConfig()`
+ * refuses an absolute one, and one that leaves the app, as it does a
+ * conventional directory that is a link out.
+ *
  * @param root - The app root.
  * @param dir - What `--dir` said, if anything.
- * @returns The absolute target and the way to print it.
+ * @returns The absolute target, the way to print it, and whether it was typed.
  */
-function readTarget(root: string, dir: string | undefined): { shown: string; target: string } {
+function readTarget(
+  root: string,
+  dir: string | undefined
+): { shown: string; target: string; typed: boolean } {
   if (dir !== undefined) {
-    return { shown: dir, target: join(root, dir) };
+    return { shown: dir, target: resolve(root, dir), typed: true };
   }
 
   const config = readConfig(root);
@@ -294,6 +303,7 @@ function readTarget(root: string, dir: string | undefined): { shown: string; tar
   return {
     shown: config.declared ? config.components : `${config.components} (no ${CONFIG_FILE})`,
     target: join(root, config.components),
+    typed: false,
   };
 }
 

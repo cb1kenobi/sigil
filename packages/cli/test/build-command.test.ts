@@ -1091,6 +1091,57 @@ await main({ schema, argv: process.argv.slice(2) });\n`
     }
   }, 60_000);
 
+  it("should refuse a placeholder's commands beside a module's passthrough whatever the module's own commands are", async () => {
+    // A `commands` the build cannot read says nothing by itself, but here the
+    // runtime fails either way: `undefined` leaves the placeholder's commands
+    // and anything else is refused beside `passthrough`
+    const only = 'const only = (value) => (process.env.SIGIL_TEST_UP ? value : undefined);\n';
+    const modules = {
+      conditional: 'commands: process.env.SIGIL_TEST_UP ? { up: {} } : undefined',
+      called: 'commands: only({ up: {} })',
+      got: 'get commands() { return only({ up: {} }); }',
+      spread: '...{ commands: only({ up: {} }) }',
+    };
+    const names = Object.keys(modules);
+    const app = moduleApp('sigil-build-module-passthrough-unread-', {
+      'index.ts': `export default {
+  name: 'index-commands',
+  baseDir: import.meta.dirname,
+  commands: {
+${names.map((name) => `    ${name}: { commands: { up: {} }, load: () => import('./${name}.js') },`).join('\n')}
+  },
+};\n`,
+      ...Object.fromEntries(
+        Object.entries(modules).map(([name, written]) => [
+          `${name}.js`,
+          `${only}export default { passthrough: true, ${written}, run() {} };\n`,
+        ])
+      ),
+    });
+    writeFileSync(
+      join(app, 'dev.js'),
+      `import { main } from '@ttylabs/sigil';
+import schema from './src/index.ts';
+await main({ schema, argv: process.argv.slice(2) });\n`
+    );
+
+    const { err } = await sigil('build', app, '--out', out);
+    expect(process.exitCode).toBe(1);
+    for (const name of names) {
+      const refused = `Cannot combine "passthrough" with "commands" in the "${name}"`;
+      expect(err).toContain(refused);
+      for (const up of ['', '1']) {
+        const result = spawnSync(process.execPath, ['dev.js', name], {
+          cwd: app,
+          encoding: 'utf-8',
+          env: { ...process.env, SIGIL_TEST_UP: up },
+        });
+        expect(result.status, `${name}, "${up}"`).toBe(1);
+        expect(result.stderr).toContain(refused);
+      }
+    }
+  }, 60_000);
+
   it("should build a module whose own passthrough answers its placeholder's", async () => {
     // SIG-1516. The module's `passthrough` and `commands` win, so a pair that
     // only the object and an overridden value would make is none
@@ -2474,6 +2525,205 @@ await main({ schema, argv: process.argv.slice(1) });`;
     expect(source('own', '--verbose').stdout).toBe('own got ["--verbose"]\n');
     expect(source('plain', '--verbose').stdout).toBe('plain got true\n');
   }, 60_000);
+
+  describe('a key written twice was read by the wrong spelling, so the built app differed from the source (SIG-1473)', () => {
+    const app = join(fixtures, 'discover', 'written-twice');
+
+    /** Builds the app with \`newDeploy\` settled on, and runs it beside the source app. */
+    async function both() {
+      const built = await sigil(
+        'build',
+        app,
+        '--out',
+        out,
+        '--no-sourcemap',
+        '--features',
+        'newDeploy'
+      );
+
+      expect(built.err).not.toContain('error:');
+      expect(process.exitCode).toBeFalsy();
+
+      const spawn = (file: string, argv: string[], features: string) => {
+        const { status, stderr, stdout } = spawnSync(process.execPath, [file, ...argv], {
+          cwd: tmpdir(),
+          encoding: 'utf-8',
+          env: { ...process.env, TWICE_FEATURES: features },
+        });
+        return { status, stderr, stdout };
+      };
+
+      return {
+        built: (...argv: string[]) => spawn(join(out, 'written-twice.mjs'), argv, ''),
+        source: (...argv: string[]) => spawn(join(app, 'dev.ts'), argv, 'newDeploy'),
+      };
+    }
+
+    it("a command package's name", async () => {
+      const { built, source } = await both();
+
+      for (const argv of [['alpha'], ['beta'], ['--help']]) {
+        expect(built(...argv), argv.join(' ')).toStrictEqual(source(...argv));
+      }
+
+      expect(source('beta').stdout).toBe('the package ran\n');
+      expect(source('alpha').stderr).toContain('Unexpected argument "alpha"');
+    }, 60_000);
+
+    it('a command key in the schema', async () => {
+      const { built, source } = await both();
+
+      for (const argv of [['build'], ['compile'], ['other'], ['--help']]) {
+        expect(built(...argv), argv.join(' ')).toStrictEqual(source(...argv));
+      }
+
+      expect(source('compile').stdout).toBe('compile ran\n');
+      expect(source('build').stderr).toContain('Unexpected argument "build"');
+    }, 60_000);
+
+    it('a feature settled on, which uncovered the earlier one', async () => {
+      const { built, source } = await both();
+
+      for (const argv of [['ship', '--turbo', '--spread'], ['ship']]) {
+        expect(built(...argv), argv.join(' ')).toStrictEqual(source(...argv));
+      }
+
+      expect(source('ship', '--turbo', '--spread').stdout).toBe('{"turbo":true,"spread":true}\n');
+    }, 60_000);
+  });
+
+  describe('a computed key or a spread repeated the name of a command, so the built app ran another one (SIG-1491)', () => {
+    const app = join(fixtures, 'discover', 'computed-key');
+
+    it.each([
+      ['left to the runtime', []],
+      ['settled off', ['--features', '-beta']],
+    ])(
+      'the built app runs what the source runs, with the feature %s',
+      async (_, flags) => {
+        const built = await sigil('build', app, '--out', out, '--no-sourcemap', ...flags);
+
+        expect(built.err).not.toContain('error:');
+        expect(built.err).not.toContain('computed key');
+        expect(process.exitCode).toBeFalsy();
+
+        const spawn = (file: string, argv: string[]) => {
+          const { status, stderr, stdout } = spawnSync(process.execPath, [file, ...argv], {
+            cwd: tmpdir(),
+            encoding: 'utf-8',
+            env: { ...process.env, COMPUTED_FEATURES: '' },
+          });
+          return { status, stderr, stdout };
+        };
+        const run = (...argv: string[]) => spawn(join(out, 'computed-key.mjs'), argv);
+        const source = (...argv: string[]) => spawn(join(app, 'dev.ts'), argv);
+
+        for (const argv of [['build'], ['ship'], ['gated'], ['deploy'], ['literal'], ['--help']]) {
+          expect(run(...argv), argv.join(' ')).toStrictEqual(source(...argv));
+        }
+
+        expect(source('build').stdout).toBe('two ran\n');
+        expect(source('deploy').stdout).toBe('spread ran\n');
+        expect(source('gated').stderr).toContain('Unexpected argument "gated"');
+      },
+      60_000
+    );
+  });
+
+  it("a key written as a number and as its string were two keys to the build, so '1' then 1 built the first command (SIG-1510)", async () => {
+    const app = join(fixtures, 'discover', 'numeric-key');
+    const built = await sigil('build', app, '--out', out, '--no-sourcemap');
+
+    expect(built.err).not.toContain('error:');
+    expect(built.err).not.toContain('computed key');
+    expect(process.exitCode).toBeFalsy();
+
+    const spawn = (file: string, argv: string[]) => {
+      const { status, stderr, stdout } = spawnSync(process.execPath, [file, ...argv], {
+        cwd: tmpdir(),
+        encoding: 'utf-8',
+      });
+      return { status, stderr, stdout };
+    };
+    const run = (...argv: string[]) => spawn(join(out, 'numeric-key.mjs'), argv);
+    const source = (...argv: string[]) => spawn(join(app, 'dev.ts'), argv);
+
+    for (const argv of [
+      ['1'],
+      ['16'],
+      ['1000'],
+      ['2'],
+      ['3'],
+      ['4'],
+      ['7'],
+      ['nest', '5'],
+      ['nest', '6'],
+    ]) {
+      const expected = source(...argv);
+      expect(expected.stdout, argv.join(' ')).toBe('two ran\n');
+      expect(run(...argv), argv.join(' ')).toStrictEqual(expected);
+    }
+
+    // the order help lists them in, numbers and names alike
+    const listed = (text: string) => text.match(/^ {2}[^ -]\S*/gm);
+    expect(listed(run('--help').stdout)).toStrictEqual(listed(source('--help').stdout));
+  }, 60_000);
+
+  it.each([
+    [
+      'alias-order',
+      [
+        [['go'], 'apple'],
+        [['up'], 'eight'],
+        [['pair', 'over'], 'eight'],
+        [['nest', 'go'], 'apple'],
+        [['nest', 'up'], 'eight'],
+      ],
+      [[], ['nest']],
+    ],
+    // `tool` has an `index`, and loading it lists its routes again as an object's keys, so
+    // `7` is registered first there from source as well
+    [
+      'alias-order-routed',
+      [
+        [['go'], '7'],
+        [['nest', 'go'], '7'],
+        [['tool', 'go'], '+a'],
+      ],
+      [[], ['nest'], ['tool']],
+    ],
+  ] as const)(
+    'the built app of %s registered commands in another order than source, so a shared alias ran the other one (SIG-1517)',
+    async (fixture, aliases, levels) => {
+      const app = join(fixtures, 'discover', fixture);
+      const built = await sigil('build', app, '--out', out, '--no-sourcemap');
+
+      expect(built.err).not.toContain('error:');
+      expect(process.exitCode).toBeFalsy();
+
+      const spawn = (file: string, argv: string[]) => {
+        const { status, stderr, stdout } = spawnSync(process.execPath, [file, ...argv], {
+          cwd: tmpdir(),
+          encoding: 'utf-8',
+        });
+        return { status, stderr, stdout };
+      };
+      const run = (...argv: string[]) => spawn(join(out, `${fixture}.mjs`), argv);
+      const source = (...argv: string[]) => spawn(join(app, 'dev.ts'), argv);
+      const listed = (text: string) => text.match(/^ {2}[^ -]\S*/gm);
+
+      for (const [argv, winner] of aliases) {
+        const expected = source(...argv);
+        expect(expected.stdout, argv.join(' ')).toBe(`${winner} ran\n`);
+        expect(run(...argv), argv.join(' ')).toStrictEqual(expected);
+      }
+      for (const level of levels) {
+        const help = [...level, '--help'];
+        expect(listed(run(...help).stdout)).toStrictEqual(listed(source(...help).stdout));
+      }
+    },
+    60_000
+  );
 
   it("a placeholder's name, path and load were read from their first spelling, so the built app routed by a name and ran a module the app does not", async () => {
     // SIG-433, SIG-434. The runtime registers the last spelling of a key, and

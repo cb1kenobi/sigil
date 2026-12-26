@@ -1,4 +1,14 @@
-import type { DocumentOptions, ParseOptions, SchemaOptions } from 'yaml';
+import {
+  Schema,
+  visit,
+  type Document,
+  type Scalar,
+  type DocumentOptions,
+  type ParseOptions,
+  type ScalarTag,
+  type SchemaOptions,
+} from 'yaml';
+import { stringifyString } from 'yaml/util';
 
 /**
  * The schema this store reads every file with, pinned rather than defaulted.
@@ -53,13 +63,84 @@ import type { DocumentOptions, ParseOptions, SchemaOptions } from 'yaml';
  *
  * ## One thing is *not* 1.2 core, and it is deliberate
  *
- * `merge: true` enables the `<<` merge key, which the 1.2 core schema does not
- * have. Without it a `<<` is a literal key spelled `<<` -- a file that reads
+ * The `<<` merge key is enabled, by `MERGE` below, and the 1.2 core schema does
+ * not have it. Without it a `<<` is a literal key spelled `<<` -- a file that reads
  * **wrong** rather than a file that errors, which is the worst of the three
  * outcomes available. Reading it is the whole reason to enable it; writing
  * through one is refused in `write.ts`, with three measured reasons.
  */
 const VERSION = '1.2';
+
+/** `yaml`'s own merge key tag, which it does not export by itself. */
+const YAML_MERGE = new Schema({ merge: true, schema: 'core' }).tags.find(
+  (tag) => tag.tag === 'tag:yaml.org,2002:merge'
+) as ScalarTag;
+
+/**
+ * The scalars a file writes as a plain `<<` under a tag that makes it a string,
+ * `!!str` or `!`, which `markStringMerges()` found.
+ */
+const STRING_MERGES = new WeakSet<object>();
+
+/**
+ * Makes a `<<` the file tags as a string read as one (SIG-1522).
+ *
+ * `yaml` merges any **plain** scalar key spelled `<<`, whatever its tag, and
+ * then writes the key quoted, so it was a merge until the first save and an
+ * ordinary key after it. A node that is not plain is not merged, so each is
+ * marked quoted for the read, and remembered so that it is written as it was.
+ *
+ * @param doc - The parsed document, which is modified.
+ */
+export function markStringMerges(doc: Document): void {
+  visit(doc, {
+    Scalar(_key, node) {
+      if (
+        node.value === '<<' &&
+        node.type === 'PLAIN' &&
+        (node.tag === '!' || node.tag === 'tag:yaml.org,2002:str')
+      ) {
+        node.type = 'QUOTE_DOUBLE';
+        STRING_MERGES.add(node);
+      }
+    },
+  });
+}
+
+/**
+ * A tag's `stringify`, with a marked string written plain again. The writer
+ * changes a node's value in place, so a marked node given another one is put
+ * back to plain, which is how the file had it.
+ */
+function asWritten(stringify: NonNullable<ScalarTag['stringify']>): ScalarTag['stringify'] {
+  return (item: Scalar, ...rest) => {
+    if (STRING_MERGES.has(item)) {
+      if (item.value === '<<') {
+        return '<<';
+      }
+      item.type = 'PLAIN';
+    }
+    return stringify(item, ...rest);
+  };
+}
+
+/**
+ * The merge key, without `yaml`'s habit of writing every string `<<` as one.
+ *
+ * Its own `stringify` answers `<<` for any scalar holding that text, so a
+ * quoted `"<<"` key, which is an ordinary key, was written bare and read back
+ * as a merge (SIG-1502). A merge key parses to a symbol, and a plain scalar
+ * spelled `<<` in the file was a value, so those two are written as they
+ * were. Anything else is a string, written as `yaml` writes one, which keeps
+ * its quotes and quotes a new one.
+ */
+const MERGE: ScalarTag = {
+  ...YAML_MERGE,
+  stringify: (item, ctx, onComment, onChompKeep) =>
+    typeof item.value === 'symbol' || (item.type === 'PLAIN' && item.source === '<<')
+      ? '<<'
+      : stringifyString(item, { ...ctx, actualString: true }, onComment, onChompKeep),
+};
 
 /**
  * What every parse in this package reads with.
@@ -82,9 +163,32 @@ const VERSION = '1.2';
  * dependency decide.
  */
 export const PARSE_OPTIONS: DocumentOptions & ParseOptions & SchemaOptions = {
+  // `yaml` writes every `NaN` as `.nan`, and one the file already holds is left
+  // as it is spelled (SIG-1459)
+  customTags: (tags) =>
+    [...tags, MERGE].map((tag) => {
+      // the two that write a string `<<`: `!!str` picks the string tag, and
+      // `!` picks by the value, which is the merge tag
+      if (typeof tag === 'object' && !tag.collection && tag.stringify) {
+        if (tag.tag === 'tag:yaml.org,2002:str' || tag === MERGE) {
+          return { ...tag, stringify: asWritten(tag.stringify) };
+        }
+      }
+      if (typeof tag !== 'object' || !('test' in tag) || !tag.test?.test('.nan')) {
+        return tag;
+      }
+      return {
+        ...tag,
+        stringify: (item, ...rest) =>
+          typeof item.source === 'string' && tag.test!.test(item.source) && Number.isNaN(item.value)
+            ? item.source
+            : tag.stringify!(item, ...rest),
+      };
+    }),
   // where a repeated key is reported is worked out from these, in `read.ts`
   keepSourceTokens: true,
-  merge: true,
+  // `MERGE`, in `customTags`, is the merge key; `true` would add `yaml`'s own
+  merge: false,
   schema: 'core',
   // duplicate keys are found by `assertReadable()` instead: `yaml`'s own check
   // compares every pair of keys in a mapping, so a large one took quadratic time

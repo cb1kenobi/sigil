@@ -4,7 +4,7 @@ import { CLIError } from '../../util/cli-error.js';
 import { escapeControls } from '../../util/escape-controls.js';
 import { DEFAULT_STEP, editJsonc } from '../jsonc-write.js';
 import { parseJsonc } from '../jsonc.js';
-import { jsonCanHold } from '../represent.js';
+import { answerWithinStack, jsonCanHold, resolveToJson } from '../represent.js';
 import type { ConfigDocument, WritableConfigStore, WriteOptions } from '../types.js';
 import { claim, readText, readTextSync, type RenderText, rewrite, rewriteSync } from './text.js';
 
@@ -112,16 +112,31 @@ function fileStore(path: string): WritableConfigStore {
       throw new Error(`Cannot write ${escapeControls(source)}: ${escapeControls(ok)}`);
     }
 
+    // every `toJSON` asked once, and what it answered written as
+    // `JSON.stringify` writes it: the span writer below walks the value's keys,
+    // which are not what a `toJSON` object says it is
+    const resolved = resolveToJson(held, '', { json: true });
+    if (resolved.refusal !== undefined) {
+      throw new Error(
+        `Cannot write ${escapeControls(source)}: ${escapeControls(resolved.refusal)}`
+      );
+    }
+    const plain =
+      resolved.value === held ? held : (JSON.parse(JSON.stringify(resolved.value)) as unknown);
+
     if (fresh) {
-      return `${JSON.stringify(held, null, DEFAULT_STEP)}\n`;
+      return `${JSON.stringify(plain, null, DEFAULT_STEP)}\n`;
     }
 
-    return editJsonc(now as string, held, { what: source });
+    return editJsonc(now as string, plain, { what: source });
   };
 
   return {
     canRepresent(value: unknown, at: string): true | string {
-      return jsonCanHold(value, at);
+      return answerWithinStack(() => {
+        const ok = jsonCanHold(value, at);
+        return ok === true ? (resolveToJson(value, at, { json: true }).refusal ?? true) : ok;
+      });
     },
     format: 'jsonc',
     async read(): Promise<ConfigDocument> {

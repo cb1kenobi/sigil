@@ -1,0 +1,7 @@
+{
+  "name": "written-twice",
+  "type": "module",
+  "dependencies": {
+    "@ttylabs/sigil": "*"
+  }
+}

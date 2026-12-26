@@ -1,5 +1,10 @@
-import { errorMessage } from '@ttylabs/sigil';
-import { atPath, isArrayIndex, isPlainObject } from '@ttylabs/sigil/config';
+import {
+  atPath,
+  isArrayIndex,
+  isPlainObject,
+  type Resolved,
+  resolveToJson,
+} from '@ttylabs/sigil/config';
 
 /**
  * What YAML cannot hold, asked before a write rather than discovered after one.
@@ -42,7 +47,7 @@ import { atPath, isArrayIndex, isPlainObject } from '@ttylabs/sigil/config';
  * | value | `yaml` writes | reads back as |
  * | -- | -- | -- |
  * | `undefined` | `null` | `null` |
- * | `NaN` | `.nan` | `NaN`, which `checkValue()` refuses |
+ * | a new `NaN` | `.nan` | `NaN`, which `checkValue()` refuses |
  * | a `bigint` | `10` | the **number** 10 |
  * | an invalid `Date` | `null` | `null` |
  * | a `Map` | its entries | a plain object |
@@ -55,14 +60,22 @@ import { atPath, isArrayIndex, isPlainObject } from '@ttylabs/sigil/config';
  * path nor the file in it. The other eight are the silent-loss class every
  * decision in this package refuses.
  *
+ * A `NaN` the file **already** holds at the same place is not refused: writing
+ * it back changes nothing, and refusing it failed every save of a file that
+ * loaded (SIG-1459).
+ *
  * Not translated, which is the line `dotted.ts` draws in the runtime: a value
  * handed to `set()` is the **app's** own, and a user's file cannot hold anything
  * YAML cannot represent by construction -- so nothing a user writes reaches
  * this.
  */
 
-/** Why YAML cannot hold a value, or nothing where it can. */
-function why(value: unknown): string | undefined {
+/**
+ * Why YAML cannot hold a value, or nothing where it can.
+ *
+ * `held` is what the file holds at the same place.
+ */
+function why(value: unknown, held: unknown): string | undefined {
   switch (typeof value) {
     case 'bigint':
       // `String(10n)` is exact text, so unlike JSON -- which throws -- YAML
@@ -81,11 +94,12 @@ function why(value: unknown): string | undefined {
       // `Infinity` is `.inf` and reads back as itself, and `checkValue()` takes
       // one -- so it is allowed, which is the one place this store is wider
       // than JSON's. `NaN` is `.nan` and reads back as `NaN`, which
-      // `checkValue()` refuses on a `number` setting: writing one produces a
-      // config the next run cannot load, which is the same reasoning
-      // `@ttylabs/config-xml` records for the text spelling
+      // `checkValue()` refuses on a `number` setting, so a new one is not
+      // written. One the file already holds there is left where it is
       if (Number.isNaN(value)) {
-        return 'YAML writes NaN as .nan, which no load accepts';
+        return Number.isNaN(held)
+          ? undefined
+          : 'NaN is kept only where the file already holds it, and a new one is not written';
       }
       return inexactInteger(value);
     default:
@@ -209,30 +223,46 @@ function writtenAs(value: object): string {
  *
  * @param value - The value.
  * @param path - What to call it, which is a dotted path from the caller's own.
+ * @param held - What the file holds at the same place, where that is known.
  * @returns `true`, or a sentence saying why not.
  */
-export function yamlCanHold(value: unknown, path: string): true | string {
-  // the objects this walk is inside, added and removed around the recursion
-  // rather than only added, which is `jsonCanHold()`'s own rule and for its
-  // reason: a value referenced twice is a DAG that YAML writes twice, and only
-  // a genuine cycle is refused. **How** it writes it twice depends on the route
-  // and this used to claim one of the two: one `createNode()` of
-  // `{x: shared, y: shared}` really does write an anchor and an alias, and the
-  // two `setIn()` calls `editsFor()` emits for two new keys write two plain
-  // copies with no anchor at all -- measured. Neither loses a value, which is
-  // all this guard is about
-  return look(value, path, new WeakSet<object>()) ?? true;
+export function yamlCanHold(value: unknown, path: string, held?: unknown): true | string {
+  const plain = yamlPlain(value, path);
+  return plain.refusal ?? yamlCanHoldPlain(plain.value, path, held);
 }
 
-/** The walk, with the objects it is inside. */
-function look(
-  value: unknown,
-  where: string,
-  seen: WeakSet<object>,
-  unwrap = true
-): string | undefined {
+/** A value with each `toJSON` in it asked once, as `yaml` would ask it. */
+export function yamlPlain(value: unknown, path: string): Resolved {
+  return resolveToJson(value, path, { maxDepth: MAX_TO_JSON_DEPTH });
+}
+
+/** `yamlCanHold()`, of what `yamlPlain()` answered. */
+export function yamlCanHoldPlain(value: unknown, path: string, held?: unknown): true | string {
+  // no cycle to meet: `yamlPlain()` refused one, and a value referenced twice
+  // is written as two plain copies, which `applyInto()` is what makes: left to
+  // `yaml`, one node of it gets an anchor and an alias, which the next save
+  // refuses to edit through (SIG-1493)
+  return look(value, path, held) ?? true;
+}
+
+/** What a mapping or a sequence holds at a key, or nothing where it is neither. */
+export function under(held: unknown, key: string | number): unknown {
+  return (Array.isArray(held) || isPlainObject(held)) && Object.hasOwn(held, key)
+    ? (held as Record<string, unknown>)[key]
+    : undefined;
+}
+
+/**
+ * How many `toJSON` answers may be nested before the value is taken to have no
+ * end: one that answers a new object every time has no identity to catch. Well
+ * under the depth at which `yaml` itself overflows while writing.
+ */
+const MAX_TO_JSON_DEPTH = 100;
+
+/** The walk of a resolved value. */
+function look(value: unknown, where: string, held: unknown): string | undefined {
   const at = (answer: string): string => atPath(answer, where);
-  const answer = why(value);
+  const answer = why(value, held);
 
   if (answer !== undefined) {
     return at(answer);
@@ -242,51 +272,14 @@ function look(
     return undefined;
   }
 
-  if (seen.has(value)) {
-    return at('a value that refers back to itself');
-  }
-
-  // an **invalid** `Date` before the `toJSON` pass below, because its own
+  // an **invalid** `Date`, which `yamlPlain()` leaves as it is because its own
   // `toJSON` is what makes it silent: `new Date(NaN).toJSON()` is `null`, so
-  // `yaml` writes `null` and the value is gone. Core's JSON store has the same
-  // hole and closing it there is a change to what every app's `set()` accepts,
-  // taken inside a sibling package's ticket -- so this store is narrower than
-  // its sibling by exactly one value and says so
+  // `yaml` would write `null` and the value would be gone. Core's JSON store has
+  // the same hole and closing it there is a change to what every app's `set()`
+  // accepts, taken inside a sibling package's ticket -- so this store is
+  // narrower than its sibling by exactly one value and says so
   if (value instanceof Date && Number.isNaN(value.getTime())) {
     return at('YAML writes an invalid Date as null');
-  }
-
-  // asked before the structure, because `yaml` asks it before the structure:
-  // `createNode()` calls `toJSON` and writes whatever it answers, so walking
-  // the value's own keys would refuse it for what it holds rather than for what
-  // it says. A valid `Date` is the case that matters -- its JSON form is an ISO
-  // string and `type: 'date'` reads one back, so it round-trips through the
-  // schema exactly as it does on a JSON layer.
-  //
-  // What it answers is **checked**, which it was not: returning here meant any
-  // object with a `toJSON` was representable whatever it then wrote. Measured,
-  // `canRepresent` said yes and the write produced `null` for `() => undefined`,
-  // the number `10` for `() => 10n`, a mapping for a `Map`, a sequence for a
-  // `Set`, `{}` for `() => new Date(...)`, and a raw `Tag not resolved for
-  // Function value` naming neither path nor file for `() => () => 1`. Every one
-  // of those is a silent rewrite or an unnameable throw, which are the two
-  // classes this function exists to refuse.
-  //
-  // `unwrap` goes false for the answer alone, because that is what `createNode`
-  // does: it calls `toJSON` **once** per value and does not call it again on
-  // what came back -- which is why a `toJSON` returning a `Date` writes `{}`
-  // rather than an ISO string, and so is refused here structurally. Anything
-  // *nested* inside the answer is a different value and gets its own single
-  // application, which is what `unwrap` defaulting back to true on the
-  // recursion below means
-  if (unwrap && typeof (value as { toJSON?: unknown }).toJSON === 'function') {
-    let said: unknown;
-    try {
-      said = (value as { toJSON: () => unknown }).toJSON();
-    } catch (e: unknown) {
-      return at(`its own toJSON threw: ${errorMessage(e).split('\n')[0] as string}`);
-    }
-    return look(said, where, seen, false);
   }
 
   const list = Array.isArray(value);
@@ -313,35 +306,36 @@ function look(
     }
   }
 
-  seen.add(value);
-  try {
-    if (list) {
-      // by index rather than through `map()`, because an array can have
-      // **holes** and every array method skips one -- which is
-      // `jsonCanHold()`'s own recorded finding, and `yaml` writes a hole as
-      // `null` exactly as `JSON.stringify` does
-      for (let i = 0; i < value.length; i++) {
-        const label = where === '' ? `${i}` : `${where}.${i}`;
+  if (list) {
+    // by index rather than through `map()`, because an array can have
+    // **holes** and every array method skips one -- which is
+    // `jsonCanHold()`'s own recorded finding, and `yaml` writes a hole as
+    // `null` exactly as `JSON.stringify` does
+    for (let i = 0; i < value.length; i++) {
+      const label = where === '' ? `${i}` : `${where}.${i}`;
 
-        if (!(i in value)) {
-          return `YAML has no hole in a sequence; it writes one as null (at "${label}")`;
-        }
-
-        const inner = look(value[i], label, seen);
-        if (inner !== undefined) {
-          return inner;
-        }
+      if (!(i in value)) {
+        return `YAML has no hole in a sequence; it writes one as null (at "${label}")`;
       }
-    } else {
-      for (const [key, it] of Object.entries(value)) {
-        const inner = look(it, where === '' ? key : `${where}.${key}`, seen);
-        if (inner !== undefined) {
-          return inner;
-        }
+
+      // by the same kind only, which is where `editsFor()` leaves an equal
+      // leaf alone rather than replacing the collection around it
+      const inner = look(value[i], label, under(Array.isArray(held) ? held : undefined, i));
+      if (inner !== undefined) {
+        return inner;
       }
     }
-  } finally {
-    seen.delete(value);
+  } else {
+    for (const [key, it] of Object.entries(value)) {
+      const inner = look(
+        it,
+        where === '' ? key : `${where}.${key}`,
+        under(isPlainObject(held) ? held : undefined, key)
+      );
+      if (inner !== undefined) {
+        return inner;
+      }
+    }
   }
 
   return undefined;

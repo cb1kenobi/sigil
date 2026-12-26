@@ -150,7 +150,8 @@ export {
 export { Config, createConfig, createConfigSync, isWritableStore } from './config.js';
 export { isPlainObject, segments } from './dotted.js';
 export { overlay } from './merge.js';
-export { atPath } from './represent.js';
+export { answerWithinStack, atPath, isStackOverflow, resolveToJson } from './represent.js';
+export type { Resolved, ResolveOptions } from './represent.js';
 export { isArrayIndex } from '../util/array-index.js';
 export { object } from './stores/object.js';
 export { json } from './stores/file.js';

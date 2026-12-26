@@ -151,7 +151,8 @@ Passing the schema is **not optional** if you declare a `multiple` setting. With
 it, a list with one occurrence reads as `'a'`, `coerceSetting()` wants `['a']`, and
 your app throws on its first load — which is the format leaking through a store
 whose job is to hide it. It is the same object you pass to `createConfig()`, and the
-store reads one field of it.
+store reads one field of it. A setting inside an element that repeats is declared
+without an index: `'plugin.tags'` is the `<tags>` of every `<plugin>`.
 
 ## It writes, through the DOM
 
