@@ -450,9 +450,10 @@ export interface InternalCommandBase extends InternalBase {
    */
   dir?: string;
   /**
-   * Whether the placeholder's `commands` are what `sigil build` found walking the
-   * directory it is, so that the module's own are added to them as they are from
-   * source (SIG-1460). A built app has no `dir` to say it.
+   * Whether the placeholder's `commands` are what a directory's walk found, so that
+   * the module's own are added to them (SIG-1460). Set by `loadCommandDir()` where the
+   * walk found a route beside `index` (SIG-1489), and by `sigil build`'s tree, which
+   * has no `dir` to walk.
    */
   walked?: boolean;
   /**
