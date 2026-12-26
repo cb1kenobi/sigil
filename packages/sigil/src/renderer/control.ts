@@ -312,6 +312,16 @@ export function For<T>(props: ForProps<T>): Element {
         next.push({ dispose: branch.dispose, element, index, item });
       }
 
+      // the fallback is built before anything on screen is touched, for `Show`'s
+      // reason: a builder that throws then leaves the rows where they were
+      let empty: typeof fallback;
+      if (next.length === 0 && !fallback && props.fallback) {
+        const branch = createBranch();
+        made.push(branch);
+        const element = runWithOwner(branch.owner, () => untrack(props.fallback as () => Element));
+        empty = { dispose: branch.dispose, element };
+      }
+
       for (const held of spare.values()) {
         for (const row of held.rows.slice(held.next)) {
           row.element.remove();
@@ -329,12 +339,9 @@ export function For<T>(props: ForProps<T>): Element {
 
       rows = next;
 
-      if (next.length === 0 && !fallback && props.fallback) {
-        const branch = createBranch();
-        made.push(branch);
-        const element = runWithOwner(branch.owner, () => untrack(props.fallback as () => Element));
-        fallback = { dispose: branch.dispose, element };
-        host.append(element);
+      if (empty) {
+        fallback = empty;
+        host.append(empty.element);
       }
     } catch (error) {
       // a reconcile that threw undoes its own half and leaves `rows` and
