@@ -237,6 +237,36 @@ function firstDuplicate(node: unknown): number | undefined {
 }
 
 /**
+ * The node each alias names, which is the last one before it in the document to
+ * carry that anchor. An alias with no anchor before it is left out.
+ *
+ * Built in one pass, since `Alias.resolve()` searches the whole document on
+ * every call.
+ *
+ * @param doc - The parsed document.
+ * @returns The targets.
+ */
+export function aliasTargets(doc: Document): ReadonlyMap<unknown, Node> {
+  const anchors = new Map<string, Node>();
+  const targets = new Map<unknown, Node>();
+
+  visit(doc, {
+    Node(_key, node) {
+      if (isAlias(node)) {
+        const target = anchors.get(node.source);
+        if (target !== undefined) {
+          targets.set(node, target);
+        }
+      } else if (typeof node.anchor === 'string') {
+        anchors.set(node.anchor, node);
+      }
+    },
+  });
+
+  return targets;
+}
+
+/**
  * Refuses a document that would read as something other than what it says.
  *
  * Walked **before** `toJS()` rather than after, which is not an ordering nicety
@@ -299,21 +329,12 @@ export function assertReadable(doc: Document, read: ReadShape): void {
   }
 
   let fault: string | undefined;
-  // the anchors `visit()` has passed, in document order, each with whether it
-  // is on a merge key. An alias whose source is not in here yet points
+  // an alias with no target points
   // **forward**: YAML requires an anchor to be defined before the alias that
   // refers to it, and `yaml` reports nothing about one. `doc.errors` is empty,
   // and `toJS()` and `toString()` each throw `Unresolved alias` with nothing a
   // reader can act on
-  const anchors = new Map<string, boolean>();
-
-  const anchorOf = (node: Node): void => {
-    const name = (node as { anchor?: string }).anchor;
-    if (typeof name === 'string') {
-      // a merge key is the one scalar whose value is a symbol
-      anchors.set(name, isScalar(node) && typeof node.value === 'symbol');
-    }
-  };
+  const targets = aliasTargets(doc);
 
   // an integer the source names and JS cannot hold is a **different integer**,
   // which is the one failure a caller cannot detect -- and is the framework's
@@ -383,19 +404,29 @@ export function assertReadable(doc: Document, read: ReadShape): void {
     }
   };
 
+  // checked after the walk, so that the faults it finds are reported first
+  const merges: Pair[] = [];
+
   visit(doc, {
+    Pair(_key, pair) {
+      if (isScalar(pair.key) && typeof pair.key.value === 'symbol') {
+        merges.push(pair);
+      }
+    },
     Alias(_key, node, path) {
       if (fault !== undefined) {
         return;
       }
       tagged(node);
-      if (!anchors.has(node.source)) {
+      const target = targets.get(node);
+      if (target === undefined) {
         fault = __`${read.what}:${lineAt(node, read)}: the alias *${escapeControls(node.source)} comes before the anchor it refers to`;
         return;
       }
       // `toJS()` answers an alias to a merge key with `yaml`'s own
       // `Symbol(<<)`, which is no config value
-      if (anchors.get(node.source)) {
+      // a merge key is the one scalar whose value is a symbol
+      if (isScalar(target) && typeof target.value === 'symbol') {
         fault = __`${read.what}:${lineAt(node, read)}: the alias *${escapeControls(node.source)} refers to a merge key, which is not a config value`;
         return;
       }
@@ -415,7 +446,6 @@ export function assertReadable(doc: Document, read: ReadShape): void {
         return;
       }
       tagged(node);
-      anchorOf(node);
       for (const pair of node.items) {
         const key = pair.key as Node | null;
         // a scalar key is a path segment, whatever its own type: `1: a` reads
@@ -492,19 +522,47 @@ export function assertReadable(doc: Document, read: ReadShape): void {
       if (fault === undefined) {
         tagged(node);
         counted(node);
-        anchorOf(node);
       }
     },
     Seq(_key, node) {
       if (fault === undefined) {
         tagged(node);
-        anchorOf(node);
       }
     },
   });
 
   if (fault !== undefined) {
     throw new Error(fault);
+  }
+
+  // a merge source `toJS()` would refuse with no line: `yaml` takes a mapping,
+  // a sequence of mappings, or an alias to either
+  const source = (node: unknown): unknown => (isAlias(node) ? targets.get(node) : node);
+
+  for (const pair of merges) {
+    const value = source(pair.value);
+    const item = isSeq(value) ? value.items.find((it) => !isMap(source(it))) : undefined;
+    // an alias is pointed at rather than the list it names, which is elsewhere
+    const bad = isSeq(value)
+      ? item === undefined
+        ? undefined
+        : isAlias(pair.value)
+          ? pair.value
+          : item
+      : isMap(value)
+        ? undefined
+        : pair.value;
+    if (bad === undefined) {
+      continue;
+    }
+    // a value left empty has no width, and may sit on the next line, so the key
+    // is pointed at for it
+    const [from, to] = (bad as Node | null)?.range ?? [0, 0];
+    const { line, col } = read.lines.linePos(from < to ? from : (pair.key as Node).range![0]);
+    // said as the parser says a syntax error, so it is a `CLIError` as those are
+    throw new CLIError(
+      __`Failed to parse ${read.what}: ${`Merge sources must be maps or map aliases at line ${line}, column ${col}:`}`
+    );
   }
 }
 
@@ -581,13 +639,12 @@ function unshare(value: unknown): unknown {
  * empty and `toJS()` raises `Unresolved alias`. `assertReadable()` refuses that
  * document first, so what is left reaching this catch is a shape neither it nor
  * `doc.errors` has met -- which this used to call a tripwire for a case nobody
- * has. **Two shapes a file can hold reach it**, and both are a user's file
- * rather than a hypothetical: a merge source that is not a map (`<<: 1`, an
- * empty `<<:`, `<<: [1, 2]`) throws `Merge sources must be maps or map
- * aliases`, and one anchor aliased past `toJS()`'s own `maxAliasCount` throws
- * `Excessive alias count indicates a resource exhaustion attack`. The wrap is
- * what puts the file on each of those; neither carries a line, which is the
- * honest limit of it.
+ * has. **One shape a file can hold reaches it**, and it is a user's file rather
+ * than a hypothetical: one anchor aliased past `toJS()`'s own `maxAliasCount`
+ * throws `Excessive alias count indicates a resource exhaustion attack`. The
+ * wrap is what puts the file on it, and it carries no line, which is the honest
+ * limit of it. A merge source that is not a map threw here too, until
+ * `assertReadable()` found it first and named its line (SIG-1521).
  *
  * And it is **unshared**, for the reason above.
  *

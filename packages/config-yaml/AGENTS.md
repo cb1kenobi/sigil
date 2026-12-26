@@ -84,6 +84,23 @@ the diff and the three write refusals, `src/fidelity.ts` is `wouldLose`,
   a merge key (a symbol) and a plain `<<` that was a value are written as they
   were, and any other one is a string, which keeps its quotes, or is quoted where
   the save added it, key or value, one set over another plain scalar included.
+- **A `<<` tagged as a string is one (SIG-1522).** `yaml` merges any plain
+  scalar key holding `<<`, whatever its tag (`isMergeKey()` asks the value and
+  the style), and writes the same node quoted, so `!!str <<` was a merge until
+  the first save and an ordinary key after it. `markStringMerges()` sets such a
+  node's style to quoted right after the parse, which makes `toJS()` read it as
+  a string, and the string and merge tags write it plain again, so the bytes are
+  kept and no loss is reported. `! <<` is the same, since the non-specific tag
+  makes a scalar a string. What a file with one read as before has changed: the
+  value is under the key `<<` rather than merged.
+- **A merge source that is not a map is refused with its line (SIG-1521).**
+  `toJS()` threw for it with no position. `assertReadable()` asks the same
+  question first, of the value, each item of a sequence and what an alias names,
+  and says it as a syntax error is said, the first such key only. Any other
+  fault is reported before this one. What an alias names is from
+  `aliasTargets()`, since `Alias.resolve()` searches the whole document: asked
+  once per merge, 2,000 merged anchors took 9 seconds to read. An alias to a list with a
+  bad item is pointed at, not the list.
 
 - **"Unique" means "the same path segment", which is a collision `yaml` does not
   have.** It checks uniqueness by comparing scalar values with `===`, which is
@@ -292,8 +309,12 @@ reimplemented.
   value. It gets the message a merged-only key gets. A set stays allowed, and so
   does a delete the merge gives nothing for. Merging is shallow, so only the map
   holding the removed key is asked: below an own `n`, the merged `n` is already
-  shadowed. What a source gives is read with its own `toJS()`, so lists and
-  nested merges are `yaml`'s own answer.
+  shadowed. A source is a map, an alias to one or a list of those, followed
+  through its own merges, and only for a map an edit asks about, once. Listing every
+  source's keys with `toJS()` had a save of 2,000 merged anchors take 3.5 s
+  against 0.15 s without it: `Alias.resolve()` searches the whole document, so
+  what an alias names comes from `aliasTargets()`, the function the reader
+  takes it from too.
 
 - **A fence is looked up by its segments, never by the dotted spelling
   (SIG-1457).** A key may hold a dot or be empty, so `a.b` is also the single key

@@ -1,8 +1,8 @@
-import type { ReadShape } from './read.js';
+import { aliasTargets, type ReadShape } from './read.js';
 import { isPlainObject } from '@ttylabs/sigil/config';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { __ } from '@ttylabs/sigil/i18n';
-import { isAlias, isMap, isScalar, isSeq, type Document, type Node } from 'yaml';
+import { isAlias, isMap, isScalar, isSeq, type Document, type Node, type YAMLMap } from 'yaml';
 
 /**
  * Writing a value back into a parsed document, by editing it rather than
@@ -95,8 +95,8 @@ interface Merged {
   line: number;
   /** The keys the map writes out itself. */
   own: ReadonlySet<string>;
-  /** The keys its merge keys give, each with the line of the one that gives it. */
-  given: ReadonlyMap<string, number>;
+  /** The line of the first merge key that gives a key, if any does. */
+  givenOn: (key: string) => number | undefined;
 }
 
 /** What a write may not touch in this document. Each map is keyed by `keyOf()`. */
@@ -168,21 +168,83 @@ function aliasedAnchors(doc: Document): ReadonlySet<string> {
   return out;
 }
 
-/**
- * The keys a merge key's value gives its map: a map, an alias to one, or a
- * sequence of those, each with whatever it merges itself. `toJS()` is what
- * reads a source, so there is one implementation of what a `<<` means.
- */
-function mergedKeys(value: unknown, doc: Document): string[] {
-  const resolved = isAlias(value) ? value.resolve(doc) : value;
-  const sources: unknown[] = isSeq(resolved) ? resolved.items : [resolved];
+/** A merge key of a map: the line it is on, and its value. */
+interface Merge {
+  line: number;
+  value: unknown;
+}
 
-  return sources.flatMap((item) => {
-    const source = isAlias(item) ? item.resolve(doc) : item;
-    return isMap(source)
-      ? [...(source.toJS(doc, { mapAsMap: true }) as Map<unknown, unknown>).keys()].map(String)
-      : [];
-  });
+/**
+ * Looks up which merge key of a map gives a key. A merge key's value is a map,
+ * an alias to one, or a sequence of those, each with whatever it merges itself.
+ *
+ * A map's merges are listed only when an edit asks about it, and once. Listing
+ * every map's up front would read sources no edit needs, and `toJS()` or
+ * `Alias.resolve()` would search the document for each alias.
+ *
+ * @param doc - The parsed document.
+ * @returns The lookup, which takes a map's merge keys and lists the keys they
+ * give, each with the line of the first that gives it.
+ */
+function mergeLookup(doc: Document): (merges: Merge[]) => ReadonlyMap<string, number> {
+  let targets: ReadonlyMap<unknown, Node> | undefined;
+  const contents = new Map<YAMLMap, { own: Set<string>; merges: unknown[] }>();
+
+  const contentsOf = (map: YAMLMap) => {
+    let found = contents.get(map);
+    if (!found) {
+      found = { own: new Set(), merges: [] };
+      for (const pair of map.items) {
+        if (isScalar(pair.key) && typeof pair.key.value === 'symbol') {
+          found.merges.push(pair.value);
+        } else if (isScalar(pair.key)) {
+          found.own.add(String(pair.key.value));
+        }
+      }
+      contents.set(map, found);
+    }
+    return found;
+  };
+
+  const push = (maps: YAMLMap[], value: unknown): void => {
+    targets ??= aliasTargets(doc);
+    const source = (node: unknown): unknown => (isAlias(node) ? targets!.get(node) : node);
+    const resolved = source(value);
+    for (const item of isSeq(resolved) ? resolved.items : [resolved]) {
+      const map = source(item);
+      if (isMap(map)) {
+        maps.push(map);
+      }
+    }
+  };
+
+  return (merges) => {
+    const given = new Map<string, number>();
+    // a map read for one merge key gives a later one nothing new
+    const seen = new Set<YAMLMap>();
+
+    for (const { line, value } of merges) {
+      const maps: YAMLMap[] = [];
+      push(maps, value);
+      for (let map = maps.pop(); map; map = maps.pop()) {
+        if (seen.has(map)) {
+          continue;
+        }
+        seen.add(map);
+        const { own, merges: more } = contentsOf(map);
+        for (const name of own) {
+          if (!given.has(name)) {
+            given.set(name, line);
+          }
+        }
+        for (const it of more) {
+          push(maps, it);
+        }
+      }
+    }
+
+    return given;
+  };
 }
 
 /**
@@ -205,6 +267,7 @@ export function fencesOf(doc: Document, read: ReadShape): Fences {
   const mergeAnchored = new Map<string, Fence>();
   const keyAnchored = new Map<string, Fence>();
   const shared = aliasedAnchors(doc);
+  const givenBy = mergeLookup(doc);
 
   const lineOf = (node: Node): number => {
     const at = node.range?.[0];
@@ -266,8 +329,7 @@ export function fencesOf(doc: Document, read: ReadShape): Fences {
 
     if (isMap(node)) {
       const own = new Set<string>();
-      const given = new Map<string, number>();
-      let mergeLine: number | undefined;
+      const merges: Merge[] = [];
 
       for (const pair of node.items) {
         const key = pair.key as Node | null;
@@ -276,12 +338,7 @@ export function fencesOf(doc: Document, read: ReadShape): Fences {
         // spelled `"<<"`: measured, the quoted form is an ordinary string key
         // and reads as one
         if (key && isScalar(key) && typeof key.value === 'symbol') {
-          mergeLine = lineOf(key);
-          for (const name of mergedKeys(pair.value, doc)) {
-            if (!given.has(name)) {
-              given.set(name, mergeLine);
-            }
-          }
+          merges.push({ line: lineOf(key), value: pair.value });
           // the merge's value is not a path, so the walk below never reaches
           // it, and an anchor there goes when the map does
           const held = sharedIn(pair.value);
@@ -311,8 +368,13 @@ export function fencesOf(doc: Document, read: ReadShape): Fences {
         }
       }
 
-      if (mergeLine !== undefined) {
-        merged.set(keyOf(at), { line: mergeLine, own, given });
+      if (merges.length) {
+        let given: ReadonlyMap<string, number> | undefined;
+        merged.set(keyOf(at), {
+          line: merges.at(-1)!.line,
+          own,
+          givenOn: (name) => (given ??= givenBy(merges)).get(name),
+        });
       }
 
       for (const pair of node.items) {
@@ -552,7 +614,7 @@ function assertEditable(edit: Edit, fences: Fences, read: ReadShape): void {
 
     // removing a key the map writes over a merged one would bring the merged
     // value back, so the path would still hold one (SIG-1492)
-    if (merge.own.has(key) && !(last && edit.drop && merge.given.has(key))) {
+    if (merge.own.has(key) && !(last && edit.drop && merge.givenOn(key) !== undefined)) {
       continue;
     }
 
@@ -564,7 +626,7 @@ function assertEditable(edit: Edit, fences: Fences, read: ReadShape): void {
       continue;
     }
 
-    const line = merge.given.get(key) ?? merge.line;
+    const line = merge.givenOn(key) ?? merge.line;
 
     throw new Error(
       edit.drop
