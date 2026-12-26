@@ -479,14 +479,19 @@ export function TerminalView(props: TerminalViewProps): Element {
       rows: Math.min(Math.floor(area.height), MAX),
     };
     const [cols, rows] = [emulator.cols, emulator.rows];
-    emulator.resize(size.cols, size.rows);
-    if (emulator.cols !== cols || emulator.rows !== rows) {
-      // a screen of another size is not the one that was pointed at
-      clearSelection(false);
-    }
-    if (told === undefined || told.cols !== size.cols || told.rows !== size.rows) {
-      told = size;
-      props.onResize?.(size);
+    // `resize()` throws what a listener of the app's threw once it has resized, so the child
+    // is told either way and the error goes on from here
+    try {
+      emulator.resize(size.cols, size.rows);
+    } finally {
+      if (emulator.cols !== cols || emulator.rows !== rows) {
+        // a screen of another size is not the one that was pointed at
+        clearSelection(false);
+      }
+      if (told === undefined || told.cols !== size.cols || told.rows !== size.rows) {
+        told = size;
+        props.onResize?.(size);
+      }
     }
     return false;
   };

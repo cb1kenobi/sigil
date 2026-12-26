@@ -3271,6 +3271,18 @@ _Cannot represent this value_ is `canRepresent()`, and it is synchronous because
 it rather than discovered by a `save()` in an exit handler. TOML and `null` is
 the case it exists for.
 
+For a store whose format follows `toJSON`, `resolveToJson(value, path, { json,
+maxDepth })` asks every one in a value once and answers with `{ value }`, to be
+checked and written, or `{ refusal }` for a cycle or a method that throws. The
+`ResolveOptions` say whose calls to make: `json: true` as `JSON.stringify`
+does, otherwise as `yaml` does, with no key. A stack overflow is thrown rather
+than answered, one out of a `toJSON` included. The value in a `Resolved` is the
+one handed over where nothing in it has a `toJSON`. A check that recurses goes
+inside `answerWithinStack()`, which answers that a value too deep to walk is
+nested too deeply, and `isStackOverflow()` says whether an error is that one.
+`rewrite()` and `rewriteSync()` already name the file where a render runs out
+of stack.
+
 `wouldLose` is what this store could not carry through a write. It is **absent**
 where nothing would be lost — the field is optional, so a store that edits spans
 omits it even over a comment-rich file rather than answering `[]` — and populated
@@ -12664,7 +12676,7 @@ import { createConfigSync, json, object } from '@ttylabs/sigil/config';
 ```
 
 It imports no parser module at all, which makes it usable from an app that does
-not use sigil's parser. The subpath is about 50 kB over seventeen modules — `paths`,
+not use sigil's parser. The subpath is about 53 kB over seventeen modules — `paths`,
 the type coercion, i18n, the debug logger, the environment-variable rule the
 parser shares, the directory creation the update cache shares, the atomic write
 the completion installer shares, the array-index rule the output formats share,
@@ -13530,7 +13542,20 @@ vt.on('change', repaint); // once per write, however much it changed
 A listener that throws does not leave the emulator half way through anything: the
 other listeners are called, the rest of the chunk is applied, and then `write()` (or
 `reset()`, `resize()` or `clearScrollback()`) throws what the first one threw. Anything
-thrown after it in the same call is dropped.
+thrown after it in the same call is dropped. Under `spawnInEmulator()` the caller of
+`write()` is the spawn, so the error goes to its `onError` option:
+
+```js
+const child = spawnInEmulator(vt, 'npm', ['test'], {
+  onError: (error) => log(error),
+});
+```
+
+Without `onError` it is an uncaught exception. Either way the child's output goes on being
+read and shown, and `exited` still resolves. An `onError` that throws is written to stderr,
+with what it was given, and sets the exit code. Code that feeds an emulator from a source of
+its own gets the same from `writeFromChild(vt, data, onError)`, and a function other than an
+emulator's `write()` from `deliverFromChild(receive, data, onError, 'Error in my source')`.
 
 **Bytes or text.** `write()` takes either. Bytes are decoded as UTF-8 with a
 decoder that keeps a character split across two reads, which is the way a pipe
@@ -13592,8 +13617,9 @@ instead the host hangs up every child it still holds when it exits or is sent `S
   event for the child in the terminal's own cells: `kind` (`'press'`, `'release'`, `'move'` or
   `'wheel'`), `x` and `y`, and the optional `button`, `wheel` direction and `ctrl`, `meta` and
   `shift` modifiers.
-- `SpawnInEmulatorOptions` is the fourth argument of `spawnInEmulator()`: `cwd`, `env`, and
-  `shell`, whether the command is a line for the platform's shell. It returns an `EmulatorChild`,
+- `SpawnInEmulatorOptions` is the fourth argument of `spawnInEmulator()`: `cwd`, `env`,
+  `shell`, whether the command is a line for the platform's shell, and `onError`, what to call
+  with what an emulator listener threw. It returns an `EmulatorChild`,
   `{ process, exited, kill(), resize(cols, rows), write(data) }`: the `kill()`, `resize()`,
   `write()` and `exited` that a pty gives too, plus the `process` itself. `exited` resolves with a `ChildExit`, `{ code, signal }`, one of which is `null`.
 

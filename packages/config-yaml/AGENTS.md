@@ -526,9 +526,17 @@ reimplemented.
   answers its own object is not one, since `yaml` calls it once. One that answers
   a new object every time has no identity to catch, so more than 100 nested
   answers are refused: from about 800, `yaml` overflowed writing or reading the
-  file back. Plain nesting that deep, an endless chain of getters included, has
-  no limit here and still overflows. The core JSON store does not walk a `toJSON` value at all, and
-  `JSON.stringify` throws `RangeError` for both.
+  file back. The walk is core's `resolveToJson()`, which the JSON store uses too.
+- **Each `toJSON` is asked once, and its answer is what is written (SIG-1523).**
+  The check asked, then `createNode()` asked again, so a second answer the check
+  never saw came out as `yaml`'s own error. `yamlPlain()` resolves first, and
+  the check and the diff both read what it answered. An answer is checked as any
+  value is, so a `NaN` in one is kept where the file holds it.
+- **A value or a file nested too deeply is named (SIG-1520).** `rewrite()` and
+  `answerWithinStack()` cover the save and `set()`, with no depth limit, so what
+  saved before still does. A read is this store's own: its walks overflow, and
+  `yaml` catches its own overflow and reports `RESOURCE_EXHAUSTION`, and both are
+  "it is nested too deeply".
 
 #### `.yml` and `.yaml` are one store, and the option exists to say so
 
