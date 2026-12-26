@@ -28,6 +28,9 @@
  * above do not, and the ceiling for this entry in `dist.test.ts` says why that was accepted.
  */
 
+// how a package is found on disk, without asking its `exports`: a mount's walk, which
+// `sigil add` finds a registry by (SIG-1528)
+export { findPackage } from '../extensions/manifest.js';
 export { inEnglish } from '../i18n/engine.js';
 // what a build reads and writes about a settled feature (SIG-1367): the one definition of a name, of the
 // list `--features` is written in, and of the identifier the settled values reach the runtime through

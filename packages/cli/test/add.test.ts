@@ -23,7 +23,7 @@ import {
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 /**
  * `sigil add`, over a throwaway app.
@@ -96,6 +96,19 @@ describe('a registry spec', () => {
   it('should refuse a package with no entry in it', () => {
     expect(() => parseSpec('@acme/components')).toThrow(/names a package but no entry/);
   });
+
+  it.each([
+    '../spinner',
+    './spinner',
+    '/spinner',
+    '..\\spinner',
+    'C:\\reg/spinner',
+    '@../x/spinner',
+    'npm:acme/spinner',
+    'acme@1.0.0/spinner',
+  ])('should refuse %s, whose package is not a package name (SIG-1527)', (spec) => {
+    expect(() => parseSpec(spec)).toThrow(/is not something to add.*@scope\/package\/entry/);
+  });
 });
 
 describe('finding the app', () => {
@@ -150,6 +163,43 @@ describe('loading a registry', () => {
     const found = registry();
     expect(found.pkg).toBe(DEFAULT_REGISTRY);
     expect(Object.keys(found.manifest.entries)).toContain('spinner');
+  });
+
+  /** A registry of one entry, as the text of its `registry.json`. */
+  const listed = '{"entries":{"one":{}},"name":"reg","version":"1.0.0"}';
+
+  it('should find a package whose exports leave out package.json (SIG-1528)', () => {
+    shipRegistry('reg', listed);
+    writeFileSync(
+      join(root, 'node_modules', 'reg', 'package.json'),
+      JSON.stringify({ exports: { '.': './i.js' }, name: 'reg', version: '1.0.0' })
+    );
+
+    expect(loadRegistry(root, 'reg').manifest.name).toBe('reg');
+  });
+
+  it('should find a package hoisted above the app (SIG-1528)', () => {
+    shipRegistry('reg', listed);
+    const app = join(root, 'packages', 'app');
+    mkdirSync(app, { recursive: true });
+
+    expect(loadRegistry(app, 'reg').dir).toBe(
+      join(realpathSync(root), 'node_modules', 'reg', 'registry')
+    );
+  });
+
+  it('should still find a package through NODE_PATH (SIG-1528)', () => {
+    const global = mkdtempSync(join(tmpdir(), 'sigil-add-global-'));
+    mkdirSync(join(global, 'reg', 'registry'), { recursive: true });
+    writeFileSync(join(global, 'reg', 'registry', 'registry.json'), listed);
+    vi.stubEnv('NODE_PATH', global);
+
+    try {
+      expect(loadRegistry(root, 'reg').manifest.name).toBe('reg');
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(global, { force: true, recursive: true });
+    }
   });
 
   it('should say so when the package is not installed', () => {
@@ -861,6 +911,39 @@ describe('the command, end to end', () => {
     const result = run('add', 'sparkline', '--yes');
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain('spinner');
+  });
+
+  it('should not read a registry in the folder above the app for ../spinner (SIG-1527)', () => {
+    const app = join(root, 'app');
+    mkdirSync(join(root, 'registry'));
+    mkdirSync(app);
+    writeFileSync(join(app, 'package.json'), JSON.stringify({ name: 'app' }));
+    writeFileSync(join(root, 'registry', 'spinner.ts'), 'export {};\n');
+    writeFileSync(
+      join(root, 'registry', 'registry.json'),
+      JSON.stringify({
+        entries: {
+          spinner: {
+            classes: [],
+            desc: 'above',
+            files: [{ from: 'spinner.ts', to: 'spinner.ts' }],
+            imports: [],
+            registryDeps: [],
+          },
+        },
+        name: 'above',
+        version: '1.0.0',
+      })
+    );
+
+    const result = spawnSync(process.execPath, [cli, 'add', '../spinner', '--yes'], {
+      cwd: app,
+      encoding: 'utf-8',
+    });
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('"../spinner" is not something to add');
+    expect(readdirSync(app)).toEqual(['package.json']);
   });
 
   it('should refuse two registries in one call', () => {

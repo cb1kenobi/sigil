@@ -1416,6 +1416,8 @@ const CEILINGS: Record<string, [kib: number, measured: number]> = {
   // They live in `template/ir.ts`, which is built on the renderer, so the entry's graph is the
   // renderer's now, and that is accepted: `@ttylabs/cli` imports `./template` in the same
   // process, so it loads that graph either way, and no app or copied component imports this entry
+  // SIG-1528: `findPackage()` brings the extension manifest reader and what it imports, for
+  // the same readers and on the same terms
   'internal/toolchain': [420, 215_348],
   'jsx-dev-runtime': [358, 183_070],
   'jsx-runtime': [358, 182_836],
@@ -2009,6 +2011,7 @@ const TOOLCHAIN = [
   'Expr',
   'FEATURE_NAME',
   'FEATURES_DEFINE',
+  'findPackage',
   'getQuiet',
   'inEnglish',
   'isProperty',
