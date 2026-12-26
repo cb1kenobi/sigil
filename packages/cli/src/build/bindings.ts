@@ -720,10 +720,20 @@ export function soleSchemaWith(
   const schemas = schemasWith(parsed, key, literal, settled);
   const [only] = schemas;
   if (schemas.length < 2) {
-    // one literal is left because others were counted as commands. Where the
-    // export is not known to be it, one of those may be what the app runs
-    const held = only && only !== literal && commandParts(parsed, literal);
-    if (held && held.size && !leadsOnlyTo(parsed, appValues(parsed, name), only!, held)) {
+    // one literal is left because another that declares `key` was counted as a
+    // command. Where the export is not known to be the one left, that other may
+    // be what the app runs. A command map, a command without `key` and one
+    // written inside the literal left are none
+    const dropped =
+      only && only !== literal
+        ? [...commandParts(parsed, literal)].filter(
+            (object) =>
+              (object.start < only.start || object.end > only.end) &&
+              (lastPlain(object, key, sealedResolver(parsed)) !== undefined ||
+                spellsAccessor(object, key))
+          )
+        : [];
+    if (dropped.length && !leadsOnlyTo(parsed, appValues(parsed, name), only!, new Set(dropped))) {
       return { schema: undefined, schemas, undecided: true };
     }
     return { schema: only, schemas };

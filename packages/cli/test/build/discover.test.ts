@@ -2851,6 +2851,60 @@ export const suite = { commands: { app, wrong: './commands/a.js' } };`;
       }
     );
 
+    // [how the export reaches the schema, what follows `const app`]
+    const reaches = [
+      ['a member of a holder', 'const holder = { app };\nexport default holder.app;'],
+      [
+        'a method of a factory',
+        'const factory = { make() { return app; } };\nexport default factory.make();',
+      ],
+      [
+        'a class instance',
+        'class Holder { get app() { return app; } }\nexport default new Holder().app;',
+      ],
+      [
+        'an imported function handed nothing',
+        "import { pick } from './pick.js';\nexport default pick();",
+      ],
+    ] as const;
+    // [what the schema's map holds, the map]
+    const held = [
+      ['modules', "{ x: './commands/a.js' }"],
+      ['a map written outside it', "{ ...{ x: './commands/a.js' } }"],
+      ['a const map', 'shared'],
+      ['a command with no commands', '{ x: { run() {} } }'],
+      ['a command with commands', "{ x: { commands: { y: './commands/a.js' } } }"],
+    ] as const;
+
+    it.each(reaches.flatMap(([how, end]) => held.map(([what, map]) => [how, what, end, map])))(
+      'should take the one schema the export reaches by %s where it holds %s (SIG-1537)',
+      async (_how, _what, end, map) => {
+        const shared = "const shared = { x: './commands/a.js' };";
+        await withSchema(`${shared}\nconst app = { commands: ${map} };\n${end}\n`, (dir) => {
+          const { commands, diagnostics } = readAppCommands(discoverApp(dir));
+
+          expect(commands).toMatchObject({ commands: [{ name: 'x' }] });
+          expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+        });
+      }
+    );
+
+    it.each(reaches)(
+      'should not take the other literal where the export reaches the schema by %s (SIG-1537)',
+      async (_how, end) => {
+        const suite = "export const suite = { commands: { app, wrong: './commands/a.js' } };";
+        await withSchema(
+          `const app = { commands: { x: './commands/a.js' } };\n${suite}\n${end}\n`,
+          (dir) => {
+            const { commands, diagnostics } = readAppCommands(discoverApp(dir));
+
+            expect(commands).toBeUndefined();
+            expect(diagnostics.map((d) => d.severity)).toContain('error');
+          }
+        );
+      }
+    );
+
     it.each([
       ['main() is handed', 'main({ schema: { commands: { x: sub } } });'],
       ['main() is handed by name', 'const cli = { commands: { x: sub } };\nmain(cli);'],

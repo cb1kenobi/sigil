@@ -1419,7 +1419,8 @@ makes it testable with a fixture directory and no bundler at all.
   method writing `this`. An accessor or a method of `key` on a literal so chosen
   is claimed, as on a default export. `commandParts()` follows only a `const`
   that `mayWriteTo()` finds nothing writing to. Where one literal is left
-  only because others were counted as commands, and it is not the export's, it is
+  because another that declares the key, written outside it, was counted as a
+  command, and it is not the export's, it is
   taken only where the export leads to it and to none of them (`leadsOnlyTo()`:
   names, call arguments, returns and spreads, never a property). With no export,
   what `main()` is handed is read in its place. Otherwise it is
