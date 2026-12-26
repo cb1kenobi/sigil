@@ -75,7 +75,14 @@ import {
 import { locate, parseModule, type ParsedModule } from './parse-module.ts';
 import { RUNTIME } from './runtime.ts';
 import { schemaModule } from './schema-module.ts';
-import { refuseRelativePaths, type ResolvedCommand, resolveDirectory } from './tree.ts';
+import {
+  declaresValue,
+  type Placeholder,
+  refusePassthroughConflict,
+  refuseRelativePaths,
+  type ResolvedCommand,
+  resolveDirectory,
+} from './tree.ts';
 import { CLIError, errorMessage } from '@ttylabs/sigil';
 import { physicalPath } from '@ttylabs/sigil/config';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
@@ -871,7 +878,8 @@ function readCommand(
         value,
         false,
         routedByPlaceholder(asPath, module, name),
-        commandName(name).name
+        commandName(name).name,
+        { name: commandName(name).name }
       ),
       name,
     };
@@ -914,6 +922,19 @@ function readCommand(
   // and a `hidden` the module computes is what the `!` name prefix is for
   const described = own.declaresDesc;
 
+  // the runtime refuses the pair as the schema's own when the schema is built,
+  // whatever the module says
+  const subcommands = nested?.kind === 'init' && declaresValue(parsed, nested.value);
+  const contradicts = passthrough === true && subcommands;
+  if (contradicts) {
+    diagnostics.push({
+      ...locate(parsed, value.start),
+      message: passthroughConflictMessage('commands', commandName(named).name),
+      severity: 'error',
+    });
+  }
+  const beside: Placeholder = contradicts ? {} : { commands: subcommands, passthrough };
+
   // a `path` naming a directory is that directory, or its package's entry, as
   // the runtime reads it; a `load` is an `import()`, which is neither
   const target =
@@ -944,6 +965,7 @@ function readCommand(
         diagnostics,
         parsed,
         described,
+        beside,
         routedBy: (index) =>
           routedByPlaceholder(
             specifier,
@@ -955,6 +977,7 @@ function readCommand(
       })!;
       return besideDirectory(walked, commands, own, {
         at: value,
+        contradicts,
         diagnostics,
         parsed,
         passthrough,
@@ -989,7 +1012,8 @@ function readCommand(
       routing.feature
     ),
     // one a `load` imports has no file from source either
-    loaded ? undefined : commandName(named).name
+    loaded ? undefined : commandName(named).name,
+    { ...beside, name: commandName(named).name }
   );
 
   // what the *placeholder* declares is what help shows before the module
@@ -1073,13 +1097,14 @@ function besideDirectory(
   own: ReturnType<typeof placeholderFacts>,
   context: {
     at: { start: number };
+    contradicts: boolean;
     diagnostics: Diagnostic[];
     parsed: ParsedModule;
     passthrough: boolean | undefined;
     routing: ReturnType<typeof placeholderRouting>;
   }
 ): ResolvedCommand {
-  const { at, diagnostics, parsed, passthrough, routing } = context;
+  const { at, contradicts, diagnostics, parsed, passthrough, routing } = context;
   const { name } = commandName(walked.name);
 
   // one object literal cannot hold both and would keep the last. Asked whatever
@@ -1099,7 +1124,7 @@ function besideDirectory(
     }
   }
 
-  if (passthrough === true && walked.commands.length) {
+  if (passthrough === true && walked.commands.length && !contradicts) {
     diagnostics.push({
       ...locate(parsed, at.start),
       message: passthroughConflictMessage('commands', name),
@@ -1147,10 +1172,11 @@ function keyedDirectory(
     diagnostics: Diagnostic[];
     parsed: ParsedModule;
     described?: boolean;
+    beside?: Placeholder;
     routedBy?: (index: string) => RoutedBy | undefined;
   }
 ): ResolvedCommand | undefined {
-  const { at, diagnostics, parsed, described } = context;
+  const { at, diagnostics, parsed, described, beside } = context;
   const routedBy =
     context.routedBy ?? ((index: string) => routedByPlaceholder(specifier, index, key));
   const refused: ResolvedCommand = { commands: [], kind: 'inline', name: key };
@@ -1175,7 +1201,8 @@ function keyedDirectory(
       routedBy,
       diagnostics,
       true,
-      described
+      described,
+      beside
     );
   } catch (err) {
     // two routes claiming one name, a name the router refuses: the runtime's own
@@ -2528,6 +2555,10 @@ function keyedPackage(
   refuseRelativePaths(entry, object, commandName(key).name, diagnostics, { isPackage: true });
   const name = packageName(object, entry, diagnostics, key, pkg, dir);
   const routing = placeholderRouting(object, entry, diagnostics, key, PACKAGE_NAMES);
+  // the runtime names it by what the package is registered under
+  if (name !== undefined) {
+    refusePassthroughConflict(entry, object, commandName(name).name, diagnostics);
+  }
 
   if (name === undefined || diagnostics.slice(before).some((d) => d.severity === 'error')) {
     return refused;
@@ -2629,6 +2660,8 @@ function packageName(
  *   module names itself, which is a package. See `routedByPlaceholder()`.
  * @param judged - The command's name, where the runtime reads the module from a
  *   file, so that a relative path in it is refused.
+ * @param merged - The command's name and what the placeholder declares beside
+ *   the module, which the runtime merges the two by.
  * @returns Its facts and its module.
  */
 function moduleFacts(
@@ -2640,7 +2673,8 @@ function moduleFacts(
   at_: { start: number },
   described: boolean,
   routedBy: RoutedBy | undefined,
-  judged: string | undefined
+  judged: string | undefined,
+  merged: Placeholder & { name: string }
 ): CommandFacts & { module?: string } {
   if (!module) {
     if (specifier) {
@@ -2660,6 +2694,9 @@ function moduleFacts(
   const read = factsOf(source, routedBy);
   if (judged !== undefined && read.object) {
     refuseRelativePaths(source, read.object, judged, diagnostics);
+  }
+  if (read.object) {
+    refusePassthroughConflict(source, read.object, merged.name, diagnostics, merged);
   }
 
   // an `error` is the module being unusable rather than merely unreadable -- no

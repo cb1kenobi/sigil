@@ -575,13 +575,35 @@ makes it testable with a fixture directory and no bundler at all.
   from the working directory, as in a built app, so the two agree. A string or
   list entry of an `index` module's own `commands` naming a module the walk
   found is left alone, since a built app skips it (SIG-1460). Left alone too are
-  an absolute path, and what is computed, which is not read and may be fine, as
+  an absolute path, which is fine, as
   nothing of a module's `commands` is baked; so is a `commands` that only a
   spread of another object brings, which the readers here do not resolve beyond
   a sealed `const`. A module's `baseDir` excuses
   nothing: a module read from a file does not read it from source. Paths on the
   schema are bundled and not asked about. Bundling a module's was the other
   choice and needs the export rewritten at run time.
+
+- **A computed path in a command module's `commands` is a warning (SIG-1515).**
+  It crashed the built app with nothing said. Not an error, since it may be
+  absolute and name a file that is there. `computesPath()` in `tree.ts` says
+  what counts: any computed `path`; in `commands`, what is visibly a string (a
+  `+`, a template, `node:path`'s `join()` and the like, `.pathname`, a `const`
+  of one). An imported name, another member access or another call may be a
+  command and is passed over, `reg.resolve()` and a list's `concat()` among
+  them. A computed string naming a walked module in an `index` is warned of
+  though the built app skips it. A path built from `import.meta` is warned of too: in a built app
+  that is the chunk's directory, so it fails the same way. Nothing folds a
+  constant concatenation, so there is no error for one. A `const` holding a
+  list or a map of paths is not followed.
+
+- **`passthrough` beside `commands` across a placeholder and its module is an
+  error (SIG-1516).** The runtime merges the two, the module winning where it
+  declares either, and refuses the pair; a built app could only report a crash.
+  `refusePassthroughConflict()` in `tree.ts` follows that merge for every module
+  the build reads, a `load`'s included, and a pair on the placeholder alone is
+  said of the placeholder. A value it cannot read says nothing: a `commands`
+  counts only where `declaresValue()` sees it is not `undefined`. `args`,
+  `options` and `format` beside `passthrough` are not asked.
 
 - **The build reads a routed directory's `commands.json` through the runtime's
   reader and bakes it.** SIG-324. `readRoutes()` reads the file out of the

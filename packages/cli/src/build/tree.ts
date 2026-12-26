@@ -43,14 +43,16 @@
  * built `mycli --help` walks a literal and imports nothing.
  */
 
-import { constString, sealedResolver, spellingIn } from './bindings.ts';
+import { constInit, constString, importedAs, sealedResolver, spellingIn } from './bindings.ts';
 import type { Diagnostic } from './diagnostic.ts';
 import { defaultObject, factsOf, type CommandFacts, type RoutedBy } from './extract.ts';
 import {
   flatten,
+  isUndefined,
   lastPlain,
   literalBoolean,
   literalString,
+  literalType,
   objectLiteral,
   propertyKey,
   unwrapShallow,
@@ -368,7 +370,7 @@ function resolve(
   // manifest has none -- `readRoutes()` settled which
   if (route.kind === 'package') {
     if (facts) {
-      refusePackagePaths(route.path, route.name, diagnostics);
+      readPackageEntry(route.path, route.name, diagnostics);
     }
     return {
       commands: [],
@@ -407,6 +409,7 @@ function resolve(
  * @param facts - Whether to read modules.
  * @param describedByCaller - Whether what named the directory already says what help
  *   shows, as an object with a `path` and a `desc` does.
+ * @param beside - What such an object declares that its `index` module is merged with.
  * @returns The command.
  * @throws If it is not a directory, or two routes in it claim one name.
  */
@@ -415,7 +418,8 @@ export function resolveDirectory(
   routedBy: (index: string) => RoutedBy | undefined,
   diagnostics: Diagnostic[],
   facts = true,
-  describedByCaller = false
+  describedByCaller = false,
+  beside: Placeholder = {}
 ): ResolvedCommand {
   // read once and used twice, for its routes and for its index: reading it
   // again per half is the cost the runtime's own walk is careful to pay only
@@ -448,7 +452,12 @@ export function resolveDirectory(
               walked: new Set(
                 inside.routes.filter((child) => child.kind === 'module').map((child) => child.path)
               ),
-              withRoutes: inside.routes.length > 0,
+              // a `passthrough` beside routes is said by the caller, of the
+              // object that declares it
+              beside: {
+                commands: inside.routes.length > 0 || beside.commands,
+                passthrough: inside.routes.length ? undefined : beside.passthrough,
+              },
             }
           )
         : {}
@@ -469,7 +478,9 @@ export function resolveDirectory(
  * One spelling does work built and is left alone: a string of an `index`
  * module's `commands`, alone or in a list, naming a module the walk already
  * found, which the runtime skips (SIG-1460). Only what is written literally is
- * judged, a `const` string of the same module included.
+ * judged an error, a `const` string of the same module included. A path the
+ * module computes is not read, and is a warning (SIG-1515): it works built only
+ * where it is absolute and the file is there.
  *
  * Asked of every module the runtime reads from a file. One a `load` imports is
  * not one: from source a path in it is read from the working directory, as in a
@@ -498,6 +509,13 @@ export function refuseRelativePaths(
   };
   const refuse = (at: Expression, key: 'commands' | 'path') => {
     const path = stringOf(at);
+    if (path === undefined && computesPath(parsed, at, key)) {
+      diagnostics.push({
+        ...locate(parsed, at.start),
+        message: `the "${escapeControls(name)}" command's ${walked ? 'index module' : 'module'} computes a path in "${key}", which the build cannot read; from source a relative one is relative to the module, and a built app has no file there, so the command works built only if the path is absolute and the file is where the app runs; declare the command with a "load" that imports its module to be sure`,
+        severity: 'warning',
+      });
+    }
     if (path !== undefined && !isAbsolute(path)) {
       // a package is never walked, so only a `load` can stand in for its path
       const move = isPackage
@@ -569,16 +587,199 @@ export function refuseRelativePaths(
   commands(object, true);
 }
 
+/** The functions of `node:path` that are taken to return a path. */
+const PATH_CALLS: ReadonlySet<string> = new Set(['join', 'normalize', 'relative', 'resolve']);
+
+const NODE_PATH = /^(node:)?path(\/(posix|win32))?$/;
+const NODE_URL = /^(node:)?url$/;
+
+/** The methods that return a path where they are called on a string or a list. */
+const STRING_CALLS: ReadonlySet<string> = new Set(['concat', 'join', 'replace']);
+
 /**
- * `refuseRelativePaths()` for a walked package's entry, which is otherwise not
- * read. An entry that does not parse here is left to the bundler, since it is
- * very likely compiled output that nothing else asks this file to read.
+ * Whether a value the build could not read as a string is one that makes a
+ * path. A `path` is one however it is written. A `commands` entry may also be a
+ * command, so only what is visibly a string counts: an identifier that is
+ * imported, or a call to something else, may well be a command.
+ *
+ * @param parsed - The module.
+ * @param node - The value.
+ * @param key - What it was written under.
+ * @param seen - The `const`s already followed.
+ * @returns Whether it computes a path.
+ */
+function computesPath(
+  parsed: ParsedModule,
+  node: Expression,
+  key: 'commands' | 'path',
+  seen: Set<string> = new Set()
+): boolean {
+  const value = unwrapShallow(node);
+  if (isUndefined(value)) {
+    return false;
+  }
+
+  const type = literalType(value);
+  if (type !== undefined && type !== 'string') {
+    // `a + b` has no literal type, and anything that has one is not a path
+    return false;
+  }
+
+  const computes = (child: Expression) =>
+    literalString(child) !== undefined || computesPath(parsed, child, key, seen);
+  switch (value.type) {
+    case 'TemplateLiteral':
+      return true;
+    case 'BinaryExpression':
+      return value.operator === '+';
+    case 'ConditionalExpression':
+      return computes(value.consequent) || computes(value.alternate);
+    case 'LogicalExpression':
+      return computes(value.left as Expression) || computes(value.right);
+    case 'Identifier': {
+      const init = seen.has(value.name) ? undefined : constInit(parsed, value.name);
+      seen.add(value.name);
+      return init ? computes(init) : key === 'path';
+    }
+    case 'CallExpression': {
+      const { callee } = value;
+      if (key === 'path') {
+        return true;
+      }
+      // a function of the app's own may be called `join` or `resolve` and return
+      // a command, so which module it was imported from decides
+      if (callee.type === 'Identifier') {
+        const imported = importedAs(parsed, callee.name);
+        return (
+          callee.name === 'String' ||
+          (imported !== undefined &&
+            ((NODE_PATH.test(imported.specifier) && PATH_CALLS.has(imported.name)) ||
+              (NODE_URL.test(imported.specifier) && imported.name === 'fileURLToPath')))
+        );
+      }
+      if (callee.type !== 'MemberExpression' || callee.property.type !== 'Identifier') {
+        return false;
+      }
+      // a method of these names may as well return a command, `reg.resolve()`
+      // and a list's `concat()` among them, so what it is called on decides
+      const { name } = callee.property;
+      const receiver = callee.object;
+      return (
+        (receiver.type === 'Identifier' &&
+          NODE_PATH.test(importedAs(parsed, receiver.name)?.specifier ?? '') &&
+          PATH_CALLS.has(name)) ||
+        (STRING_CALLS.has(name) &&
+          (name === 'join' ? receiver.type === 'ArrayExpression' : computes(receiver)))
+      );
+    }
+    case 'MemberExpression':
+      return (
+        key === 'path' ||
+        (value.property.type === 'Identifier' && /^(pathname|href)$/.test(value.property.name))
+      );
+    default:
+      return key === 'path';
+  }
+}
+
+/**
+ * Whether a value is one the source shows is not `undefined`, which is what the
+ * runtime asks of a `commands` beside `passthrough`. An import or a call may be
+ * anything, so it is not.
+ *
+ * @param parsed - The module.
+ * @param node - The value.
+ * @param seen - The `const`s already followed.
+ * @returns Whether it is declared.
+ */
+export function declaresValue(
+  parsed: ParsedModule,
+  node: Expression,
+  seen: Set<string> = new Set()
+): boolean {
+  const value = unwrapShallow(node);
+  if (value.type === 'Identifier') {
+    const init = seen.has(value.name) ? undefined : constInit(parsed, value.name);
+    seen.add(value.name);
+    return init !== undefined && declaresValue(parsed, init, seen);
+  }
+  // `literalType()` names `void 0` too, and `objectLiteral()` would look through
+  // a call, which may return anything
+  const type = literalType(value);
+  return value.type === 'ObjectExpression' || (type !== undefined && type !== 'undefined');
+}
+
+/** What an object that names a module declares, which the module is merged over. */
+export interface Placeholder {
+  /** Whether there are subcommands beside the module's own. */
+  readonly commands?: boolean;
+  /** Its `passthrough`, which applies where the module declares none. */
+  readonly passthrough?: boolean;
+}
+
+/**
+ * Refuses `passthrough` beside `commands` where one of them is a command
+ * module's (SIG-1489, SIG-1516). Said as the runtime says it, since a built app
+ * can only report it as a crash.
+ *
+ * The runtime merges the module over the object that names it: the module's
+ * `passthrough` and `commands` win where it declares them, and the object's
+ * apply where it does not. A pair that is the object's own is the caller's to
+ * report, since the runtime refuses it before any module is loaded.
+ *
+ * @param parsed - The module.
+ * @param object - Its default-exported command.
+ * @param name - The command, for the message.
+ * @param diagnostics - Where to report.
+ * @param beside - What the object naming it declares.
+ */
+export function refusePassthroughConflict(
+  parsed: ParsedModule,
+  object: ObjectExpression,
+  name: string,
+  diagnostics: Diagnostic[],
+  beside: Placeholder = {}
+): void {
+  const passthrough = spellingIn(parsed, object, 'passthrough', true);
+  // `null` is a module whose value cannot be read, which says nothing either way
+  const own =
+    passthrough.replaced || (!passthrough.declared && passthrough.carrier)
+      ? null
+      : passthrough.declared
+        ? (literalBoolean(passthrough.declared.value) ?? null)
+        : undefined;
+  if ((own === undefined ? beside.passthrough : own) !== true) {
+    return;
+  }
+
+  const commands = spellingIn(parsed, object, 'commands');
+  const spelled = commands.replaced ? undefined : commands.declared;
+  // a getter's value is whatever it returns, which may be `undefined`
+  const declared =
+    spelled?.kind === 'init' && declaresValue(parsed, spelled.value as Expression)
+      ? spelled
+      : undefined;
+  const at = own === true && (declared || beside.commands) ? passthrough.declared : declared;
+  if (at) {
+    diagnostics.push({
+      ...locate(parsed, at.start),
+      message: passthroughConflictMessage('commands', name),
+      severity: 'error',
+    });
+  }
+}
+
+/**
+ * Reads a walked package's entry for what a built app cannot run, which is
+ * otherwise not read. An entry that does not parse here is left to the bundler,
+ * since it is very likely compiled output that nothing else asks this file to
+ * read.
  *
  * @param file - The package's entry module.
  * @param name - The command.
  * @param diagnostics - Where to report.
  */
-function refusePackagePaths(file: string, name: string, diagnostics: Diagnostic[]): void {
+function readPackageEntry(file: string, name: string, diagnostics: Diagnostic[]): void {
   let parsed;
   try {
     parsed = parseModule(file, readFileSync(file, 'utf-8'));
@@ -589,6 +790,7 @@ function refusePackagePaths(file: string, name: string, diagnostics: Diagnostic[
   const object = defaultObject(parsed, [])?.object;
   if (object) {
     refuseRelativePaths(parsed, object, name, diagnostics, { isPackage: true });
+    refusePassthroughConflict(parsed, object, name, diagnostics);
   }
 }
 
@@ -607,9 +809,8 @@ function refusePackagePaths(file: string, name: string, diagnostics: Diagnostic[
  *   `discover.ts` follows for a placeholder with a `desc`. What it declares
  *   that cannot route is said either way.
  * @param command - The command, for the paths it declares. A directory's
- *   `index` also says what the walk found beside it, and whether it found any,
- *   which its `passthrough` contradicts (SIG-1489). Said as the runtime says it,
- *   since a built app can only report it as a crash.
+ *   `index` also says what the walk found beside it, and what its
+ *   `passthrough` is merged with.
  * @returns Its facts, or nothing when reading is off.
  */
 function read(
@@ -618,7 +819,7 @@ function read(
   diagnostics: Diagnostic[],
   facts: boolean,
   entryDescribed: boolean,
-  command: { name: string; walked?: ReadonlySet<string>; withRoutes?: boolean }
+  command: { name: string; walked?: ReadonlySet<string>; beside?: Placeholder }
 ): CommandFacts {
   if (!facts) {
     return {};
@@ -635,20 +836,10 @@ function read(
   }
   diagnostics.push(...extracted.routing);
 
-  const { name, walked, withRoutes } = command;
+  const { name, walked, beside } = command;
   if (extracted.object) {
     refuseRelativePaths(parsed, extracted.object, name, diagnostics, { walked });
-  }
-
-  if (withRoutes && extracted.object) {
-    const { declared, replaced } = spellingIn(parsed, extracted.object, 'passthrough', true);
-    if (declared && !replaced && literalBoolean(declared.value) === true) {
-      diagnostics.push({
-        ...locate(parsed, declared.start),
-        message: passthroughConflictMessage('commands', name),
-        severity: 'error',
-      });
-    }
+    refusePassthroughConflict(parsed, extracted.object, name, diagnostics, beside);
   }
 
   return extracted.facts;

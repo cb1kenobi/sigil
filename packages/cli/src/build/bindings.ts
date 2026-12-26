@@ -747,6 +747,19 @@ function holdsReadObject(member: Property): boolean {
  * @returns The string, or `undefined` where the name is not such a const.
  */
 export function constString(parsed: ParsedModule, name: string): string | undefined {
+  const init = constInit(parsed, name);
+  return init ? literalString(init) : undefined;
+}
+
+/**
+ * What a module-scope `const` was declared as, when the binding is the only one
+ * of its name.
+ *
+ * @param parsed - The module.
+ * @param name - The binding.
+ * @returns The initializer, or `undefined` when the module has no such `const`.
+ */
+export function constInit(parsed: ParsedModule, name: string): Expression | undefined {
   if (bindingSites(parsed).get(name) !== 1) {
     return undefined;
   }
@@ -759,7 +772,7 @@ export function constString(parsed: ParsedModule, name: string): string | undefi
         : [];
     })
     .find((each) => each.id.type === 'Identifier' && each.id.name === name);
-  return declarator?.init ? literalString(declarator.init) : undefined;
+  return declarator?.init ?? undefined;
 }
 
 /**

@@ -462,7 +462,7 @@ export default { commands: { up } };\n`
     );
 
     const { err } = await sigil('build', app, '--out', out);
-    expect(err).not.toContain('the path');
+    expect(err).not.toContain('error:');
     expect(process.exitCode).toBeFalsy();
 
     const result = spawnSync(
@@ -472,6 +472,200 @@ export default { commands: { up } };\n`
     );
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toBe('up\n');
+  }, 60_000);
+
+  it('should warn of a computed path in a command module, which a built app may not follow', async () => {
+    // SIG-1515. The build said nothing, and the built app crashed on the command
+    const app = moduleApp('sigil-build-computed-paths-', {
+      'index.ts': `export default {
+  name: 'index-commands',
+  baseDir: import.meta.dirname,
+  commands: { tree: './commands' },
+};\n`,
+      'more/up.js': "export default { run() { console.log('up'); } };\n",
+      'paths.js': "export const UP = '../more/up.js';\nexport const made = { run() {} };\n",
+      'commands/added.js':
+        "const d = '../more';\nexport default { commands: { up: d + '/up.js' } };\n",
+      'commands/templated.js':
+        "const d = '../more';\nexport default {\n  commands: [`${d}/up.js`],\n};\n",
+      'commands/joined.js': `import { join } from 'node:path';
+const up = join(import.meta.dirname, '..', 'more', 'up.js');
+export default { commands: { up } };\n`,
+      'commands/pathed.js':
+        "import { UP } from '../paths.js';\nexport default { commands: { up: { path: UP } } };\n",
+      // none of these is a path as far as the build can tell
+      'commands/quiet.js': `import { made } from '../paths.js';
+const make = () => ({ run() {} });
+const reg = { resolve: make };
+const path = reg;
+const resolve = () => ({ run() {} });
+export default {
+  commands: { a: made, b: make(), c: { run() {} }, d: undefined, e: reg.resolve(), f: path.resolve(), g: resolve() },
+};\n`,
+      'commands/listed.js': 'const list = [];\nexport default { commands: list.concat([]) };\n',
+    });
+    writeFileSync(
+      join(app, 'dev.js'),
+      `import { main } from '@ttylabs/sigil';
+import schema from './src/index.ts';
+await main({ schema, argv: process.argv.slice(2) });\n`
+    );
+
+    for (const command of [
+      ['check', app],
+      ['build', app, '--out', out],
+    ]) {
+      const { err } = await sigil(...command);
+      for (const [file, line, key] of [
+        ['added.js', 2, 'commands'],
+        ['templated.js', 3, 'commands'],
+        ['joined.js', 3, 'commands'],
+        ['pathed.js', 2, 'path'],
+      ] as const) {
+        expect(err).toContain(`${displayPath(join('src', 'commands', file))}:${line}:`);
+        expect(err).toContain(`computes a path in "${key}"`);
+      }
+      expect(err.match(/computes a path/g)).toHaveLength(4);
+      expect(err).toContain('4 warnings');
+      expect(process.exitCode).toBeFalsy();
+    }
+
+    // why it is said: from source the path is the module's to resolve, and built
+    // there is no file there
+    for (const [script, status] of [
+      ['dev.js', 0],
+      [join(out, 'index-commands.mjs'), 1],
+    ] as const) {
+      const result = spawnSync(process.execPath, [script, 'tree', 'joined', 'up'], {
+        cwd: app,
+        encoding: 'utf-8',
+      });
+      expect(result.status, `${script}: ${result.stderr}`).toBe(status);
+    }
+  }, 60_000);
+
+  it("should refuse passthrough beside commands where one of them is a module's", async () => {
+    // SIG-1516. The build said nothing, and the built app could only crash
+    const both = 'export default { passthrough: true, commands: { up: { run() {} } } };\n';
+    const passes = 'export default { passthrough: true, run() {} };\n';
+    const commands = 'export default { commands: { up: { run() {} } } };\n';
+    const app = moduleApp('sigil-build-module-passthrough-', {
+      'index.ts': `export default {
+  name: 'index-commands',
+  baseDir: import.meta.dirname,
+  commands: {
+    tree: './commands',
+    a: { path: './passes.js', commands: { up: {} } },
+    b: { passthrough: true, path: './commands-only.js' },
+    c: './both.js',
+    d: { load: () => import('./passes.js'), commands: { up: {} } },
+    e: { passthrough: true, load: () => import('./commands-only.js') },
+    f: './keyed-pkg',
+    g: { path: './bare', commands: { up: {} } },
+    h: { passthrough: true, commands: { up: {} } },
+  },
+};\n`,
+      'passes.js': passes,
+      'commands-only.js': commands,
+      'both.js': both,
+      'keyed-pkg/package.json':
+        '{ "name": "keyed-pkg", "type": "module", "exports": "./main.js" }\n',
+      'keyed-pkg/main.js': both,
+      'bare/index.js': passes,
+      'commands/walked.js': both,
+      'commands/db/index.js': both,
+      'commands/walked-pkg/package.json':
+        '{ "name": "walked-pkg", "type": "module", "exports": "./main.js" }\n',
+      'commands/walked-pkg/main.js': both,
+    });
+
+    for (const command of [
+      ['check', app],
+      ['build', app, '--out', out],
+    ]) {
+      process.exitCode = 0;
+      const { err } = await sigil(...command);
+      for (const [file, name] of [
+        ['passes.js', 'a'],
+        ['commands-only.js', 'b'],
+        ['both.js', 'c'],
+        ['passes.js', 'd'],
+        ['commands-only.js', 'e'],
+        ['keyed-pkg/main.js', 'keyed-pkg'],
+        ['bare/index.js', 'g'],
+        ['index.ts', 'h'],
+        ['commands/walked.js', 'walked'],
+        ['commands/db/index.js', 'db'],
+        ['commands/walked-pkg/main.js', 'walked-pkg'],
+      ] as const) {
+        expect(err).toContain(`${displayPath(join('src', ...file.split('/')))}:`);
+        expect(err).toContain(`Cannot combine "passthrough" with "commands" in the "${name}"`);
+      }
+      expect(err).toContain('11 errors');
+      expect(process.exitCode).toBe(1);
+    }
+  }, 60_000);
+
+  it("should build a module whose own passthrough answers its placeholder's", async () => {
+    // SIG-1516. The module's `passthrough` and `commands` win, so a pair that
+    // only the object and an overridden value would make is none
+    const app = moduleApp('sigil-build-module-passthrough-ok-', {
+      'index.ts': `export default {
+  name: 'index-commands',
+  baseDir: import.meta.dirname,
+  commands: {
+    off: { passthrough: true, load: () => import('./off.js') },
+    later: { passthrough: true, load: () => import('./later.js') },
+    on: { passthrough: true, load: () => import('./on.js') },
+    got: { passthrough: true, load: () => import('./got.js') },
+    called: { passthrough: true, load: () => import('./called.js') },
+  },
+};\n`,
+      'off.js':
+        "export default { passthrough: false, commands: { up: { run() { console.log('up'); } } } };\n",
+      'later.js': `const none = void 0;
+const only = (value) => (process.env.NOT_SET ? value : undefined);
+export default {
+  commands: none,
+  run() {
+    console.log('later');
+  },
+  other: only({}),
+};\n`,
+      'got.js':
+        "export default { get commands() { return undefined; }, run() { console.log('got'); } };\n",
+      'called.js':
+        "const only = (value) => (process.env.NOT_SET ? value : undefined);\nexport default { commands: only({ up: {} }), run() { console.log('called'); } };\n",
+      'on.js':
+        "const none = undefined;\nexport default { commands: none, run() { console.log('on'); } };\n",
+    });
+    writeFileSync(
+      join(app, 'dev.js'),
+      `import { main } from '@ttylabs/sigil';
+import schema from './src/index.ts';
+await main({ schema, argv: process.argv.slice(2) });\n`
+    );
+
+    const { err } = await sigil('build', app, '--out', out);
+    expect(err).not.toContain('Cannot combine');
+    expect(process.exitCode).toBeFalsy();
+
+    for (const [argv, stdout] of [
+      [['off', 'up'], 'up\n'],
+      [['on', '--anything'], 'on\n'],
+      [['later'], 'later\n'],
+      [['got'], 'got\n'],
+      [['called'], 'called\n'],
+    ] as const) {
+      for (const script of ['dev.js', join(out, 'index-commands.mjs')]) {
+        const result = spawnSync(process.execPath, [script, ...argv], {
+          cwd: app,
+          encoding: 'utf-8',
+        });
+        expect(result.status, `${script}: ${result.stderr}`).toBe(0);
+        expect(result.stdout).toBe(stdout);
+      }
+    }
   }, 60_000);
 
   it("should build an object's path to a directory as it runs from source", async () => {
