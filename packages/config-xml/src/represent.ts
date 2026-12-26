@@ -256,7 +256,8 @@ export function xmlCanHold(
 
 /**
  * The walk, with the objects it is inside. `where` is the dotted spelling, for a
- * message, and `path` the same place as segments, for the `multiple` lookup.
+ * message. `path` is the names alone, for the `multiple` lookup: a list index is
+ * not part of it, as it is not part of the path the read side matches (SIG-1504).
  */
 function look(
   value: unknown,
@@ -280,8 +281,11 @@ function look(
   // them equal. `coerceSetting()` refuses the same value one layer up with
   // `Expected a list of values`, so this is that answer, earlier. Found by
   // review round 1
-  if (where !== '' && multiple.has(pathKey(path)) && !Array.isArray(value)) {
-    return at(`"${where}" is declared multiple, so XML cannot hold a value that is not a list`);
+  // not asked of an item, which is at the list's own path
+  if (where !== '' && !inList && multiple.has(pathKey(path)) && !Array.isArray(value)) {
+    return at(
+      `"${path.join('.')}" is declared multiple, so XML cannot hold a value that is not a list`
+    );
   }
 
   if (typeof value !== 'object' || value === null) {
@@ -342,7 +346,7 @@ function look(
       // nothing a schema could declare
       const fix = path.some((part) => part.includes('.'))
         ? ', and a name with a dot in it cannot be declared multiple'
-        : `; declare "${where}" as multiple`;
+        : `; declare "${path.join('.')}" as multiple`;
       return at(`XML cannot tell a list of ${value.length} from a scalar${fix}`);
     }
   } else if (Object.keys(value).length === 0 && where !== '') {
@@ -366,7 +370,7 @@ function look(
           return `XML has no hole in a list (at "${label}")`;
         }
 
-        const inner = look(value[i], label, [...path, String(i)], seen, multiple, true);
+        const inner = look(value[i], label, path, seen, multiple, true);
         if (inner !== undefined) {
           return inner;
         }
