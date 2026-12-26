@@ -26,7 +26,13 @@ import { envValue } from '../util/env-value.js';
 import { escapeControls } from '../util/escape-controls.js';
 import { refusedHooks } from '../util/refused-hooks.js';
 import { splitTopic, topicSeparator } from '../util/topic.js';
-import { assertChoices, checkValue, outsideChoices, transformValue } from '../util/transform.js';
+import {
+  assertChoices,
+  checkValue,
+  outsideChoices,
+  refusedToken,
+  transformValue,
+} from '../util/transform.js';
 import { asUsageError, UsageError } from '../util/usage-error.js';
 import { initCommand } from './command/init-command.js';
 import { GatedOffError, loadCommand } from './command/load-command.js';
@@ -39,6 +45,7 @@ import { registerSchemaCommand } from './schema-command.js';
 import { resolveSettings } from './settings.js';
 import { unexpectedArgument, unknownOption } from './suggest.js';
 import { detectVersion, registerVersion } from './version.js';
+import { whole } from './whole.js';
 
 const { log } = debug('sigil:parser');
 
@@ -374,20 +381,6 @@ async function initArgv(state: ParseState): Promise<void> {
 }
 
 /**
- * A token as it was typed, for every place that hands one on rather than reading
- * it as an option: a value after the terminator, and a positional argument.
- * `inputs` is the split form -- `--foo=bar` was taken apart into a name and a
- * value in the very first pass, before anything knew what the token would turn
- * out to be -- so flattening it turns one token into two.
- *
- * @param entry - The parsed entry.
- * @returns The typed token, or the inputs where nothing recorded one.
- */
-function whole(entry: ParsedBase): (string | undefined)[] {
-  return entry.orig === undefined ? entry.inputs : [entry.orig];
-}
-
-/**
  * Everything argv has left, taken whole, for a command that claimed it.
  *
  * Built the way the `--` branch builds its own entry, for the same reason: what
@@ -713,22 +706,24 @@ function checkChoices(
 ): void {
   const { dest } = it[Internal];
   const value = resolved(state, dest);
+  // the type an option or argument is read as when it declares none
+  const type = it.type ?? 'string';
 
   if (isDeclaredDefault(state, dest)) {
-    const [outside] = outsideChoices(it.choices, value);
+    const [outside] = outsideChoices(it.choices, value, !!it.multiple);
     if (outside) {
       // untagged (SIG-677): a declaration the app wrote wrongly, which nobody at
       // the terminal can answer, so the maintainer reads it in English
       throw diagnostic(
         Error,
         'SIGIL_DEFAULT_INVALID',
-        `The default "${escapeControls(outside.value)}" for ${escapeControls(label)} is not one of its choices`
+        `The default "${refusedToken(outside.value, value, type, !!it.multiple)}" for ${escapeControls(label)} is not one of its choices`
       );
     }
     return;
   }
 
-  fromArgv(() => assertChoices(it.choices, value, label));
+  fromArgv(() => assertChoices(it.choices, value, label, type, !!it.multiple));
 }
 
 /**
@@ -1382,8 +1377,11 @@ async function parseArgv(state: ParseState): Promise<void> {
         }
 
         // commands only resolve against the innermost context, otherwise a
-        // token repeating a command name would match a second time
-        const cmd = contexts[0][Internal].commands.find(subject);
+        // token repeating a command name would match a second time. Matched on
+        // the token as typed: `subject` is only its first half where it was split
+        // at an `=`, and `-Dfoo=bar` is not the name of a command `-Dfoo`
+        const typed = arg.orig ?? subject;
+        const cmd = contexts[0][Internal].commands.find(typed);
         if (cmd) {
           log(`Found command "${cmd.name}"`);
 
@@ -1411,7 +1409,7 @@ async function parseArgv(state: ParseState): Promise<void> {
 
           emit({
             cmd: loaded,
-            inputs: arg.inputs,
+            inputs: whole(arg),
             type: 'Command',
           });
 
@@ -1438,13 +1436,13 @@ async function parseArgv(state: ParseState): Promise<void> {
         // is the coloned form read, and only when every segment resolves: a
         // token that is a value keeps being one, which is what lets `mycli fetch
         // http://example.com` through unchanged. See `command/topic.ts`
-        const segments = subject === undefined ? undefined : splitTopic(subject, separator);
+        const segments = typed === undefined ? undefined : splitTopic(typed, separator);
         // grows `contexts` with what resolved, and leaves it alone when the
         // token turns out not to be a path
         const topic = segments && (await resolveTopic(contexts, segments));
 
         if (topic) {
-          log(`Found command path "${subject}"`);
+          log(`Found command path "${typed}"`);
 
           state.cmd = contexts[0];
 

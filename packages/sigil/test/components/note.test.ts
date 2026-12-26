@@ -368,3 +368,16 @@ describe('formatLine()', () => {
     expect(formatLine((value: number) => value as unknown as string, 12)).toBe('12');
   });
 });
+
+describe('a size that is not finite (SIG-1496)', () => {
+  const message = 'one two three four five six seven eight';
+  const env = { COLUMNS: '20' };
+
+  it.each([Infinity, NaN])('should take the terminal width for a width of %s', (width) => {
+    expect(lines(message, { env, width })).to.deep.equal(lines(message, { env, width: undefined }));
+  });
+
+  it.each([Infinity, NaN])('should not indent for an indent of %s', (indent) => {
+    expect(lines(message, { indent })).to.deep.equal(lines(message));
+  });
+});

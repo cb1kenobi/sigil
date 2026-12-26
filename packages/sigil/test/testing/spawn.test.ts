@@ -578,6 +578,29 @@ describe('runOnTerminal() with a terminal on stdin', { timeout: SPAWN_TEST_TIMEO
     await run;
   });
 
+  // `test()` starts a `g` or `y` pattern where its last match ended, so the third
+  // wait on one pattern object missed text that was on screen (SIG-1481)
+  it.each([/ready/g, /ready/y])(
+    'should find what is on screen with %s however often it is reused',
+    async (pattern) => {
+      const run = runOnTerminal({
+        source: `process.stdout.write('ready'); setInterval(() => {}, 1000);`,
+      });
+      try {
+        await run.waitFor(pattern, SHOWN);
+        // the caller's own place in the pattern is neither read nor moved
+        pattern.lastIndex = 3;
+        for (let i = 0; i < 3; i++) {
+          await run.waitFor(pattern, SHOWN);
+        }
+        expect(pattern.lastIndex).toBe(3);
+      } finally {
+        run.kill();
+      }
+      await run;
+    }
+  );
+
   it('should look at what is showing, not at everything that was ever written', async () => {
     // a frame is a diff, so the bytes of a repaint hold text that is no longer
     // there: matching them would find the old frame and report it as on screen

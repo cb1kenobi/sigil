@@ -2,6 +2,7 @@ import { strip, stripWellFormed } from '../ansi/index.js';
 import {
   box,
   type Element,
+  finiteSize,
   renderToString,
   text as textNode,
   toDisplayLine,
@@ -202,13 +203,13 @@ export function noteView(
   opts: NoteOptions = {}
 ): { element: Element; width: number } {
   const variant = opts.variant ?? 'note';
-  const indent = Math.max(0, Math.floor(opts.indent ?? 0));
+  const indent = Math.max(0, Math.floor(finiteSize(opts.indent) ?? 0));
   // a border and a column of padding each side leave one column for the message,
   // and a block narrower than that has nowhere to put anything, so that is the
   // floor rather than a width the message silently disappears into
   const room = Math.max(
     MIN_WIDTH,
-    Math.floor(opts.width ?? terminalWidth({ env: opts.env })) - indent
+    Math.floor(finiteSize(opts.width) ?? terminalWidth({ env: opts.env })) - indent
   );
   const border = opts.border ?? (unicodeSupported(opts.env, opts.platform) ? 'round' : 'ascii');
 
