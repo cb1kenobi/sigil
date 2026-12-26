@@ -527,6 +527,55 @@ export default {
     expect(process.exitCode).toBe(1);
   }, 60_000);
 
+  it('should not fail a list whose ungated entry wins over an earlier gated duplicate', async () => {
+    const app = moduleApp('sigil-build-command-list-gated-middle-', {
+      'index.ts': `export default {
+  name: 'index-commands',
+  baseDir: import.meta.dirname,
+  features: { beta: {} },
+  commands: ['./x.js', { name: 'x', feature: 'beta', path: './beta.js' }, './again/x.js'],
+};\n`,
+      'x.js': says('stable'),
+      'beta.js': says('beta'),
+      'again/x.js': says('last'),
+    });
+
+    const { err } = await sigil('check', app);
+    expect(err).toContain(
+      '"commands" lists "x" 3 times, and a built app keeps only the last one, without the earlier ones\' aliases'
+    );
+    expect(err).not.toContain('behind a feature');
+    expect(process.exitCode, err).toBeFalsy();
+
+    for (const features of ['beta', '-beta']) {
+      vi.stubEnv('INDEX_COMMANDS_FEATURES', features);
+      try {
+        await bothRun(app, [[['x'], 'last\n']]);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    }
+  }, 60_000);
+
+  it('should refuse a list that writes a name three times with the last behind a feature', async () => {
+    const app = moduleApp('sigil-build-command-list-gated-last-', {
+      'index.ts': `export default {
+  name: 'index-commands',
+  baseDir: import.meta.dirname,
+  features: { beta: {} },
+  commands: ['./x.js', './again/x.js', { name: 'x', feature: 'beta', path: './beta.js' }],
+};\n`,
+      'x.js': says('stable'),
+      'beta.js': says('beta'),
+      'again/x.js': says('again'),
+    });
+
+    const { err } = await sigil('build', app, '--out', out);
+    expect(err).toContain('"commands" lists "x" 3 times, the last one behind a feature');
+    expect(err.match(/"commands" lists/g)).toHaveLength(1);
+    expect(process.exitCode).toBe(1);
+  }, 60_000);
+
   it('should only warn of a list that writes a name twice with the earlier behind a feature', async () => {
     // SIG-1532: the later one wins whether the feature is on or off
     const app = moduleApp('sigil-build-command-list-gated-first-', {

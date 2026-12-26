@@ -899,24 +899,12 @@ function readList(
   diagnostics: Diagnostic[]
 ): ResolvedCommand[] {
   const commands = new Map<string, ResolvedCommand>();
-  // the runtime does not register one whose feature is off, so the earlier one
-  // stands there, and it keeps the earlier one's other spellings; a tree holds
-  // one command of a name
+  // how often each name is written, and where last
+  const written = new Map<string, { at: number; times: number }>();
   const add = (found: readonly ResolvedCommand[], at: { start: number }) => {
     for (const command of found) {
       const { name } = commandName(command.name);
-      if (commands.has(name)) {
-        const gated = command.feature !== undefined;
-        diagnostics.push({
-          ...locate(parsed, at.start),
-          message:
-            `"commands" lists "${escapeControls(name)}" twice` +
-            (gated
-              ? `, the later one behind a feature, and a built app cannot keep the earlier one for when it is off; give one of them another name`
-              : `, and a built app keeps only the later one, without the earlier one's aliases`),
-          severity: gated ? 'error' : 'warning',
-        });
-      }
+      written.set(name, { at: at.start, times: (written.get(name)?.times ?? 0) + 1 });
       commands.set(name, command);
     }
   };
@@ -965,6 +953,27 @@ function readList(
     }
 
     add([readCommand(name, value, from, parsed, diagnostics)], element);
+  }
+
+  // judged once the list is read, by the entry that wins: the runtime does not
+  // register one whose feature is off, so an earlier one stands there, and a
+  // tree holds one command of a name
+  for (const [name, { at, times }] of written) {
+    if (times === 1) {
+      continue;
+    }
+
+    const gated = commands.get(name)!.feature !== undefined;
+    const two = times === 2;
+    diagnostics.push({
+      ...locate(parsed, at),
+      message:
+        `"commands" lists "${escapeControls(name)}" ${two ? 'twice' : `${times} times`}` +
+        (gated
+          ? `, the ${two ? 'later' : 'last'} one behind a feature, and a built app cannot keep ${two ? 'the' : 'an'} earlier one for when it is off; give one of them another name`
+          : `, and a built app keeps only the ${two ? 'later' : 'last'} one, without the earlier ${two ? "one's" : "ones'"} aliases`),
+      severity: gated ? 'error' : 'warning',
+    });
   }
 
   return [...commands.values()];
