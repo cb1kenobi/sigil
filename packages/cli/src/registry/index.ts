@@ -37,7 +37,7 @@ import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { isInside } from '@ttylabs/sigil/paths';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 /**
  * Whether a value is a JSON object: not `null`, which `typeof` calls one, and
@@ -422,6 +422,8 @@ export function planAdd(
   // `--dir` may be outside the app, and whoever typed it chose it. A directory
   // worked out or read from `sigil.json` was not chosen by anybody running this
   const chosen = typed ? landsAt(target) : undefined;
+  const leaves = (lands: string): boolean =>
+    !isInside(app, lands) && (chosen === undefined || !isInside(chosen, lands));
 
   /** Depth-first so that a dependency is written before what needed it. */
   const visit = (name: string, asked: boolean): void => {
@@ -465,14 +467,25 @@ export function planAdd(
       // `landsAt()` the folders, and asking here leaves nothing half written
       const lands = landsAt(realPathOf(to));
 
-      if (!isInside(app, lands) && (chosen === undefined || !isInside(chosen, lands))) {
-        const [outside, remedy] =
-          chosen === undefined
-            ? ['the app', 'remove the link, or if a directory is the link, name it with --dir']
-            : ['the app and the --dir directory', 'remove the link and run sigil add again'];
+      if (leaves(lands)) {
+        // the first step down to the file that is outside is the link. Only where
+        // that is the directory itself does `--dir` put the file where it was meant
+        let link = target;
+        for (const step of relative(target, to).split(sep)) {
+          if (leaves(landsAt(realPathOf(link)))) {
+            break;
+          }
+          link = join(link, step);
+        }
+        const named = escapeControls(displayPath(relative(root, link)));
+        const outside = chosen === undefined ? 'the app' : 'the app and the --dir directory';
+        const remedy =
+          link === target
+            ? `${named} leads there through a link; name it with --dir to write there, or remove the link`
+            : `${named} is a link that takes it there; remove it and run sigil add again`;
         throw new CLIError(
           `${escapeControls(shown)} is ${escapeControls(displayPath(lands))} on disk, which is outside ${outside}. ` +
-            `A link takes it there; ${remedy}. Nothing was written.`
+            `${remedy}. Nothing was written.`
         );
       }
 

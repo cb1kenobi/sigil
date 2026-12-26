@@ -7621,7 +7621,9 @@ beside the app was created there with no `--force`, and `--force` wrote
 through a live one. `planAdd()` asks where each file would land --
 `realPathOf()` for a link at the file, dangling or a chain of them, then
 `landsAt()` for the folders, those below the components directory included --
-and refuses one outside the app. A typed `--dir` may be outside the app, so a
+and refuses one outside the app, naming the link. It suggests `--dir` only
+where the components directory itself leads out, since for a link below it the
+file would be refused again or land a folder too deep. A typed `--dir` may be outside the app, so a
 file may land inside it too; a directory worked out or read from `sigil.json`
 may not add to that. `--force` changes nothing: it
 says a file may be replaced, not where. A link that stays inside is written
