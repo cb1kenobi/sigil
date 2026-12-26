@@ -496,14 +496,14 @@ function setLeaf(el: XmlEl, value: unknown): void {
  * @param el - The element.
  * @param current - What `readElement(el, path, shape)` said.
  * @param target - What it should hold.
- * @param path - The element's own dotted path, empty at the root.
+ * @param path - The element's own path as segments, empty at the root.
  * @param shape - What neither the DOM nor the value says.
  */
 export function applyInto(
   el: XmlEl,
   current: unknown,
   target: unknown,
-  path: string,
+  path: readonly string[],
   shape: WriteShape
 ): void {
   if (same(current, target)) {
@@ -542,7 +542,7 @@ export function applyInto(
     if (was !== undefined && same(was, value)) {
       continue;
     }
-    writeKey(el, name, value, path === '' ? name : `${path}.${name}`, shape);
+    writeKey(el, name, value, [...path, name], shape);
   }
 
   // and whatever the element says that the target does not
@@ -554,7 +554,13 @@ export function applyInto(
 }
 
 /** Writes one key of an object, picking a spelling. */
-function writeKey(el: XmlEl, name: string, value: unknown, path: string, shape: WriteShape): void {
+function writeKey(
+  el: XmlEl,
+  name: string,
+  value: unknown,
+  path: readonly string[],
+  shape: WriteShape
+): void {
   const attr = attrNamed(el, name);
   const scalar = !isPlainObject(value) && !Array.isArray(value);
 
@@ -600,7 +606,7 @@ function writeList(
   name: string,
   children: readonly XmlEl[],
   value: readonly unknown[],
-  path: string,
+  path: readonly string[],
   shape: WriteShape
 ): void {
   // an empty list is **one empty element** rather than none, which is what

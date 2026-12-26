@@ -203,6 +203,17 @@ describe('the mapping', () => {
       ).toStrictEqual({ server: { tags: ['a'] } });
     });
 
+    it('should not read a dotted name as the nested multiple path', () => {
+      // one name called `a.b` and the path `a` then `b` share a dotted
+      // spelling, and only the second is what the setting names
+      expect(
+        value(`<config><a.b>1</a.b><a><b>2</b></a></config>`, { 'a.b': { multiple: true } })
+      ).toStrictEqual({ 'a.b': '1', a: { b: ['2'] } });
+      expect(
+        value(`<config a.b="1"><a b="2"/></config>`, { 'a.b': { multiple: true } })
+      ).toStrictEqual({ 'a.b': '1', a: { b: ['2'] } });
+    });
+
     it('should read a list of objects', () => {
       expect(value(`<config><plugin name="a"/><plugin name="b"/></config>`)).toStrictEqual({
         plugin: [{ name: 'a' }, { name: 'b' }],

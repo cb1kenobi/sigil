@@ -37,8 +37,8 @@ export function commandSlotIsOptional(parts: {
  * its name is read as an option of the app's, so the line would promise what the
  * parser will not read (SIG-1003, SIG-1054). **One definition** of that rule,
  * because help and the markdown reference each decided it and a hook section was
- * the part they decided differently. The reference has no hook to ask, so it
- * passes `contributed: false`.
+ * the part they decided differently. The reference and the REPL footer have no
+ * hook to ask, so they pass `contributed: false`.
  *
  * @param parts - What the command could put on the line.
  * @param parts.contributed - Whether a `help` hook section has an option in it.
