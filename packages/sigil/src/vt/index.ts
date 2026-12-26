@@ -42,4 +42,5 @@ export {
   type EmulatorChild,
   type SpawnInEmulatorOptions,
   spawnInEmulator,
+  writeFromChild,
 } from './spawn.js';

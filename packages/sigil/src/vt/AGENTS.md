@@ -200,6 +200,17 @@ and `TextDecoder`, which is what the zero-dependency rule asks of it.
   and what it writes is read from ground: the parser leaves a sequence before it hands it on.
   A `bell` is the exception, since a `BEL` inside a sequence does not end it.
   The `try` is around a listener, never around a byte.
+- **Under a spawn that throw goes to `onError`, or is uncaught from a microtask
+  (SIG-1518).** The caller of `write()` is a pipe's `data` listener, which nothing in the
+  app can catch from. `writeFromChild()` is the one place that takes it, for the pipes here
+  and for `@ttylabs/pty`'s `spawnInEmulator()`. With `onError` it is the router's rule
+  (`handOver()`): a handler that throws is written to stderr with what it was given and sets
+  the exit code. Without it the error stays an uncaught exception, as an unheard `error`
+  event is in Node, but it is thrown from `queueMicrotask()` and not through the stream: a
+  throw out of a `data` listener left Bun 1.5.0 reading no more of that pipe, so a host with
+  an `uncaughtException` handler lost the rest of the child's output. `TerminalView` tells
+  the child its size in a `finally`, since a `change` listener that throws from
+  `resize()` otherwise left the child never told.
 - **The cursor is the terminal's own, and only while the view has the focus**
   (SIG-825). It was drawn by inverting its cell, which never blinked and could not be a
   bar or an underline across a cell, and which screen readers and IMEs, that follow the
