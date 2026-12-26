@@ -1,7 +1,8 @@
 import { __ } from '../i18n/index.js';
 import { CLIError } from '../util/cli-error.js';
 import { escapeControls } from '../util/escape-controls.js';
-import { deletePath, isPlainObject, isUnsafeKey, readPath, segments, writePath } from './dotted.js';
+import { isPlainObject } from '../util/same-value.js';
+import { deletePath, isUnsafeKey, readPath, segments, writePath } from './dotted.js';
 
 /**
  * Copies the structure of a value, and optionally refuses an unsafe key in it.

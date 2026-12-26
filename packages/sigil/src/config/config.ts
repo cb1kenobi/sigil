@@ -1,7 +1,8 @@
 import { __ } from '../i18n/index.js';
 import { CLIError } from '../util/cli-error.js';
 import { escapeControls } from '../util/escape-controls.js';
-import { deletePath, isPlainObject, readPath, segments, writePath } from './dotted.js';
+import { isPlainObject } from '../util/same-value.js';
+import { deletePath, readPath, segments, writePath } from './dotted.js';
 import {
   copyDocument,
   copyValue,

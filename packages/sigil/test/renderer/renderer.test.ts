@@ -2084,6 +2084,42 @@ describe('For', () => {
   });
 });
 
+describe('For, a fallback that throws (SIG-1468)', () => {
+  it('should keep the rows, undisposed, and recover on the next change', () => {
+    const effects = createEffects();
+    const errors: unknown[] = [];
+    effects.setErrorHandler((error) => void errors.push(error));
+    const items = new State<readonly string[]>(['a', 'b']);
+    const gone: string[] = [];
+    const host = createRoot(
+      () =>
+        For({
+          children: (item) => {
+            onCleanup(() => gone.push(item));
+            return text(item);
+          },
+          each: () => items.get(),
+          fallback: () => {
+            onCleanup(() => gone.push('fallback'));
+            throw new Error('no fallback');
+          },
+        }),
+      effects.effect
+    );
+
+    items.set([]);
+    effects.flush();
+    expect(errors.map((error) => (error as Error).message)).toEqual(['no fallback']);
+    expect(host.children.map((row) => row.text)).toEqual(['a', 'b']);
+    expect(gone).toEqual(['fallback']);
+
+    items.set(['b']);
+    effects.flush();
+    expect(host.children.map((row) => row.text)).toEqual(['b']);
+    expect(gone).toEqual(['fallback', 'a']);
+  });
+});
+
 describe('For, placing a reorder', () => {
   // counted in `insertBefore` calls, because each is a removal and an insertion
   // that both search the host's children: placing by position moved n-1 rows to

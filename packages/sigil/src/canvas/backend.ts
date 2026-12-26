@@ -37,7 +37,7 @@ import {
   type Terminal,
   terminal as defaultTerminal,
 } from '../terminal/index.js';
-import { cursorStyle, cursorTo } from '../terminal/sequences.js';
+import { crlf, crlfFor, cursorStyle, cursorTo } from '../terminal/sequences.js';
 import type { CursorPlacement, Painter } from './buffer.js';
 import { type Canvas, createCanvas } from './index.js';
 
@@ -54,24 +54,6 @@ function emit(terminal: Terminal, chunk: string, to?: 'stderr'): void {
   } else {
     terminal.write(chunk);
   }
-}
-
-/**
- * Line endings a terminal will still be reading as line endings.
- *
- * A bare `\n` reaches column zero only because the line discipline is
- * translating it, and that translation -- ONLCR -- is off in raw mode, which is
- * where a full-screen app and every prompt live. Untranslated, the second line
- * of anything written starts under the end of the first. Written out here rather
- * than left to the terminal, because whether the terminal is doing it is not
- * something this can see.
- *
- * @param text - What the app asked to write.
- * @returns The same text, with every line ending a carriage return and a line
- * feed.
- */
-function crlf(text: string): string {
-  return text.replace(/\r?\n/g, '\r\n');
 }
 
 /** What a backend is asked to draw: the same callback `Canvas.paint()` takes. */
@@ -720,7 +702,7 @@ export function createInlineCanvas(opts: InlineCanvasOptions = {}): CanvasBacken
       const line = text.endsWith('\n') ? text : `${text}\n`;
 
       if (!claim.active || !isLive()) {
-        emit(terminal, line, to);
+        emit(terminal, crlfFor(terminal, line, to), to);
         return;
       }
 
@@ -817,29 +799,36 @@ export function createFullscreenCanvas(opts: FullscreenCanvasOptions = {}): Canv
   const claim = createClaim(
     terminal,
     () => {
-      // something else claimed the region. The alternate screen is this
-      // backend's and goes back with it, which is also what puts the evictor on
-      // a screen anybody can see
-      leave();
+      // something else claimed the region, `restore()` included. The alternate
+      // screen is this backend's and goes back with it, which is also what puts
+      // the evictor on a screen anybody can see
+      const left = leave();
       claim.finish();
+      // only off a screen this backend switched to: somebody else's alternate
+      // screen is still up, and a line written there is thrown away with it
+      if (left) {
+        flushHeld();
+      }
     },
     (text) => backend.write(text, 'stderr'),
     pause
   );
 
-  function leave(): void {
-    if (entered) {
-      entered = false;
-      terminal.leaveAltScreen();
+  /** Switches back, and says whether this backend was the one that had switched. */
+  function leave(): boolean {
+    if (!entered) {
+      return false;
     }
+    entered = false;
+    terminal.leaveAltScreen();
+    return true;
   }
 
   function flushHeld(): void {
     // in the order they were held, each to the stream it asked for: a status
     // line on stderr must not turn up in the output a script is reading
     for (const { text, to } of held.splice(0)) {
-      const out = isLive() ? crlf(text) : text;
-      emit(terminal, out, to);
+      emit(terminal, crlfFor(terminal, text, to), to);
     }
   }
 
@@ -950,7 +939,7 @@ export function createFullscreenCanvas(opts: FullscreenCanvasOptions = {}): Canv
       const line = text.endsWith('\n') ? text : `${text}\n`;
 
       if (!claim.active || !isLive()) {
-        emit(terminal, line, to);
+        emit(terminal, crlfFor(terminal, line, to), to);
         return;
       }
 

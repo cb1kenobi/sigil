@@ -709,3 +709,15 @@ describe('a built-in and the background it is drawn against', () => {
     }
   });
 });
+
+describe('a table() size that is not finite (SIG-1496)', () => {
+  const rows = [['a', 'b']];
+
+  it.each([Infinity, NaN])('should take the default gap for a gap of %s', (gap) => {
+    expect(table(rows, { gap })).to.equal('a  b');
+  });
+
+  it.each([Infinity, NaN])('should not indent for an indent of %s', (indent) => {
+    expect(table(rows, { indent })).to.equal(table(rows));
+  });
+});
