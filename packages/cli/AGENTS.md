@@ -7593,16 +7593,19 @@ files, a link to a folder that is not there among them.
 `./package.json` out, and the bare `catch` called that "not installed".
 `loadRegistry()` asks `findPackage()` on `@ttylabs/sigil/internal/toolchain`
 from the app's root: Yarn PnP when it is running, `node_modules` upwards, then
-`NODE_PATH`, taking the first directory and never asking `exports`. Two things
-`require` found are not found now: the app naming itself, which needed its own
-`exports`, and Node's legacy global folders such as `~/.node_modules`.
+`NODE_PATH`, taking the first directory and never asking `exports`. What differs
+from `require`: the app naming itself, which needed its own `exports`, and Node's
+legacy global folders such as `~/.node_modules` are not found, and a nearer
+`node_modules/<pkg>` directory with no `package.json` is now taken, as a mount
+takes it, where `require` passed over it.
 
 **The package half of a spec is a package name (SIG-1527).** It was split off and
 handed to `require.resolve()`, so `sigil add ../spinner` read a registry from
 the folder above the app. `parseSpec()` asks `extensionPackageName()`, the rule
 a declared extension is read by, and wants the same name back, so `npm:x` and
 `x@1` are refused with `.`, `..` and an absolute path; a backslash anywhere is
-refused too. It is asked before anything is read.
+refused too. It is asked before anything is read. The rule's edges come with it:
+an unscoped name ending in `.tgz` reads as a file and is refused.
 
 ### `sigil package`: a binary, and which runtime is inside it
 
