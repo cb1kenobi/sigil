@@ -774,3 +774,84 @@ describe("a key spelled as the merge key's symbol prints (SIG-1457)", () => {
     expect(read(path)).toContain('<<: *b');
   });
 });
+
+describe('a .nan the file already holds (SIG-1459)', () => {
+  // it loaded, and then the check of the whole document failed every save
+  const over = (path: string) => createConfigSync({ layers: [{ name: 'u', store: yaml(path) }] });
+
+  const cases: [string, string][] = [
+    ['at the top', 'a: .nan\nb: 1\n'],
+    ['nested', 'a:\n  c: .nan # why\nb: 1\n'],
+    ['in a list', 'a: [.nan, 2]\nb: 1\n'],
+    ['in a mapping in a list', 'a:\n  - c: .nan\nb: 1\n'],
+    ['behind an anchor', 'a: &n .nan\nc: *n\nb: 1\n'],
+    ['under a merge', 'x: &x\n  n: .nan\na:\n  <<: *x\nb: 1\n'],
+    ['spelled .NaN', 'a: .NaN\nb: 1\n'],
+    ['spelled .NAN', 'a: .NAN\nb: 1\n'],
+    ['tagged', 'a: !!float .NaN\nb: 1\n'],
+  ];
+
+  it.each(cases)('should save another key and keep one %s', (_, source) => {
+    const path = file(source);
+    const config = over(path);
+    config.set('b', 2);
+    config.saveSync();
+    expect(read(path)).toBe(source.replace('b: 1', 'b: 2'));
+  });
+
+  it('should save a sibling in the same mapping, set whole or by its path', () => {
+    const path = file('m:\n  n: .nan\n  k: 1\n');
+    const config = over(path);
+    config.set('m.k', 2);
+    config.saveSync();
+    config.set('m', { k: 3, n: Number.NaN });
+    config.saveSync();
+    expect(read(path)).toBe('m:\n  n: .nan\n  k: 3\n');
+  });
+
+  it('should save a sibling in the same list', () => {
+    const path = file('l:\n  - .nan\n  - 1\n  - 2\n');
+    const config = over(path);
+    config.set('l', [Number.NaN, 5, 2]);
+    config.push('l', 3);
+    config.pop('l');
+    config.push('l', 4);
+    config.saveSync();
+    expect(read(path)).toBe('l:\n  - .nan\n  - 5\n  - 2\n  - 4\n');
+  });
+
+  it('should refuse an edit that moves one, which would write it somewhere new', () => {
+    const source = 'l:\n  - 1\n  - .nan\n';
+    const path = file(source);
+    const config = over(path);
+    expect(() => config.unshift('l', 0)).toThrow(/only where the file already holds it/);
+    expect(() => config.shift('l')).toThrow(/only where the file already holds it/);
+    expect(() => yaml(path).writeSync({ l: [Number.NaN] })).toThrow(/at "l\.0"/);
+    expect(read(path)).toBe(source);
+  });
+
+  it('should still refuse a new one', () => {
+    const source = 'a: .nan\nb: 1\nl: [1]\n';
+    const path = file(source);
+    const config = over(path);
+    expect(() => config.set('b', Number.NaN)).toThrow(/only where the file already holds it/);
+    expect(() => config.set('c', Number.NaN)).toThrow(/only where the file already holds it/);
+    expect(() => config.push('l', Number.NaN)).toThrow(/only where the file already holds it/);
+    expect(() => yaml(path).writeSync({ a: Number.NaN, b: Number.NaN })).toThrow(/at "b"/);
+    expect(read(path)).toBe(source);
+  });
+
+  it('should refuse a new one in a file that is not there', () => {
+    const path = absent();
+    expect(() => yaml(path).writeSync({ a: Number.NaN })).toThrow(/at "a"/);
+  });
+});
+
+describe('canRepresent over a file that no longer reads (SIG-1459)', () => {
+  it('should answer about the value rather than throw', () => {
+    const path = file('a: [unclosed\n');
+    expect(yaml(path).canRepresent!(Number.NaN, 'a')).toMatch(
+      /only where the file already holds it/
+    );
+  });
+});
