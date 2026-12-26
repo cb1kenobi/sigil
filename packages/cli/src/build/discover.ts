@@ -1266,8 +1266,15 @@ function readInline(
       return [readCommand(name, value, from, parsed, diagnostics)];
     }
 
-    // a value that is neither a path nor a literal has nothing to read
-    if (literalString(value) === undefined && !objectLiteral(value)) {
+    // a value that is neither a path nor a literal, nor a `const` of one, has nothing
+    // to read. Where a spread brings one that may have subcommands to lose, that is
+    // `readCommand()`'s error (SIG-1538)
+    const held = heldCommand(parsed, value);
+    if (
+      literalString(held.value) === undefined &&
+      !objectLiteral(held.value) &&
+      (held.bare || !spread)
+    ) {
       diagnostics.push(leftOut(parsed, value, name));
       return [];
     }

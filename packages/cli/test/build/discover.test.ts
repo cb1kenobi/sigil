@@ -70,6 +70,8 @@ describe('a spread after a command the build could not read said nothing of repl
   // what a spread declares is in the app, so what fails it fails the build (SIG-1535)
   it.each([
     ['carries', '...{ late: { path: name() } }'],
+    // as the same value written in the map itself is (SIG-1538)
+    ['gives a computed value', '...{ late: name() }'],
     ['of a missing module carries', "...{ late: './commands/gone.js' }"],
     ['of a module that does not parse carries', "...{ late: './commands/a.js' }"],
   ])('should fail a command a spread %s', async (what, entry) => {
@@ -94,7 +96,6 @@ describe('a spread after a command the build could not read said nothing of repl
   it.each([
     ['a computed key declares', "['late']: { path: name() }"],
     ['a computed key gives a computed value', "['late']: name()"],
-    ['a spread gives a computed value', '...{ late: name() }'],
   ])('should leave out, without failing the build, a command %s', async (_what, entry) => {
     const source = [
       "const name = () => './commands/a.js';",
@@ -3179,6 +3180,18 @@ export default { commands: { ...{ x } } };
 
         expect(commands).toMatchObject({ commands: [{ commands: [{ name: 'y' }], name: 'x' }] });
         expect(diagnostics).toEqual([]);
+      });
+    });
+
+    it('should fail a command in a map spread where it is written that it would lose subcommands of (SIG-1538)', async () => {
+      const source = `const x = make();
+export default { commands: { ...{ x } } };
+`;
+      await withSchema(source, (dir) => {
+        const { diagnostics } = readAppCommands(discoverApp(dir));
+
+        expect(diagnostics.map((d) => d.severity)).toEqual(['error']);
+        expect(diagnostics[0]!.message).toContain('would have nothing it declares');
       });
     });
 
