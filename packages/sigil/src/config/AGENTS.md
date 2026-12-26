@@ -408,6 +408,18 @@ without destroying it is SIG-154's.
   a reload already asks whether a value moved (now in `util/same-value.ts`); it
   was `includes()`, which refused every `Date` and object choice.
 
+- **A choice the setting's type can never produce is refused where the schema is
+  read (SIG-1511).** `{ type: 'int', choices: ['1'] }` refused every value, so
+  `readSchema()` asks `assertProducibleChoices()`, the parser's own function and
+  code, which lives in `util/` so that config still imports no parser module. The
+  parser's rule holds as it is for a setting: a file or object layer hands over
+  typed values, and `checkValue()` accepts for each type only what that type
+  produces from a string. `auto` and `json` are not judged, a non-string
+  `default` still makes its choice reachable, and a setting has no `transform`,
+  so one written on it is not passed on to switch the check off. A `false` entry
+  is passed over as it is for an option, although no negated twin writes one here,
+  so `[false]` on an `int` is still accepted and then refuses every value.
+
 - **A scalar where a `multiple` setting was declared is refused rather than
   wrapped, and an environment value is wrapped.** Those are two answers to one
   question and both are right: the parser wraps an environment value because argv
@@ -802,8 +814,8 @@ without destroying it is SIG-154's.
   method can be what the stack ran out in, a few thousand levels down a plain
   value, where it was reported as throwing at a path thousands of segments long.
   A method that recurses for ever by itself reads the same way.
-  The `config` entry's ceiling in `dist.test.ts` rose from 48 to 64 KiB for
-  `resolveToJson()`, 48,148 B to 50,397 B. Only V8's and JavaScriptCore's own message counts, so no
+  The `config` entry's ceiling in `dist.test.ts` rose from 56 to 64 KiB for
+  `resolveToJson()`, 50,227 B to 52,710 B. Only V8's and JavaScriptCore's own message counts, so no
   other `RangeError` is renamed. `Config`'s own copies of a value and of what a
   layer read are not covered.
 

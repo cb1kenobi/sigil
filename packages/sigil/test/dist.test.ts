@@ -364,11 +364,12 @@ describe('what importing the package costs', () => {
     }
   );
 
-  it('should reach exactly the fifteen modules the measurement names', () => {
+  it('should reach exactly the seventeen modules the measurement names', () => {
     // the markers say what it must not reach and this says it reaches nothing
     // else at all, which is the only form that catches a parser module arriving
     // as a chunk of its own under a name nothing here could have predicted.
-    // Fifteen: the entry, `paths.mjs`, `i18n.mjs`, and the `transform`, `debug`,
+    // Seventeen: the entry, `assert-producible`, `diagnostic`, `paths.mjs`,
+    // `i18n.mjs`, and the `transform`, `debug`,
     // `env-value`, `mkdir-owner-sync`, `atomic`, `array-index`, `jsonc`,
     // `timer`, `error-message`, `escape-controls`, `sleep-sync` and `cli-error` chunks --
     // which is the module list the byte figure below is over, so the two
@@ -431,7 +432,13 @@ describe('what importing the package costs', () => {
     // error handler, the parser and the output subpath all ask whether an error is
     // one, so it is a leaf of its own and not a copy in each. It is 356 B and
     // imports nothing.
-    expect([...staticGraph('config.mjs')].sort()).toHaveLength(15);
+    //
+    // The sixteenth and seventeenth are from SIG-1511: a setting's `choices` are
+    // held to the parser's own `assertProducibleChoices()`, a chunk of its own,
+    // which throws through `diagnostic()`. Measured with `staticGraph()` on both
+    // sides of that change: 48,624 B over fifteen before and 50,227 over
+    // seventeen after, of which the two leaves are 1,464 B.
+    expect([...staticGraph('config.mjs')].sort()).toHaveLength(17);
   });
 
   it('should cost a module rather than a component', () => {
@@ -460,17 +467,19 @@ describe('what importing the package costs', () => {
     // five here and six there, so what is kept is the instruction and not the
     // count.
     //
-    // SIG-1519 took it from 48,148 B to 50,397 B with `resolveToJson()`, which
-    // `json()` asks a `toJSON` through, so the ceiling moved from 48 to 64 KiB.
+    // SIG-1519 took it from 50,227 B to 52,710 with `resolveToJson()`, which
+    // `json()` asks a `toJSON` through, and no new module.
     //
-    // A ceiling rather than a measurement, well over what it is, so that
+    // A ceiling rather than a measurement, set over what it is, so that
     // ordinary growth never touches it and pulling the parser or the renderer
     // onto it does. The **measured** figure is here and in src/config/AGENTS.md
     // and nowhere else, for the reason the root entry's is: two comments
     // disagreeing about one measurement leave a later reader with no way to
-    // tell which was measured. The README carries a rounded "about 49 kB over
-    // fifteen modules" for an app author deciding whether to import it, which
-    // is a different statement and names the same fifteen
+    // tell which was measured. The README carries a rounded "about 53 kB over
+    // seventeen modules" for an app author deciding whether to import it, which
+    // is a different statement and names the same seventeen. SIG-1511 raised the
+    // ceiling from 48 KiB, which the entry had grown to within 528 B of, and
+    // SIG-1519 from 56
     expect(bytes, `${[...graph].join(', ')}`).toBeLessThan(64 * 1024);
   });
 

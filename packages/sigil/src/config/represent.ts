@@ -1,6 +1,6 @@
 import { errorMessage } from '../util/error-message.js';
 import { escapeControls } from '../util/escape-controls.js';
-import { isPlainObject } from './dotted.js';
+import { isPlainObject } from '../util/same-value.js';
 
 /**
  * What JSON cannot hold, asked before a write rather than discovered after one.
