@@ -8,7 +8,7 @@ import {
   toDisplayText,
 } from '../element/index.js';
 import { __, __n } from '../i18n/index.js';
-import { createEffect, createRoot, For, onCleanup } from '../renderer/index.js';
+import { createEffect, createRoot, fitsTimer, For, onCleanup } from '../renderer/index.js';
 import { State, untrack } from '../signals/index.js';
 import { terminal as defaultTerminal } from '../terminal/index.js';
 import { themedCascade } from '../theme/index.js';
@@ -20,6 +20,7 @@ import {
   OUTCOME_SYMBOLS,
   type SpinnerFrames,
   spinnerFrames,
+  spinnerInterval,
   type SpinnerOptions,
   type SpinnerOutcome,
   type SpinnerState,
@@ -284,8 +285,7 @@ function buildTaskLog(opts: TaskLogOptions): TaskLog {
       const lines = failureLines(kept, dropped, INDENT);
       if (lines.length > 0) {
         // `\r\n` because this bypasses the backend that writes it for every other
-        // line, and a bare `\n` only reaches column zero if the line discipline is
-        // translating -- which raw mode turns off
+        // line, and nothing here can see whether a bare `\n` is translated
         terminal.write(`${lines.join('\r\n')}\r\n`);
       }
     },
@@ -555,7 +555,7 @@ function retryOf(value: Task['retry']): Required<TaskRetry> {
   if (!Number.isInteger(tries) || tries < 0) {
     throw new TypeError(`Expected retry to be a whole number of tries`);
   }
-  if (!Number.isFinite(delay) || delay < 0) {
+  if (!fitsTimer(delay) || delay < 0) {
     throw new TypeError(`Expected a retry delay in milliseconds`);
   }
   return { delay, tries };
@@ -718,8 +718,7 @@ function createRun(opts: TasksOptions): Run {
   const terminal = opts.terminal ?? opts.backend?.terminal ?? defaultTerminal;
   const base: TasksOptions = { ...opts, terminal };
   const frames = spinnerFrames(base);
-  const interval =
-    opts.interval && opts.interval > 0 ? opts.interval : frames.interval > 0 ? frames.interval : 80;
+  const interval = spinnerInterval(opts.interval, frames);
   const cascade = themedCascade(base);
   const colorLevel = colorLevelOf(opts, opts.terminal);
 

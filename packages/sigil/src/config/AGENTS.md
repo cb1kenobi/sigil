@@ -402,12 +402,11 @@ without destroying it is SIG-154's.
   has to cover the list exactly, so a type added without a probe is the hole
   again.
 
-- **`assertChoices()` moved out of `parse.ts` for the same reason**, and the
-  oddity it carries is why it is worth sharing rather than copying: membership is
-  `includes()`, which compares a `Date` and an object by **identity**, so a
-  `choices` list of either is a declaration no value can satisfy. That is true of
-  a command line as well, and it is exactly the kind of property a second copy
-  quietly disagrees about.
+- **`assertChoices()` moved out of `parse.ts` for the same reason**: two
+  implementations of "is this value allowed" is how a second copy quietly
+  disagrees. Membership is by value since SIG-1463, `sameValue()`, the function
+  a reload already asks whether a value moved (now in `util/same-value.ts`); it
+  was `includes()`, which refused every `Date` and object choice.
 
 - **A scalar where a `multiple` setting was declared is refused rather than
   wrapped, and an environment value is wrapped.** Those are two answers to one

@@ -118,20 +118,20 @@ export function objectLiteral(
  * The name a property declares, or `undefined` when it does not declare one
  * statically.
  *
- * A computed key is `undefined` even when it happens to hold a string, because
- * `['desc']` and `[key]` are the same syntax and only one of them is readable
- * -- and a pass that reads the easy half of a construct it does not support is
- * worse than one that skips it, since the half it skipped is silent.
+ * A computed key written as a string, `['desc']` or a template literal with no
+ * substitutions, is that name (SIG-1491): the object holds it under that key,
+ * so a reader that skipped it kept whatever was spelled before it. Any other
+ * computed key, `[key]` or `[1]`, is `undefined`.
  *
  * @param property - The property.
  * @returns The key.
  */
 export function propertyKey(property: Property): string | undefined {
-  if (property.computed) {
-    return undefined;
-  }
-
   const { key } = property;
+
+  if (property.computed) {
+    return literalString(key as Expression);
+  }
 
   if (key.type === 'Identifier') {
     return key.name;
@@ -146,6 +146,17 @@ export function propertyKey(property: Property): string | undefined {
 }
 
 /**
+ * Whether a property's key is computed and not one `propertyKey()` reads, so it
+ * may be any name.
+ *
+ * @param property - The property.
+ * @returns Whether it is.
+ */
+export function unreadKey(property: Property): boolean {
+  return property.computed && propertyKey(property) === undefined;
+}
+
+/**
  * The key a property spells, a number written as a key included.
  *
  * `propertyKey()` and a numeric key: `{ 1: x }` and `{ 1.0: x }` and `{ 0x1: x }` all set the
@@ -155,7 +166,7 @@ export function propertyKey(property: Property): string | undefined {
  * what the key is: `1e21` is `'1e+21'`, a bigint `1n` is `'1'`.
  *
  * @param property - The property.
- * @returns The key, or `undefined` for a computed one and for one that is not a name or a number.
+ * @returns The key, or `undefined` for a computed one that is not a string, and for one that is not a name or a number.
  */
 export function spelledKey(property: Property): string | undefined {
   const named = propertyKey(property);
@@ -170,7 +181,7 @@ export function spelledKey(property: Property): string | undefined {
 /**
  * The value a named property holds, when the object declares it plainly.
  *
- * `undefined` for an accessor, a method, a computed key, or a property that is
+ * `undefined` for an accessor, a method, an unread computed key, or a property that is
  * not there -- which the caller tells apart by asking whether it was declared
  * at all.
  *
@@ -384,14 +395,15 @@ export type Member = ObjectExpression['properties'][number];
 /**
  * An object literal's members as the object it evaluates to would list them:
  * a spread of an object literal is replaced by what the literal holds, as far
- * down as it goes, and a computed key written as a string is the plain key.
+ * down as it goes. A computed key written as a string needs nothing here, since
+ * `propertyKey()` reads it.
  *
  * Reading a literal is not evaluating one. `{ ...{ path: './a.js' }, ['name']:
  * 'a' }` is `{ path: './a.js', name: 'a' }` whatever runs it, so a reader that
  * asks what an object spells should be asked of this list and not of the source
  * (SIG-433, SIG-434). What stays a spread is what is not a literal -- a name, a
  * call, a member, an import, a conditional whose arms are not all literals --
- * and what stays computed is a key that is not a string: `[key]`, `['de' +
+ * and what stays unread is a computed key that is not a string: `[key]`, `['de' +
  * 'sc']`, `[1]`, a symbol. Those are the members `mayCarry()` is asked about.
  *
  * A spread of a **name** is a literal too when the caller can say which one it
@@ -403,8 +415,7 @@ export type Member = ObjectExpression['properties'][number];
  * What a resolved literal holds is read as a literal and no further, so a spread
  * inside it is never resolved in turn.
  *
- * The members are the source's own nodes, except a computed key that was
- * rewritten to the plain one and what a resolved name held, so a position taken
+ * The members are the source's own nodes, except what a resolved name held, so a position taken
  * from one is the source's. A resolved name's members are **copies placed at the
  * spread**: they are the const's own text, but the author reads a diagnostic
  * about them as being about the spread that brought them in, and the earliest
@@ -441,19 +452,7 @@ export function flatten(
       continue;
     }
 
-    // `['path']` is `path`: a key somebody wrote as a string is a key, and
-    // `propertyKey()` leaves a computed one `undefined` only because it cannot
-    // tell this from `[key]`, which this can
-    const text = member.computed ? literalString(member.key as Expression) : undefined;
-    members.push(
-      text === undefined
-        ? member
-        : ({
-            ...member,
-            computed: false,
-            key: { ...member.key, raw: JSON.stringify(text), type: 'Literal', value: text },
-          } as Property)
-    );
+    members.push(member);
   }
 
   return members;
@@ -1008,7 +1007,7 @@ export function lastPlain(
  * The same walk, asking only whether the property is *there*.
  *
  * `plainProperty()` answers with a value, so it leaves out a method, an
- * accessor and a computed key -- right for reading a `desc` or a `commands`,
+ * accessor and an unread computed key -- right for reading a `desc` or a `commands`,
  * and wrong for `run`, whose commonest spelling by a long way is the method
  * `run({ argv }) { ... }`. Nothing is read out of it: what the caller decides
  * is whether a schema with no `commands` is a single-command app or an app

@@ -41,7 +41,7 @@
 import debug from '../debug/index.js';
 import { environmentFeatures, holdsAll } from '../features/defaults.js';
 import { currentFeatures, runInFeatures } from '../features/slot.js';
-import { commandSlotIsOptional } from '../help/command-slot.js';
+import { commandSlotIsOptional, usageTakesOptions } from '../help/command-slot.js';
 import { __ } from '../i18n/index.js';
 import { writeOut } from '../output.js';
 import { argSpelling } from '../parser/argument/spelling.js';
@@ -743,7 +743,15 @@ export async function openCommandLine(opts: CommandLineOptions): Promise<Command
     if (path.length > 0) {
       parts.push({ current: false, text: path.join(topicSeparator(schema)) });
     }
-    if (reachable.length > 0) {
+    // the rule `--help` asks, so a command that claims the rest of argv is not
+    // promised the options of the commands above it (SIG-1464)
+    const takesOptions = usageTakesOptions({
+      contributed: false,
+      inherited: reachable.length > 0,
+      own: optionsOf([target]).length > 0,
+      passthrough: target.passthrough === true,
+    });
+    if (takesOptions) {
       parts.push({ current: onOption, text: __`[options]` });
     }
     if (children.length > 0) {
