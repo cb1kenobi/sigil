@@ -355,6 +355,125 @@ export default { commands: { ...base, extra: ${JSON.stringify(join(app, 'src', '
     }
   }, 60_000);
 
+  /**
+   * An app whose schema paths are bundled, with one command module per file given.
+   */
+  function moduleApp(prefix: string, files: Record<string, string>): string {
+    const app = linkedFixture(join(fixtures, 'discover', 'index-commands'), prefix);
+    rmSync(join(app, 'src', 'commands'), { recursive: true });
+    for (const [file, source] of Object.entries(files)) {
+      const path = join(app, 'src', ...file.split('/'));
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, source);
+    }
+    return app;
+  }
+
+  it('should refuse a relative path in any command module the build reads', async () => {
+    // SIG-1512. Only an `index` module was judged, so the rest built cleanly and
+    // the built app crashed on the command each names
+    const run = 'export default { run() {} };\n';
+    const app = moduleApp('sigil-build-module-paths-', {
+      'index.ts': `export default {
+  name: 'index-commands',
+  baseDir: import.meta.dirname,
+  commands: {
+    tree: './commands',
+    keyed: './keyed.js',
+    object: { path: './object.js' },
+    pkg: './keyed-pkg',
+  },
+};\n`,
+      'more/up.js': run,
+      'commands/walked.js': "export default { commands: { up: '../more/up.js' } };\n",
+      'commands/listed.js':
+        "export const up = '../more/up.js';\nexport default { commands: [up] };\n",
+      'commands/typed.ts':
+        "const up = '../more/up.js';\nexport default { commands: { up: up as string } };\n",
+      'commands/nested.js':
+        "const up = '../more/up.js';\nexport default { commands: { a: { commands: up }, b: { path: up } } };\n",
+      'commands/db/index.js':
+        'const up = `../../more/up.js`;\nexport default { commands: { up } };\n',
+      'commands/db/down.js': run,
+      'commands/walked-pkg/package.json':
+        '{ "name": "walked-pkg", "type": "module", "exports": "./main.js" }\n',
+      'commands/walked-pkg/main.js': "export default { commands: { up: './up.js' } };\n",
+      'commands/walked-pkg/up.js': run,
+      'keyed.js': "export default { commands: { up: './more/up.js' } };\n",
+      'object.js': "export default { commands: './more' };\n",
+      'keyed-pkg/package.json':
+        '{ "name": "keyed-pkg", "type": "module", "exports": "./main.js" }\n',
+      'keyed-pkg/main.js': "export default { commands: ['./up.js'] };\n",
+      'keyed-pkg/up.js': run,
+    });
+
+    for (const command of [
+      ['build', app, '--out', out],
+      ['check', app],
+    ]) {
+      process.exitCode = 0;
+      const { err } = await sigil(...command);
+      for (const [file, line, key, path] of [
+        ['commands/walked.js', 1, 'commands', '../more/up.js'],
+        ['commands/listed.js', 2, 'commands', '../more/up.js'],
+        ['commands/typed.ts', 2, 'commands', '../more/up.js'],
+        ['commands/nested.js', 2, 'commands', '../more/up.js'],
+        ['commands/nested.js', 2, 'path', '../more/up.js'],
+        ['commands/db/index.js', 2, 'commands', '../../more/up.js'],
+        ['commands/walked-pkg/main.js', 1, 'commands', './up.js'],
+        ['keyed.js', 1, 'commands', './more/up.js'],
+        ['object.js', 1, 'commands', './more'],
+        ['keyed-pkg/main.js', 1, 'commands', './up.js'],
+      ] as const) {
+        const at = displayPath(join('src', ...file.split('/')));
+        expect(err).toContain(`${at}:${line}:`);
+        expect(err).toContain(`gives "${key}" the path "${path}"`);
+      }
+      expect(err).toContain('the "walked" command\'s module gives');
+      // a package is never walked, so only a `load` is offered for its two
+      expect(err.match(/imports its module, and remove the path/g)).toHaveLength(2);
+      expect(err).toContain('10 errors');
+      expect(process.exitCode).toBe(1);
+    }
+  }, 60_000);
+
+  it('should not refuse a path in a command module that is absolute, computed or loaded', async () => {
+    // SIG-1512. An absolute path, one that is computed, and one in a module a
+    // `load` imports, which is read from the working directory from source too
+    const app = moduleApp('sigil-build-module-paths-ok-', {
+      'index.ts': `export default {
+  name: 'index-commands',
+  baseDir: import.meta.dirname,
+  commands: {
+    tree: './commands',
+    loaded: { load: () => import('./loaded.js') },
+  },
+};\n`,
+      'more/up.js': "export default { run() { console.log('up'); } };\n",
+      'commands/computed.js': `import { join } from 'node:path';
+const up = join(import.meta.dirname, '..', '..', 'src', 'more', 'up.js');
+export default { commands: { up } };\n`,
+      'loaded.js': "export default { commands: { up: './nowhere.js' } };\n",
+    });
+    writeFileSync(
+      join(app, 'src', 'commands', 'absolute.js'),
+      `const up = ${JSON.stringify(join(app, 'src', 'more', 'up.js'))};
+export default { commands: { up } };\n`
+    );
+
+    const { err } = await sigil('build', app, '--out', out);
+    expect(err).not.toContain('the path');
+    expect(process.exitCode).toBeFalsy();
+
+    const result = spawnSync(
+      process.execPath,
+      [join(out, 'index-commands.mjs'), 'tree', 'absolute', 'up'],
+      { encoding: 'utf-8' }
+    );
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toBe('up\n');
+  }, 60_000);
+
   it("should refuse an index module's passthrough beside a route, as from source", async () => {
     // SIG-1489. The build said nothing, and the built app could only crash
     const app = linkedFixture(
