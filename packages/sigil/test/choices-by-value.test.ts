@@ -198,3 +198,80 @@ describe('a Date or JSON choice (SIG-1463)', () => {
     ).rejects.toThrow(`--when <${WHEN}>`);
   });
 });
+
+describe('a refused value in the Invalid value error (SIG-1497)', () => {
+  const schema: Schema = {
+    args: [{ choices: [new Date(WHEN)], name: '[at]', type: 'date' }],
+    name: 'app',
+    options: {
+      '--day [at]': { choices: [new Date(WHEN)], type: 'date' },
+      '--data [json]': { choices: [{ a: 1 }, 1, 2], type: 'json' },
+      '--list [json]': { choices: [{ a: 1 }], multiple: true, type: 'json' },
+      '--sure [v]': { choices: [true], type: 'yesno' },
+      '--n [v]': { choices: [1], type: 'int' },
+    },
+  };
+  const refuse = (args: string[]) => parse({ argv: args, schema });
+  // the local midnight the date type reads, which is what a choice is listed as
+  const day = new Date('2024-02-02T00:00:00').toISOString();
+
+  it('should print a date as choices are listed, not in local time', async () => {
+    await expect(refuse(['--day', '2024-02-02'])).rejects.toThrow(
+      `Invalid value "${day}" for option --day`
+    );
+    await expect(refuse(['2024-02-02'])).rejects.toThrow(
+      `Invalid value "${day}" for argument <at>`
+    );
+  });
+
+  it('should print a JSON object, not [object Object]', async () => {
+    await expect(refuse(['--data', '{"b":2}'])).rejects.toThrow(
+      'Invalid value "{"b":2}" for option --data'
+    );
+  });
+
+  it('should print a JSON list whole', async () => {
+    await expect(refuse(['--data', '[2,9]'])).rejects.toThrow(
+      'Invalid value "[2,9]" for option --data'
+    );
+  });
+
+  it('should print the one entry of a multiple option that is refused', async () => {
+    await expect(refuse(['--list', '{"a":1}', '--list', '[2]'])).rejects.toThrow(
+      'Invalid value "[2]" for option --list'
+    );
+  });
+
+  it('should print a yesno as the word, and a number as it was', async () => {
+    await expect(refuse(['--sure', 'no'])).rejects.toThrow('Invalid value "no" for option --sure');
+    await expect(refuse(['--n', '7'])).rejects.toThrow('Invalid value "7" for option --n');
+  });
+
+  it('should keep the control characters JSON leaves raw escaped', async () => {
+    await expect(refuse(['--data', '"a\u009bb"'])).rejects.toThrow(
+      'Invalid value ""a\\x9Bb"" for option --data'
+    );
+  });
+
+  it('should print a default and a config setting the same way', async () => {
+    await expect(
+      parse({
+        argv: [],
+        schema: {
+          name: 'app',
+          options: { '--data [json]': { choices: [{ a: 1 }], default: { b: 2 }, type: 'json' } },
+        },
+      })
+    ).rejects.toThrow('The default "{"b":2}" for option --data is not one of its choices');
+    const read = () => ({ value: { data: { b: 2 } } });
+    await expect(
+      createConfig({
+        env: {},
+        layers: [
+          { name: 'o', store: { format: 'object', read: async () => read(), readSync: read } },
+        ],
+        schema: { data: { choices: [{ a: 1 }], type: 'json' } },
+      })
+    ).rejects.toThrow('Invalid value "{"b":2}" for setting "data"');
+  });
+});
