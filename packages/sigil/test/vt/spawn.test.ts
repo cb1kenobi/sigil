@@ -29,6 +29,8 @@ const bun = bunPty(whichSync('bun'));
 const bunHost = join(dirname(fileURLToPath(import.meta.url)), 'bun-stall-host.ts');
 const bunQuietHost = join(dirname(fileURLToPath(import.meta.url)), 'bun-quiet-host.ts');
 
+const bunThrowingHost = join(dirname(fileURLToPath(import.meta.url)), 'bun-throwing-host.ts');
+
 const running: EmulatorChild[] = [];
 
 /** What each child in `running` resolves when its `close` has been emitted, which is when its hooks on the process are let go. */
@@ -442,6 +444,20 @@ describe('spawnInEmulator', () => {
         }
       }, 20_000);
     }
+
+    // SIG-1518: a throw out of a `data` listener stops Bun reading that pipe
+    it('should go on reading both pipes when a listener throws with no onError', async () => {
+      const { stdout } = await execFileAsync(bun.bun!, [bunThrowingHost, process.execPath], {
+        timeout: 15_000,
+      });
+
+      expect(JSON.parse(stdout)).toEqual({
+        runtime: 'bun',
+        lines: ['err0', 'err1', 'err2', 'out0', 'out1', 'out2'],
+        uncaught: true,
+        code: 0,
+      });
+    }, 20_000);
 
     // SIG-1079: the cap under Bun for a pipe that never goes quiet. Without the fix `exited`
     // arrived 5 to 44 s late on 1.4.4 (about one run in three was on time, so this fails on
@@ -1045,5 +1061,105 @@ describe('spawnInEmulator() and where a name is looked for (SIG-1425)', () => {
     expect(await screenOf('sigil-planted', { PATH: [shims, dir].join(delimiter) })).toContain(
       'planted-ran'
     );
+  });
+});
+
+describe('spawnInEmulator() and a listener that throws (SIG-1518)', () => {
+  /** A line on stdout, then stderr, three times over, spaced so that they arrive in several reads. */
+  const script = `let i = 0;
+const timer = setInterval(() => {
+  const stream = i % 2 ? process.stderr : process.stdout;
+  stream.write((i % 2 ? 'err' : 'out') + (i >> 1) + '\\n');
+  if (++i === 6) clearInterval(timer);
+}, 100);`;
+  const lines = ['err0', 'err1', 'err2', 'out0', 'out1', 'out2'];
+
+  /** An emulator whose `change` listener throws every time. */
+  function throwing(): Emulator {
+    const vt = createEmulator({ cols: 40, rows: 8 });
+    let thrown = 0;
+    vt.on('change', () => {
+      throw new Error(`boom ${++thrown}`);
+    });
+    return vt;
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('should hand each error to onError, and go on reading both pipes and report the exit', async () => {
+    const vt = throwing();
+    const errors: string[] = [];
+    const child = spawnInEmulator(vt, process.execPath, ['-e', script], {
+      onError: (error) => errors.push((error as Error).message),
+    });
+    track(child);
+
+    expect(await child.exited).toEqual({ code: 0, signal: null });
+    expect(vt.text().filter(Boolean).sort()).toEqual(lines);
+    expect(errors.length).toBeGreaterThan(1);
+    expect(errors[0]).toBe('boom 1');
+  });
+
+  it('should leave the error an uncaught exception with no onError, thrown outside the pipe', async () => {
+    const vt = throwing();
+    const thrown: string[] = [];
+    const real = globalThis.queueMicrotask;
+    vi.spyOn(globalThis, 'queueMicrotask').mockImplementation((callback) => {
+      real(() => {
+        try {
+          callback();
+        } catch (error) {
+          thrown.push((error as Error).message);
+        }
+      });
+    });
+    const child = spawnInEmulator(vt, process.execPath, ['-e', script]);
+    track(child);
+
+    expect(await child.exited).toEqual({ code: 0, signal: null });
+    expect(vt.text().filter(Boolean).sort()).toEqual(lines);
+    expect(thrown.length).toBeGreaterThan(1);
+    expect(thrown[0]).toBe('boom 1');
+  });
+
+  it('should write both errors and set the exit code when onError throws', async () => {
+    const written: string[] = [];
+    vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+      written.push(String(chunk));
+      return true;
+    });
+    const exitCode = process.exitCode;
+    try {
+      const vt = throwing();
+      const child = spawnInEmulator(vt, process.execPath, ['-e', script], {
+        onError: () => {
+          throw new Error('handler');
+        },
+      });
+      track(child);
+      await child.exited;
+
+      expect(written.join('')).toContain('Error in emulator: boom 1');
+      expect(written.join('')).toContain('Error in emulator error handler: handler');
+      expect(process.exitCode).toBe(1);
+      expect(vt.text().filter(Boolean).sort()).toEqual(lines);
+    } finally {
+      process.exitCode = exitCode;
+    }
+  });
+
+  it('should hand over what a listener threw at the line saying a program is missing', async () => {
+    const vt = throwing();
+    const errors: unknown[] = [];
+    const child = spawnInEmulator(vt, 'sigil-no-such-program', [], {
+      onError: (error) => errors.push(error),
+    });
+    track(child);
+
+    expect(await child.exited).toEqual({ code: null, signal: null });
+    expect(vt.text().join('')).toContain('ENOENT');
+    expect(errors).toHaveLength(1);
   });
 });

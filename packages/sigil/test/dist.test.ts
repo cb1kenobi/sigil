@@ -1445,8 +1445,10 @@ const CEILINGS: Record<string, [kib: number, measured: number]> = {
   trash: [55, 27_768],
   updates: [45, 22_578],
   // added by SIG-287: the parser, the screen model, the key encoding and the pipe spawn
-  // -- 28,637 B over 6 modules, most of it the width tables the screen measures with
-  vt: [56, 28_637],
+  // -- 28,637 B over 6 modules then, most of it the width tables the screen measures with.
+  // SIG-1518: 55,006 B over 15, the latest 12 kB of it `handOver()` and what it imports,
+  // for an emulator listener's error under the spawn
+  vt: [107, 55_006],
   width: [10, 4_960],
   which: [3, 1_446],
   wrap: [20, 10_152],

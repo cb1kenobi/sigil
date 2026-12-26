@@ -20,7 +20,8 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
 - **A package of its own, because node-pty is native code.** The config stores'
   reasoning, for the same constraint: an app that never runs a child under a
   terminal pays nothing, and `@ttylabs/sigil` stays at zero dependencies. It
-  takes `@ttylabs/sigil` as a peer for `whichSync()` and for the emulator's types, and
+  takes `@ttylabs/sigil` as a peer for `whichSync()`, for the emulator's types and for
+  `writeFromChild()` (SIG-1518), and
   on `@lydell/node-pty`, pinned exactly.
 - **`@ttylabs/sigil` is a peer dependency (SIG-1104).** Recorded in full under "A sigil
   app as an MCP server" in `packages/mcp/AGENTS.md`: `peerDependencies` is

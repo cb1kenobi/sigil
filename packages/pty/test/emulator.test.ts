@@ -20,8 +20,31 @@ describe('spawnInEmulator()', () => {
   it("should take every option spawn() does but the size, which is the emulator's", () => {
     // an option added to spawn() and not here is one a TerminalView app cannot use
     expectTypeOf<keyof SpawnInEmulatorOptions>().toEqualTypeOf<
-      Exclude<keyof PtyOptions, 'cols' | 'rows'>
+      Exclude<keyof PtyOptions, 'cols' | 'rows'> | 'onError'
     >();
+  });
+
+  it("should hand onError what a listener threw and go on drawing the child's output (SIG-1518)", async () => {
+    const vt = createEmulator({ cols: 40, rows: 8 });
+    const stop = vt.on('change', () => {
+      throw new Error('boom');
+    });
+    const errors: unknown[] = [];
+    const child = spawnInEmulator(
+      vt,
+      process.execPath,
+      [
+        '-e',
+        "process.stdout.write('one\\r\\n'); setTimeout(() => process.stdout.write('two'), 200)",
+      ],
+      { onError: (error) => errors.push(error) }
+    );
+    await child.exited;
+    stop();
+
+    expect(strip(vt.text().join('\n'))).toContain('two');
+    expect(errors.length).toBeGreaterThan(1);
+    expect(errors[0]).toMatchObject({ message: 'boom' });
   });
 
   it('should say COLORTERM is truecolor unless the caller removes it, under any spelling of it', async () => {
