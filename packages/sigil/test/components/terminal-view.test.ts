@@ -444,6 +444,18 @@ describe('TerminalView', () => {
     expect(m.sent).toEqual(['\x1b[<0;5;3M', '\x1b[<0;5;3m', '\x1b[<64;1;1M']);
   });
 
+  it.each([128, 129])(
+    'should forward the extra button %i as itself, not as a left click (SIG-1466)',
+    async (code) => {
+      const m = await mount({ columns: 20, rows: 6 });
+      await m.write('\x1b[?1002h\x1b[?1006h');
+      const bytes = [`\x1b[<${code};5;3M`, `\x1b[<${code + 32};6;3M`, `\x1b[<${code};6;3m`];
+      await m.press(...bytes);
+
+      expect(m.sent).toEqual(bytes);
+    }
+  );
+
   it('should release a drag that ends outside the screen, at its edge, so the child is not left holding the button', async () => {
     // a 10x3 view on a 20x6 terminal
     const m = await mount({ columns: 20, rows: 6, props: { height: 3, width: 10 } });

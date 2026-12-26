@@ -8,6 +8,7 @@ import {
   createRateEstimator,
   formatDuration,
   formatRate,
+  renderBar,
 } from '../../src/components/progress.js';
 import { loadCatalog } from '../../src/i18n/index.js';
 import { setQuiet } from '../../src/style/output.js';
@@ -1026,4 +1027,33 @@ describe('a step that is not a whole, finite number, which wrote NaN% and 49.8% 
 
     expect(stdout.text).to.equal(written);
   });
+});
+
+describe('a bar width that is not finite (SIG-1479)', () => {
+  it.each([Infinity, NaN])('should take the default width for a barWidth of %s', (barWidth) => {
+    const ui = screenSetup({ columns: 60, rows: 10 });
+    const bar = createProgress({ ansi: ui.ansi, barWidth, terminal: ui.terminal, total: 2 });
+
+    bar.current = 1;
+
+    expect(ui.frame).to.contain(renderBar(0.5, 20, FULL, LIGHT));
+    bar.stop();
+  });
+
+  it('should take the default width in a group', () => {
+    const ui = screenSetup({ columns: 60, rows: 10 });
+    const group = createMultiProgress({ ansi: ui.ansi, barWidth: Infinity, terminal: ui.terminal });
+
+    group.add({ total: 2 }).tick();
+
+    expect(ui.log.join('\n')).to.contain(renderBar(0.5, 20, FULL, LIGHT));
+    group.stop();
+  });
+
+  it.each([Infinity, -Infinity, NaN])(
+    'should draw nothing from renderBar() at a width of %s',
+    (width) => {
+      expect(renderBar(0.5, width, '#', '-')).to.equal('');
+    }
+  );
 });
