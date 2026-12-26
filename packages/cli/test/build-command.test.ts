@@ -527,22 +527,49 @@ export default {
     expect(process.exitCode).toBe(1);
   }, 60_000);
 
-  it('should refuse a list that writes a name twice with the later behind a feature', async () => {
-    // SIG-1532: the built app lacked the command while the feature was off
-    const app = moduleApp('sigil-build-command-list-gated-', {
+  it('should only warn of a list that writes a name twice with the earlier behind a feature', async () => {
+    // SIG-1532: the later one wins whether the feature is on or off
+    const app = moduleApp('sigil-build-command-list-gated-first-', {
       'index.ts': `export default {
   name: 'index-commands',
   baseDir: import.meta.dirname,
   features: { beta: {} },
-  commands: ['./x.js', { name: 'x', feature: 'beta', path: './beta.js' }],
+  commands: [{ name: 'x', feature: 'beta', path: './beta.js' }, './x.js'],
 };\n`,
       'x.js': says('stable'),
       'beta.js': says('beta'),
     });
 
-    const { err } = await sigil('build', app, '--out', out);
-    expect(err).toContain('"commands" lists "x" twice, the later one behind a feature');
-    expect(process.exitCode).toBe(1);
+    const { err } = await sigil('check', app);
+    expect(err).toContain('"commands" lists "x" twice, and a built app keeps only the later one');
+    expect(process.exitCode, err).toBeFalsy();
+    await bothRun(app, [[['x'], 'stable\n']]);
+  }, 60_000);
+
+  it('should refuse a spread in a list of commands, which a built app would lack', async () => {
+    // SIG-1532: a warning, so the build succeeded without the spread's commands
+    const app = moduleApp('sigil-build-command-list-spread-', {
+      'index.ts': `const more = ['./two.js'];
+export default {
+  name: 'index-commands',
+  baseDir: import.meta.dirname,
+  commands: ['./one.js', ...more],
+};\n`,
+      'one.js': says('one'),
+      'two.js': says('two'),
+    });
+
+    for (const command of [
+      ['check', app],
+      ['build', app, '--out', out],
+    ]) {
+      process.exitCode = 0;
+      const { err } = await sigil(...command);
+      expect(err).toContain(
+        'error: entry 2 of "commands" spreads another list the build cannot read'
+      );
+      expect(process.exitCode).toBe(1);
+    }
   }, 60_000);
 
   it('should name the list entry it cannot read, rather than call the list computed', async () => {

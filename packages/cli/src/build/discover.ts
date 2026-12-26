@@ -938,11 +938,7 @@ function readList(
       });
 
     if (element.type === 'SpreadElement') {
-      diagnostics.push({
-        ...locate(parsed, element.start),
-        message: '"commands" spreads another list, which may carry commands this cannot see',
-        severity: 'warning',
-      });
+      left('spreads another list the build cannot read');
       continue;
     }
 
