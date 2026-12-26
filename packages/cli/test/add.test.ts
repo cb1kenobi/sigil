@@ -479,6 +479,100 @@ describe('a registry entry whose paths leave where they belong', () => {
   });
 });
 
+describe('a destination that a link takes elsewhere', () => {
+  /** Where the links point: a directory beside the app. */
+  let outside: string;
+
+  beforeEach(() => {
+    outside = mkdtempSync(join(tmpdir(), 'sigil-add-outside-'));
+    mkdirSync(join(root, 'components'));
+  });
+
+  afterEach(() => {
+    rmSync(outside, { force: true, recursive: true });
+  });
+
+  /** A plan of one file, `to`, into `target`. */
+  function plan(to: string, target = join(root, 'components')) {
+    const one: Registry = {
+      dir: join(sigil, 'registry'),
+      manifest: {
+        entries: {
+          one: {
+            classes: [],
+            desc: 'one',
+            files: [{ from: 'spinner.ts', to }],
+            imports: [],
+            registryDeps: [],
+          },
+        },
+        name: 'linked',
+        version: '0.0.0',
+      },
+      pkg: 'linked',
+    };
+    return planAdd(one, ['one'], target, root);
+  }
+
+  const refusal = /is .* on disk, which is outside the app and the components directory/;
+
+  // a junction, which Windows makes without privileges
+  it('should refuse a folder below the components directory that leads outside (SIG-1514)', () => {
+    symlinkSync(outside, join(root, 'components', 'sub'), 'junction');
+
+    expect(() => plan(join('sub', 'x.ts'))).toThrow(refusal);
+  });
+
+  // a file symlink needs a privilege on Windows that a junction does not
+  describe.skipIf(process.platform === 'win32')('at the file itself', () => {
+    it('should refuse a dangling link out of the app (SIG-1514)', () => {
+      const victim = join(outside, 'victim.ts');
+      symlinkSync(victim, join(root, 'components', 'x.ts'));
+
+      expect(() => plan('x.ts')).toThrow(refusal);
+    });
+
+    it('should refuse a chain of relative dangling links that ends outside (SIG-1514)', () => {
+      const link = join(root, 'components', 'x.ts');
+      symlinkSync('next.ts', link);
+      symlinkSync(
+        relative(realpathSync(join(root, 'components')), join(realpathSync(outside), 'v.ts')),
+        join(root, 'components', 'next.ts')
+      );
+
+      expect(() => plan('x.ts')).toThrow(refusal);
+    });
+
+    it('should refuse a live link out of the app, which --force wrote through (SIG-1514)', () => {
+      writeFileSync(join(outside, 'live.ts'), 'mine\n');
+      symlinkSync(join(outside, 'live.ts'), join(root, 'components', 'x.ts'));
+
+      expect(() => plan('x.ts')).toThrow(refusal);
+    });
+
+    it('should take a link that stays inside the app, dangling or not', () => {
+      writeFileSync(join(root, 'live.ts'), 'mine\n');
+      symlinkSync(join(root, 'live.ts'), join(root, 'components', 'x.ts'));
+      symlinkSync(join(root, 'not-yet.ts'), join(root, 'components', 'y.ts'));
+
+      expect(plan('x.ts').files[0]?.exists).toBe(true);
+      expect(plan('y.ts').files[0]?.exists).toBe(false);
+    });
+
+    it('should hold a --dir outside the app to that directory and the app', () => {
+      const ui = join(outside, 'ui');
+      mkdirSync(ui);
+      symlinkSync(join(ui, 'real.ts'), join(ui, 'within.ts'));
+      symlinkSync(join(root, 'real.ts'), join(ui, 'home.ts'));
+      symlinkSync(join(outside, 'elsewhere.ts'), join(ui, 'away.ts'));
+
+      expect(plan('within.ts', ui).files).toHaveLength(1);
+      expect(plan('home.ts', ui).files).toHaveLength(1);
+      expect(() => plan('away.ts', ui)).toThrow(refusal);
+    });
+  });
+});
+
 describe('the command, end to end', () => {
   const cli = resolve(dirname(fileURLToPath(import.meta.url)), '../src/sigil.ts');
 
@@ -645,6 +739,34 @@ describe('the command, end to end', () => {
     expect(run('add', 'spinner', '--yes').status).toBe(0);
     expect(existsSync(join(root, 'real', 'spinner.ts'))).toBe(true);
   });
+
+  // a file symlink needs a privilege on Windows that a junction does not
+  it.skipIf(process.platform === 'win32')(
+    'should write nothing when one destination is a link out of the app (SIG-1514)',
+    () => {
+      const victim = `${root}-victim.ts`;
+      const components = join(root, 'components');
+      mkdirSync(components);
+      // the second of two, so that a check made while writing would leave the first
+      const link = join(components, 'badge.ts');
+
+      for (const [to, message] of [
+        [victim, 'on disk, which is outside the app'],
+        // a loop fails the copy too, and has to do it before the first one
+        [link, 'ELOOP'],
+      ] as const) {
+        rmSync(link, { force: true });
+        symlinkSync(to, link);
+
+        const result = run('add', 'spinner', 'badge', '--force', '--yes');
+
+        expect(result.status, to).toBe(1);
+        expect(result.stderr).toContain(message);
+        expect(readdirSync(components)).toEqual(['badge.ts']);
+        expect(existsSync(victim)).toBe(false);
+      }
+    }
+  );
 
   it('should say where it decided to put things', () => {
     // a guess nobody can see is the kind that costs an afternoon, and this one

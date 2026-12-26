@@ -32,6 +32,7 @@
 import { displayPath, isFile, landsAt } from '../build/index.ts';
 import { configFile, readSigilConfig } from '../config.ts';
 import { CLIError, errorMessage } from '@ttylabs/sigil';
+import { realPathOf } from '@ttylabs/sigil/config';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { isInside } from '@ttylabs/sigil/paths';
 import { existsSync, readFileSync, statSync } from 'node:fs';
@@ -398,6 +399,8 @@ export interface Plan {
  * @param target - The absolute directory they land in.
  * @param root - The app root, for the paths that get printed.
  * @returns The plan.
+ * @throws If a file would land outside both the app and `target`, through a
+ *   link at it or below the target (SIG-1514).
  */
 export function planAdd(
   registry: Registry,
@@ -410,6 +413,9 @@ export function planAdd(
   const pulled: string[] = [];
   const files: PlannedFile[] = [];
   const seen = new Set<string>();
+  const app = landsAt(root);
+  // `--dir` may be outside the app, and whoever typed it chose it
+  const chosen = landsAt(target);
 
   /** Depth-first so that a dependency is written before what needed it. */
   const visit = (name: string, asked: boolean): void => {
@@ -447,13 +453,20 @@ export function planAdd(
     for (const file of entry.files) {
       const from = confine(registry, name, 'from', file.from, registry.dir);
       const to = confine(registry, name, 'to', file.to, target);
-      files.push({
-        entry: name,
-        exists: existsSync(to),
-        from,
-        shown: displayPath(relative(root, to)),
-        to,
-      });
+      const shown = displayPath(relative(root, to));
+      // `confine()` judged the path as written, and a copy follows a link at it,
+      // to a file that need not exist yet. `realPathOf()` follows that one and
+      // `landsAt()` the folders, and asking here leaves nothing half written
+      const lands = landsAt(realPathOf(to));
+
+      if (!isInside(app, lands) && !isInside(chosen, lands)) {
+        throw new CLIError(
+          `${escapeControls(shown)} is ${escapeControls(displayPath(lands))} on disk, which is outside the app and the components directory. ` +
+            `A link takes it there; remove the link and run sigil add again. Nothing was written.`
+        );
+      }
+
+      files.push({ entry: name, exists: existsSync(to), from, shown, to });
     }
   };
 
