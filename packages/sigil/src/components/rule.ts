@@ -1,4 +1,10 @@
-import { box, type Element, renderToString, text as textNode } from '../element/index.js';
+import {
+  box,
+  type Element,
+  finiteSize,
+  renderToString,
+  text as textNode,
+} from '../element/index.js';
 import { type StyledOptions, themedCascade } from '../theme/index.js';
 import { stringWidth } from '../width/index.js';
 import { terminalWidth, truncate } from '../wrap/index.js';
@@ -115,7 +121,7 @@ function runs(width: number, opts: RuleOptions): { label: boolean; text: string 
  * @returns The tree, and the room it was built for.
  */
 export function ruleView(opts: RuleOptions = {}): RuleView {
-  const asked = opts.width === undefined ? NaN : Math.floor(opts.width);
+  const asked = Math.floor(finiteSize(opts.width) ?? 0);
   const width = asked >= 1 ? asked : Math.max(1, terminalWidth({ env: opts.env }));
   const role = ROLES[opts.role ?? 'muted'];
   // a label is a heading, and a colour is the whole rule's -- but the muted role is

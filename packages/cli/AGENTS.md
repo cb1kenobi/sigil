@@ -679,6 +679,22 @@ makes it testable with a fixture directory and no bundler at all.
   it refuses over the same schema, and by its built-against-source twin in
   `test/build-command.test.ts` over `discover/placeholder-spellings`.
 
+  **The rest of the build reads the last spelling too (SIG-1473).** Six readers
+  did not, and each built with exit 0 an app that differed from its source. A
+  command package's `name` was read by `plainProperty()` and is `lastPlain()` now.
+  A key written twice in a `commands` literal was two commands; `readInline()`
+  keeps the last declaration where the first was listed, which is the object the
+  runtime has, and reads nothing of an earlier one. `foldDeclarations()` settles
+  only the last `feature`, and deletes every other one written in the same literal
+  with it, since deleting one uncovers the one before. Where a spread or a
+  computed key before them may hold another, a `feature` settled on stays in the
+  source: the name answers `true`, so it gates nothing. A command settled off is
+  deleted from its map with every earlier entry of its key, or the earlier one was
+  registered and ran. A schema's `updateCheck` and the `settings` handed to
+  `main()` are `lastPlain()` as well, so the check and the warning are about the
+  value that runs. A spread before a gated-off command in a map that itself holds
+  the key is still uncovered by the deletion, and is left.
+
   **A name and a module the build cannot read are refused, rather than guessed
   at.** SIG-433, SIG-434. The three keys that decide which command argv matches
   and which module a built app holds -- `name`, `path` and `load` -- are read by

@@ -702,3 +702,24 @@ describe('a clock driven from an effect', () => {
     ).toBe(2);
   });
 });
+
+describe('a tick no timer can wait (SIG-1480)', () => {
+  it.each([Infinity, 2 ** 31])('should redraw each second for %s', (tick) => {
+    const seen = watchTimers();
+    try {
+      const t = time();
+      const ui = screenSetup();
+      const up = stopwatch({ now: t.now, terminal: ui.terminal, tick }).start();
+      const down = timer(10_000_000_000, { now: t.now, terminal: ui.terminal, tick }).start();
+      up.pause();
+      down.cancel();
+    } finally {
+      seen.restore();
+    }
+
+    // the timer's second is its deadline, which waits in the longest pieces there are
+    expect(seen.map((set) => set.delay).filter((delay) => delay !== 2 ** 31 - 1)).to.deep.equal([
+      1000, 1000,
+    ]);
+  });
+});

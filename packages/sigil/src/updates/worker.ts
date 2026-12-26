@@ -108,7 +108,7 @@ export interface FetchJSONOptions {
  * @param opts - The request.
  * @returns The parsed body.
  * @throws If the request fails, times out, answers more than `MAX_BODY_BYTES`,
- * or the answer is not JSON.
+ * answers a status of 300 or above, or the answer is not JSON.
  */
 export function fetchJSON(opts: FetchJSONOptions): Promise<unknown> {
   const { headers = {}, timeout, unref, url } = opts;
@@ -154,7 +154,8 @@ export function fetchJSON(opts: FetchJSONOptions): Promise<unknown> {
           return;
         }
         try {
-          if (res.statusCode && res.statusCode >= 400) {
+          // a redirect is a failure too, and is not followed: see src/updates/AGENTS.md
+          if (res.statusCode && res.statusCode >= 300) {
             throw new Error(`Update check failed ${res.statusCode} ${res.statusMessage}`);
           }
           resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
