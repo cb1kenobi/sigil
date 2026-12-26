@@ -192,10 +192,10 @@ export function foldDeclarations(
   function featuresBlock(): ObjectExpression | undefined {
     const { schema, schemas } = soleSchemaWith(parsed, 'features', followed);
 
-    if (!schema && schemas.length > 1) {
+    if (!schema && schemas.length) {
       fail(
-        schemas[1]!.start,
-        `found ${schemas.length} schemas in this module that declare \`features\`, and the build cannot say which the app runs, so it cannot delete the features it settles off`
+        schemas.at(-1)!.start,
+        `found ${schemas.length === 1 ? 'a schema' : `${schemas.length} schemas`} in this module that declare${schemas.length === 1 ? 's' : ''} \`features\`, and the build cannot say which the app runs, so it cannot delete the features it settles off`
       );
       return undefined;
     }

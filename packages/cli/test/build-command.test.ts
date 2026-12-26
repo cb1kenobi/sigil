@@ -1354,9 +1354,167 @@ export default {
     60_000
   );
 
+  const app1539 = "name: 'index-commands', baseDir: import.meta.dirname";
+
+  it('should build a command held by a const that nothing changes as one written there (SIG-1538)', async () => {
+    // the command was taken for a computed one, and built with nothing under it
+    const app = moduleApp('sigil-build-command-in-const-', {
+      'index.ts': `const x = { desc: 'x', commands: ['./two.js'] };
+const other = x;
+const named = { name: 'n', commands: ['./two.js'] };
+const path = './one.js';
+export default { ${app1539}, commands: { x, y: other, one: path, db: { commands: [named, path] } } };\n`,
+      'one.js': says('one'),
+      'two.js': says('two'),
+    });
+
+    await bothRun(app, [
+      [['x', 'two'], 'two\n'],
+      [['y', 'two'], 'two\n'],
+      [['one'], 'one\n'],
+      [['db', 'n', 'two'], 'two\n'],
+      [['db', 'one'], 'one\n'],
+    ]);
+  }, 60_000);
+
+  it.each([
+    ['a let', `let x = { commands: ['./two.js'] };`, 'x'],
+    ['written to', `const x = { desc: 'x' };\nx.commands = ['./two.js'];`, 'x'],
+    ['handed to a function', `const x = { desc: 'x' };\nconst add = (c) => c;\nadd(x);`, 'x'],
+    [
+      'given more in a list',
+      `const x = { commands: ['./two.js'] };\nx.commands.push('./one.js');`,
+      'x',
+    ],
+    ['made by a call', `const make = () => ({ commands: ['./two.js'] });\nconst x = make();`, 'x'],
+    ['imported', `import x from './x.js';`, 'x'],
+    ['a member', `const all = { x: { commands: ['./two.js'] } };`, 'all.x'],
+    ['one of two', `const x = process.env.DEV ? { commands: ['./two.js'] } : {};`, 'x'],
+  ])(
+    'should fail a command held in a variable that is %s (SIG-1538)',
+    async (_what, before, value) => {
+      const app = moduleApp('sigil-build-command-unfollowed-', {
+        'index.ts': `${before}\nexport default { ${app1539}, commands: { x: ${value} } };\n`,
+        'one.js': says('one'),
+        'two.js': says('two'),
+        'x.js': "export default { desc: 'x' };\n",
+      });
+
+      await bothRefuse(app, ['error: the "x" command is computed']);
+    },
+    60_000
+  );
+
+  it('should only warn of a computed command that can have no subcommands (SIG-1538)', async () => {
+    const app = moduleApp('sigil-build-command-computed-leaf-', {
+      'index.ts': `const b = { desc: 'b' };
+export default {
+  ${app1539},
+  commands: { x: process.env.DEV ? { desc: 'a' } : b, y: process.env.DEV && { desc: 'c' } },
+};\n`,
+    });
+
+    const { err } = await sigil('check', app);
+    expect(err).toContain('warning: the "x" command is computed');
+    expect(err).toContain('warning: the "y" command is computed');
+    expect(err).not.toContain('error:');
+  }, 60_000);
+
+  const helper = "const helper = { commands: { two: './two.js' } };";
+  const root = 'run() { console.log(`root ${Object.keys(helper).length}`); }';
+
+  it.each([
+    ['is a literal', `export default { ${app1539}, args: ['[who]'], ${root} };`],
+    ['names a const', `const app = { ${app1539}, args: ['[who]'], ${root} };\nexport default app;`],
+    ['is the named export', `export const schema = { ${app1539}, args: ['[who]'], ${root} };`],
+    [
+      'is wrapped by command()',
+      `import { command } from '@ttylabs/sigil';
+export default command({ ${app1539}, args: ['[who]'], ${root} });`,
+    ],
+  ])(
+    'should not take a helper for the schema where the schema declares no commands and %s (SIG-1539)',
+    async (_what, source) => {
+      // the helper was the only object with commands, so it was built as the app's
+      const app = moduleApp('sigil-build-command-helper-', {
+        'index.ts': `${helper}\n${source}\n`,
+        'two.js': says('two'),
+      });
+
+      await bothRun(app, [[['two'], 'root 1\n']]);
+      const { err } = await sigil('check', app);
+      expect(err).not.toContain('warning');
+      expect(err).not.toContain('error:');
+    },
+    60_000
+  );
+
+  it.each([
+    [
+      'a factory returns',
+      `function make() { return { ${app1539}, commands: { one: './one.js' } }; }
+export default make();`,
+    ],
+    [
+      'a factory is handed',
+      `const parts = { ${app1539}, commands: { one: './one.js' } };
+const make = (a, b) => ({ ...a, ...b });
+export default make(parts, {});`,
+    ],
+    [
+      'the module assigns',
+      `let app;
+app = { ${app1539}, commands: { one: './one.js' } };
+export default app;`,
+    ],
+  ])(
+    'should still read a schema %s (SIG-1539)',
+    async (_what, source) => {
+      const app = moduleApp('sigil-build-command-reached-', {
+        'index.ts': `${source}\n`,
+        'one.js': says('one'),
+      });
+
+      await bothRun(app, [[['one'], 'one\n']]);
+    },
+    60_000
+  );
+
+  it.each([
+    ['a call that leads nowhere near it', `const make = () => ({});\nexport default make();`],
+    [
+      'a wrapper that may add commands',
+      `const make = (s) => s;\nexport default make({ ${app1539} });`,
+    ],
+    [
+      'written after it is declared',
+      `const app = { ${app1539} };
+app.version = '2';
+export default app;`,
+    ],
+    [
+      'spreading what cannot be read',
+      `import more from './more.js';
+export default { ${app1539}, ...more };`,
+    ],
+  ])(
+    'should fail where the schema is %s and another object has commands (SIG-1539)',
+    async (_what, source) => {
+      const app = moduleApp('sigil-build-command-undecided-', {
+        'index.ts': `export const other = { commands: { two: './two.js' }, features: {}, locales: {} };
+${source}\n`,
+        'more.js': 'export default {};\n',
+        'two.js': says('two'),
+      });
+
+      await bothRefuse(app, ["error: cannot tell whether this object is the app's schema"]);
+    },
+    60_000
+  );
+
   it('should name the list entry it cannot read, rather than call the list computed', async () => {
     const app = moduleApp('sigil-build-command-list-computed-', {
-      'index.ts': `const other = './one.js';
+      'index.ts': `let other = './one.js';
 export default {
   name: 'index-commands',
   baseDir: import.meta.dirname,

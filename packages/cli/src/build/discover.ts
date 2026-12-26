@@ -40,6 +40,7 @@
  */
 
 import {
+  heldCommand,
   lacksResolver,
   sealedResolver,
   soleSchemaWith,
@@ -610,7 +611,7 @@ export function readAppCommands(app: DiscoveredApp): {
   const parsed = parseModule(file, readFileSync(file, 'utf-8'));
   const diagnostics: Diagnostic[] = [];
 
-  const { schema, schemas, unsettled } = soleSchemaWith(parsed, 'commands', followed);
+  const { schema, schemas, undecided, unsettled } = soleSchemaWith(parsed, 'commands', followed);
 
   if (!schemas.length) {
     // a `run` with no `commands` beside it is a single-command app, where
@@ -638,12 +639,14 @@ export function readAppCommands(app: DiscoveredApp): {
     // more than one schema in one module is a thing this cannot choose
     // between, and choosing by source order would be choosing by accident
     diagnostics.push({
-      ...locate(parsed, schemas[1]!.start),
-      message: `found ${schemas.length} schemas in this module; ${
-        unsettled
-          ? 'the exported schema is not taken, since the module may change it'
-          : "export the app's schema as the default and no other"
-      }, or pass --commands to say which command directory to check`,
+      ...locate(parsed, schemas.at(-1)!.start),
+      message: undecided
+        ? "cannot tell whether this object is the app's schema, since the export the app runs does not lead to it; export the schema as the default, or pass --commands to say which command directory to check"
+        : `found ${schemas.length} schemas in this module; ${
+            unsettled
+              ? 'the exported schema is not taken, since the module may change it'
+              : "export the app's schema as the default and no other"
+          }, or pass --commands to say which command directory to check`,
       severity: 'error',
     });
     return { diagnostics, found: true, root: false };
@@ -806,7 +809,7 @@ export function readAppCommands(app: DiscoveredApp): {
     return { diagnostics, found: true, root: false };
   }
 
-  if (unreadable && hasRelativePaths(declared.value, resolver)) {
+  if (unreadable && hasRelativePaths(declared.value, parsed)) {
     diagnostics.push(unreadableBaseDir());
   }
 
@@ -1039,7 +1042,7 @@ function readList(
       continue;
     }
 
-    const value = unwrapShallow(element);
+    const value = unwrapShallow(heldCommand(parsed, element).value);
     const asPath = literalString(value);
     if (asPath !== undefined) {
       add(readUnnamed(asPath, value, from, parsed, diagnostics), element);
@@ -1122,7 +1125,8 @@ function readUnnamed(
  * @param resolve - The object literal a spread name holds.
  * @returns Whether it does.
  */
-function hasRelativePaths(value: Expression, resolve: ReturnType<typeof sealedResolver>): boolean {
+function hasRelativePaths(value: Expression, parsed: ParsedModule): boolean {
+  const resolve = sealedResolver(parsed);
   const node = unwrapShallow(value);
   const asPath = literalString(node);
   if (asPath !== undefined) {
@@ -1132,7 +1136,7 @@ function hasRelativePaths(value: Expression, resolve: ReturnType<typeof sealedRe
   if (node.type === 'ArrayExpression') {
     return node.elements.some(
       (element) =>
-        element !== null && element.type !== 'SpreadElement' && isRelativeEntry(element, resolve)
+        element !== null && element.type !== 'SpreadElement' && isRelativeEntry(element, parsed)
     );
   }
 
@@ -1141,7 +1145,7 @@ function hasRelativePaths(value: Expression, resolve: ReturnType<typeof sealedRe
     object !== undefined &&
     flatten(object, resolve).some(
       (property) =>
-        property.type !== 'SpreadElement' && isRelativeEntry(property.value as Expression, resolve)
+        property.type !== 'SpreadElement' && isRelativeEntry(property.value as Expression, parsed)
     )
   );
 }
@@ -1155,8 +1159,8 @@ function hasRelativePaths(value: Expression, resolve: ReturnType<typeof sealedRe
  * @param resolve - The object literal a spread name holds.
  * @returns Whether it does.
  */
-function isRelativeEntry(value: Expression, resolve: ReturnType<typeof sealedResolver>): boolean {
-  const node = unwrapShallow(value);
+function isRelativeEntry(value: Expression, parsed: ParsedModule): boolean {
+  const node = unwrapShallow(heldCommand(parsed, value).value);
   const object = objectLiteral(node);
   if (!object) {
     const asPath = literalString(node);
@@ -1173,7 +1177,7 @@ function isRelativeEntry(value: Expression, resolve: ReturnType<typeof sealedRes
       const asPath = literalString(inner);
       return asPath !== undefined && !isAbsolute(asPath);
     }
-    return key === 'commands' && hasRelativePaths(inner, resolve);
+    return key === 'commands' && hasRelativePaths(inner, parsed);
   });
 }
 
@@ -1348,11 +1352,14 @@ function readNested(
  */
 function readCommand(
   name: string,
-  value: Expression,
+  written: Expression,
   from: string,
   parsed: ParsedModule,
   diagnostics: Diagnostic[]
 ): ResolvedCommand {
+  // a command held by a `const` is read as one written here (SIG-1538)
+  const { bare, value } = heldCommand(parsed, written);
+
   // `commands: { build: './build.js' }` is a path, which the runtime resolves
   // as one command however many files sit behind it
   const asPath = literalString(value);
@@ -1413,10 +1420,15 @@ function readCommand(
 
   const object = objectLiteral(value);
   if (!object) {
+    // one that may have subcommands the built app would not is an error
     diagnostics.push({
       ...locate(parsed, value.start),
-      message: `the "${escapeControls(name)}" command is computed rather than a literal, so nothing about it can be read at build time`,
-      severity: 'warning',
+      message:
+        `the "${escapeControls(name)}" command is computed rather than a literal, so nothing about it can be read at build time` +
+        (bare
+          ? ''
+          : ', and a built app would not have any subcommands it has; write it as a literal, here or in a `const` of this module that nothing changes'),
+      severity: bare ? 'warning' : 'error',
     });
     return { commands: [], kind: 'inline', name };
   }
@@ -1962,8 +1974,8 @@ export function readDeclaredFeatures(app: DiscoveredApp): DeclaredFeatures {
 
   if (!schema) {
     return unreadable(
-      `found ${schemas.length} schemas in this module that declare \`features\`, and the build cannot say which the app runs, so a settled name cannot be checked against them`,
-      schemas[1]!.start
+      `found ${schemas.length === 1 ? 'a schema' : `${schemas.length} schemas`} in this module that declare${schemas.length === 1 ? 's' : ''} \`features\`, and the build cannot say which the app runs, so a settled name cannot be checked against them`,
+      schemas.at(-1)!.start
     );
   }
 

@@ -409,12 +409,12 @@ export function readAppCatalogs(app: DiscoveredApp): AppCatalogs {
     // as `readAppCommands()` reads no commands (SIG-737). The files every one of
     // them names are still the app's: the bundle imports whichever loaders the
     // schema it runs holds, and the clean guard must not empty them
-    const { column, line } = position(parsed.source, schemas[1]!.start);
+    const { column, line } = position(parsed.source, schemas.at(-1)!.start);
     diagnostics.push({
       column,
       file,
       line,
-      message: `found ${schemas.length} schemas in this module that declare "locales", so the catalogs are not checked: which of them the app runs cannot be told without running it`,
+      message: `found ${schemas.length === 1 ? 'a schema' : `${schemas.length} schemas`} in this module that declare${schemas.length === 1 ? 's' : ''} "locales", so the catalogs are not checked: which ${schemas.length === 1 ? 'object' : 'of them'} the app runs cannot be told without running it`,
       severity: 'warning',
     });
     for (const candidate of schemas) {

@@ -54,7 +54,7 @@
  * declaration, `[]`, down through its inline commands.
  */
 
-import { importedAs, sealedResolver, lacksResolver } from './bindings.ts';
+import { importedAs, sealedResolver, lacksResolver, heldCommand } from './bindings.ts';
 import type { Diagnostic } from './diagnostic.ts';
 import type { DiscoveredApp } from './discover.ts';
 import { defaultObject, type DefaultObject } from './extract.ts';
@@ -310,7 +310,10 @@ function inlineMaps(
     seen.add(key);
 
     const declared = fieldOf(inner, key, lacks);
-    const literal = declared.kind === 'written' ? objectLiteral(declared.node) : undefined;
+    const literal =
+      declared.kind === 'written'
+        ? objectLiteral(heldCommand(parsed, declared.node).value)
+        : undefined;
     if (literal) {
       maps.push(...inlineMaps(parsed, literal, [...at, key], lacks, base));
     }
