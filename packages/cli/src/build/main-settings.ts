@@ -322,15 +322,9 @@ export function mentions(parsed: ParsedModule, name: string): number {
  *
  * @param parsed - The module.
  * @param name - The name.
- * @param handed - Places that only hand it on, which the caller follows itself:
- *   an initializer that gives it another name, or a call it is passed to.
  * @returns Whether it may.
  */
-export function mayWriteTo(
-  parsed: ParsedModule,
-  name: string,
-  handed: ReadonlySet<Node> = new Set()
-): boolean {
+export function mayWriteTo(parsed: ParsedModule, name: string): boolean {
   const is = (node: Node | null | undefined): boolean => {
     const bare = node ? unwrapShallow(node as Expression) : undefined;
     return bare?.type === 'Identifier' && bare.name === name;
@@ -360,8 +354,8 @@ export function mayWriteTo(
     } else if (node.type === 'UnaryExpression' && node.operator === 'delete') {
       found ||= holds(node.argument);
     } else if (node.type === 'VariableDeclarator') {
-      found ||= !handed.has(node.init!) && is(node.init);
-    } else if (node.type === 'CallExpression' && !handed.has(node)) {
+      found ||= is(node.init);
+    } else if (node.type === 'CallExpression') {
       const { callee } = node;
       const [first] = node.arguments;
       const method =

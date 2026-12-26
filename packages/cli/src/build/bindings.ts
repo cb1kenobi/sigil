@@ -618,7 +618,7 @@ function commandParts(parsed: ParsedModule, run?: ObjectExpression): Set<ObjectE
       if (!names.has(value.name)) {
         names.add(value.name);
         const init = constInit(parsed, value.name);
-        if (init && !mayWriteTo(parsed, value.name, mainCalls(parsed))) {
+        if (init && !mayWriteTo(parsed, value.name)) {
           pending.push(init);
         }
       }
@@ -786,8 +786,8 @@ function declaresNone(parsed: ParsedModule, literal: ObjectExpression, key: stri
  * The object literal behind an export, through names that name one another and
  * one-argument calls over them.
  *
- * It is `settled` where every name on the way is a `const` that nothing may
- * write to, so the literal is what the module exports. Where it is not, the
+ * It is `settled` where every name on the way is a `const` that is only read
+ * (`onlyRead()`), so the literal is what the module exports. Where it is not, the
  * literal is only the one the names were first given.
  */
 function exportedLiteral(
@@ -795,7 +795,8 @@ function exportedLiteral(
   name: string
 ): { literal: ObjectExpression | undefined; settled: boolean } {
   const names = new Set<string>();
-  const handed = mainCalls(parsed);
+  // the arguments of the one-argument calls on the way
+  const handed = new Set<unknown>();
   // `export let app = {…}` answers with the literal, and is a binding all the same
   for (const node of parsed.program.body) {
     if (
@@ -812,13 +813,12 @@ function exportedLiteral(
   let value = exportedAs(parsed, name);
   let literal: ObjectExpression | undefined;
   while (value) {
-    handed.add(value);
     literal = literalOf(value, true);
 
     let inner = unwrapShallow(value);
     if (inner.type === 'CallExpression' && inner.arguments.length === 1) {
-      handed.add(inner);
       inner = unwrapShallow(inner.arguments[0] as Expression);
+      handed.add(inner);
     }
     if (literal || inner.type !== 'Identifier' || names.has(inner.name)) {
       break;
@@ -827,15 +827,12 @@ function exportedLiteral(
     value = initOf(parsed, inner.name);
   }
 
-  const settled = [...names].every(
-    (each) => constInit(parsed, each) !== undefined && !mayWriteTo(parsed, each, handed)
-  );
+  const settled = [...names].every((each) => onlyRead(parsed, each, handed));
   return { literal, settled };
 }
 
 /**
- * Whether a literal is held by a name that something may write to, or that is not
- * a `const`.
+ * Whether a literal is held by a name that is not only read.
  */
 function mayBeReplaced(parsed: ParsedModule, literal: ObjectExpression): boolean {
   return parsed.program.body.some((node) => {
@@ -847,23 +844,209 @@ function mayBeReplaced(parsed: ParsedModule, literal: ObjectExpression): boolean
           each.id.type === 'Identifier' &&
           each.init &&
           literalOf(each.init as Expression, true) === literal &&
-          (declaration.kind !== 'const' || mayWriteTo(parsed, each.id.name, mainCalls(parsed)))
+          !onlyRead(parsed, each.id.name, new Set())
       )
     );
   });
 }
 
-/** The module's calls of `main()`, which only read what they are handed. */
-function mainCalls(parsed: ParsedModule): Set<Node> {
-  const mains = importBindings(parsed, RUNTIME, 'main');
-  const calls = new Set<Node>();
-  walk(parsed.program, (node) => {
-    if (node.type === 'CallExpression' && calleeName(node.callee, mains) !== undefined) {
-      calls.add(node);
+/** Allows what a `commands` map or list names as an entry of it, at any depth. */
+function entries(value: Expression, allow: (value: Node) => void, allowed: Set<unknown>): void {
+  const bare = unwrapShallow(value);
+  if (bare.type === 'ArrayExpression') {
+    for (const element of bare.elements) {
+      if (element && element.type !== 'SpreadElement') {
+        entries(element as Expression, allow, allowed);
+      }
     }
+  } else if (bare.type === 'ObjectExpression') {
+    for (const property of bare.properties) {
+      if (property.type === 'Property') {
+        if (property.shorthand) {
+          allowed.add(property.key);
+        }
+        entries(property.value as Expression, allow, allowed);
+      }
+    }
+  } else {
+    allow(bare);
+  }
+}
+
+/** The `Object` functions that write nothing they are handed. */
+const OBJECT_READERS = /^(entries|freeze|hasOwn|keys|values)$/;
+
+/** The keys under which a schema holds what the build reads out of it. */
+const CARRIED: ReadonlySet<string> = new Set(['commands', 'features', 'locales']);
+
+/**
+ * Whether a name is a `const` that every occurrence of only reads, so that what
+ * it was declared as is what it holds (SIG-1537).
+ *
+ * `onlySpread()` with the reads a schema is ordinarily put to as well: exporting
+ * it, naming it an entry of a `commands` map or list, handing it to `main()`, `console`, `JSON.stringify()` or a reader of
+ * `Object`, comparing it, taking a member or a destructured key that is not one
+ * the build reads, and giving it another `const` name, which is held to the same.
+ * Any other occurrence may write to it.
+ *
+ * @param parsed - The module.
+ * @param name - The binding.
+ * @param handed - Occurrences the caller follows itself.
+ * @param seen - The names already asked about, which other names lead back to.
+ * @returns Whether it is.
+ */
+function onlyRead(
+  parsed: ParsedModule,
+  name: string,
+  handed: ReadonlySet<unknown>,
+  seen = new Set<string>()
+): boolean {
+  if (seen.has(name)) {
     return true;
+  }
+  seen.add(name);
+
+  const declarator = constDeclarator(parsed, name);
+  if (!declarator) {
+    return false;
+  }
+
+  const mains = importBindings(parsed, RUNTIME, 'main');
+  const aliases: string[] = [];
+  const unread = new Set<unknown>();
+
+  const only = onlySpread(parsed, name, declarator, undefined, undefined, (node, allowed) => {
+    const allow = (value: Node | null | undefined): void => {
+      const bare = value ? unwrapShallow(value as Expression) : undefined;
+      if (bare?.type === 'Identifier' && bare.name === name) {
+        allowed.add(bare);
+      }
+    };
+    for (const each of handed) {
+      allowed.add(each);
+    }
+
+    switch (node.type) {
+      case 'ExportDefaultDeclaration':
+        allow(node.declaration as Expression);
+        break;
+      case 'ExportNamedDeclaration':
+        if (!node.source) {
+          for (const specifier of node.specifiers) {
+            allowed.add(specifier.local);
+            allowed.add(specifier.exported);
+          }
+        }
+        break;
+      case 'TSTypeQuery':
+        allowed.add(node.exprName);
+        break;
+      case 'UnaryExpression':
+        if (node.operator === 'delete') {
+          unread.add(node.argument);
+        } else {
+          allow(node.argument);
+        }
+        break;
+      case 'BinaryExpression':
+        allow(node.left as Expression);
+        allow(node.right);
+        break;
+      case 'AssignmentExpression':
+      case 'ForInStatement':
+      case 'ForOfStatement':
+        writeTargets(node.left, unread);
+        break;
+      case 'UpdateExpression':
+        unread.add(node.argument);
+        break;
+      case 'ObjectExpression':
+        for (const property of node.properties) {
+          if (property.type !== 'Property') {
+            continue;
+          }
+          if (!property.computed && !property.shorthand) {
+            allowed.add(property.key);
+          }
+          if (propertyKey(property) === 'commands') {
+            entries(property.value as Expression, allow, allowed);
+          }
+        }
+        break;
+      case 'TaggedTemplateExpression':
+        unread.add(unwrapShallow(node.tag as Expression));
+        break;
+      case 'NewExpression':
+        unread.add(unwrapShallow(node.callee as Expression));
+        break;
+      case 'CallExpression': {
+        const callee = unwrapShallow(node.callee as Expression);
+        unread.add(callee);
+        if (calleeName(node.callee, mains) !== undefined) {
+          for (const argument of node.arguments) {
+            allow(argument as Expression);
+            const bare = unwrapShallow(argument as Expression);
+            for (const property of bare.type === 'ObjectExpression' ? bare.properties : []) {
+              if (property.type === 'Property') {
+                allow(property.key as Expression);
+                allow(property.value as Expression);
+              }
+            }
+          }
+        } else if (
+          callee.type === 'MemberExpression' &&
+          callee.object.type === 'Identifier' &&
+          callee.property.type === 'Identifier' &&
+          (callee.object.name === 'console' ||
+            (callee.object.name === 'JSON' && callee.property.name === 'stringify') ||
+            (callee.object.name === 'Object' && OBJECT_READERS.test(callee.property.name)))
+        ) {
+          for (const argument of node.arguments) {
+            let bare = unwrapShallow(argument as Expression);
+            while (bare.type === 'MemberExpression') {
+              bare = unwrapShallow(bare.object as Expression);
+            }
+            allow(bare);
+          }
+        }
+        break;
+      }
+      case 'MemberExpression': {
+        if (!node.computed) {
+          allowed.add(node.property);
+        }
+        const key = staticKey(node);
+        if (key !== undefined && !CARRIED.has(key) && key !== '__proto__' && !unread.has(node)) {
+          allow(node.object as Expression);
+        }
+        break;
+      }
+      case 'VariableDeclarator': {
+        const { id, init } = node;
+        if (id.type === 'Identifier') {
+          const bare = init ? unwrapShallow(init as Expression) : undefined;
+          if (bare?.type === 'Identifier' && bare.name === name) {
+            aliases.push(id.name);
+            allowed.add(bare);
+          }
+        } else if (
+          id.type === 'ObjectPattern' &&
+          id.properties.every(
+            (each) =>
+              each.type === 'Property' &&
+              !each.computed &&
+              each.key.type === 'Identifier' &&
+              !CARRIED.has(each.key.name)
+          )
+        ) {
+          allow(init as Expression);
+        }
+        break;
+      }
+    }
   });
-  return calls;
+
+  return only && aliases.every((each) => onlyRead(parsed, each, handed, seen));
 }
 
 /**
@@ -1053,11 +1236,16 @@ export function constString(parsed: ParsedModule, name: string): string | undefi
  * @returns The initializer, or `undefined` when the module has no such `const`.
  */
 export function constInit(parsed: ParsedModule, name: string): Expression | undefined {
+  return constDeclarator(parsed, name)?.init ?? undefined;
+}
+
+/** The module-scope `const` of `name`, when the binding is the only one of its name. */
+function constDeclarator(parsed: ParsedModule, name: string): VariableDeclarator | undefined {
   if (bindingSites(parsed).get(name) !== 1) {
     return undefined;
   }
 
-  const declarator = parsed.program.body
+  return parsed.program.body
     .flatMap((node) => {
       const declaration = node.type === 'ExportNamedDeclaration' ? node.declaration : node;
       return declaration?.type === 'VariableDeclaration' && declaration.kind === 'const'
@@ -1065,7 +1253,6 @@ export function constInit(parsed: ParsedModule, name: string): Expression | unde
         : [];
     })
     .find((each) => each.id.type === 'Identifier' && each.id.name === name);
-  return declarator?.init ?? undefined;
 }
 
 /**
@@ -1140,14 +1327,17 @@ function sealedObjectOf(parsed: ParsedModule, name: string): ObjectExpression | 
  *   update or a `for ... of`, or inside a destructuring one -- for the caller that
  *   wants to know which keys the const was given (SIG-736). One scan, so what
  *   counts as a use cannot differ between the two questions.
- * @returns Whether every use of it is a spread.
+ * @param reads - Allows the occurrences a caller knows only read, as each node
+ *   that may hold one is reached (SIG-1537).
+ * @returns Whether every use of it is a spread, or one of those.
  */
 function onlySpread(
   parsed: ParsedModule,
   name: string,
   declarator: VariableDeclarator,
   except?: string,
-  written?: Set<string>
+  written?: Set<string>,
+  reads?: (node: Node, allowed: Set<unknown>) => void
 ): boolean {
   // every occurrence of the name but its declaration and an object spread's
   // operand is a use that might write -- or might hand the object to something
@@ -1159,6 +1349,8 @@ function onlySpread(
   const targets = new Set<unknown>();
   let used = false;
   walk(parsed.program, (node) => {
+    // before the parts of the node are visited
+    reads?.(node, allowed);
     if (node.type === 'WithStatement') {
       used = true;
     } else if (written && ASSIGNING.has(node.type)) {

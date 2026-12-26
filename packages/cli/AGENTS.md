@@ -1405,11 +1405,16 @@ makes it testable with a fixture directory and no bundler at all.
   two exported literals are still two. Where it cannot choose, the command tree
   is an **error** (it was a warning, which built an app with no commands); the catalogs still warn. The literal behind the export the app runs, through
   names that name one another, is never left out, however a map names it. It is
-  chosen only where every name on the way is a `const` that `mayWriteTo()` finds
-  nothing writing to: a `let` given another object, or a `const` handed to
-  `Object.assign()`, is the error. An accessor or a method of `key` on that
-  literal is claimed, as on a default export. The same two conditions say which
-  consts `commandParts()` follows. And
+  chosen only where every name on the way is a `const` that `onlyRead()` finds
+  nothing but reads of: `onlySpread()`'s closed list of occurrences, widened by
+  exporting, `main()`, `console`, `JSON.stringify()`, `Object`'s readers,
+  comparing, a member or destructured key other than `commands`, `features` and
+  `locales`, another `const` name held to the same, and an entry of a `commands`
+  map or list. Anything else is the error, since a list of the ways to write was
+  tried (`mayWriteTo()`) and missed `t = s`, `new Patch(s)`, `s` in an array and a
+  method writing `this`. An accessor or a method of `key` on a literal so chosen
+  is claimed, as on a default export. `commandParts()` follows only a `const`
+  that `mayWriteTo()` finds nothing writing to. And
   where that literal visibly declares no `key` and two others do, the app
   declares none rather than two. The catalog check keeps the files of the literals it
   did not choose, for the clean guard.
