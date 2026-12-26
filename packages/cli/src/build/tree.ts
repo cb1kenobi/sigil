@@ -43,7 +43,7 @@
  * built `mycli --help` walks a literal and imports nothing.
  */
 
-import { constInit, constString, sealedResolver, spellingIn } from './bindings.ts';
+import { constInit, constString, importedAs, sealedResolver, spellingIn } from './bindings.ts';
 import type { Diagnostic } from './diagnostic.ts';
 import { defaultObject, factsOf, type CommandFacts, type RoutedBy } from './extract.ts';
 import {
@@ -590,6 +590,9 @@ export function refuseRelativePaths(
 /** The functions of `node:path` that are taken to return a path. */
 const PATH_CALLS: ReadonlySet<string> = new Set(['join', 'normalize', 'relative', 'resolve']);
 
+const NODE_PATH = /^(node:)?path(\/(posix|win32))?$/;
+const NODE_URL = /^(node:)?url$/;
+
 /** The methods that return a path where they are called on a string or a list. */
 const STRING_CALLS: ReadonlySet<string> = new Set(['concat', 'join', 'replace']);
 
@@ -643,8 +646,16 @@ function computesPath(
       if (key === 'path') {
         return true;
       }
+      // a function of the app's own may be called `join` or `resolve` and return
+      // a command, so which module it was imported from decides
       if (callee.type === 'Identifier') {
-        return PATH_CALLS.has(callee.name) || /^(fileURLToPath|String)$/.test(callee.name);
+        const imported = importedAs(parsed, callee.name);
+        return (
+          callee.name === 'String' ||
+          (imported !== undefined &&
+            ((NODE_PATH.test(imported.specifier) && PATH_CALLS.has(imported.name)) ||
+              (NODE_URL.test(imported.specifier) && imported.name === 'fileURLToPath')))
+        );
       }
       if (callee.type !== 'MemberExpression' || callee.property.type !== 'Identifier') {
         return false;
@@ -654,7 +665,9 @@ function computesPath(
       const { name } = callee.property;
       const receiver = callee.object;
       return (
-        (receiver.type === 'Identifier' && receiver.name === 'path' && PATH_CALLS.has(name)) ||
+        (receiver.type === 'Identifier' &&
+          NODE_PATH.test(importedAs(parsed, receiver.name)?.specifier ?? '') &&
+          PATH_CALLS.has(name)) ||
         (STRING_CALLS.has(name) &&
           (name === 'join' ? receiver.type === 'ArrayExpression' : computes(receiver)))
       );
@@ -690,7 +703,10 @@ export function declaresValue(
     seen.add(value.name);
     return init !== undefined && declaresValue(parsed, init, seen);
   }
-  return objectLiteral(value) !== undefined || literalType(value) !== undefined;
+  // `literalType()` names `void 0` too, and `objectLiteral()` would look through
+  // a call, which may return anything
+  const type = literalType(value);
+  return value.type === 'ObjectExpression' || (type !== undefined && type !== 'undefined');
 }
 
 /** What an object that names a module declares, which the module is merged over. */
@@ -738,8 +754,11 @@ export function refusePassthroughConflict(
 
   const commands = spellingIn(parsed, object, 'commands');
   const spelled = commands.replaced ? undefined : commands.declared;
+  // a getter's value is whatever it returns, which may be `undefined`
   const declared =
-    spelled && declaresValue(parsed, spelled.value as Expression) ? spelled : undefined;
+    spelled?.kind === 'init' && declaresValue(parsed, spelled.value as Expression)
+      ? spelled
+      : undefined;
   const at = own === true && (declared || beside.commands) ? passthrough.declared : declared;
   if (at) {
     diagnostics.push({

@@ -497,7 +497,11 @@ export default { commands: { up } };\n`,
       'commands/quiet.js': `import { made } from '../paths.js';
 const make = () => ({ run() {} });
 const reg = { resolve: make };
-export default { commands: { a: made, b: make(), c: { run() {} }, d: undefined, e: reg.resolve() } };\n`,
+const path = reg;
+const resolve = () => ({ run() {} });
+export default {
+  commands: { a: made, b: make(), c: { run() {} }, d: undefined, e: reg.resolve(), f: path.resolve(), g: resolve() },
+};\n`,
       'commands/listed.js': 'const list = [];\nexport default { commands: list.concat([]) };\n',
     });
     writeFileSync(
@@ -611,11 +615,27 @@ await main({ schema, argv: process.argv.slice(2) });\n`
   baseDir: import.meta.dirname,
   commands: {
     off: { passthrough: true, load: () => import('./off.js') },
+    later: { passthrough: true, load: () => import('./later.js') },
     on: { passthrough: true, load: () => import('./on.js') },
+    got: { passthrough: true, load: () => import('./got.js') },
+    called: { passthrough: true, load: () => import('./called.js') },
   },
 };\n`,
       'off.js':
         "export default { passthrough: false, commands: { up: { run() { console.log('up'); } } } };\n",
+      'later.js': `const none = void 0;
+const only = (value) => (process.env.NOT_SET ? value : undefined);
+export default {
+  commands: none,
+  run() {
+    console.log('later');
+  },
+  other: only({}),
+};\n`,
+      'got.js':
+        "export default { get commands() { return undefined; }, run() { console.log('got'); } };\n",
+      'called.js':
+        "const only = (value) => (process.env.NOT_SET ? value : undefined);\nexport default { commands: only({ up: {} }), run() { console.log('called'); } };\n",
       'on.js':
         "const none = undefined;\nexport default { commands: none, run() { console.log('on'); } };\n",
     });
@@ -633,6 +653,9 @@ await main({ schema, argv: process.argv.slice(2) });\n`
     for (const [argv, stdout] of [
       [['off', 'up'], 'up\n'],
       [['on', '--anything'], 'on\n'],
+      [['later'], 'later\n'],
+      [['got'], 'got\n'],
+      [['called'], 'called\n'],
     ] as const) {
       for (const script of ['dev.js', join(out, 'index-commands.mjs')]) {
         const result = spawnSync(process.execPath, [script, ...argv], {

@@ -924,7 +924,7 @@ function readCommand(
 
   // the runtime refuses the pair as the schema's own when the schema is built,
   // whatever the module says
-  const subcommands = nested !== undefined && declaresValue(parsed, nested.value);
+  const subcommands = nested?.kind === 'init' && declaresValue(parsed, nested.value);
   const contradicts = passthrough === true && subcommands;
   if (contradicts) {
     diagnostics.push({
