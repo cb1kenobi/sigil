@@ -584,7 +584,7 @@ makes it testable with a fixture directory and no bundler at all.
   absolute string and string literals, since that is how a subdirectory is
   written. A `load` is an `import()` and stays relative to the module. A
   `baseDir` the schema spells and the build cannot read is a warning where a
-  relative path is written, and the schema's directory is still tried; one that
+  relative path is written, a spread's included, and the schema's directory is still tried; one that
   is not spelled changes nothing. A `commands` list is read as the runtime
   registers it (`readList()`): a path is unnamed, so a package is itself, a
   directory is every route in it and a file is named by the file, an object is

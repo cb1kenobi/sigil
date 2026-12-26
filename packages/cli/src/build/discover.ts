@@ -800,7 +800,7 @@ export function readAppCommands(app: DiscoveredApp): {
     return { diagnostics, found: true, root: false };
   }
 
-  if (unreadable && hasRelativePaths(declared.value)) {
+  if (unreadable && hasRelativePaths(declared.value, parsed)) {
     diagnostics.push(unreadableBaseDir());
   }
 
@@ -1110,12 +1110,14 @@ function readUnnamed(
 }
 
 /**
- * Whether a `commands` value writes a relative path, anywhere in it.
+ * Whether a `commands` value writes a relative path, anywhere in it, through the
+ * spreads the build reads. One it cannot read may bring one, so it counts.
  *
  * @param value - The value.
- * @returns Whether it does.
+ * @param parsed - The module it is in.
+ * @returns Whether it does, or may.
  */
-function hasRelativePaths(value: Expression): boolean {
+function hasRelativePaths(value: Expression, parsed: ParsedModule): boolean {
   const node = unwrapShallow(value);
   const asPath = literalString(node);
   if (asPath !== undefined) {
@@ -1124,15 +1126,18 @@ function hasRelativePaths(value: Expression): boolean {
 
   if (node.type === 'ArrayExpression') {
     return node.elements.some(
-      (element) => element !== null && element.type !== 'SpreadElement' && isRelativeEntry(element)
+      (element) =>
+        element !== null && element.type !== 'SpreadElement' && isRelativeEntry(element, parsed)
     );
   }
 
+  const object = objectLiteral(node);
   return (
-    objectLiteral(node)?.properties.some(
+    object !== undefined &&
+    flatten(object, sealedResolver(parsed)).some(
       (property) =>
-        property.type !== 'SpreadElement' && isRelativeEntry(property.value as Expression)
-    ) ?? false
+        property.type === 'SpreadElement' || isRelativeEntry(property.value as Expression, parsed)
+    )
   );
 }
 
@@ -1142,9 +1147,10 @@ function hasRelativePaths(value: Expression): boolean {
  * the module it is written in, and is not one.
  *
  * @param value - The command.
- * @returns Whether it does.
+ * @param parsed - The module it is in.
+ * @returns Whether it does, or may.
  */
-function isRelativeEntry(value: Expression): boolean {
+function isRelativeEntry(value: Expression, parsed: ParsedModule): boolean {
   const node = unwrapShallow(value);
   const object = objectLiteral(node);
   if (!object) {
@@ -1152,9 +1158,9 @@ function isRelativeEntry(value: Expression): boolean {
     return asPath !== undefined && !isAbsolute(asPath);
   }
 
-  return object.properties.some((property) => {
+  return flatten(object, sealedResolver(parsed)).some((property) => {
     if (property.type === 'SpreadElement') {
-      return false;
+      return ['commands', 'path'].some((key) => mayCarry(property, key, lacksResolver(parsed)));
     }
     const key = propertyKey(property);
     const inner = property.value as Expression;
@@ -1162,7 +1168,7 @@ function isRelativeEntry(value: Expression): boolean {
       const asPath = literalString(inner);
       return asPath !== undefined && !isAbsolute(asPath);
     }
-    return key === 'commands' && hasRelativePaths(inner);
+    return key === 'commands' && hasRelativePaths(inner, parsed);
   });
 }
 

@@ -354,6 +354,43 @@ describe("reading where an app's commands are", () => {
       );
     });
 
+    it.each([
+      // [what brings the path, the consts, the `commands`, whether it is said]
+      ['a map spread', "const shared = { a: './a.js' };", '{ ...shared }', true],
+      ['a command spread', "const common = { path: './a.js' };", '{ a: { ...common } }', true],
+      [
+        'a listed command spread',
+        "const common = { path: './a.js' };",
+        "[{ ...common, name: 'a' }]",
+        true,
+      ],
+      [
+        'a spread in a subcommand map',
+        "const shared = { a: './a.js' };",
+        '{ b: { commands: { ...shared } } }',
+        true,
+      ],
+      ['a spread the build cannot read', 'const more = make();', '{ ...more }', true],
+      [
+        'no spread, a spread with none',
+        "const common = { desc: 'a' };",
+        '{ a: { ...common, run() {} } }',
+        false,
+      ],
+    ])(
+      'should say it cannot read the baseDir where the path is from %s (SIG-1531)',
+      async (_what, consts, commands, said) => {
+        const { diagnostics } = await withSchema(
+          `${consts}\nexport default { baseDir: here(), commands: ${commands} };\n`,
+          (dir) => readAppCommands(discoverApp(dir))
+        );
+
+        expect(
+          diagnostics.some((d) => d.message.includes(`cannot read the schema's "baseDir"`))
+        ).toBe(said);
+      }
+    );
+
     it('should follow a load() to the module beside it', () => {
       // the `.js` to `.ts` fallback is the convention this repo follows
       // itself: a TypeScript ES module imports its neighbour as `./build.js`
