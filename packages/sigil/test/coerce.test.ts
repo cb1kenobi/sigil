@@ -3,12 +3,18 @@ import { daysInMonth, transformValue } from '../src/util/transform.js';
 import { describe, expect, it } from 'vitest';
 
 describe('@ttylabs/sigil/coerce', () => {
-  it('should publish transformValue() and daysInMonth() and nothing else', () => {
-    // the contract is the signature and the error sentences of these two; the
+  it('should publish the coercion and choice helpers and nothing else', () => {
+    // the contract is the signature and the answers of these; the
     // data type sets, checkValue() and assertChoices() are the parser's own and
     // stay behind `transform.ts`, so a helper added there does not become
     // public by being exported from its own module
-    expect(Object.keys(coerce).sort()).toEqual(['daysInMonth', 'envValue', 'transformValue']);
+    expect(Object.keys(coerce).sort()).toEqual([
+      'choiceToken',
+      'daysInMonth',
+      'envValue',
+      'sameValue',
+      'transformValue',
+    ]);
   });
 
   it('should be the function the parser coerces with rather than a copy', () => {

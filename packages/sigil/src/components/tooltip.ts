@@ -40,7 +40,7 @@ import {
 } from '../element/index.js';
 import type { InputRouter } from '../input/index.js';
 import type { Box } from '../layout/index.js';
-import { createEffect, onCleanup } from '../renderer/index.js';
+import { createEffect, fitsTimer, onCleanup } from '../renderer/index.js';
 import { untrack } from '../signals/index.js';
 import { resolveOutput } from '../style/index.js';
 import { unicodeSupported } from './note.js';
@@ -332,7 +332,7 @@ export function attachTooltip(anchor: Element, opts: TooltipOptions): TooltipHan
     throw new TypeError(`Expected a tooltip side to be top, bottom, left or right`);
   }
   const delay = opts.delay ?? DELAY;
-  if (typeof delay !== 'number' || !Number.isFinite(delay) || delay < 0) {
+  if (typeof delay !== 'number' || !fitsTimer(delay) || delay < 0) {
     throw new TypeError(`Expected a tooltip delay in milliseconds`);
   }
   const area = opts.area;
