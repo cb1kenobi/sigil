@@ -1082,8 +1082,8 @@ function besideDirectory(
   const { at, diagnostics, parsed, passthrough, routing } = context;
   const { name } = commandName(walked.name);
 
-  // the runtime registers both in one command, which refuses a name or an alias
-  // taken twice, where one object literal would keep the last or hold both
+  // one object literal cannot hold both and would keep the last. Asked whatever
+  // gates either, since both are written into the one tree
   const spellings = ({ alias = [], name: nameString }: ResolvedCommand) => {
     const { aliases, name: parsedName } = parseName(nameString);
     return [parsedName, ...aliases, ...alias];
@@ -1093,7 +1093,7 @@ function besideDirectory(
     if (found.has(spelling)) {
       diagnostics.push({
         ...locate(parsed, at.start),
-        message: `the "${escapeControls(name)}" command declares "${escapeControls(spelling)}", which its directory holds too, so the app refuses it; remove one of them`,
+        message: `the "${escapeControls(name)}" command declares "${escapeControls(spelling)}", which its directory holds too; remove one of them`,
         severity: 'error',
       });
     }

@@ -552,7 +552,9 @@ makes it testable with a fixture directory and no bundler at all.
   entry, with the key and the object's own properties kept, as beside a `path`
   to a file (`openDirectory()` in the runtime, asked at load). What the object
   declares in `commands` sits beside what the walk finds, so a name or alias in
-  both and a `passthrough` beside routes are errors here as they are there.
+  both and a `passthrough` beside routes are errors here. From source a name in
+  both and `passthrough` are refused too; a gated pair and two aliases alike are
+  refused by the build alone, which writes both into one tree.
   Every other module in the directory is a route, so a helper beside an
   `index` is renamed with a leading `_`, where a build used to take the
   `index` alone. A file named

@@ -1128,8 +1128,7 @@ function openDirectory(cmd: InternalCommand): void {
   assertRoutable(entries, path);
 
   // a second listing, only where the declaration has something the walk could
-  // contradict. An extension's command is left to the walk, since the app's own
-  // win a name over one
+  // contradict
   if (internal.commands.size || cmd.passthrough) {
     const { routes } = readRoutes(path)!;
     // asked here as well as of the merge with an `index`, which a directory
@@ -1141,14 +1140,26 @@ function openDirectory(cmd: InternalCommand): void {
         passthroughConflictMessage('commands', cmd.name)
       );
     }
-    for (const { name } of routes) {
-      const declared = internal.commands.get(name);
-      if (declared?.name === name && !declared[Internal].extension) {
-        throw diagnostic(
-          Error,
-          'SIGIL_COMMAND_NAME_TAKEN',
-          `Cannot register command "${escapeControls(name)}": the directory "${escapeControls(path)}" holds it, and "commands" declares it beside its "path"`
-        );
+    for (const { name, alias = [] } of routes) {
+      for (const spelling of [name, ...alias]) {
+        const declared = internal.commands.find(spelling);
+        const extension = declared?.[Internal].extension;
+        // the app's own win a spelling over an extension, which was mounted
+        // before the walk could say what they are
+        if (declared && extension) {
+          internal.commands.remove(declared);
+          (internal.skippedExtensions ??= []).push({
+            name: declared.name,
+            path: extension.path,
+            reason: `the app already has a command called "${spelling}"`,
+          });
+        } else if (spelling === name && declared?.name === name) {
+          throw diagnostic(
+            Error,
+            'SIGIL_COMMAND_NAME_TAKEN',
+            `Cannot register command "${escapeControls(name)}": the directory "${escapeControls(path)}" holds it, and "commands" declares it beside its "path"`
+          );
+        }
       }
     }
   }

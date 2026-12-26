@@ -594,7 +594,9 @@ await main({ schema, argv: process.argv.slice(2) });\n`
         cwd: app,
         encoding: 'utf-8',
       });
-      expect(result.status, argv.join(' ')).not.toBe(0);
+      expect(result.stderr, argv.join(' ')).toMatch(
+        /SIGIL_COMMAND_NAME_TAKEN|SIGIL_CONTRADICTORY_DECLARATION/
+      );
     }
 
     const { err } = await sigil('build', app, '--out', out);

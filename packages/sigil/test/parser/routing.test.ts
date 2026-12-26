@@ -2092,6 +2092,29 @@ describe("an object's path naming a directory, which failed on the directory imp
     );
   });
 
+  it('should skip an extension that takes a spelling the directory holds', async () => {
+    // round 2: it was mounted before the walk, which then refused the whole command
+    const dir = app({ 'db/down.mjs': module('down'), 'shout.mjs': '' });
+    const schema = {
+      baseDir: dir,
+      commands: {
+        db: {
+          path: './db',
+          extensions: {
+            shout: { path: './shout.mjs', alias: ['down'] },
+          },
+        },
+      },
+    };
+
+    const result = await parse({ argv: ['db', 'down'], schema });
+    expect(result.cmd?.desc).to.equal('down');
+    expect(result.contexts[1][Internal].commands.find('shout')).to.equal(undefined);
+    expect(result.contexts[1][Internal].skippedExtensions?.map((s) => s.name)).to.deep.equal([
+      'shout',
+    ]);
+  });
+
   it('should refuse one that holds nothing that could be a command', async () => {
     const dir = app({ 'db/readme.txt': 'no' });
 
