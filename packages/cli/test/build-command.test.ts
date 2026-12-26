@@ -1476,6 +1476,27 @@ export default { commands: at };\n`,
     expect(err).not.toContain('Maximum call stack');
   }, 60_000);
 
+  it('should warn once of one write, however many names lead to what it writes to (SIG-1529)', async () => {
+    const app = moduleApp('sigil-build-command-one-write-', {
+      'index.ts': tree,
+      'commands/alias.js':
+        "const base = {};\nconst commands = base;\ncommands.up = '../x.js';\nexport default { commands };\n",
+      'commands/chain.js':
+        "const base = {};\nconst a = base;\nconst b = a;\nb.up = '../x.js';\nexport default { commands: b };\n",
+      'commands/either.js':
+        "const base = {};\nconst commands = process.env.DEV ? base : {};\ncommands.up = '../x.js';\nexport default { commands };\n",
+      // written to under the name it leads to, and not its own
+      'commands/under.js':
+        "const base = {};\nconst commands = base;\nbase.up = '../x.js';\nexport default { commands };\n",
+    });
+
+    const { err } = await sigil('check', app);
+    const warned = [
+      ...err.matchAll(/commands\/(\w+)\.js:(\d+):\d+: warning: .*computes a path/g),
+    ].map(([, name, line]) => `${name}:${line}`);
+    expect(warned.sort()).toEqual(['alias:4', 'chain:5', 'either:4', 'under:2']);
+  }, 60_000);
+
   it('should judge what a const is destructured into by what is done to it (SIG-1529)', async () => {
     const map = 'const commands = { up: { run() {} }, down: { run() {} } };\n';
     const list = "const commands = [{ name: 'up', run() {} }];\n";
