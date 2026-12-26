@@ -578,6 +578,23 @@ describe('writing', () => {
     });
   });
 
+  describe('a dotted name beside the nested multiple path', () => {
+    const schema: ConfigSchema = { 'a.b': { multiple: true } };
+
+    it('should not hold a dotted name to the nested multiple path', () => {
+      expect(
+        after(
+          `<config><a.b>1</a.b><a><b>2</b></a></config>`,
+          { 'a.b': '3', a: { b: ['4'] } },
+          schema
+        )
+      ).toBe(`<config><a.b>3</a.b><a><b>4</b></a></config>`);
+      expect(
+        after(`<config a.b="1"><a b="2"/></config>`, { 'a.b': '3', a: { b: ['4'] } }, schema)
+      ).toBe(`<config a.b="3"><a><b>4</b></a></config>`);
+    });
+  });
+
   describe('the diff, which is two guards covering for each other', () => {
     // each one deleted alone changes no answer for a same-value write, and
     // both deleted together moves an inner comment -- which is how a survivor

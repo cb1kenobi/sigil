@@ -57,6 +57,7 @@ import { EXTENSIONS, isFile, RUNTIME, type DiscoveredApp } from './discover.ts';
 import { defaultObject } from './extract.ts';
 import {
   isUndefined,
+  lastPlain,
   plainProperty,
   propertyKey,
   unwrapShallow,
@@ -123,7 +124,7 @@ export function mainSettingsIn(parsed: ParsedModule): readonly MainSettingsCall[
       return true;
     }
 
-    const settings = plainProperty(object, 'settings');
+    const settings = lastPlain(object, 'settings');
     if (!settings) {
       return true;
     }
