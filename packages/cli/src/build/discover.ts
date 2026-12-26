@@ -1388,6 +1388,10 @@ function unreadCommands(
     ) {
       return member;
     }
+    // an `undefined` one clears what a spread before it brought
+    if (held) {
+      return undefined;
+    }
   }
 
   return undefined;

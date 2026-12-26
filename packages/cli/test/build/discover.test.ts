@@ -2957,6 +2957,28 @@ export default {
     });
 
     it.each([
+      // [what the spreads are, how the command spreads them, whether it fails]
+      ['cleared by a later spread', '...withSubs, ...noSubs', false],
+      ['cleared before the spread that brings them', '...noSubs, ...withSubs', true],
+    ])(
+      'should read a held commands of undefined as the last word on it: %s (SIG-1535)',
+      async (_what, spreads, fails) => {
+        // the `alias` is an array, which is what has the build give up on the const
+        const source = `const withSubs = { commands: ['./commands/a.js'] };
+const noSubs = { commands: undefined, alias: ['n'] };
+export default {
+  baseDir: import.meta.dirname,
+  commands: { x: { ${spreads}, path: './commands/a.js' } },
+};\n`;
+
+        await withSchema(source, (dir) => {
+          const { diagnostics } = readAppCommands(discoverApp(dir));
+          expect(diagnostics.filter((d) => d.severity === 'error')).toHaveLength(fails ? 1 : 0);
+        });
+      }
+    );
+
+    it.each([
       // [what is wrong with it, the const]
       ['a let', `let base = { commands: { old: './commands/a.js' } };`],
       ['an exported const', `export const base = { commands: { old: './commands/a.js' } };`],
