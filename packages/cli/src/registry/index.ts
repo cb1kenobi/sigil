@@ -29,14 +29,14 @@
  * cascade cannot reach.
  */
 
-import { displayPath, isFile } from '../build/index.ts';
-import { readSigilConfig } from '../config.ts';
+import { displayPath, isFile, landsAt } from '../build/index.ts';
+import { configFile, readSigilConfig } from '../config.ts';
 import { CLIError, errorMessage } from '@ttylabs/sigil';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { isInside } from '@ttylabs/sigil/paths';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 
 /**
  * Whether a value is a JSON object: not `null`, which `typeof` calls one, and
@@ -153,21 +153,38 @@ export function findAppRoot(cwd: string): string {
  *
  * @param root - The app root.
  * @returns The configured or conventional directory, and which it was.
+ * @throws If it is a link, or goes through one, that leads outside the app
+ *   (SIG-1505).
  */
 export function readConfig(root: string): AddConfig {
   // through `readSigilConfig()` rather than reading the file again: one file
   // with two readers is two ideas of what it may contain, and the second one
   // to grow a field is the one that silently ignores the other's
-  const { components } = readSigilConfig(root);
+  const { components: named } = readSigilConfig(root);
+  const declared = named !== undefined;
+  const components =
+    named ?? (isDirectory(join(root, 'src')) ? join('src', 'components') : 'components');
 
-  if (components !== undefined) {
-    return { components, declared: true };
+  // the reader has judged a declared path as written, and this asks where it
+  // leads, which is what `sigil.json`'s `build.out` is held to as well
+  // (SIG-1399). A conventional one is asked too: the link comes with the
+  // repository whether or not a file names it. Both ends are real paths, so an
+  // app reached through a link is inside itself
+  const app = landsAt(root);
+  const lands = landsAt(join(root, components));
+
+  if (relative(app, lands) !== '' && !isInside(app, lands)) {
+    const shown = escapeControls(declared ? components : displayPath(components));
+    const disk = escapeControls(displayPath(lands));
+    throw new CLIError(
+      (declared
+        ? `"components" in ${basename(configFile(root))} must name a directory inside the app, and "${shown}" is ${disk} on disk, which is outside it; `
+        : `The components directory "${shown}" is ${disk} on disk, which is outside the app; `) +
+        `to write there, pass --dir to sigil add.`
+    );
   }
 
-  return {
-    components: isDirectory(join(root, 'src')) ? join('src', 'components') : 'components',
-    declared: false,
-  };
+  return { components, declared };
 }
 
 /**
@@ -436,7 +453,7 @@ export function planAdd(
         entry: name,
         exists: existsSync(to),
         from,
-        shown: displayPath(join(relativeTo(root, to))),
+        shown: displayPath(relative(root, to)),
         to,
       });
     }
@@ -504,12 +521,4 @@ function confine(
     `${escapeControls(registry.pkg)}'s "${escapeControls(name)}" has a file whose ${field} is ${escapeControls(JSON.stringify(path))}, which is not a path inside ${where}. ` +
       `That is a bug in the registry, and nothing was written.`
   );
-}
-
-/** A path relative to the app, kept readable when it escapes the root. */
-function relativeTo(root: string, path: string): string {
-  const rel = resolve(path).startsWith(resolve(root))
-    ? resolve(path).slice(resolve(root).length + 1)
-    : path;
-  return rel || path;
 }

@@ -339,13 +339,16 @@ the entry it belongs to.
   kept and not followed, because a caller that named one is describing content
   rather than a screen.
 - **What a backend writes ends its lines with CRLF.** A bare `\n` reaches column
-  zero only because the line discipline translates it, and ONLCR is off in raw
-  mode -- which is where a full-screen app and every prompt live. Untranslated,
+  zero only because the line discipline translates it, and this cannot see whether
+  it does (see `crlf()` in `src/terminal/sequences.ts`, which the live
+  region and `writeStatus()` share). Untranslated,
   the second line of anything written starts under the end of the first. Found by
   the screen model rather than reasoned out: the model implements the strict
   reading, which is the one a terminal in raw mode gives. The plain-text path a
   pipe gets keeps a bare `\n`, because a carriage return in a log file is not a
-  line ending anybody asked for.
+  line ending anybody asked for. A line of text is asked of the stream it goes to,
+  stdout or stderr, and not of stdout alone (SIG-1501): a line held for the way out
+  and a `write()` after `stop()` alike.
 - **Leaving the alternate screen is `Terminal.restore()`'s, not a backend's.** A
   CLI that dies on the alternate buffer and never comes back has eaten the user's
   terminal, and `restore()` is what already runs on a signal, on `exit`, and on
@@ -363,6 +366,25 @@ the entry it belongs to.
   thought it had written is worse than one that arrives late, and the main screen
   is where its reader is. Unbounded on purpose: a cap that silently drops the
   start of a log is its own trap.
+- **Held lines are written when the backend leaves the alternate screen, whatever
+  made it leave (SIG-1507).** `stop()` did, and an eviction did not: a backend that
+  had lost the screen to another canvas, a live region or `Terminal.restore()`
+  kept its lines until its own `stop()`, while a `write()` after the eviction went
+  straight out, ahead of them -- and `stop()` under a second full-screen canvas
+  wrote them into that one's alternate screen, where they were lost. The eviction
+  handler writes them as soon as it has switched back, which is before the next
+  claimant has drawn or switched again. It does so only where this backend was the
+  one that switched: an alternate screen somebody else entered is still up, so the
+  lines wait for `stop()`. A later `write()` does not take them with it, because a
+  backend cannot tell whether that screen has been left, and writing them into it
+  would lose them. **Not covered**, both because `Terminal` has no way to ask
+  whose screen is up: a `write()` on an evicted backend while somebody else has the
+  alternate screen (a second full-screen canvas) goes straight into it and is
+  lost, as it did before, and where the backend never switched itself, a line
+  written after that screen is left can precede the held ones. Nor is the
+  process's exit: the eviction that `restore()` makes there writes through the
+  stream, so a large number of held lines to a pipe whose reader is behind can be
+  cut off where a write to a pipe is asynchronous. They were all lost before.
 - **The backends are replayed against a screen, and it is not `FakeTerminal`.**
   That model is canvas-relative -- every `apply()` starts from the canvas origin,
   which is the only thing the diff's output claims to know about -- and a

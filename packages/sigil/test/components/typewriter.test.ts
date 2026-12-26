@@ -1550,3 +1550,41 @@ describe('createTypewriter() called from an effect', () => {
     expect(writer.revealed).to.equal('abc');
   });
 });
+
+describe('a delay no timer can wait (SIG-1480)', () => {
+  function asked(opts: Partial<Parameters<typeof typewriterReveal>[1]>): number[] {
+    vi.useFakeTimers();
+    const spy = vi.spyOn(globalThis, 'setTimeout');
+    try {
+      const scope = createEffects();
+      scope.setScheduler((run) => run());
+      const dispose = createRoot(
+        (release) => {
+          typewriterReveal(typewriterState('abc'), { animate: () => true, ...opts });
+          return release;
+        },
+        scope.effect,
+        (error) => {
+          throw error;
+        }
+      );
+      dispose();
+      return spy.mock.calls.map((call) => call[1] as number);
+    } finally {
+      spy.mockRestore();
+      vi.useRealTimers();
+    }
+  }
+
+  it.each([Infinity, 2 ** 31])('should take the default for an interval of %s', (interval) => {
+    expect(asked({ interval })).to.deep.equal(asked({}));
+  });
+
+  it.each([Infinity, 2 ** 31])('should take the interval for a pace of %s', (earned) => {
+    expect(asked({ interval: 7, pace: () => earned })).to.deep.equal([7]);
+  });
+
+  it('should keep the longest interval a timer can wait', () => {
+    expect(asked({ interval: 2 ** 31 - 1 })).to.deep.equal([2 ** 31 - 1]);
+  });
+});

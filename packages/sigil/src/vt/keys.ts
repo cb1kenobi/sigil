@@ -21,6 +21,7 @@
  */
 
 import type { Key } from '../components/keys.js';
+import type { MouseButton } from '../input/mouse.js';
 import type { EmulatorModes } from './emulator.js';
 
 /**
@@ -365,7 +366,7 @@ export function encodeFocus(focused: boolean): string {
 /** A pointer event for a child, in the terminal's own cells. */
 export interface MouseReport {
   /** Which button, for a press, a release and motion with one held. */
-  readonly button?: 'left' | 'middle' | 'right';
+  readonly button?: MouseButton;
   readonly ctrl?: boolean;
   readonly kind: 'move' | 'press' | 'release' | 'wheel';
   readonly meta?: boolean;
@@ -378,7 +379,16 @@ export interface MouseReport {
   readonly y: number;
 }
 
-const BUTTONS = { left: 0, middle: 1, right: 2 };
+/** The wire's number for each button. The four extra ones carry bit 128, as xterm writes buttons 8 to 11. */
+const BUTTONS: Record<MouseButton, number> = {
+  extra1: 128,
+  extra2: 129,
+  extra3: 130,
+  extra4: 131,
+  left: 0,
+  middle: 1,
+  right: 2,
+};
 const WHEELS = { down: 65, left: 66, right: 67, up: 64 };
 
 /**
@@ -390,6 +400,9 @@ const WHEELS = { down: 65, left: 66, right: 67, up: 64 };
  * `modes.mouseEncoding`: SGR's decimals, which have no limit, or the legacy
  * single byte per coordinate. It stops at column 95 here, since a report is text and
  * a byte above 127 is two bytes of it.
+ *
+ * An extra button's code is past that byte and outside what X10 mode covers, so it
+ * is sent in SGR or UTF-8 and otherwise not at all, never as another button.
  *
  * @param report - The event.
  * @param modes - The emulator's modes.
@@ -413,6 +426,10 @@ export function encodeMouse(
     code = WHEELS[report.wheel];
   } else {
     code = BUTTONS[report.button ?? 'left'];
+    // asked before a release is rewritten as 3, so that it is dropped where its press was
+    if (code >= 128 && (mouse === 'x10' || mouseEncoding === 'x10')) {
+      return undefined;
+    }
     if (report.kind === 'release') {
       if (mouse === 'x10') {
         return undefined;

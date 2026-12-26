@@ -31,6 +31,7 @@ import {
   readdirSync,
   readFileSync,
   statSync,
+  rmSync,
   symlinkSync,
   truncateSync,
   writeFileSync,
@@ -1041,6 +1042,51 @@ module.exports = addon;`;
       expect(ran.status, ran.stderr).toBe(0);
       expect(ran.stdout).toContain('FALLBACK');
     }
+  }, 120_000);
+
+  // what a Windows short name (`RUNNER~1`) does, on a file system that reads either case
+  it('should not call an addon unreached when the app is spelled another way than the disk has it (SIG-1483)', async (context) => {
+    const root = withGypBuild(wsLikeApp());
+    const spelled = join(dirname(root), basename(root).toUpperCase());
+
+    if (!existsSync(spelled)) {
+      context.skip('this file system tells the two spellings apart');
+    }
+
+    const dir = join(root, 'node_modules', 'bufferutil');
+    mkdirSync(join(dir, 'build', 'Release'), { recursive: true });
+    writeFileSync(join(dir, 'build', 'Release', 'bufferutil.node'), 'not an addon');
+    rmSync(join(dir, 'prebuilds'), { force: true, recursive: true });
+    writeFileSync(
+      join(dir, 'index.js'),
+      "try { require('node-gyp-build-optional-packages'); module.exports = require('./build/Release/bufferutil.node'); } catch { module.exports = require('./fallback'); }"
+    );
+
+    const { err } = await pack(spelled);
+
+    expect(err).not.toContain('a native addon file the bundle does not reach');
+    expect(process.exitCode).toBeFalsy();
+  }, 120_000);
+
+  it('should not call an addon unreached when the bundle reaches it and a link gives it a second path (SIG-1483)', async () => {
+    const root = withGypBuild(wsLikeApp());
+    const dir = join(root, 'node_modules', 'bufferutil');
+    const release = join(dir, 'build', 'Release');
+    const platform = join(dir, 'prebuilds', `${process.platform}-${process.arch}`);
+    mkdirSync(release, { recursive: true });
+    writeFileSync(join(release, 'bufferutil.node'), 'not an addon');
+    rmSync(platform, { force: true, recursive: true });
+    // a junction on Windows, which needs no permission to make
+    symlinkSync(release, platform, 'junction');
+    writeFileSync(
+      join(dir, 'index.js'),
+      "try { require('node-gyp-build-optional-packages'); module.exports = require('./build/Release/bufferutil.node'); } catch { module.exports = require('./fallback'); }"
+    );
+
+    const { err } = await pack(root);
+
+    expect(err).not.toContain('a native addon file the bundle does not reach');
+    expect(process.exitCode).toBeFalsy();
   }, 120_000);
 
   it.skipIf(!hasBun)(

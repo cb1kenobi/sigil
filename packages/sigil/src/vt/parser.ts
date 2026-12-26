@@ -165,18 +165,21 @@ export function createParser(handler: ParserHandler): Parser {
     if (params.length > 0 || group.length > 0 || value !== -1) {
       endGroup();
     }
-    handler.csi?.({ final, intermediates, marker, params });
+    const sequence = { final, intermediates, marker, params };
+    // ground before the handler, here and for an OSC: a listener under it may write back in
     clearSequence();
     state = State.Ground;
+    handler.csi?.(sequence);
   };
 
   const dispatchOsc = (): void => {
-    if (!oscTooLong) {
-      handler.osc?.(osc);
-    }
+    const data = oscTooLong ? undefined : osc;
     osc = '';
     oscTooLong = false;
     state = State.Ground;
+    if (data !== undefined) {
+      handler.osc?.(data);
+    }
   };
 
   const reset = (): void => {
@@ -215,10 +218,10 @@ export function createParser(handler: ParserHandler): Parser {
         interrupted = undefined;
         if (closing !== undefined && code === 0x5c) {
           // ESC \ is ST: it ends a string and is nothing else
+          state = State.Ground;
           if (closing === 'osc') {
             dispatchOsc();
           }
-          state = State.Ground;
         } else if (code === ESC) {
           // ESC ESC is one ESC, the second starting the sequence
           intermediates = '';

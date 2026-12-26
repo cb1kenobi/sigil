@@ -1,5 +1,6 @@
 import debug from '../../debug/index.js';
 import { MOUNT_CHAIN, MOUNTED, mountChains } from '../../extensions/chain.js';
+import { gatedOff } from '../../features/slot.js';
 import {
   type AnyCommand,
   Command,
@@ -25,6 +26,7 @@ import { CommandRegistry } from './command-registry.js';
 import {
   defaultTypeMessage,
   hiddenTypeMessage,
+  passthroughConflictMessage,
   passthroughTypeMessage,
   ANNOTATIONS,
   annotationConflictMessage,
@@ -51,6 +53,18 @@ import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const { log } = debug('sigil:init-command');
+
+/**
+ * What a built app's tree writes on a directory's placeholder, whose `commands` were
+ * walked (SIG-1460). `Symbol.for()` because the generated module is text.
+ */
+const WALKED = Symbol.for('@ttylabs/sigil.walkedCommands');
+
+/**
+ * What `loadCommand()` writes on the declaration it merged a directory's walk into:
+ * the walked commands, which `addSiblings()` reads.
+ */
+export const WALKED_SIBLINGS: unique symbol = Symbol('sigil.walkedSiblings');
 
 /** Where a skipped extension is said, because it is the one thing that never fails the app. */
 const { log: extensionLog } = debug('sigil:extensions');
@@ -218,7 +232,7 @@ export async function initCommand(
         throw diagnostic(
           Error,
           'SIGIL_CONTRADICTORY_DECLARATION',
-          `Cannot combine "passthrough" with "${key}" in the "${escapeControls(decl.name)}" command: a passthrough command is handed the rest of argv untouched, so nothing in it is read as ${key === 'args' ? 'an argument' : key === 'options' ? 'an option' : key === 'commands' ? 'a subcommand' : 'a format request'}`
+          passthroughConflictMessage(key, decl.name)
         );
       }
     }
@@ -385,9 +399,12 @@ export async function initCommand(
       );
     }
 
-    for (const sibling of built.flat()) {
-      commands.add(sibling);
-    }
+    addSiblings(
+      commands,
+      decl.commands,
+      built,
+      (it as { [WALKED_SIBLINGS]?: ReadonlySet<InternalCommand> })[WALKED_SIBLINGS]
+    );
   }
 
   // extensions, after the commands the app declared because those win a name
@@ -428,6 +445,7 @@ export async function initCommand(
       options,
       path: entryFile,
       skippedExtensions,
+      walked: (it as { [WALKED]?: boolean })[WALKED] === true,
       extension: (it as { [MOUNTED]?: MountedExtension })[MOUNTED],
       mountChain: mountChains.getStore(),
       // the command is not fully initialized until its init hooks have
@@ -512,6 +530,111 @@ export async function initCommand(
   cmd[Internal].state = InternalState.OK;
 
   return cmd;
+}
+
+/**
+ * Registers a declaration's commands, in order.
+ *
+ * `walked` is what a directory's walk found, which `loadCommand()` puts in the list or
+ * map its `index` module is merged into (SIG-1460), and only those are treated
+ * differently. A command the module declares by name replaces the walked one of that
+ * name, which is then never registered, so that a spelling it shares with a walked
+ * sibling stays that sibling's; one whose replacement is gated off stays, a map's key
+ * as much as a list's entry (SIG-1490). A path that
+ * brings another file for a walked name is refused, as two routes claiming one name are.
+ * The walked file listed again is left out, since the walked command has what its
+ * `commands.json` said -- and so is any path for the name of a walked command with no
+ * file to compare, which is what a built app has.
+ *
+ * @param commands - The registry.
+ * @param declared - The `commands` of the declaration.
+ * @param built - What each entry of it came to.
+ * @param walked - The walked commands among them, if it has any.
+ */
+function addSiblings(
+  commands: CommandRegistry,
+  declared: Command['commands'],
+  built: InternalCommand[][],
+  walked: ReadonlySet<InternalCommand> | undefined
+): void {
+  if (!walked) {
+    for (const sibling of built.flat()) {
+      commands.add(sibling);
+    }
+    return;
+  }
+
+  // what each group was built from, in the order the groups were built
+  const map = !Array.isArray(declared) && typeof declared === 'object';
+  const entries: unknown[] = Array.isArray(declared)
+    ? declared
+    : map
+      ? Object.values(declared!)
+      : [declared];
+  const each = built.flatMap((group, i) =>
+    group.map((sibling) => ({ entry: entries[i], sibling }))
+  );
+
+  // a map's key has already taken the walked command of its name out of the map. Where
+  // what it declares is gated off there is nothing to replace it with, so it goes back,
+  // first as the walked commands are (SIG-1490)
+  if (map) {
+    const keys = Object.keys(declared!);
+    const present = new Set(each.map(({ sibling }) => sibling));
+    const restored = [...walked].filter((cmd) => {
+      const { name } = cmd;
+      const replacement = built[keys.indexOf(name)];
+      return (
+        !present.has(cmd) &&
+        replacement?.every(({ feature }) =>
+          gatedOff(feature, () => `the "${escapeControls(name)}" command`)
+        )
+      );
+    });
+    each.unshift(...restored.map((sibling) => ({ entry: undefined, sibling })));
+  }
+
+  const source = (cmd: InternalCommand) => cmd[Internal].dir ?? cmd[Internal].path;
+
+  // the walked commands still standing, by name: the ones in this list or map, since a
+  // key of the module's own has already taken one out. Settled before any is
+  // registered: an object lists integer keys first, wherever they were declared
+  const held = new Map(
+    each.filter(({ sibling }) => walked.has(sibling)).map(({ sibling }) => [sibling.name, sibling])
+  );
+  for (const { entry, sibling } of each) {
+    const { feature, name } = sibling;
+    if (
+      !walked.has(sibling) &&
+      typeof entry !== 'string' &&
+      held.has(name) &&
+      !gatedOff(feature, () => `the "${escapeControls(name)}" command`)
+    ) {
+      held.delete(name);
+    }
+  }
+
+  for (const { entry, sibling } of each) {
+    if (walked.has(sibling)) {
+      if (!held.has(sibling.name)) {
+        continue;
+      }
+    } else if (typeof entry === 'string') {
+      const other = held.get(sibling.name);
+      if (other) {
+        const file = source(other);
+        if (file === undefined || file === source(sibling)) {
+          continue;
+        }
+        throw diagnostic(
+          Error,
+          'SIGIL_COMMAND_NAME_TAKEN',
+          `Two commands are named "${escapeControls(sibling.name)}": ${escapeControls(file)} and ${escapeControls(source(sibling)!)}, so remove or rename one of the two`
+        );
+      }
+    }
+    commands.add(sibling);
+  }
 }
 
 /**
@@ -994,6 +1117,11 @@ export async function loadCommandDir(cmd: InternalCommand): Promise<void> {
   for (const route of level.routes) {
     internal.commands.add(await routeCommand(route));
   }
+
+  // only a directory with something in it beside `index` has subcommands, so that one
+  // without may claim the rest of argv (SIG-1489). A gated route counts: what the app
+  // declares does not depend on what is on, and `sigil check` reads no feature
+  internal.walked = level.routes.length > 0;
 
   // no package branch: a directory holding a `package.json` was resolved to its
   // entry module where it was discovered, so nothing that reaches here is one
