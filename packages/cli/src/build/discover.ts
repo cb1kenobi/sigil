@@ -41,6 +41,7 @@
 
 import {
   lacksResolver,
+  spreadsOf,
   sealedResolver,
   soleSchemaWith,
   spellingIn,
@@ -66,10 +67,10 @@ import {
   objectLiteral,
   outermostDeclaring,
   PLACEHOLDER_KEYS,
-  plainProperty,
   propertyKey,
   replacerPhrase,
   stringList,
+  unreadKey,
   unwrapShallow,
   type Property,
 } from './literals.ts';
@@ -1182,13 +1183,36 @@ function readInline(
   parsed: ParsedModule,
   diagnostics: Diagnostic[]
 ): ResolvedCommand[] {
-  const commands: ResolvedCommand[] = [];
+  // a key written twice is its last declaration, listed where the first was, as
+  // the object the runtime reads has it. A `Map` keeps both (SIG-1473), and an
+  // earlier one is dead, so nothing is read or said about it
+  // `added` is a command a spread, a computed key or a numeric one declares: those were
+  // left out of the built app before they were read, so one that cannot be read still
+  // is (SIG-1491, SIG-1510)
+  const written = new Map<string, { added: boolean; value: Expression }>();
+  const resolver = commandsResolver(parsed);
+  // one property at a time, to know which members a spread brought in
+  const members = object.properties.flatMap((each) =>
+    flatten({ ...object, properties: [each] }, resolver).map((property) => ({
+      added:
+        each.type === 'SpreadElement' ||
+        each.computed ||
+        (each.key.type === 'Literal' && typeof each.key.value !== 'string'),
+      property,
+    }))
+  );
 
-  for (const property of object.properties) {
+  for (const { added, property } of members) {
     if (property.type === 'SpreadElement') {
+      // one the build cannot read, which may also set any name already read (SIG-1491)
+      const before = [...written.keys()].map((name) => `"${escapeControls(name)}"`);
       diagnostics.push({
         ...locate(parsed, property.start),
-        message: '"commands" spreads another object, which may carry commands this cannot see',
+        message:
+          '"commands" spreads another object, which may carry commands this cannot see' +
+          (before.length
+            ? `, and may replace what is declared before it (${before.join(', ')}), so the built app can run something different from the source`
+            : ''),
         severity: 'warning',
       });
       continue;
@@ -1218,10 +1242,81 @@ function readInline(
       continue;
     }
 
-    commands.push(readCommand(name, property.value, from, parsed, diagnostics));
+    written.set(name, { added, value: property.value as Expression });
   }
 
-  return commands;
+  // in the order the runtime registers them, which is the order JavaScript lists an
+  // object's keys and not the order they are written: integer keys first, ascending.
+  // It settles who keeps an alias two commands claim (SIG-1517)
+  return Object.entries(Object.fromEntries(written)).flatMap(([name, { added, value }]) => {
+    if (!added) {
+      return [readCommand(name, value, from, parsed, diagnostics)];
+    }
+
+    // a value that is neither a path nor a literal has nothing to read
+    if (literalString(value) === undefined && !objectLiteral(value)) {
+      diagnostics.push(leftOut(parsed, value, name));
+      return [];
+    }
+
+    const found: Diagnostic[] = [];
+    let command: ResolvedCommand | undefined;
+    try {
+      command = readCommand(name, value, from, parsed, found);
+    } catch (err) {
+      // a module that does not parse
+      found.push({
+        ...locate(parsed, value.start),
+        message: escapeControls(oneLine(err)),
+        severity: 'error',
+      });
+    }
+
+    if (command && !found.some((each) => each.severity === 'error')) {
+      diagnostics.push(...found);
+      return [command];
+    }
+
+    diagnostics.push(
+      ...found.map((each) => ({ ...each, severity: 'warning' as const })),
+      leftOut(parsed, value, name)
+    );
+    return [];
+  });
+}
+
+/**
+ * The warning for a command a spread or a computed key declares that the build
+ * leaves out, which has the last word over what was said while reading it.
+ */
+function leftOut(parsed: ParsedModule, value: Expression, name: string): Diagnostic {
+  return {
+    ...locate(parsed, value.start),
+    message: `the "${escapeControls(name)}" command cannot be read, so the built app leaves it out altogether`,
+    severity: 'warning',
+  };
+}
+
+/**
+ * The resolver a `commands` map is read with. Every value of a `const` spread into
+ * one is read, and a spread is a shallow copy, so one holding more than strings has
+ * to be spread here and nowhere else: `{ ...more }.deploy.path = x` writes it.
+ */
+function commandsResolver(parsed: ParsedModule): (name: string) => ObjectExpression | undefined {
+  const sealed = sealedResolver(parsed);
+
+  return (name) => {
+    const object = sealed(name);
+    const shares = object
+      ? flatten(object).some(
+          (member) =>
+            member.type !== 'SpreadElement' &&
+            literalString(member.value as Expression) === undefined
+        )
+      : false;
+
+    return shares && spreadsOf(parsed.program, name) > 1 ? undefined : object;
+  };
 }
 
 /**
@@ -3047,14 +3142,14 @@ function keyedPackage(
   const opaque = object.properties.find(
     (property) =>
       property.type === 'SpreadElement' ||
-      property.computed ||
+      unreadKey(property) ||
       (ROUTED.has(propertyKey(property) ?? '') && (property.kind !== 'init' || property.method))
   );
   if (opaque) {
     const what =
       opaque.type === 'SpreadElement'
         ? 'spreads another object, which may carry a "name", "alias" or "default" this cannot read'
-        : opaque.computed
+        : unreadKey(opaque)
           ? 'has a computed key, which may be a "name", "alias" or "default" this cannot read'
           : `declares "${escapeControls(propertyKey(opaque))}" as an accessor or a method rather than a value, so it cannot be read at build time`;
     diagnostics.push({
@@ -3115,7 +3210,8 @@ function packageName(
   pkg: PackageRoute,
   dir: string
 ): string | undefined {
-  const declared = plainProperty(object, 'name');
+  // the last spelling, which is the one the module's object holds (SIG-1473)
+  const declared = lastPlain(object, 'name');
   if (declared && !isUndefined(declared.value) && literalType(declared.value) !== 'null') {
     const text = literalString(declared.value);
     if (text) {

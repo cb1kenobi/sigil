@@ -30,7 +30,7 @@ import {
   type ParsedOption,
   type ParseState,
 } from '../types.js';
-import { envValue } from '../util/env-value.js';
+import { choiceToken, envValue, sameValue as sameParsed } from '../util/coerce.js';
 import { UsageError } from '../util/usage-error.js';
 import { graphemes, stringWidth } from '../width/index.js';
 import { wrap } from '../wrap/index.js';
@@ -449,10 +449,10 @@ function givenAnswer(state: ParseState, source: AnswerSource): { value: unknown 
  * @returns The spelling, escaped.
  */
 function answerUsage(source: AnswerSource, offered: readonly unknown[] | undefined): string {
-  const declared = source.kind === 'option' ? source.opt.choices : source.arg.choices;
+  const { choices: declared, type } = source.kind === 'option' ? source.opt : source.arg;
   const values = Array.isArray(declared) && declared.length > 0 ? declared : offered;
   const placeholder = (name: string): string =>
-    `<${values && values.length > 0 ? values.map((it) => String(it)).join('|') : name}>`;
+    `<${values && values.length > 0 ? values.map((it) => choiceToken(it, type)).join('|') : name}>`;
 
   if (source.kind === 'argument') {
     return escapeControls(placeholder(source.arg.name));
@@ -3108,15 +3108,16 @@ export function select<T = string>(opts: SelectOptions<T>): Promise<T> {
     );
   if (opts.option !== undefined) {
     const values = offeredValues(opts.choices);
-    // compared the way `value` is, as a `Map` compares keys, and only against what
-    // a person could have picked
+    // compared by value, as `choices` is, and only against what a person could
+    // have picked, which is what is answered with
     return answerOr(
       opts,
       (value, usage) => {
-        if (!values.some((it) => Object.is(it, value))) {
+        const at = values.findIndex((it) => sameParsed(it, value));
+        if (at === -1) {
           throw notAnAnswer(value, usage);
         }
-        return value as T;
+        return values[at];
       },
       () => select({ ...opts, option: undefined }),
       values,
@@ -3249,11 +3250,13 @@ export function multiselect<T = string>(opts: MultiselectOptions<T>): Promise<T[
       opts,
       (value, usage) => {
         const list = Array.isArray(value) ? value : [value];
-        const outside = list.findIndex((member) => !values.some((it) => Object.is(it, member)));
-        if (outside !== -1) {
-          throw notAnAnswer(list[outside], usage);
-        }
-        return list as T[];
+        return list.map((member) => {
+          const at = values.findIndex((it) => sameParsed(it, member));
+          if (at === -1) {
+            throw notAnAnswer(member, usage);
+          }
+          return values[at];
+        });
       },
       () => multiselect({ ...opts, option: undefined }),
       values,

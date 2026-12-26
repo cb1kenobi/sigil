@@ -79,6 +79,20 @@ async function mount(
 }
 
 describe('TerminalView', () => {
+  it('should tell the child its size when an emulator listener throws from the resize (SIG-1518)', async () => {
+    const m = await mount();
+    const stop = m.vt.on('change', () => {
+      throw new Error('boom');
+    });
+    const self = { content: { x: 0, y: 0, width: 7, height: 2 } } as unknown as Element;
+
+    expect(() => m.element.onResize?.(self)).toThrow('boom');
+    stop();
+
+    expect(m.sizes.at(-1)).toEqual({ cols: 7, rows: 2 });
+    expect([m.vt.cols, m.vt.rows]).toEqual([7, 2]);
+  });
+
   it('should draw what the emulator holds, and follow what is written after', async () => {
     const m = await mount();
     await m.write('hello\r\nworld');
@@ -443,6 +457,18 @@ describe('TerminalView', () => {
 
     expect(m.sent).toEqual(['\x1b[<0;5;3M', '\x1b[<0;5;3m', '\x1b[<64;1;1M']);
   });
+
+  it.each([128, 129])(
+    'should forward the extra button %i as itself, not as a left click (SIG-1466)',
+    async (code) => {
+      const m = await mount({ columns: 20, rows: 6 });
+      await m.write('\x1b[?1002h\x1b[?1006h');
+      const bytes = [`\x1b[<${code};5;3M`, `\x1b[<${code + 32};6;3M`, `\x1b[<${code};6;3m`];
+      await m.press(...bytes);
+
+      expect(m.sent).toEqual(bytes);
+    }
+  );
 
   it('should release a drag that ends outside the screen, at its edge, so the child is not left holding the button', async () => {
     // a 10x3 view on a 20x6 terminal

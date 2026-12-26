@@ -48,6 +48,12 @@ export interface PtyOptions {
    * before each `"` in it.
    */
   windowsVerbatimArguments?: boolean;
+  /**
+   * Called with what a listener of the child's output threw: an `onData` listener, and
+   * under `spawnInEmulator()` an emulator listener too. Without this the error is an
+   * uncaught exception.
+   */
+  onError?: (error: unknown) => void;
 }
 
 /** A child running under a pseudo-terminal of its own. */
@@ -84,7 +90,8 @@ export interface Pty {
    * multi-byte character, so text is read through one streaming `TextDecoder`
    * rather than by decoding each chunk on its own.
    *
-   * @param listener - Called with each chunk.
+   * @param listener - Called with each chunk. What it throws goes to the `onError` option,
+   * and it stays subscribed; the other listeners are called all the same.
    * @returns A function that stops it.
    */
   onData(listener: (data: Uint8Array) => void): () => void;

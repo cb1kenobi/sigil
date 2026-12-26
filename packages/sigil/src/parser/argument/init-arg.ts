@@ -1,4 +1,5 @@
 import { Argument, InternalState, Internal, InternalArgument } from '../../types.js';
+import { assertProducibleChoices } from '../../util/assert-producible.js';
 import { camelCase } from '../../util/camel-case.js';
 import { copyDeclaration } from '../../util/copy-declaration.js';
 import { diagnostic } from '../../util/diagnostic.js';
@@ -114,6 +115,8 @@ export function initArg(it: string | Argument | InternalArgument, defer = false)
   arg.name = (m[1] || m[3] || m[5]).trim();
   arg.required ||= !!m[1];
   arg.type ||= 'string';
+
+  assertProducibleChoices(arg, `argument <${arg.name}>`);
 
   // the argument is a plain object: `required`, `type`, and the rest are read
   // on every parse, so changing one of those changes what the parser reads

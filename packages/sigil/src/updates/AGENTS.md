@@ -458,6 +458,17 @@ the entry it belongs to.
   why it reads as a process that simply never exits. Measured, not reasoned; it
   is untested in the suite for the same reason the URL moved out of the worker,
   since reaching it means a real TLS server dropping a real connection.
+- **A redirect is a failure and is not followed (SIG-1472).** `https.get()`
+  follows nothing, and only a status of 400 or above was refused, so a 3xx's own
+  body was parsed as the answer: a registry that had moved left an app silent,
+  and one whose redirect body held the version key was believed. Following was
+  weighed and left out. The extension installer's policy is `timedFetch()` in
+  `extensions/install/download.ts`, which a piped script cannot import and whose
+  `fetch()` has no socket to unref on the in-process path, so following here
+  means a second copy of the rules for how many hops, for https to http and for
+  which headers reach another host. An npm registry's dist-tags and GitHub's
+  latest release are answered directly; a moved GitHub repository and a release
+  asset URL are what this fails.
 - **The body is bounded, at `MAX_BODY_BYTES`, and the bound is 16 MiB.** It was
   appended to a string for as long as the registry kept sending, so an endless
   answer grew it until the runtime ran out of memory -- in the spawned case, a
