@@ -769,6 +769,14 @@ without destroying it is SIG-154's.
 - **A document whose root is not an object is refused where it was read.**
   Merging `42` or `[1, 2]` would make every key of every layer below it vanish, so
   it is refused rather than discovered as a missing setting later.
+  **And at the write, in `claim()`, which every file store renders through
+  (SIG-1462).** With `paths`, an array, a `null` or a string read as an object
+  lacking each claimed key, so the keys were deleted; without, `json()` wrote the
+  value and then refused to read its own file. Refused before the render returns,
+  so nothing is written. A class instance is not a root, which is what the XML
+  and YAML stores already said, and neither is an object with a `toJSON`
+  method: `jsonCanHold()` passes one unwalked, so `toJSON: () => [1, 2]` wrote a
+  file the next read refused.
 
 - **A file that is not there, and a file holding nothing but whitespace, both
   read as an empty document.** The first is the ordinary state of a config file --

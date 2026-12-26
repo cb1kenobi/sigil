@@ -65,7 +65,6 @@ import {
   objectLiteral,
   outermostDeclaring,
   PLACEHOLDER_KEYS,
-  plainProperty,
   propertyKey,
   replacerPhrase,
   stringList,
@@ -766,7 +765,10 @@ function readInline(
   parsed: ParsedModule,
   diagnostics: Diagnostic[]
 ): ResolvedCommand[] {
-  const commands: ResolvedCommand[] = [];
+  // a key written twice is its last declaration, listed where the first was, as
+  // the object the runtime reads has it. A `Map` keeps both (SIG-1473), and an
+  // earlier one is dead, so nothing is read or said about it
+  const written = new Map<string, Expression>();
 
   for (const property of object.properties) {
     if (property.type === 'SpreadElement') {
@@ -802,10 +804,10 @@ function readInline(
       continue;
     }
 
-    commands.push(readCommand(name, property.value, from, parsed, diagnostics));
+    written.set(name, property.value);
   }
 
-  return commands;
+  return [...written].map(([name, value]) => readCommand(name, value, from, parsed, diagnostics));
 }
 
 /**
@@ -2320,7 +2322,8 @@ function packageName(
   pkg: PackageRoute,
   dir: string
 ): string | undefined {
-  const declared = plainProperty(object, 'name');
+  // the last spelling, which is the one the module's object holds (SIG-1473)
+  const declared = lastPlain(object, 'name');
   if (declared && !isUndefined(declared.value) && literalType(declared.value) !== 'null') {
     const text = literalString(declared.value);
     if (text) {

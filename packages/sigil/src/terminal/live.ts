@@ -1,6 +1,6 @@
 import { stringWidth } from '../width/index.js';
 import { type LiveClaim, type Terminal, terminal as defaultTerminal } from './index.js';
-import { CURSOR_HOME, cursorUp, ERASE_DOWN } from './sequences.js';
+import { crlf, CURSOR_HOME, cursorUp, ERASE_DOWN } from './sequences.js';
 
 /**
  * How many rows a frame occupies once the terminal has wrapped it.
@@ -253,7 +253,7 @@ export function createLiveRegion(opts: LiveRegionOptions = {}): LiveRegion {
         // the frame stays, so the cursor has to come off the end of it --
         // otherwise the next thing written lands on the last row of it
         if (isLive() && height > 0) {
-          terminal.write('\n');
+          terminal.write('\r\n');
         }
 
         claim.release();
@@ -291,7 +291,7 @@ export function createLiveRegion(opts: LiveRegionOptions = {}): LiveRegion {
         return;
       }
 
-      terminal.write(eraseSequence() + next);
+      terminal.write(eraseSequence() + crlf(next));
       frame = next;
       height = frameHeight(next, terminal.width);
     },
@@ -307,7 +307,10 @@ export function createLiveRegion(opts: LiveRegionOptions = {}): LiveRegion {
     terminal,
 
     write(text: string, to?: 'stderr'): void {
-      const line = text.endsWith('\n') ? text : `${text}\n`;
+      const ended = text.endsWith('\n') ? text : `${text}\n`;
+      // asked of the stream the line goes to: a file keeps its bare line feeds
+      const screen = to === 'stderr' ? terminal.stderr.isTTY : terminal.isTTY;
+      const line = screen ? crlf(ended) : ended;
       const out = (chunk: string): void => {
         if (to === 'stderr') {
           terminal.writeErr(chunk);

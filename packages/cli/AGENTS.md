@@ -679,6 +679,22 @@ makes it testable with a fixture directory and no bundler at all.
   it refuses over the same schema, and by its built-against-source twin in
   `test/build-command.test.ts` over `discover/placeholder-spellings`.
 
+  **The rest of the build reads the last spelling too (SIG-1473).** Six readers
+  did not, and each built with exit 0 an app that differed from its source. A
+  command package's `name` was read by `plainProperty()` and is `lastPlain()` now.
+  A key written twice in a `commands` literal was two commands; `readInline()`
+  keeps the last declaration where the first was listed, which is the object the
+  runtime has, and reads nothing of an earlier one. `foldDeclarations()` settles
+  only the last `feature`, and deletes every other one written in the same literal
+  with it, since deleting one uncovers the one before. Where a spread or a
+  computed key before them may hold another, a `feature` settled on stays in the
+  source: the name answers `true`, so it gates nothing. A command settled off is
+  deleted from its map with every earlier entry of its key, or the earlier one was
+  registered and ran. A schema's `updateCheck` and the `settings` handed to
+  `main()` are `lastPlain()` as well, so the check and the warning are about the
+  value that runs. A spread before a gated-off command in a map that itself holds
+  the key is still uncovered by the deletion, and is left.
+
   **A name and a module the build cannot read are refused, rather than guessed
   at.** SIG-433, SIG-434. The three keys that decide which command argv matches
   and which module a built app holds -- `name`, `path` and `load` -- are read by
@@ -4487,8 +4503,9 @@ other is refused with numbers.
   and the runtime's `applyProps` is not exported (SIG-1225); `box` and `text` from
   `@ttylabs/sigil/element`; from the root, `main`, `errorHandler` and `CLIError`; from
   `@ttylabs/sigil/i18n`, `loadMountedCatalog` and the `__` tag (`src/build/generate.ts`);
-  and two baked keys, `Symbol.for('@ttylabs/sigil.builtCrashes')` and
-  `Symbol.for('@ttylabs/sigil.bundledExtension')`. **A change to the signature or meaning of
+  and three baked keys, `Symbol.for('@ttylabs/sigil.builtCrashes')`,
+  `Symbol.for('@ttylabs/sigil.bundledExtension')` and
+  `Symbol.for('@ttylabs/sigil.walkedCommands')` (SIG-1460). **A change to the signature or meaning of
   any of those is semver-major for both packages.** Everything the generators and emitters
   write is on that list, so a new import in either is a new entry on it. The toolchain's manifest says so with a
   `peerDependencies` range on `@ttylabs/sigil` (`workspace:^`, which publishes as
@@ -6981,6 +6998,13 @@ glob is not removed. `--dir` and `--cwd` are taken
 at their word, inside another package included; only the offered places avoid
 that. `--pm` accepts `bun` and `yarn` only to name what a workspace uses.
 
+**The `cd` line is quoted wherever the project is (SIG-1476).** One that begins with a
+`-` is given a `./`, or `cd` reads it as an option. It was quoted
+only in a workspace, so a standalone project under `My Projects` printed a line
+a shell splits. A path that is one plain word is printed bare, as before. The
+other commands in the summary hold only fixed words and a validated command
+name, and `<name>` in the other syntax's command is a placeholder.
+
 **Three names.** The package name may be scoped. The directory and the bin are
 it without the scope, and `--bin` changes the bin, which is asked about only
 when it would be `cli`. The bin names everything a user types or a file is
@@ -7533,6 +7557,15 @@ Sabotaged both ways. The documentation: a rename of the `charWidth()` paragraph'
 unexporting: `codes` put back on `./ansi` fails the decided check, and `emit` put back on
 `./template` fails it and `the toolchain's names` in `dist.test.ts`, which is the guard that a
 moved name does not come back through a barrel.
+
+**The plan names a file by its path from the app, a `..` one included
+(SIG-1475).** `shown` is `relative(root, to)`, so `--dir ../other` lists
+`../other/spinner.ts` under `into ../other`. It was a `startsWith()` of the two
+strings, which read a sibling of the app named `app1-other` as inside `app1` and
+printed `other/spinner.ts`. With `relative()` there is no inside or outside to
+ask about, so no `isInside()` call either; another Windows drive comes back
+absolute. A target outside the app that did not share the prefix used to be
+listed by its absolute path.
 
 ### `sigil package`: a binary, and which runtime is inside it
 
@@ -10227,6 +10260,29 @@ about what a valid app is would be the worse half of the feature.
   package manager install each machine's own addon -- or is packaged per
   target with `sigil package`.
 
+  **A linked folder in a package is followed (SIG-1483).** `nodeFilesIn()`, which
+  both `sigil build` and `sigil package` take a package's files from, walked only
+  what `isDirectory()` answers true for, which a symlink is not, so an addon under
+  a linked `prebuilds/<platform>-<arch>` was carried by neither and the built app
+  crashed where the source app loaded it. A link is followed even out of the
+  package, because the package's own loader follows it, and each file is named by
+  the path through the link, which is the path that loader asks for -- so a folder
+  linked inside the package is listed under both names. A `node_modules` is still
+  not walked, by the link's name or its target's, and a link to nothing is
+  skipped. A link to a folder the walk is inside, or to one that holds the
+  package, is a loop. That is asked of the way down and not of every folder seen,
+  so that two names for one folder both count; the limit is that several folders
+  linked to each other are walked once per order, and a link to a large tree is
+  walked whole. A listed package with no `.node` file anywhere was already warned
+  about, as a name no addon is reached from. The graph names a file by its real path, so whatever compares a carried file with a reached one follows the link first, the note counts by the name a file is written under, and a binary may list one file under two packages or paths, since each is what some loader asks for it by; the bytes are embedded once.
+
+  **Every path compared here is spelled by `landsAt()`.** `realpathSync` keeps a name as it was
+  asked for, a Windows short name (`RUNNER~1`) included, and the bundler may name the same file
+  another way, so `sigil package` reported an addon the bundle had reached as one it did not. CI
+  found it on Windows; macOS shows the same through a name asked for in another case, which is what
+  `should not call an addon unreached when the app is spelled another way than the disk has it`
+  does.
+
   **`sigil package` is unchanged, and does not read the list.** It carries
   every addon its dependencies hold for the one target it builds (SIG-1246, SIG-1258), and
   `build.addons` neither limits nor widens that. What a binary carries and how it loads it
@@ -11184,6 +11240,15 @@ reading them here.
 `should be a page the website can read` asserts the contract from the package
 that has tests, because a front matter the site cannot read is the failure mode a
 renderer alone would not catch.
+
+#### `SKILL.md` is escaped by the reference's own functions (SIG-1477)
+
+The skill's heading, table, descriptions and the program's name go through
+`code()`, `table()`, `cell()`, `paragraph()` and `text()` in `markdown.ts`. It
+had a `cell()` of its own that escaped only a bar, and put names between single
+backticks as they were, so a command named with a `|` added a column and one
+with a backtick ended its code span. The front matter is YAML, not markdown,
+and is a JSON string as before.
 
 #### The input schemas: a third artifact, for a machine that calls the app (SIG-717)
 

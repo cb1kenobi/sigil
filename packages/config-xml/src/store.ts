@@ -1,6 +1,6 @@
 import { lossesOf } from './fidelity.js';
 import { PROCESSING_INSTRUCTION_NODE, type XmlNode } from './names.js';
-import { readDocument, type ReadShape } from './read.js';
+import { pathKey, readDocument, type ReadShape } from './read.js';
 import { nameable, xmlCanHold } from './represent.js';
 import { FRESH, reshape, type Shape, shapeOf } from './shape.js';
 import { firstForbidden } from './wellformed.js';
@@ -8,7 +8,6 @@ import { applyInto, writeShape, type XmlEl } from './write.js';
 import { CLIError } from '@ttylabs/sigil';
 import {
   claim,
-  isPlainObject,
   readText,
   readTextSync,
   type RenderText,
@@ -107,7 +106,7 @@ export interface XmlStoreOptions {
   schema?: ConfigSchema;
 }
 
-/** The dotted paths a schema declared `multiple`. */
+/** The paths a schema declared `multiple`, as `pathKey()` of their segments. */
 function multiplePaths(schema: ConfigSchema | undefined): ReadonlySet<string> {
   const out = new Set<string>();
 
@@ -122,11 +121,10 @@ function multiplePaths(schema: ConfigSchema | undefined): ReadonlySet<string> {
     // skipped rather than thrown over -- the store is not the right place to
     // report a schema somebody got wrong
     try {
-      segments(path);
+      out.add(pathKey(segments(path)));
     } catch {
       continue;
     }
-    out.add(path);
   }
 
   return out;
@@ -378,18 +376,7 @@ export function xml(path: string, opts: XmlStoreOptions = {}): WritableConfigSto
       throw new Error(`Cannot write ${escapeControls(source)}: ${escapeControls(ok)}`);
     }
 
-    // and the document's root has to be something a layer can merge, which is
-    // what `readDocument()` already refuses on the way in. Without it
-    // `write('x')` or `write([1, 2])` reached `applyInto()` as a scalar root
-    // and wrote `<config>x</config>` or `<config>1,2</config>` -- the second
-    // being the `String(array)` corruption, at the one path the walk's own
-    // list check skips because the root is where a document may legitimately
-    // be `{}`
-    if (!isPlainObject(held)) {
-      throw new CLIError(__`${escapeControls(source)} must hold an object`);
-    }
-
-    applyInto(el, current, held, '', writeShape(el, read, blank));
+    applyInto(el, current, held, [], writeShape(el, read, blank));
 
     return reshape(serializer.serializeToString(doc as never), shape);
   };

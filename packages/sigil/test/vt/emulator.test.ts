@@ -193,6 +193,20 @@ describe('writing text', () => {
     expect(rows(vt)[0]).toBe('xxxx');
   });
 
+  it('should have nothing for REP to repeat after a full reset (SIG-1467)', () => {
+    const vt = make();
+    vt.write('X\x1bc\x1b[4b');
+
+    expect(rows(vt)[0]).toBe('');
+  });
+
+  it('should still repeat on REP after a soft reset, which leaves the screen alone', () => {
+    const vt = make();
+    vt.write('X\x1b[!p\x1b[2b');
+
+    expect(rows(vt)[0]).toBe('XXX');
+  });
+
   it('should draw line characters under the DEC special graphics set, and ASCII again after', () => {
     const vt = make();
     vt.write('\x1b(0lqk\x1b(Bq\x0e');

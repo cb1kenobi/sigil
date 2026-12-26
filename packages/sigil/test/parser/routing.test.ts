@@ -6,7 +6,7 @@ import {
   routeErrorPath,
 } from '../../src/parser/command/routes.js';
 import { parse } from '../../src/parser/parse.js';
-import { Internal } from '../../src/types.js';
+import { type AnyCommand, Internal } from '../../src/types.js';
 import { escapeControls } from '../../src/util/escape-controls.js';
 import { sentence } from '../sentence.js';
 import { tempDir } from '../temp.js';
@@ -794,6 +794,231 @@ describe('filesystem routing', () => {
       });
 
       expect(result.cmd?.desc).to.equal('foo!');
+    });
+  });
+
+  describe("an index module's own commands (SIG-1460)", () => {
+    /** `db/` holding `migrate`, an index declaring `own`, and `extra/` beside the walk. */
+    function app(own: string): string {
+      const dir = tempDir('sigil-index-commands-');
+      const files: Record<string, string> = {
+        'db/migrate.mjs': "export default { run() { return 'walked'; } };\n",
+        'db/index.mjs': `export default { commands: ${own} };\n`,
+        'db/_more/seed.mjs': "export default { run() { return 'seeded'; } };\n",
+        'db/_same/migrate.mjs': "export default { run() { return 'other'; } };\n",
+      };
+      for (const [name, text] of Object.entries(files)) {
+        mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+        writeFileSync(path.join(dir, name), text);
+      }
+      return dir;
+    }
+
+    /** What running `argv` came to. */
+    async function run(dir: string, ...argv: string[]): Promise<unknown> {
+      const result = await parse({ argv, schema: { commands: dir } });
+      return (result.cmd!.run as () => unknown)();
+    }
+
+    const inline = "{ name: 'status', run() { return 'status'; } }";
+
+    it.each([
+      ['an empty list', '[]'],
+      ['an empty object', '{}'],
+      ['a path', "'./_more'"],
+      ['a list of paths', "['./_more']"],
+      ['a list of declarations', `[${inline}]`],
+      ['a list of both', `['./_more', ${inline}]`],
+      ['an object', "{ status: { run() { return 'status'; } } }"],
+    ])('should keep the walked commands beside %s', async (_shape, own) => {
+      const dir = app(own);
+      expect(await run(dir, 'db', 'migrate')).to.equal('walked');
+      if (own.includes('_more')) {
+        expect(await run(dir, 'db', 'seed')).to.equal('seeded');
+      }
+      if (own.includes('status')) {
+        expect(await run(dir, 'db', 'status')).to.equal('status');
+      }
+    });
+
+    it.each([
+      ['a path', "'./_same'"],
+      ['a list', "['./_same']"],
+      ['a list holding the module itself', "['./_same/migrate.mjs']"],
+    ])('should refuse %s naming a walked command from another file', async (_shape, own) => {
+      const dir = app(own);
+      await expect(run(dir, 'db', 'migrate')).rejects.toThrow(
+        /Two commands are named "migrate": .*migrate\.mjs and .*migrate\.mjs/
+      );
+    });
+
+    it('should keep the walked command when a path lists its own file again', async () => {
+      const dir = app("['./migrate.mjs']");
+      writeFileSync(
+        path.join(dir, 'db', 'commands.json'),
+        JSON.stringify({ migrate: { alias: ['m'] } })
+      );
+      expect(await run(dir, 'db', 'm')).to.equal('walked');
+    });
+
+    it('should let a command the module declares by name replace the walked one', async () => {
+      for (const own of [
+        "[{ name: 'migrate', run() { return 'own'; } }]",
+        "{ migrate: { run() { return 'own'; } } }",
+      ]) {
+        expect(await run(app(own), 'db', 'migrate')).to.equal('own');
+      }
+    });
+
+    it.each([
+      ['a list', "[{ name: 'migrate', run() { return 'own'; } }]"],
+      ['a map', "{ migrate: { run() { return 'own'; } } }"],
+      ['a map key with a name string', "{ 'migrate, mm': { run() { return 'own'; } } }"],
+    ])('should drop the walked aliases of a command %s replaces', async (_shape, own) => {
+      const dir = app(own);
+      writeFileSync(
+        path.join(dir, 'db', 'commands.json'),
+        JSON.stringify({ migrate: { alias: ['m'] } })
+      );
+      await expect(run(dir, 'db', 'm')).rejects.toThrow(/Unexpected argument "m"/);
+    });
+
+    it('should keep the walked command when the one that would replace it is gated off', async () => {
+      const dir = app("[{ name: 'migrate', feature: 'beta', run() { return 'own'; } }]");
+      const result = await parse({
+        argv: ['db', 'migrate'],
+        schema: { commands: dir, features: { beta: {} } },
+      });
+      expect((result.cmd!.run as () => unknown)()).to.equal('walked');
+    });
+
+    it.each([
+      ['a list', "[{ name: 'seed', run() {} }]"],
+      ['a map', '{ seed: { run() {} } }'],
+    ])(
+      "should leave a walked sibling's alias to it when %s replaces the other",
+      async (_shape, own) => {
+        // `seed` registers after `migrate` and so wins the shared alias until it is replaced
+        const dir = app(own);
+        writeFileSync(path.join(dir, 'db', 'seed.mjs'), 'export default { run() {} };\n');
+        writeFileSync(
+          path.join(dir, 'db', 'commands.json'),
+          JSON.stringify({ migrate: { alias: ['go'] }, seed: { alias: ['go'] } })
+        );
+        expect(await run(dir, 'db', 'go')).to.equal('walked');
+      }
+    );
+
+    it('should replace a walked command from a key an object lists first', async () => {
+      const dir = app("{ '0': { name: 'migrate', run() { return 'own'; } } }");
+      expect(await run(dir, 'db', 'migrate')).to.equal('own');
+    });
+
+    it.each([
+      ['a path to another file', "'./_same'", 'other'],
+      ['a path to the walked file', "'./migrate.mjs'", 'walked'],
+    ])(
+      'should ignore a walked command already replaced, beside %s',
+      async (_shape, listed, ran) => {
+        // the later of the two the module declares wins, as two entries of a list do
+        const dir = app(`[{ name: 'migrate', run() { return 'own'; } }, ${listed}]`);
+        expect(await run(dir, 'db', 'migrate')).to.equal(ran);
+      }
+    );
+
+    it('should let a key of the module replace a walked command with a path', async () => {
+      const dir = app("{ migrate: './_same/migrate.mjs' }");
+      expect(await run(dir, 'db', 'migrate')).to.equal('other');
+    });
+
+    it.each([
+      ['the walked file alone', ['db', 'migrate.mjs'], 'walked'],
+      ['another file of that name', ['db', '_same', 'migrate.mjs'], 'other'],
+    ])('should judge a replacement by its own list, holding %s', async (_what, file, ran) => {
+      // none of what was walked is in this list
+      const dir = app('{}');
+      const result = await parse({
+        argv: ['db', 'migrate'],
+        schema: {
+          commands: dir,
+          hooks: {
+            subcommandLoaded: ({ cmd }) => ({ ...cmd, commands: [path.join(dir, ...file)] }),
+          },
+        },
+      });
+      expect((result.cmd!.run as () => unknown)()).to.equal(ran);
+    });
+
+    it('should judge what a hook builds from the loaded command by its order alone', async () => {
+      const dir = app('{}');
+      writeFileSync(path.join(dir, 'db', 'commands.json'), '{"migrate":{"alias":"m"}}');
+      const own = { name: 'migrate', run: () => 'own' };
+      const replaced = async (name: string, list: (walked: AnyCommand[]) => unknown[]) => {
+        const result = await parse({
+          argv: ['db', name],
+          schema: {
+            commands: dir,
+            hooks: {
+              subcommandLoaded: ({ cmd }) =>
+                cmd.name === 'db'
+                  ? {
+                      ...cmd,
+                      commands: list(Object.values(cmd.commands!) as AnyCommand[]) as AnyCommand[],
+                    }
+                  : undefined,
+            },
+          },
+        });
+        return (result.cmd!.run as () => unknown)();
+      };
+      const file = path.join(dir, 'db', '_same', 'migrate.mjs');
+
+      expect(await replaced('migrate', (walked) => [...walked, file])).to.equal('other');
+      expect(await replaced('m', (walked) => [...walked, own])).to.equal('own');
+      expect(await replaced('migrate', (walked) => [own, ...walked])).to.equal('walked');
+    });
+
+    it('should refuse a hole in a replacement of a walked command', async () => {
+      const dir = app('{}');
+      const parsing = parse({
+        argv: ['db', 'migrate'],
+        schema: {
+          commands: dir,
+          hooks: {
+            subcommandLoaded: ({ cmd }) => ({
+              ...cmd,
+              // eslint-disable-next-line no-sparse-arrays
+              commands: [{ name: 'a' }, , { name: 'b' }] as AnyCommand[],
+            }),
+          },
+        },
+      });
+      await expect(parsing).rejects.toThrow(/SIGIL_REGISTRY_ENTRY_INVALID/);
+    });
+
+    it('should leave a list of built commands and paths to its order', async () => {
+      // only what a walk handed over is held to one file per name
+      const dir = app('{}');
+      const first = await parse({ argv: [], schema: { commands: path.join(dir, 'db') } });
+      const built = first.contexts.at(-1)![Internal].commands.get('migrate')!;
+      const result = await parse({
+        argv: ['migrate'],
+        schema: { commands: [built, path.join(dir, 'db', '_same', 'migrate.mjs')] },
+      });
+      expect((result.cmd!.run as () => unknown)()).to.equal('other');
+    });
+
+    it('should refuse a hole in a list of commands as it always did', async () => {
+      // eslint-disable-next-line no-sparse-arrays
+      const commands = [{ name: 'a' }, , { name: 'b' }] as AnyCommand[];
+      await expect(parse({ argv: [], schema: { commands } })).rejects.toThrow(
+        /SIGIL_REGISTRY_ENTRY_INVALID/
+      );
+    });
+
+    it('should refuse an alias of the module that is the name of a walked command', async () => {
+      const dir = app("[{ name: 'status, migrate', run() {} }]");
+      await expect(run(dir, 'db', 'migrate')).rejects.toThrow(/is the name of a sibling command/);
     });
   });
 
