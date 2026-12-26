@@ -4133,10 +4133,11 @@ which is what a template error points at. It is the one type this entry exports,
 the signature of six of the seven. These are written from `@ttylabs/sigil/template`, with
 `box` and `text` from `@ttylabs/sigil/element`; from the root, `main`,
 `errorHandler` and `CLIError`; from `@ttylabs/sigil/i18n`, `loadMountedCatalog`
-and the `__` tag; and two keys, `Symbol.for('@ttylabs/sigil.builtCrashes')` and
-`Symbol.for('@ttylabs/sigil.bundledExtension')`, which a build writes on the schema
-and on a bundled extension's declaration to say how an app crashes and what was
-bundled into it. That list is the whole of the protocol, and a new import in what a
+and the `__` tag; and three keys, `Symbol.for('@ttylabs/sigil.builtCrashes')`,
+`Symbol.for('@ttylabs/sigil.bundledExtension')` and
+`Symbol.for('@ttylabs/sigil.walkedCommands')`, which a build writes on the schema,
+on a bundled extension's declaration and on a routed directory's command to say
+how an app crashes, what was bundled into it and that its commands were walked. That list is the whole of the protocol, and a new import in what a
 build writes is a new entry on it.
 
 ### `sigil/jsx-runtime` and `sigil/jsx-dev-runtime`
@@ -4483,7 +4484,8 @@ did the work. `false` means something had already, or there is no terminal, and 
 caller owes no matching call -- so a prompt inside a full-screen app does not undo
 what the app turned on. `restore()` writes the partners in the reverse order and is
 idempotent. `writeStatus(line)` writes a line to stderr that stays above whatever
-holds the live region, and is `writeErr()` when nothing does.
+holds the live region, and is `writeErr()` when nothing does. To a TTY, it and
+`createLiveRegion()` end each line with `\r\n`; a pipe or a file gets the `\n`.
 
 `Terminal` is the type of `terminal` and of what `createTerminal(options)` returns,
 and `TerminalOptions` is what that takes -- `stdout`, `stderr`, `stdin`, `env`,
@@ -11632,10 +11634,11 @@ horizontal, three leaving the left to match the right.
 ```js
 declare({ padding: '1 2' }).paddingLeft; // 2
 declare({ flex: '1' }).flexGrow; // 1, shrink 1, basis 0 -- as in CSS
+declare({ flex: '0 0 10' }).flexBasis; // 10 cells: a third number is a basis in cells, which CSS refuses
 declare({ border: 'red' }).borderStyle; // 'single'
 ```
 
-That last one is the one deliberate divergence: in CSS a `border-color` with no
+That last one is a deliberate divergence too: in CSS a `border-color` with no
 style draws nothing, which surprises everyone. Here a border given only a colour
 is still a border.
 
@@ -13314,7 +13317,13 @@ costs about two seconds on node 24 and later, and up to six on node 22 for a fil
 Turns a string into a value of a declared data type, the way the parser does.
 
 ```js
-import { daysInMonth, envValue, transformValue } from '@ttylabs/sigil/coerce';
+import {
+  choiceToken,
+  daysInMonth,
+  envValue,
+  sameValue,
+  transformValue,
+} from '@ttylabs/sigil/coerce';
 
 transformValue('8080', 'int'); // 8080
 transformValue('yes', 'bool'); // true
@@ -13322,14 +13331,42 @@ transformValue('2024-06-15', 'date'); // a Date
 transformValue('eight', 'int'); // throws: Invalid integer: eight
 daysInMonth(2024, 2); // 29
 envValue({ PORT: '', APP_PORT: '80' }, ['PORT', 'APP_PORT']); // '80': the first set and not empty
+sameValue(new Date(0), new Date(0)); // true: what `choices` is compared with
+choiceToken({ a: 1 }, 'json'); // '{"a":1}': what a choice is typed as
 ```
 
-It is the function behind `--port 8080`, so whatever it accepts is what the
+`sameValue()` is how the parser compares a value with `choices`: a `Date` by its
+time, a plain object or an array by what is in it, anything else by identity (with
+`NaN` equal to itself and `0` to `-0`). `choiceToken(choice, type)` is how a
+declared choice is spelled on a command line: a `Date` as its ISO string and a
+`json` choice as JSON.
+
+`transformValue()` is the function behind `--port 8080`, so whatever it accepts is what the
 command line accepts, and the sentence it throws is the parser's. That is what
 `number()`, `date()` and the command palette rely on, and why `sigil add` can
 copy them into an app: an ejected prompt asks the same function the parser does,
 rather than carrying a second opinion of what a date is. It is a subpath and not
 a name on the root so that a command which only answers `--version` never loads it.
+
+Its second argument is an `OptionDataType`, which `@ttylabs/sigil` exports, so a
+check of your own can take any type an option declares:
+
+```ts
+import type { OptionDataType } from '@ttylabs/sigil';
+import { transformValue } from '@ttylabs/sigil/coerce';
+
+/** Why an answer would be refused, or nothing when the parser takes it. */
+function refusal(value: string, type: OptionDataType): string | undefined {
+  try {
+    transformValue(value, type);
+  } catch (error) {
+    return (error as Error).message;
+  }
+}
+
+refusal('8080', 'int'); // undefined
+refusal('eight', 'int'); // 'Invalid integer: eight'
+```
 
 `daysInMonth(year, month)` is how many days a month has -- the last day of it, for
 a `month` of 1 to 12 and the full four-digit `year`. It is the Gregorian rule
@@ -13510,6 +13547,8 @@ keypad, bracketed-paste and mouse modes the program has switched on. A program t
 Kitty keyboard flags is sent Shift-Enter, Escape and Ctrl or Alt over a character as
 `CSI code ; modifiers u`; one that did not is sent the legacy bytes, and a key in a protocol
 it never asked for -- Super-A, a key release, the keypad's Insert -- is sent nothing.
+The extra mouse buttons, `extra1` to `extra4`, are sent only where the report can hold them:
+in the SGR or UTF-8 form, and not under X10 tracking.
 
 **`spawnInEmulator()` runs the program over pipes**, because Node has no
 pseudo-terminal. A bare name is looked up on the child's `PATH` and never in its
@@ -13733,6 +13772,13 @@ since an update check never fails the command; `sigil check`, `sigil build` and
 object literal and fail with the same message, and `DEBUG=sigil:updates` shows
 one they cannot read, such as a checker held in a variable or a schema defined outside the entry module. `checkedChecker()`
 is exported for a tool that wants to ask it itself.
+
+A redirect is not followed. A check whose URL answers with one has failed, so
+point the checker at the address that answers: a `custom` URL that redirects, as
+a GitHub release asset's does, is not one that works. `check()` with
+`wait: true` rejects, naming the status. The automatic check shows no error and,
+as for any other failure, goes on reporting what the last successful check
+found, if anything.
 
 An endpoint that wants a header, or answers `v1.2.3` where the app's version is
 `1.2.3`, says so with `headers` and `prefix`:

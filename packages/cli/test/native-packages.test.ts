@@ -213,6 +213,47 @@ describe('the addons a target carries', () => {
     ]);
   });
 
+  it('should follow a symlinked folder, inside the package or out of it (SIG-1483)', () => {
+    const root = app({ dependencies: { many: '1.0.0' } });
+    const dir = pkg(root, 'many', {}, { 'real/a.node': 'a' });
+    const store = tempDir('sigil-native-store-');
+    writeFileSync(join(store, 'b.node'), 'b');
+    // junctions on Windows, which need no permission to make
+    symlinkSync(join(dir, 'real'), join(dir, 'inside'), 'junction');
+    symlinkSync(store, join(dir, 'outside'), 'junction');
+
+    const found = addonsFor(dependencyTree(root), darwin, undefined);
+    // each under the path the package's own loader asks for
+    expect(found.map((one) => one.path)).toEqual([
+      'inside/a.node',
+      'outside/b.node',
+      'real/a.node',
+    ]);
+  });
+
+  it('should not go round a link loop, nor into a `node_modules`, nor stop at a broken link (SIG-1483)', () => {
+    const root = app({ dependencies: { loops: '1.0.0' } });
+    const dir = pkg(root, 'loops', {}, { 'one/a.node': 'a', 'two/b.node': 'b' });
+    symlinkSync(dir, join(dir, 'self'), 'junction');
+    symlinkSync(join(root, 'node_modules'), join(dir, 'up'), 'junction');
+    symlinkSync(root, join(dir, 'above'), 'junction');
+    symlinkSync(join(dir, 'two'), join(dir, 'one', 'two'), 'junction');
+    symlinkSync(join(dir, 'one'), join(dir, 'two', 'one'), 'junction');
+    symlinkSync(join(dir, 'gone'), join(dir, 'gone.node'), 'junction');
+    const other = tempDir('sigil-native-other-');
+    mkdirSync(join(other, 'node_modules'));
+    writeFileSync(join(other, 'node_modules', 'n.node'), 'n');
+    symlinkSync(join(other, 'node_modules'), join(dir, 'deps'), 'junction');
+
+    const found = addonsFor(dependencyTree(root), darwin, undefined);
+    expect(found.map((one) => one.path)).toEqual([
+      'one/a.node',
+      'one/two/b.node',
+      'two/b.node',
+      'two/one/a.node',
+    ]);
+  });
+
   it('should carry only the addons of the packages whose manifests match the target', () => {
     const root = app({
       dependencies: { picker: '1.0.0' },

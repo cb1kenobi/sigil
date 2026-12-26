@@ -1,3 +1,4 @@
+import { pathKey } from './read.js';
 import { outsideChar } from './wellformed.js';
 import { atPath, isPlainObject } from '@ttylabs/sigil/config';
 
@@ -239,7 +240,8 @@ export function xmlCanHold(
   // through `segments()`, which refuses an unsafe key and an empty one with its
   // own messages -- those are already refused one layer up, and this answers a
   // different question about the same string
-  for (const part of path ? path.split('.') : []) {
+  const at = path ? path.split('.') : [];
+  for (const part of at) {
     if (!nameable(part)) {
       return `XML has no element called "${part}"${path === part ? '' : ` (at "${path}")`}`;
     }
@@ -249,13 +251,17 @@ export function xmlCanHold(
   // hang -- added and removed around the recursion, which is `copyInto()`'s own
   // rule: a value referenced twice is a DAG that writes twice, and only a
   // genuine cycle is refused
-  return look(value, path, new WeakSet<object>(), multiple, false) ?? true;
+  return look(value, path, at, new WeakSet<object>(), multiple, false) ?? true;
 }
 
-/** The walk, with the objects it is inside. */
+/**
+ * The walk, with the objects it is inside. `where` is the dotted spelling, for a
+ * message, and `path` the same place as segments, for the `multiple` lookup.
+ */
 function look(
   value: unknown,
   where: string,
+  path: readonly string[],
   seen: WeakSet<object>,
   multiple: ReadonlySet<string>,
   inList: boolean
@@ -274,7 +280,7 @@ function look(
   // them equal. `coerceSetting()` refuses the same value one layer up with
   // `Expected a list of values`, so this is that answer, earlier. Found by
   // review round 1
-  if (where !== '' && multiple.has(where) && !Array.isArray(value)) {
+  if (where !== '' && multiple.has(pathKey(path)) && !Array.isArray(value)) {
     return at(`"${where}" is declared multiple, so XML cannot hold a value that is not a list`);
   }
 
@@ -331,10 +337,13 @@ function look(
     // two or more round-trips because a repeat is unambiguous, which is why the
     // refusal looks like it depends on the length of the data. It does, and
     // that is a property of the format rather than of this check
-    if (where !== '' && value.length < 2 && !multiple.has(where)) {
-      return at(
-        `XML cannot tell a list of ${value.length} from a scalar; declare "${where}" as multiple`
-      );
+    if (where !== '' && value.length < 2 && !multiple.has(pathKey(path))) {
+      // a dotted setting is a nested path, so one name with a dot in it has
+      // nothing a schema could declare
+      const fix = path.some((part) => part.includes('.'))
+        ? ', and a name with a dot in it cannot be declared multiple'
+        : `; declare "${where}" as multiple`;
+      return at(`XML cannot tell a list of ${value.length} from a scalar${fix}`);
     }
   } else if (Object.keys(value).length === 0 && where !== '') {
     // except at the top, which is the **document** rather than a setting: an
@@ -357,7 +366,7 @@ function look(
           return `XML has no hole in a list (at "${label}")`;
         }
 
-        const inner = look(value[i], label, seen, multiple, true);
+        const inner = look(value[i], label, [...path, String(i)], seen, multiple, true);
         if (inner !== undefined) {
           return inner;
         }
@@ -374,7 +383,7 @@ function look(
           return `XML has no element called "${key}"${where === '' ? '' : ` (at "${where}")`}`;
         }
 
-        const inner = look(it, label, seen, multiple, false);
+        const inner = look(it, label, [...path, key], seen, multiple, false);
         if (inner !== undefined) {
           return inner;
         }

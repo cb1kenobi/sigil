@@ -3009,6 +3009,47 @@ describe('regressions', () => {
     });
   });
 
+  // SIG-1461. A command was matched on the name half of a token split at its `=`
+  describe('a command starting with a dash was matched on half of an = token', () => {
+    const commands = { '-Dfoo': { run() {} }, '-xy': { desc: 'ex why', run() {} } };
+
+    it('should not run the command for a token that only starts with its name', async () => {
+      await expect(parse({ argv: ['-Dfoo=bar'], schema: { commands } })).rejects.toThrow(
+        /Unexpected argument "-Dfoo=bar"/
+      );
+    });
+
+    it('should still run the command for its own name', async () => {
+      const result = await parse({ argv: ['-Dfoo'], schema: { commands } });
+      expect(result.cmd?.name).to.equal('-Dfoo');
+    });
+
+    it('should match a name that holds an =, and hand on the token', async () => {
+      const result = await parse({
+        argv: ['-a=b'],
+        schema: { commands: { '-a=b': { run() {} } } },
+      });
+      expect(result.cmd?.name).to.equal('-a=b');
+      expect(result.$.find((entry) => entry.type === 'Command')?.inputs).to.deep.equal(['-a=b']);
+    });
+
+    it('should not read a topic path out of the first half', async () => {
+      const schema = {
+        commands: { '-a': { commands: { '-b': { run() {} } } } },
+        topicSeparator: ':' as const,
+      };
+      await expect(parse({ argv: ['-a:-b=x'], schema })).rejects.toThrow(
+        /Unexpected argument "-a:-b=x"/
+      );
+    });
+
+    it('should name the typed token when help is asked about it', async () => {
+      await expect(parse({ argv: ['help', '-xy=z'], schema: { commands } })).rejects.toThrow(
+        /Unknown command "-xy=z"/
+      );
+    });
+  });
+
   describe('a positional that looks like an option arrived split', () => {
     it('should give an argument the token as typed', async () => {
       const result = await parse({ argv: ['-Dfoo=bar'], schema: { args: ['<def>'] } });

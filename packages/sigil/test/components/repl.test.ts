@@ -511,6 +511,47 @@ describe('history', () => {
       expect(ran.at(-1)).toBe('deploy prXod');
     });
 
+    describe('where the caret is after a match (SIG-1465)', () => {
+      /** Searches a history of one entry, accepts, types `X` and submits. */
+      async function typedAt(entry: string, query: string): Promise<string | undefined> {
+        const history = createHistory();
+        history.add(entry);
+        const { term, ran } = await start({ history });
+        await term.press(CTRL_R, ...query, KEYS.enter, 'X', KEYS.enter);
+        return ran.at(-1);
+      }
+
+      it('should not find the caret of a case-sensitive search in the wrong case', async () => {
+        expect(await typedAt('hello Hello', 'Hello')).toBe('hello XHello');
+      });
+
+      it('should put the caret on the match on a later line', async () => {
+        expect(await typedAt('ab\ncd', 'c')).toBe('ab\nXcd');
+      });
+
+      it('should put the caret at the start of the line for a match on a held row', async () => {
+        expect(await typedAt('ab\ncd', 'b')).toBe('ab\nXcd');
+      });
+
+      it('should not take a line break for the space in a query', async () => {
+        expect(await typedAt('a\nb a b', 'a b')).toBe('a\nb Xa b');
+      });
+
+      it('should not count the extra length of a character in lower case', async () => {
+        expect(await typedAt('\u0130hello', 'ello')).toBe('\u0130hXello');
+      });
+    });
+
+    it('should not leave half an emoji in the query after Backspace (SIG-1465)', async () => {
+      const history = createHistory();
+      history.add('azz');
+      const { term } = await start({ history });
+
+      await term.press(CTRL_R, 'a', '\u{1F600}', KEYS.backspace, 'z');
+
+      expect(screen(term).at(-1)).toBe('(search: az) azz');
+    });
+
     it('should say so rather than show a stale line when nothing matches', async () => {
       const { term } = await seeded();
 

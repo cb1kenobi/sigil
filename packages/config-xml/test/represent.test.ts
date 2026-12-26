@@ -20,6 +20,17 @@ function ask(value: unknown, path: string, store: WritableConfigStore): true | s
 }
 
 describe('what this store can hold', () => {
+  it('should not offer to declare a dotted name multiple', () => {
+    const schema: ConfigSchema = { 'a.b': { multiple: true } };
+    const store = xml(file(`<config/>`), { schema });
+
+    // a list of one under the single name `a.b`, which the setting does not name
+    expect(ask({ 'a.b': ['1'] }, 'x', store)).toBe(
+      'XML cannot tell a list of 1 from a scalar, and a name with a dot in it cannot be declared multiple (at "x.a.b")'
+    );
+    expect(ask({ 'a.b': '1', a: { b: ['2'] } }, '', store)).toBe(true);
+  });
+
   describe('what the format cannot', () => {
     it('should refuse null and undefined, because XML has no such thing', () => {
       // core drops a key holding either before it reaches a store, so this is
