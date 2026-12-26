@@ -24,7 +24,13 @@
  * drawn after the guide, so a numbered tree is `enumerator: 'arabic'`.
  */
 
-import { box, type Element, renderToString, text as textNode } from '../element/index.js';
+import {
+  box,
+  type Element,
+  finiteSize,
+  renderToString,
+  text as textNode,
+} from '../element/index.js';
 import { escapeControls } from '../error-handler-entry.js';
 import { __ } from '../i18n/index.js';
 import { baseDir } from '../paths.js';
@@ -209,10 +215,10 @@ export function treeView(
   items: readonly OutlineItem[] | TreeRoot,
   opts: TreeOptions = {}
 ): { element: Element; width: number } {
-  const indent = Math.max(0, Math.floor(opts.indent ?? 0));
+  const indent = Math.max(0, Math.floor(finiteSize(opts.indent) ?? 0));
   const room = Math.max(
     MIN_WIDTH,
-    Math.floor(opts.width ?? terminalWidth({ env: opts.env })) - indent
+    Math.floor(finiteSize(opts.width) ?? terminalWidth({ env: opts.env })) - indent
   );
 
   // appended one at a time rather than spread into `box()`: a tree has a line

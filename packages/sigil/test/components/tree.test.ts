@@ -662,3 +662,16 @@ describe('directoryTree()', () => {
     ui.stdin.send(CTRL_C);
   });
 });
+
+describe('a tree() size that is not finite (SIG-1496)', () => {
+  const items = ['one two three four five six seven eight'];
+  const env = { COLUMNS: '20' };
+
+  it.each([Infinity, NaN])('should take the terminal width for a width of %s', (width) => {
+    expect(tree(items, { colorLevel: 0, env, width })).toBe(tree(items, { colorLevel: 0, env }));
+  });
+
+  it.each([Infinity, NaN])('should not indent for an indent of %s', (indent) => {
+    expect(tree(items, { colorLevel: 0, env, indent })).toBe(tree(items, { colorLevel: 0, env }));
+  });
+});

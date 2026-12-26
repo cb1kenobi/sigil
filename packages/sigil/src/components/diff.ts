@@ -1,6 +1,7 @@
 import {
   box,
   type Element,
+  finiteSize,
   renderToString,
   text as textNode,
   toDisplayText,
@@ -1676,7 +1677,7 @@ function hunkHeader(hunk: DiffHunk): string {
  * @returns The tree, the room it was built for, and the arrangement used.
  */
 export function diffView(input: DiffInput, opts: DiffOptions = {}): DiffTree {
-  const asked = opts.width === undefined ? NaN : Math.floor(opts.width);
+  const asked = Math.floor(finiteSize(opts.width) ?? 0);
   const width = asked >= 1 ? asked : Math.max(1, terminalWidth({ env: opts.env }));
   const layout: DiffLayout =
     opts.layout === 'side-by-side' && width >= DIFF_SIDE_BY_SIDE_MIN_WIDTH

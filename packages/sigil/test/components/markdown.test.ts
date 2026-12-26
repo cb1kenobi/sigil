@@ -1723,3 +1723,13 @@ describe('a markdownView() built at one level and shown at another', () => {
     expect(strip(shown(source, 0, 3))).to.include('e.co');
   });
 });
+
+describe('a markdown() width that is not finite (SIG-1496)', () => {
+  const env = { COLUMNS: '20' };
+
+  it.each([Infinity, NaN])('should take the terminal width for %s', (width) => {
+    const source = 'word '.repeat(20);
+
+    expect(draw(source, { env, width })).to.equal(draw(source, { env, width: undefined }));
+  });
+});
