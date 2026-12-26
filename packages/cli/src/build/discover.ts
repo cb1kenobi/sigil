@@ -94,6 +94,7 @@ import {
   hiddenTypeMessage,
   invalidAlias,
   assertRouteName,
+  moduleName,
   type PackageRoute,
   packageRouteName,
   parseName,
@@ -786,9 +787,18 @@ function readFileCommand(
   parsed: ParsedModule,
   diagnostics: Diagnostic[]
 ): ResolvedCommand[] {
+  // as the runtime names it, which takes no other file: a declaration file is
+  // no module. A `.jsx` or `.tsx` one is warned about rather than refused
+  const stem = /\.[jt]sx$/.test(file) ? parse(file).name : moduleName(file);
   try {
+    // a swapped or added extension is `readCommand()`'s to say
+    if (stem === undefined && isFile(file)) {
+      throw new CLIError(
+        `"commands" names "${displayPath(file)}", which the app refuses as a command module`
+      );
+    }
     const name = assertRouteName(
-      parse(file).name,
+      stem ?? parse(file).name,
       `the file "${escapeControls(displayPath(file))}"`
     );
     return [readCommand(name, value, dirname(parsed.file), parsed, diagnostics)];
@@ -905,7 +915,7 @@ function readCommand(
     if (module !== undefined && !(isFile(dir) && extname(dir))) {
       refuseGuessed(name, asPath, module, { at: value, diagnostics, parsed });
     } else if (module !== undefined) {
-      warnUnloadable(name, asPath, module, { at: value, diagnostics, parsed });
+      warnUnloadable(name, asPath, module, 'string', { at: value, diagnostics, parsed });
     }
     return {
       commands: [],
@@ -1029,7 +1039,7 @@ function readCommand(
     pkg?.entryFile ?? (specifier ? resolveSpecifier(from, target ?? specifier) : undefined);
   if (target !== undefined && module !== undefined && !pkg) {
     if (isFile(target)) {
-      warnUnloadable(named, specifier!, module, { at: value, diagnostics, parsed });
+      warnUnloadable(named, specifier!, module, 'object', { at: value, diagnostics, parsed });
     } else {
       refuseGuessed(named, specifier!, module, { at: value, diagnostics, parsed });
     }
@@ -1112,7 +1122,8 @@ function refuseGuessed(
   const { at, diagnostics, parsed } = context;
   const extension = extname(module);
   const written = extname(specifier);
-  const swapped = /^\.[cm]?js$/.test(written);
+  // found by adding an extension, or by swapping the one written
+  const swapped = !module.endsWith(basename(specifier) + extension);
   const suggestion = swapped
     ? specifier.slice(0, -written.length) + extension
     : specifier + extension;
@@ -1137,15 +1148,22 @@ function warnUnloadable(
   nameString: string,
   specifier: string,
   module: string,
+  written: 'object' | 'string',
   context: { at: { start: number }; diagnostics: Diagnostic[]; parsed: ParsedModule }
 ): void {
   const { at, diagnostics, parsed } = context;
   const extension = extname(module);
+  // the runtime refuses the extension of a string as it builds the schema, and
+  // imports an object's `path` only when its command loads
+  const effect =
+    written === 'string'
+      ? 'which the app refuses when it runs from source, every command of it included, so it runs only once built'
+      : 'which node cannot load when the app runs from source, so there the command does not work';
   if (extension === '.jsx' || extension === '.tsx') {
     diagnostics.push({
       ...locate(parsed, at.start),
       checkOnly: true,
-      message: `the "${escapeControls(commandName(nameString).name)}" command's path "${escapeControls(specifier)}" is a ${extension} module, which the app cannot load when it runs from source, so the command works only once built`,
+      message: `the "${escapeControls(commandName(nameString).name)}" command's path "${escapeControls(specifier)}" is a ${extension} module, ${effect}`,
       severity: 'warning',
     });
   }

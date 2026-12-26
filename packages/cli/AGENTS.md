@@ -567,7 +567,8 @@ makes it testable with a fixture directory and no bundler at all.
   SIG-1525).** A `path` or a key's string value with no `./` is relative, not
   a package's name, and the schema's `commands` naming one file is one command
   named by the file (`readFileCommand()`). A `.js` path where only the `.ts`
-  is there is an error, as a missing extension is (`refuseGuessed()`). A
+  is there is an error, as a missing extension is (`refuseGuessed()`), in an app
+  only ever run built too: `./data.ts` works both ways. A
   `.jsx` or `.tsx` path is a warning from `sigil check` alone
   (`Diagnostic.checkOnly`): the app cannot load it from source, and an app
   only ever run built would be told at every build. A `load` is an `import()`

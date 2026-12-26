@@ -885,17 +885,33 @@ await main({ schema, argv: process.argv.slice(2) });\n`
     });
 
     const checked = await sigil('check', app);
+    expect(process.exitCode).toBeFalsy();
     const at = displayPath(join('src', 'index.ts'));
     expect(checked.err).toContain(`${at}:5:`);
     expect(checked.err).toContain(`${at}:6:`);
-    expect(checked.err).toContain('path "./ui.jsx" is a .jsx module');
-    expect(checked.err).toContain('path "./typed.tsx" is a .tsx module');
+    expect(checked.err).toContain(
+      'path "./ui.jsx" is a .jsx module, which the app refuses when it runs from source'
+    );
+    expect(checked.err).toContain('path "./typed.tsx" is a .tsx module, which node cannot load');
     expect(checked.err).toContain('2 warnings');
 
     const built = await sigil('build', app, '--out', out);
     expect(built.err).not.toContain('cannot load');
     expect(built.err).not.toContain('warning');
     expect(process.exitCode).toBeFalsy();
+  }, 60_000);
+
+  it('should refuse a commands naming a declaration file, as the app does', async () => {
+    // SIG-1525. It built as a command called `one.d`, which the app from source refuses
+    const app = moduleApp('sigil-build-commands-declaration-', {
+      'index.ts':
+        "export default { name: 'index-commands', baseDir: import.meta.dirname, commands: './one.d.ts' };\n",
+      'one.d.ts': 'export default {};\n',
+    });
+
+    const { err } = await sigil('check', app);
+    expect(err).toContain('which the app refuses as a command module');
+    expect(process.exitCode).toBe(1);
   }, 60_000);
 
   it('should resolve a path with no ./ as the app does from source', async () => {
