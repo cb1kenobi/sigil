@@ -224,13 +224,10 @@ function writtenAs(value: object): string {
 export function yamlCanHold(value: unknown, path: string, held?: unknown): true | string {
   // the objects this walk is inside, added and removed around the recursion
   // rather than only added, which is `jsonCanHold()`'s own rule and for its
-  // reason: a value referenced twice is a DAG that YAML writes twice, and only
-  // a genuine cycle is refused. **How** it writes it twice depends on the route
-  // and this used to claim one of the two: one `createNode()` of
-  // `{x: shared, y: shared}` really does write an anchor and an alias, and the
-  // two `setIn()` calls `editsFor()` emits for two new keys write two plain
-  // copies with no anchor at all -- measured. Neither loses a value, which is
-  // all this guard is about
+  // reason: a value referenced twice is a DAG, which is written as two plain
+  // copies, and only a genuine cycle is refused. `applyInto()` is what makes
+  // them copies: left to `yaml`, one node of it gets an anchor and an alias,
+  // which the next save refuses to edit through (SIG-1493)
   return look(value, path, new WeakSet<object>(), held) ?? true;
 }
 

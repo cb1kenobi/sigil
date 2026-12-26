@@ -770,14 +770,18 @@ function readInline(
   // a key written twice is its last declaration, listed where the first was, as
   // the object the runtime reads has it. A `Map` keeps both (SIG-1473), and an
   // earlier one is dead, so nothing is read or said about it
-  // `added` is a command a spread or a computed key declares: those were left out of
-  // the built app before they were read, so one that cannot be read still is (SIG-1491)
+  // `added` is a command a spread, a computed key or a numeric one declares: those were
+  // left out of the built app before they were read, so one that cannot be read still
+  // is (SIG-1491, SIG-1510)
   const written = new Map<string, { added: boolean; value: Expression }>();
   const resolver = commandsResolver(parsed);
   // one property at a time, to know which members a spread brought in
   const members = object.properties.flatMap((each) =>
     flatten({ ...object, properties: [each] }, resolver).map((property) => ({
-      added: each.type === 'SpreadElement' || each.computed,
+      added:
+        each.type === 'SpreadElement' ||
+        each.computed ||
+        (each.key.type === 'Literal' && typeof each.key.value !== 'string'),
       property,
     }))
   );

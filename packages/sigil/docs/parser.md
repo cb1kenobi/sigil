@@ -592,13 +592,13 @@ package whose `package.json` name is `index` or `@scope/index`, and an
 alias spelled `index`. An
 `index` module may declare `commands` of its own, as an object, a list or a
 path, and they are added to the ones in the directory. One it declares by name,
-under a key or inline in a list, replaces the directory's command of that name,
-and a path to another file for that name is refused. A path it declares is
-relative to the module's file, which a built app does not have, so declare
-commands by name in an app you build. An `index` module may declare
-`passthrough` only where the directory holds no command beside it. A directory
-with no `index` is a namespace: it matches, it lists what is under it, and it
-has no `run`. A subdirectory holding a `package.json` is a package: its
+under a key or inline in a list, replaces the directory's command of that name
+unless its own feature is off, and a path to another file for that name is
+refused. A path it declares is relative to the module's file, which a built app
+does not have, so declare commands by name in an app you build. An `index`
+module may declare `passthrough` only where the directory holds no command
+beside it. A directory with no `index` is a namespace: it matches, it lists what
+is under it, and it has no `run`. A subdirectory holding a `package.json` is a package: its
 `exports` says which module is the command, its manifest names and describes it,
 and it is not walked for routes of its own. The name in the manifest wins over
 the directory, so a `commands/pkg/` calling itself `routes-pkg` is
@@ -859,7 +859,7 @@ even when a later one is missing.
 
 | Property    | Type                     | Notes                                                            |
 | ----------- | ------------------------ | ---------------------------------------------------------------- |
-| `choices`   | `unknown[]`              | Allowed values; a `Date` or a `json` one is compared by value    |
+| `choices`   | `unknown[]`              | Allowed values, of the `type`; a `Date` or `json` by value       |
 | `complete`  | `function`               | Suggests values; never validates                                 |
 | `default`   | `unknown`                | Used when the argument is absent                                 |
 | `desc`      | `string \| () => string` | Description for help                                             |
@@ -1242,7 +1242,7 @@ declared, `-vXY=z` sets `-v` and leaves the positional `-XY=z`.
 | Property    | Type                     | Notes                                                                                          |
 | ----------- | ------------------------ | ---------------------------------------------------------------------------------------------- |
 | `alias`     | `string \| string[]`     | Extra short or long names                                                                      |
-| `choices`   | `unknown[]`              | Allowed values, a `Date` or `json` one by value; the format needs a hint                       |
+| `choices`   | `unknown[]`              | Allowed values, of the `type`; a `Date` or `json` one by value; the format needs a hint        |
 | `complete`  | `function`               | Suggests values; the format needs a hint                                                       |
 | `default`   | `unknown`                | Used when absent                                                                               |
 | `desc`      | `string \| () => string` | Description for help                                                                           |
