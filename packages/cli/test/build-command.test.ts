@@ -474,6 +474,139 @@ export default { commands: { up } };\n`
     expect(result.stdout).toBe('up\n');
   }, 60_000);
 
+  it("should build an object's path to a directory as it runs from source", async () => {
+    // SIG-1513. Source failed on the directory import; the build took the
+    // `index` alone, and refused a directory with none and a package
+    const app = moduleApp('sigil-build-path-directory-', {
+      'index.ts': `export default {
+  name: 'index-commands',
+  baseDir: import.meta.dirname,
+  commands: {
+    db: { desc: 'db', alias: ['d'], path: './db' },
+    bare: { path: './bare', commands: { up: { run() {} } } },
+    pkg: { path: './pkg' },
+    main: { default: true, path: './main' },
+  },
+};\n`,
+      'db/index.js': "export default { run() { console.log('db'); } };\n",
+      'db/down.js': "export default { run() { console.log('down'); } };\n",
+      'bare/down.js': "export default { run() { console.log('bare down'); } };\n",
+      'pkg/package.json': '{ "name": "other", "type": "module", "exports": "./entry.js" }\n',
+      'pkg/entry.js': "export default { run() { console.log('entry'); } };\n",
+      'main/index.js': "export default { run() { console.log('main'); } };\n",
+    });
+    writeFileSync(
+      join(app, 'dev.js'),
+      `import { main } from '@ttylabs/sigil';
+import schema from './src/index.ts';
+await main({ schema, argv: process.argv.slice(2) });\n`
+    );
+
+    await sigil('build', app, '--out', out);
+    expect(process.exitCode).toBeFalsy();
+
+    for (const [argv, stdout] of [
+      [['db'], 'db\n'],
+      [['d', 'down'], 'down\n'],
+      [['bare', 'down'], 'bare down\n'],
+      [['pkg'], 'entry\n'],
+      [[], 'main\n'],
+    ] as const) {
+      for (const script of ['dev.js', join(out, 'index-commands.mjs')]) {
+        const result = spawnSync(process.execPath, [script, ...argv], {
+          cwd: app,
+          encoding: 'utf-8',
+        });
+        expect(result.status, `${script} ${argv.join(' ')}: ${result.stderr}`).toBe(0);
+        expect(result.stdout).toBe(stdout);
+      }
+    }
+  }, 60_000);
+
+  it('should refuse a path with no extension, which the app cannot follow from source', async () => {
+    // SIG-1513. The build added the extension, and the app from source did not
+    const app = moduleApp('sigil-build-path-extension-', {
+      'index.ts': `export default {
+  name: 'index-commands',
+  baseDir: import.meta.dirname,
+  commands: {
+    data: './data',
+    other: { path: './data' },
+  },
+};\n`,
+      'data.js': 'export default { run() {} };\n',
+    });
+
+    for (const command of [
+      ['build', app, '--out', out],
+      ['check', app],
+    ]) {
+      process.exitCode = 0;
+      const { err } = await sigil(...command);
+      const at = displayPath(join('src', 'index.ts'));
+      expect(err).toContain(`${at}:5:`);
+      expect(err).toContain(`${at}:6:`);
+      expect(err).toContain('the "data" command\'s path "./data" names no module');
+      expect(err).toContain('such as "./data.js"');
+      expect(err).toContain('2 errors');
+      expect(process.exitCode).toBe(1);
+    }
+    // a file that is there, under an extension a route does not have, is not this
+    // refusal's to make
+    writeFileSync(join(app, 'src', 'ui.jsx'), 'export default { run() {} };\n');
+    writeFileSync(
+      join(app, 'src', 'index.ts'),
+      "export default { name: 'index-commands', baseDir: import.meta.dirname, commands: { ui: './ui.jsx' } };\n"
+    );
+    const { err } = await sigil('check', app);
+    expect(err).not.toContain('names no module');
+  }, 60_000);
+
+  it('should refuse what the app refuses beside a directory path', async () => {
+    // and the app from source does refuse them, which the walk did not for a name
+    // (round 1): it replaced the declared command and said nothing
+    // SIG-1513. A name in the directory and in `commands`, and `passthrough`
+    // beside routes, both of which one object literal would let through
+    const app = moduleApp('sigil-build-path-beside-', {
+      'index.ts': `export default {
+  name: 'index-commands',
+  baseDir: import.meta.dirname,
+  commands: {
+    db: { path: './db', commands: { down: {} } },
+    run: { path: './db', passthrough: true },
+    other: { path: './db', commands: { 'up, down': {} } },
+  },
+};\n`,
+      'db/down.js': 'export default { run() {} };\n',
+    });
+    writeFileSync(
+      join(app, 'dev.js'),
+      `import { main } from '@ttylabs/sigil';
+import schema from './src/index.ts';
+await main({ schema, argv: process.argv.slice(2) });\n`
+    );
+    for (const argv of [
+      ['db', 'down'],
+      ['run', 'down'],
+      ['other', 'down'],
+    ]) {
+      const result = spawnSync(process.execPath, ['dev.js', ...argv], {
+        cwd: app,
+        encoding: 'utf-8',
+      });
+      expect(result.stderr, argv.join(' ')).toMatch(
+        /SIGIL_COMMAND_NAME_TAKEN|SIGIL_CONTRADICTORY_DECLARATION/
+      );
+    }
+
+    const { err } = await sigil('build', app, '--out', out);
+    expect(err).toContain('declares "down", which its directory holds too');
+    expect(err).toContain('passthrough');
+    expect(err).toContain('the "other" command declares "down"');
+    expect(err).toContain('3 errors');
+    expect(process.exitCode).toBe(1);
+  }, 60_000);
+
   it("should refuse an index module's passthrough beside a route, as from source", async () => {
     // SIG-1489. The build said nothing, and the built app could only crash
     const app = linkedFixture(

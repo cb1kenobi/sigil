@@ -2030,3 +2030,96 @@ describe('filesystem routing', () => {
     });
   });
 });
+
+describe("an object's path naming a directory, which failed on the directory import", () => {
+  function app(files: Record<string, string>): string {
+    const dir = tempDir('sigil-path-directory-');
+    for (const [name, text] of Object.entries(files)) {
+      mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+      writeFileSync(path.join(dir, name), text);
+    }
+    return dir;
+  }
+
+  const module = (desc: string) => `export default { desc: '${desc}', run() {} };\n`;
+
+  it('should walk it, with its index as the command and the declaration kept', async () => {
+    const dir = app({ 'db/index.mjs': module('from index'), 'db/down.mjs': module('down') });
+    const schema = {
+      baseDir: dir,
+      commands: { db: { desc: 'declared', alias: ['d'], path: './db' } },
+    };
+
+    const unloaded = await parse({ argv: [], schema });
+    expect(unloaded.contexts[0][Internal].commands.get('db')?.desc).to.equal('declared');
+
+    const result = await parse({ argv: ['d', 'down'], schema });
+    expect(result.contexts.map((c) => c.name)).to.deep.equal(['down', 'db', 'global']);
+
+    const index = await parse({ argv: ['db'], schema });
+    expect(index.cmd?.desc).to.equal('from index');
+  });
+
+  it('should walk one with no index module, and what it declares beside it', async () => {
+    const dir = app({ 'db/down.mjs': module('down') });
+    const schema = { baseDir: dir, commands: { db: { path: './db', commands: { up: {} } } } };
+
+    const result = await parse({ argv: ['db', 'down'], schema });
+    expect(result.cmd?.desc).to.equal('down');
+    expect((await parse({ argv: ['db', 'up'], schema })).cmd?.name).to.equal('up');
+  });
+
+  it("should take a package's entry module, under the declared name", async () => {
+    const dir = app({
+      'pkg/package.json': '{ "name": "other", "type": "module", "exports": "./main.js" }',
+      'pkg/main.js': module('entry'),
+    });
+
+    const result = await parse({
+      argv: ['db'],
+      schema: { commands: { db: { path: path.join(dir, 'pkg') } } },
+    });
+    expect(result.cmd?.name).to.equal('db');
+    expect(result.cmd?.desc).to.equal('entry');
+  });
+
+  it('should refuse a command it declares that the directory holds too', async () => {
+    const dir = app({ 'db/down.mjs': module('down') });
+    const schema = { baseDir: dir, commands: { db: { path: './db', commands: { down: {} } } } };
+
+    await expect(parse({ argv: ['db', 'down'], schema })).rejects.toThrow(
+      'holds it, and "commands" declares it'
+    );
+  });
+
+  it('should skip an extension that takes a spelling the directory holds', async () => {
+    // round 2: it was mounted before the walk, which then refused the whole command
+    const dir = app({ 'db/down.mjs': module('down'), 'shout.mjs': '' });
+    const schema = {
+      baseDir: dir,
+      commands: {
+        db: {
+          path: './db',
+          extensions: {
+            shout: { path: './shout.mjs', alias: ['down'] },
+          },
+        },
+      },
+    };
+
+    const result = await parse({ argv: ['db', 'down'], schema });
+    expect(result.cmd?.desc).to.equal('down');
+    expect(result.contexts[1][Internal].commands.find('shout')).to.equal(undefined);
+    expect(result.contexts[1][Internal].skippedExtensions?.map((s) => s.name)).to.deep.equal([
+      'shout',
+    ]);
+  });
+
+  it('should refuse one that holds nothing that could be a command', async () => {
+    const dir = app({ 'db/readme.txt': 'no' });
+
+    await expect(
+      parse({ argv: ['db'], schema: { commands: { db: { path: path.join(dir, 'db') } } } })
+    ).rejects.toThrow('Unsupported command module');
+  });
+});

@@ -369,19 +369,6 @@ export function factsOf(parsed: ParsedModule, routedBy?: RoutedBy): Extracted {
 const DECLARE_ON_THE_ROUTE = 'declare it on the schema key that routes this module instead';
 
 /**
- * What a directory command's `default` is told when a schema key points at the
- * directory, which is that the schema has nowhere to say it.
- *
- * The key's advice does not work for it from source: only a key's string value
- * walks a directory and a string cannot carry `default`, while an object's
- * `path` is imported as a file, and Node refuses a directory. A directory a
- * *walk* found is told to use its parent's `commands.json` instead, which can.
- */
-const NO_WAY_TO_DEFAULT_A_DIRECTORY =
-  'a directory command cannot be made the default from the schema, so this line can only be removed ' +
-  'unless the directory is found by a walk, whose commands.json can say it';
-
-/**
  * The advice for a walked module: the `commands.json` in the directory the
  * route sits in, with the entry that says it.
  *
@@ -562,9 +549,7 @@ function unroutable(
   const fallback = declared('default');
   const advice = manifest
     ? declareIn(manifest, '{ "default": true }')
-    : routedBy.index
-      ? NO_WAY_TO_DEFAULT_A_DIRECTORY
-      : `${DECLARE_ON_THE_ROUTE}, such as \`commands: { '${shownRoute}': { default: true, path: '${target}' } }\``;
+    : `${DECLARE_ON_THE_ROUTE}, such as \`commands: { '${shownRoute}': { default: true, path: '${target}' } }\``;
   if (
     fallback &&
     literalBoolean(fallback.value) !== false &&

@@ -13,7 +13,7 @@ export default {
     und: './commands/und.ts',
     // a package names itself, so there is nothing to say about its names
     pkg: './pkg',
-    // but an object's `path` is imported as a file, so this one is not a package
+    // but an object's `path` names it by its key, so this one is checked
     objpkg: { path: './objpkg' },
     // a directory with an `index`: the advice has to keep its subcommands
     dd: './commands/dd',

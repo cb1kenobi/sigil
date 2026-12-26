@@ -199,7 +199,7 @@ declaring both throws.
 | `name`        | `string`                               | The name string; in a `commands` array it names the command, in a map it overrides the key   |
 | `options`     | `object`                               | Options scoped to this command and its children                                              |
 | `passthrough` | `boolean`                              | Claims every token after its name — see below                                                |
-| `path`        | `string`                               | A module to load the command from                                                            |
+| `path`        | `string`                               | A module to load the command from, or a directory, read as a key's string value is           |
 | `readOnly`    | `boolean`                              | It changes nothing — see below                                                               |
 | `run`         | `(state) => unknown`                   | Handler invoked by `main()` when this command wins                                           |
 

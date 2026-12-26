@@ -325,7 +325,8 @@ async function loadInChain(
   // subcommands and an `index` module beside them becomes the `path` the fetch
   // below reads. Both halves of one `readdir`, which is why the walk is here
   // rather than beside the discovery that made the placeholder
-  if (internal.dir) {
+  // a `path` may name a directory too, which this finds out
+  if (internal.dir || internal.path) {
     await loadCommandDir(cmd);
   }
 

@@ -405,6 +405,8 @@ function resolve(
  * @param routedBy - How its `index` module is reached, asked with the module.
  * @param diagnostics - Where to report.
  * @param facts - Whether to read modules.
+ * @param describedByCaller - Whether what named the directory already says what help
+ *   shows, as an object with a `path` and a `desc` does.
  * @returns The command.
  * @throws If it is not a directory, or two routes in it claim one name.
  */
@@ -412,7 +414,8 @@ export function resolveDirectory(
   route: Route,
   routedBy: (index: string) => RoutedBy | undefined,
   diagnostics: Diagnostic[],
-  facts = true
+  facts = true,
+  describedByCaller = false
 ): ResolvedCommand {
   // read once and used twice, for its routes and for its index: reading it
   // again per half is the cost the runtime's own walk is careful to pay only
@@ -434,13 +437,20 @@ export function resolveDirectory(
     ...described(
       route,
       inside.index
-        ? read(inside.index, routedBy(inside.index), diagnostics, facts, route.desc !== undefined, {
-            name,
-            walked: new Set(
-              inside.routes.filter((child) => child.kind === 'module').map((child) => child.path)
-            ),
-            withRoutes: inside.routes.length > 0,
-          })
+        ? read(
+            inside.index,
+            routedBy(inside.index),
+            diagnostics,
+            facts,
+            describedByCaller || route.desc !== undefined,
+            {
+              name,
+              walked: new Set(
+                inside.routes.filter((child) => child.kind === 'module').map((child) => child.path)
+              ),
+              withRoutes: inside.routes.length > 0,
+            }
+          )
         : {}
     ),
     kind: route.kind,
