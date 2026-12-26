@@ -181,9 +181,12 @@ describe('a command as JSON Schema', () => {
     it('should leave out a choice no caller can send and have it arrive as itself', async () => {
       // `'443'` on an int arrives as 443, which is not among the choices, so the
       // parser refuses it and so must the schema. An unsafe integer is refused
-      // by checkValue() outright
+      // by checkValue() outright. The transform is how such choices still get
+      // declared (SIG-1498)
+      const transform = () => undefined;
       expect(
-        (await property('--port [p]', { choices: [80, '443', 2 ** 60], type: 'int' })).enum
+        (await property('--port [p]', { choices: [80, '443', 2 ** 60], transform, type: 'int' }))
+          .enum
       ).toEqual([80]);
       // `'7'` on auto is guessed into 7, the same shape on the type that guesses
       expect((await property('--x [v]', { choices: ['7', 'seven'], type: 'auto' })).enum).toEqual([
@@ -198,7 +201,10 @@ describe('a command as JSON Schema', () => {
     });
 
     it('should say nothing is accepted when no choice can be sent', async () => {
-      expect((await property('--port [p]', { choices: ['80'], type: 'int' })).enum).toEqual([]);
+      const transform = () => undefined;
+      expect(
+        (await property('--port [p]', { choices: ['80'], transform, type: 'int' })).enum
+      ).toEqual([]);
     });
   });
 
@@ -572,7 +578,8 @@ describe('soundness', () => {
 
   it('should accept no value outside the choices', async () => {
     const choices = [80, '443', 2 ** 60, 8080];
-    const schema = await property('--port [p]', { choices, type: 'int' });
+    const transform = () => undefined;
+    const schema = await property('--port [p]', { choices, transform, type: 'int' });
     expect(refused(schema, 'int', choices)).toEqual([]);
     expect(SAMPLES.filter((value) => valid(schema, value))).toEqual([8080]);
   });

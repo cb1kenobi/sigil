@@ -59,6 +59,8 @@ const PIECES = [
   '---',
   '***',
   '===',
+  '--',
+  '```not `a fence',
   '| a | b |',
   '| --- | :-: |',
   '| 1 | 2 |',
@@ -114,6 +116,8 @@ const LIST_PIECES = [
   '  ```',
   '  ```',
   'lazy line',
+  '===',
+  '```not `a fence',
   '',
   '',
   '',
@@ -340,6 +344,25 @@ describe('markdownParser()', () => {
       '---\ntitle: b\n\n# Hello\n',
       '---\ntitle: b\n---\n\n# Hello\n',
       '# Hello\n',
+    ]) {
+      expect(parse(source), source).toStrictEqual(parseMarkdown(source));
+    }
+  });
+
+  it('should agree where a paragraph ends and what front matter is (SIG-1484, SIG-1485)', () => {
+    const parse = markdownParser();
+    for (const source of [
+      '- foo\n===',
+      '- foo\n===\n- bar',
+      '- foo\n===\n- baz',
+      '[^1]: foo\n===',
+      '> foo\n===',
+      '> foo\n> ===',
+      'hello\n```foo `bar\nworld',
+      'hello\n```foo bar\nworld',
+      '---\nKeep this.\n---\n\nAfter.',
+      '---\nkeep: this\n---\n\nAfter.',
+      '---\n\n---\n\nAfter.',
     ]) {
       expect(parse(source), source).toStrictEqual(parseMarkdown(source));
     }

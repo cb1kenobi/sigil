@@ -402,12 +402,23 @@ without destroying it is SIG-154's.
   has to cover the list exactly, so a type added without a probe is the hole
   again.
 
-- **`assertChoices()` moved out of `parse.ts` for the same reason**, and the
-  oddity it carries is why it is worth sharing rather than copying: membership is
-  `includes()`, which compares a `Date` and an object by **identity**, so a
-  `choices` list of either is a declaration no value can satisfy. That is true of
-  a command line as well, and it is exactly the kind of property a second copy
-  quietly disagrees about.
+- **`assertChoices()` moved out of `parse.ts` for the same reason**: two
+  implementations of "is this value allowed" is how a second copy quietly
+  disagrees. Membership is by value since SIG-1463, `sameValue()`, the function
+  a reload already asks whether a value moved (now in `util/same-value.ts`); it
+  was `includes()`, which refused every `Date` and object choice.
+
+- **A choice the setting's type can never produce is refused where the schema is
+  read (SIG-1511).** `{ type: 'int', choices: ['1'] }` refused every value, so
+  `readSchema()` asks `assertProducibleChoices()`, the parser's own function and
+  code, which lives in `util/` so that config still imports no parser module. The
+  parser's rule holds as it is for a setting: a file or object layer hands over
+  typed values, and `checkValue()` accepts for each type only what that type
+  produces from a string. `auto` and `json` are not judged, a non-string
+  `default` still makes its choice reachable, and a setting has no `transform`,
+  so one written on it is not passed on to switch the check off. A `false` entry
+  is passed over as it is for an option, although no negated twin writes one here,
+  so `[false]` on an `int` is still accepted and then refuses every value.
 
 - **A scalar where a `multiple` setting was declared is refused rather than
   wrapped, and an environment value is wrapped.** Those are two answers to one
@@ -770,6 +781,43 @@ without destroying it is SIG-154's.
 - **A document whose root is not an object is refused where it was read.**
   Merging `42` or `[1, 2]` would make every key of every layer below it vanish, so
   it is refused rather than discovered as a missing setting later.
+  **And at the write, in `claim()`, which every file store renders through
+  (SIG-1462).** With `paths`, an array, a `null` or a string read as an object
+  lacking each claimed key, so the keys were deleted; without, `json()` wrote the
+  value and then refused to read its own file. Refused before the render returns,
+  so nothing is written. A class instance is not a root, which is what the XML
+  and YAML stores already said, and neither is an object with a `toJSON`
+  method: `jsonCanHold()` passes one unwalked, so `toJSON: () => [1, 2]` wrote a
+  file the next read refused.
+
+- **A `toJSON` is asked once a write, by `resolveToJson()`, and what is checked
+  is what is written (SIG-1519, SIG-1523).** The JSON store asked
+  `JSON.stringify` alone, so an answer that led back to its object overflowed,
+  and one written over an object the file held was diffed by the method's own
+  object rather than by its answer. The answer is then normalized by a
+  `JSON.parse(JSON.stringify())`, so `NaN`, `undefined`, a `Date` and a second
+  `toJSON` on an answer mean what they did: the walk drops that method, which
+  `JSON.stringify` would otherwise call. `canRepresent()` asks too, for the
+  cycle and the throw alone, so `set()` refuses them; what an answer holds is
+  still not judged by `jsonCanHold()`. The YAML store shares the walk, without
+  `json`, and keeps its limit of 100 nested answers. The JSON store has none:
+  no limit may refuse what saved before, and an endless chain runs out of stack.
+
+- **A value nested too deeply is refused by name, and there is no depth limit
+  (SIG-1520).** Every walk recurses, so where it fails is the runtime's stack.
+  `rewrite()` reads a stack overflow out of a render as that refusal, before
+  anything is written, and `canRepresent()` through `answerWithinStack()` does
+  it for `set()` where the check itself runs out. The write recurses further than
+  the check, so there are depths `set()` takes and `save()` refuses. The message
+  from a write says the value or what the file holds, since a render walks both.
+  A stack overflow out of a `toJSON` call is this refusal too, at any depth: the
+  method can be what the stack ran out in, a few thousand levels down a plain
+  value, where it was reported as throwing at a path thousands of segments long.
+  A method that recurses for ever by itself reads the same way.
+  The `config` entry's ceiling in `dist.test.ts` rose from 56 to 64 KiB for
+  `resolveToJson()`, 50,227 B to 52,710 B. Only V8's and JavaScriptCore's own message counts, so no
+  other `RangeError` is renamed. `Config`'s own copies of a value and of what a
+  layer read are not covered.
 
 - **A file that is not there, and a file holding nothing but whitespace, both
   read as an empty document.** The first is the ordinary state of a config file --
@@ -1173,9 +1221,8 @@ hold, and `Config.save()` is the one caller of all four.
   round trips through this module rather than through JSON alone. Found by a test:
   the first version asked the structure first, so `{ toJSON: () => 1 }` was walked
   as a plain object and refused for the function inside it. What that method
-  **answers** is not checked, because checking means calling a caller's code
-  during a guard; `serialize()` throws for the one answer that would reach a file
-  broken, which is a tripwire rather than a case anybody has.
+  **answers** is not judged by this table. It is still called by the guard, for
+  the two refusals in the entry below.
 
 - **The refusal names the path rather than the value it was handed.**
   `set('server', { retries: Infinity })` is a plain object holding something JSON
