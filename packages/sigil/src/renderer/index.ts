@@ -73,7 +73,7 @@ import { createReporter } from './reporter.js';
 export { For, type ForProps, Loading, type LoadingProps, Show, type ShowProps } from './control.js';
 export { timed } from '../util/timed.js';
 export { captureSlot, handOver } from '../signals/effect.js';
-export { MAX_TIMER_DELAY } from '../util/timer.js';
+export { fitsTimer, MAX_TIMER_DELAY } from '../util/timer.js';
 export { COMPONENT_NAMES } from './component-names.js';
 export { createResource } from './resource.js';
 export { trackedRaw } from './raw.js';
