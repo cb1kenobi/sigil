@@ -2920,6 +2920,60 @@ export default define(app, {});\n`,
       });
     });
 
+    it.each([
+      // [how the app's own literal is reached, the entry, the module]
+      [
+        'by a name the entry follows',
+        `export { app as default } from './app.js';\n`,
+        `export const app = { commands: { right: './commands/a.js' } };
+export const suite = { commands: { app, wrong: './commands/a.js' } };\n`,
+      ],
+      [
+        'through a second const',
+        `const app = { commands: { right: './commands/a.js' } };
+export const suite = { commands: { app, wrong: './commands/a.js' } };
+const cli = app;
+export default cli;\n`,
+        undefined,
+      ],
+      [
+        'through a call over its name',
+        `const app = { commands: { right: './commands/a.js' } };
+export const suite = { commands: { app, wrong: './commands/a.js' } };
+const built = define(app);
+export default built;\n`,
+        undefined,
+      ],
+    ])(
+      'should not leave out the schema a map names, reached %s (SIG-1537)',
+      async (_what, entry, app) => {
+        await withSchema(entry, (dir) => {
+          if (app) {
+            writeFileSync(join(dir, 'src', 'app.js'), app);
+          }
+          const { commands } = readAppCommands(discoverApp(dir));
+
+          // never the map's own literal, which holds the app's
+          const names = commands?.kind === 'inline' ? commands.commands.map((c) => c.name) : [];
+          expect(names).not.toContain('wrong');
+        });
+      }
+    );
+
+    it('should say nothing of helpers where the default export declares no commands (SIG-1537)', async () => {
+      const source = `const file = { title: 'File', commands: [{ label: 'a' }] };
+const edit = { title: 'Edit', commands: [{ label: 'b' }] };
+export default { name: 'app', run() {} };\n`;
+
+      await withSchema(source, (dir) => {
+        const { diagnostics, found, root } = readAppCommands(discoverApp(dir));
+
+        expect(diagnostics).toEqual([]);
+        expect(found).toBe(false);
+        expect(root).toBe(true);
+      });
+    });
+
     it('pointed a refusal about what a const carried at the spread, and not at the const', async () => {
       // SIG-725. The error is about the command, and the line to change is the
       // spread that brought the const in -- `at` took the earliest position of what

@@ -519,10 +519,14 @@ function lacksKey(parsed: ParsedModule, name: string, key: string): boolean {
  * @param key - The property to look for.
  * @returns The schemas, in source order.
  */
-export function schemasWith(parsed: ParsedModule, key: string): ObjectExpression[] {
+export function schemasWith(
+  parsed: ParsedModule,
+  key: string,
+  run?: ObjectExpression
+): ObjectExpression[] {
   const resolve = sealedResolver(parsed);
   const exported = exportedParts(parsed, key, resolve);
-  const held = commandParts(parsed);
+  const held = commandParts(parsed, run);
   const found = outermostWhere(
     parsed.program,
     (object) =>
@@ -561,12 +565,14 @@ export function schemasWith(parsed: ParsedModule, key: string): ObjectExpression
  * the schema or held by a `const` that is spread or named there (SIG-1537). None
  * of them is a schema, however many `commands` of its own an entry has.
  *
- * A literal the module exports, or hands `main()`, is never one: the app runs it.
+ * A literal the module exports, or hands `main()`, is never one, and nor is the
+ * one behind the export the app runs: it is the schema.
  *
  * @param parsed - The module.
+ * @param run - The literal behind the export the app runs, where it can be told.
  * @returns The literals.
  */
-function commandParts(parsed: ParsedModule): Set<ObjectExpression> {
+function commandParts(parsed: ParsedModule, run?: ObjectExpression): Set<ObjectExpression> {
   const held = new Set<ObjectExpression>();
   const names = new Set<string>();
   const pending: Expression[] = [];
@@ -583,6 +589,9 @@ function commandParts(parsed: ParsedModule): Set<ObjectExpression> {
   });
 
   const exported = new Set(exportedLiterals(parsed));
+  if (run) {
+    exported.add(run);
+  }
   // what a call in the default export is handed may be what the app runs,
   // though nothing says which argument is
   const value = exportedAs(parsed, 'default');
@@ -682,7 +691,14 @@ export function soleSchemaWith(
   key: string,
   followed: { readonly ambiguous?: true; readonly export?: string } = {}
 ): { schema: ObjectExpression | undefined; schemas: ObjectExpression[] } {
-  const schemas = schemasWith(parsed, key);
+  // the export followed here, where one was, or the default export the built app
+  // would read
+  const name =
+    followed.export ?? (exportedAs(parsed, 'default') === undefined ? undefined : 'default');
+  const literal =
+    followed.ambiguous || name === undefined ? undefined : exportedLiteral(parsed, name);
+
+  const schemas = schemasWith(parsed, key, literal);
   if (schemas.length < 2) {
     return { schema: schemas[0], schemas };
   }
@@ -691,18 +707,21 @@ export function soleSchemaWith(
     return { schema: undefined, schemas };
   }
 
-  // the export followed here, where one was, or the default export the built app
-  // would read
-  const name =
-    followed.export ?? (exportedAs(parsed, 'default') === undefined ? undefined : 'default');
+  // the app's own literal is known and visibly declares none, so the others are
+  // not its schema, however many there are
+  if (literal && !schemas.includes(literal) && declaresNone(parsed, literal, key)) {
+    return { schema: undefined, schemas: [] };
+  }
+
   let run: ObjectExpression[];
   if (name !== undefined && name !== 'default') {
-    const literal = exportedLiteral(parsed, name);
     run = schemas.filter((schema) => schema === literal);
   } else {
-    run = schemas.filter((schema) => exportedLiterals(parsed).includes(schema));
+    run = schemas.filter(
+      (schema) => schema === literal || exportedLiterals(parsed).includes(schema)
+    );
     // another literal exported beside an export nothing can read is not the app's
-    if (name === 'default' && run[0] !== exportedLiteral(parsed, name)) {
+    if (name === 'default' && run[0] !== literal) {
       run = [];
     }
   }
@@ -742,16 +761,35 @@ function exportedAs(parsed: ParsedModule, name: string): Expression | undefined 
   }
 }
 
-/** The object literal behind an export, where it can be told. */
+/** Whether nothing in a literal, spread or computed, may carry `key`. */
+function declaresNone(parsed: ParsedModule, literal: ObjectExpression, key: string): boolean {
+  const lacks = lacksResolver(parsed);
+  return !flatten(literal, sealedResolver(parsed)).some((member) => mayCarry(member, key, lacks));
+}
+
+/**
+ * The object literal behind an export, where it can be told: through consts that
+ * name one another, and one-argument calls over them.
+ */
 function exportedLiteral(parsed: ParsedModule, name: string): ObjectExpression | undefined {
-  const value = exportedAs(parsed, name);
-  if (!value) {
-    return undefined;
+  const seen = new Set<string>();
+  let value = exportedAs(parsed, name);
+  while (value) {
+    const literal = literalOf(value, true);
+    if (literal) {
+      return literal;
+    }
+
+    let inner = unwrapShallow(value);
+    if (inner.type === 'CallExpression' && inner.arguments.length === 1) {
+      inner = unwrapShallow(inner.arguments[0] as Expression);
+    }
+    if (inner.type !== 'Identifier' || seen.has(inner.name)) {
+      return undefined;
+    }
+    seen.add(inner.name);
+    value = initOf(parsed, inner.name);
   }
-  const inner = unwrapShallow(value);
-  return inner.type === 'Identifier'
-    ? bindingObject(parsed, inner.name, true)
-    : literalOf(value, true);
 }
 
 /**

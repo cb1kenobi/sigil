@@ -1403,7 +1403,10 @@ makes it testable with a fixture directory and no bundler at all.
   exactly one, the default where there is a default export. So what this file
   says elsewhere of two literals holds only where an export does not choose, and
   two exported literals are still two. Where it cannot choose, the command tree
-  is an **error** (it was a warning, which built an app with no commands); the catalogs still warn. The catalog check keeps the files of the literals it
+  is an **error** (it was a warning, which built an app with no commands); the catalogs still warn. The literal behind the export the app runs, through
+  consts that name one another, is never left out, however a map names it; and
+  where that literal visibly declares no `key` and two others do, the app
+  declares none rather than two. The catalog check keeps the files of the literals it
   did not choose, for the clean guard.
 
   **Two schemas mean neither for the catalogs as for the commands, and a getter of
