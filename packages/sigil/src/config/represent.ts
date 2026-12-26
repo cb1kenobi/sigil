@@ -231,8 +231,9 @@ export function resolveToJson(value: unknown, path: string, opts: ResolveOptions
       try {
         said = json ? toJSON.call(value, key) : toJSON.call(value);
       } catch (e: unknown) {
-        // answers nested until the stack ran out, rather than a method that threw
-        if (inside.depth > 1 && isStackOverflow(e)) {
+        // the stack ran out, however much of it was this method's: a value or a
+        // chain of answers that deep is what the caller has to hear of
+        if (isStackOverflow(e)) {
           throw e;
         }
         throw new Refusal(

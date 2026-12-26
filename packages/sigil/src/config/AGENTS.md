@@ -799,6 +799,10 @@ without destroying it is SIG-154's.
   it for `set()` where the check itself runs out. The write recurses further than
   the check, so there are depths `set()` takes and `save()` refuses. The message
   from a write says the value or what the file holds, since a render walks both.
+  A stack overflow out of a `toJSON` call is this refusal too, at any depth: the
+  method can be what the stack ran out in, a few thousand levels down a plain
+  value, where it was reported as throwing at a path thousands of segments long.
+  A method that recurses for ever by itself reads the same way.
   The `config` entry's ceiling in `dist.test.ts` rose from 48 to 64 KiB for
   `resolveToJson()`, 48,148 B to 50,397 B. Only V8's and JavaScriptCore's own message counts, so no
   other `RangeError` is renamed. `Config`'s own copies of a value and of what a

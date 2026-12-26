@@ -1947,6 +1947,15 @@ describe('a value nested too deeply to walk (SIG-1520)', () => {
   it.each([
     ['a value', deep],
     ['endless toJSON answers', endless],
+    // the stack can run out inside a `toJSON` with no answer around it, and
+    // that was reported as the method throwing
+    [
+      'a stack overflow in the first toJSON',
+      () => {
+        const dive = (): number => dive() + 1;
+        return { toJSON: dive };
+      },
+    ],
   ])('should name the file and leave it as it was, for %s', async (_, make) => {
     const path = file('d.json', '{"a": 1}\n');
     const refusal = `Cannot write ${path}: the value, or what the file holds, is nested too deeply`;
