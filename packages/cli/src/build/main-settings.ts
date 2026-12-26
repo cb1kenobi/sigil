@@ -51,7 +51,14 @@
  * did before this existed.
  */
 
-import { calleeName, importBindings, reachable, unwrap, type ImportBindings } from './bindings.ts';
+import {
+  calleeName,
+  constInit,
+  importBindings,
+  reachable,
+  unwrap,
+  type ImportBindings,
+} from './bindings.ts';
 import type { Diagnostic } from './diagnostic.ts';
 import { EXTENSIONS, isFile, RUNTIME, type DiscoveredApp } from './discover.ts';
 import { defaultObject } from './extract.ts';
@@ -68,7 +75,7 @@ import { walk } from './walk.ts';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { ObjectExpression, SpreadElement } from 'oxc-parser';
+import type { Expression, Node, ObjectExpression, SpreadElement } from 'oxc-parser';
 
 /** Where a `main()` call passes settings. */
 export interface MainSettingsCall {
@@ -312,6 +319,87 @@ export function mentions(parsed: ParsedModule, name: string): number {
   });
 
   return count;
+}
+
+/**
+ * Whether the module may write to what a name holds: a member of it is
+ * assigned, updated, deleted or destructured into, it is added to as a list, it
+ * is given another name that is not a `const` or that the module may write to in
+ * turn, or it is handed to a function that is not one of `Object`'s readers.
+ *
+ * @param parsed - The module.
+ * @param name - The name.
+ * @param seen - The names already asked about, which other names lead back to.
+ * @returns Whether it may.
+ */
+export function mayWriteTo(
+  parsed: ParsedModule,
+  name: string,
+  seen: Set<string> = new Set()
+): boolean {
+  seen.add(name);
+  const is = (node: Node | null | undefined): boolean => {
+    const bare = node ? unwrapShallow(node as Expression) : undefined;
+    return bare?.type === 'Identifier' && bare.name === name;
+  };
+  // a member of it, however deep
+  const holds = (node: Node): boolean => {
+    const bare = unwrapShallow(node as Expression);
+    return bare.type === 'MemberExpression' && (is(bare.object) || holds(bare.object));
+  };
+  const targets = (target: Node): boolean => {
+    let found = false;
+    walk(target, (node) => {
+      found ||= node.type === 'MemberExpression' && holds(node);
+      return !found;
+    });
+    return found;
+  };
+  let found = false;
+
+  walk(parsed.program, (node) => {
+    if (node.type === 'AssignmentExpression') {
+      found ||= targets(node.left);
+    } else if (node.type === 'ForOfStatement' || node.type === 'ForInStatement') {
+      found ||= targets(node.left);
+    } else if (node.type === 'UpdateExpression') {
+      found ||= holds(node.argument);
+    } else if (node.type === 'UnaryExpression' && node.operator === 'delete') {
+      found ||= holds(node.argument);
+    } else if (node.type === 'VariableDeclarator') {
+      // another `const` of it is another name for it, so what is done to that one
+      // is what counts
+      if (is(node.init)) {
+        const { id } = node;
+        found ||=
+          id.type !== 'Identifier' ||
+          constInit(parsed, id.name) !== node.init ||
+          (!seen.has(id.name) && mayWriteTo(parsed, id.name, seen));
+      }
+    } else if (node.type === 'CallExpression') {
+      const { callee } = node;
+      const [first] = node.arguments;
+      const method =
+        callee.type === 'MemberExpression' && callee.property.type === 'Identifier'
+          ? callee.property.name
+          : '';
+      // `Object.assign(m.a, ...)` writes to a member handed to it
+      const assigns = /^(assign|defineProperties|defineProperty|set)$/.test(method);
+      const reads =
+        callee.type === 'MemberExpression' &&
+        callee.object.type === 'Identifier' &&
+        callee.object.name === 'Object' &&
+        /^(entries|freeze|hasOwn|keys|values)$/.test(method);
+      found ||=
+        (/^(fill|push|splice|unshift)$/.test(method) && holds(callee)) ||
+        (assigns && first !== undefined && first.type !== 'SpreadElement' && holds(first)) ||
+        (!reads &&
+          node.arguments.some((argument) => argument.type !== 'SpreadElement' && is(argument)));
+    }
+    return !found;
+  });
+
+  return found;
 }
 
 /**

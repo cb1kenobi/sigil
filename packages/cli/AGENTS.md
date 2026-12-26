@@ -630,17 +630,29 @@ makes it testable with a fixture directory and no bundler at all.
   them. A computed string naming a walked module in an `index` is warned of
   though the built app skips it. A path built from `import.meta` is warned of too: in a built app
   that is the chunk's directory, so it fails the same way. Nothing folds a
-  constant concatenation, so there is no error for one. A `const` holding a
-  list or a map of paths is not followed.
+  constant concatenation, so there is no error for one. A map or a list
+  held in a `const` of the module is followed and judged as the inline one, a
+  list's spread of one included (SIG-1529); a map or a list the module also
+  writes to (a member assigned, a `push()`, `Object.assign()`) is warned of as
+  computed as well, and a read of it is not. Another `const` name for it is no
+  write; that name's writes are what count. A condition or a `||`/`??`, whether
+  it is the whole `commands`, an entry, a spread or a `const`, is judged branch
+  by branch, and the left of `&&` brings nothing. A spread into a map or a list that
+  cannot be followed is warned of too. A `commands`
+  that is none of a literal, a followable `const` or a string -- an import, a
+  call, a member -- may hold any path and is warned of too. An entry of a map or
+  a list that is one of those is still passed over, since it may be a command.
 
-- **`passthrough` beside `commands` across a placeholder and its module is an
-  error (SIG-1516).** The runtime merges the two, the module winning where it
+- **`passthrough` beside `args`, `options`, `commands` or `format` across a
+  placeholder and its module is an error (SIG-1516, SIG-1530).** The runtime merges the two, the module winning where it
   declares either, and refuses the pair; a built app could only report a crash.
   `refusePassthroughConflict()` in `tree.ts` follows that merge for every module
   the build reads, a `load`'s included, and a pair on the placeholder alone is
-  said of the placeholder. A value it cannot read says nothing: a `commands`
-  counts only where `declaresValue()` sees it is not `undefined`. `args`,
-  `options` and `format` beside `passthrough` are not asked.
+  said of the placeholder. A value it cannot read says nothing: a key
+  counts only where `declaresValue()` sees it is not `undefined`. The keys are
+  the runtime's `PASSTHROUGH_CONFLICTS`, and arguments written into a
+  placeholder's name are `args`. A key that is an error is not also warned of
+  as left out of a built app (SIG-320).
 
 - **The build reads a routed directory's `commands.json` through the runtime's
   reader and bakes it.** SIG-324. `readRoutes()` reads the file out of the

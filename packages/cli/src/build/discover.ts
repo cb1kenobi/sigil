@@ -101,7 +101,9 @@ import {
   type PackageRoute,
   packageRouteName,
   parseName,
+  PASSTHROUGH_CONFLICTS,
   passthroughConflictMessage,
+  passthroughInlineMessage,
   readDirectory,
   readPackage,
   routeErrorPath,
@@ -1257,7 +1259,12 @@ function readCommand(
     // ...or a directory, which the runtime walks, whatever a file beside it is
     // called (SIG-1487)
     const dir = isAbsolute(asPath) ? asPath : resolve(from, asPath);
-    const walked = keyedDirectory(name, dir, asPath, { at: value, diagnostics, parsed });
+    const walked = keyedDirectory(name, dir, asPath, {
+      at: value,
+      beside: { declares: new Set(namesArgs(name) ? (['args'] as const) : []) },
+      diagnostics,
+      parsed,
+    });
     if (walked) {
       return walked;
     }
@@ -1283,7 +1290,10 @@ function readCommand(
         false,
         routedByPlaceholder(asPath, module, name),
         commandName(name).name,
-        { name: commandName(name).name }
+        {
+          declares: new Set(namesArgs(name) ? (['args'] as const) : []),
+          name: commandName(name).name,
+        }
       ),
       name,
     };
@@ -1317,8 +1327,6 @@ function readCommand(
   const own = placeholderFacts(object, parsed, diagnostics, named);
   const routing = placeholderRouting(object, parsed, diagnostics, named);
   const passthrough = placeholderPassthrough(object, parsed, diagnostics, named);
-  warnUnbaked(object, parsed, diagnostics, named);
-
   // what the *placeholder* declares is what help shows before the module loads,
   // so a `desc` here -- readable or not -- is the answer to every question the
   // module's own readability could have raised, which is why it silences them.
@@ -1329,15 +1337,55 @@ function readCommand(
   // the runtime refuses the pair as the schema's own when the schema is built,
   // whatever the module says
   const subcommands = nested?.kind === 'init' && declaresValue(parsed, nested.value);
-  const contradicts = passthrough === true && subcommands;
+  const declares = new Set(
+    PASSTHROUGH_CONFLICTS.filter((key) => {
+      if (key === 'commands') {
+        return subcommands;
+      }
+      const spelling = spellingIn(parsed, object, key);
+      const spelled = spelling.replaced ? undefined : spelling.declared;
+      return spelled?.kind === 'init' && declaresValue(parsed, spelled.value as Expression);
+    })
+  );
+  // arguments written into the name, `'db <x>'`, are `args` to a module's
+  // `passthrough` and have words of their own beside the object's
+  const inline = namesArgs(named);
+  // where what a built app leaves out is said, once it is known what of it is
+  // refused
+  const mark = diagnostics.length;
+  const contradicts = passthrough === true && (declares.size > 0 || inline);
   if (contradicts) {
-    diagnostics.push({
-      ...locate(parsed, value.start),
-      message: passthroughConflictMessage('commands', commandName(named).name),
-      severity: 'error',
-    });
+    for (const key of declares) {
+      diagnostics.push({
+        ...locate(parsed, value.start),
+        message: passthroughConflictMessage(key, commandName(named).name),
+        severity: 'error',
+      });
+    }
+    if (inline && !declares.has('args')) {
+      diagnostics.push({
+        ...locate(parsed, value.start),
+        message: passthroughInlineMessage(commandName(named).name),
+        severity: 'error',
+      });
+    }
+  } else if (inline) {
+    declares.add('args');
   }
-  const beside: Placeholder = contradicts ? {} : { commands: subcommands, passthrough };
+  // one refused beside `passthrough` is not also one a built app leaves out
+  const settle = (command: ResolvedCommand) => {
+    const refused = new Set(
+      PASSTHROUGH_CONFLICTS.filter((key) => {
+        const message = passthroughConflictMessage(key, commandName(named).name);
+        return diagnostics.slice(mark).some((each) => each.message === message);
+      })
+    );
+    const unbaked: Diagnostic[] = [];
+    warnUnbaked(object, parsed, unbaked, named, refused);
+    diagnostics.splice(mark, 0, ...unbaked);
+    return command;
+  };
+  const beside: Placeholder = contradicts ? {} : { declares, passthrough };
 
   // a `path` is relative whether or not it says `./`, and one naming a
   // directory is that directory, or its package's entry, as the runtime reads
@@ -1353,7 +1401,7 @@ function readCommand(
         message: `the "${escapeControls(name)}" command is a package the app cannot load: ${escapeControls(oneLine(err))}`,
         severity: 'error',
       });
-      return { commands: [], kind: 'inline', name: named };
+      return settle({ commands: [], kind: 'inline', name: named });
     }
 
     if (!pkg) {
@@ -1377,14 +1425,16 @@ function readCommand(
             routing.feature
           ),
       })!;
-      return besideDirectory(walked, commands, own, {
-        at: value,
-        contradicts,
-        diagnostics,
-        parsed,
-        passthrough,
-        routing,
-      });
+      return settle(
+        besideDirectory(walked, commands, own, {
+          at: value,
+          contradicts,
+          diagnostics,
+          parsed,
+          passthrough,
+          routing,
+        })
+      );
     }
   }
 
@@ -1429,14 +1479,15 @@ function readCommand(
   // `desc` is used: the module's key is printed as a thunk over the tag, as the
   // string-path spelling above already does by spreading the facts
   const desc = own.declaresDesc ? own : facts;
+  const commands = nested
+    ? objectLiteral(nested.value)
+      ? readInline(objectLiteral(nested.value)!, from, parsed, diagnostics)
+      : []
+    : [];
 
-  return {
+  return settle({
     ...routing,
-    commands: nested
-      ? objectLiteral(nested.value)
-        ? readInline(objectLiteral(nested.value)!, from, parsed, diagnostics)
-        : []
-      : [],
+    commands,
     desc: desc.desc,
     ...(desc.descTranslated ? { descTranslated: true } : {}),
     hidden: own.declaresHidden ? own.hidden : facts.hidden,
@@ -1445,7 +1496,21 @@ function readCommand(
     module: facts.module,
     name: named,
     ...(passthrough !== undefined ? { passthrough } : {}),
-  };
+  });
+}
+
+/**
+ * Whether a name string writes arguments into itself, as `'db <x>'` does.
+ *
+ * @param nameString - The name string.
+ * @returns Whether it does, and `false` for one the runtime cannot parse.
+ */
+function namesArgs(nameString: string): boolean {
+  try {
+    return parseName(nameString).args.length > 0;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -2716,12 +2781,14 @@ const NAME_UNREADABLE =
  * @param parsed - The module, for positions.
  * @param diagnostics - Where to report.
  * @param nameString - The name string it is registered under, for the message.
+ * @param refused - The keys already an error beside `passthrough`.
  */
 function warnUnbaked(
   object: ObjectExpression,
   parsed: ParsedModule,
   diagnostics: Diagnostic[],
-  nameString: string
+  nameString: string,
+  refused: ReadonlySet<string>
 ): void {
   const { name } = commandName(nameString);
 
@@ -2759,7 +2826,7 @@ function warnUnbaked(
   });
 
   for (const { at, key, value, written } of members) {
-    if (key === undefined || key === '__proto__') {
+    if (key === undefined || key === '__proto__' || refused.has(key)) {
       continue;
     }
 
