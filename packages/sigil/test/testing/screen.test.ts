@@ -235,8 +235,8 @@ describe('the screen model as it was', () => {
     const screen = new Screen(5, 2);
 
     // `\r\n` rather than `\n`: a bare newline moves down and does not return to
-    // column zero, because ONLCR is off in raw mode -- which is the strict reading
-    // a terminal in raw mode gives, and the reason a backend writes CRLF
+    // column zero on a terminal with ONLCR off -- which is the strict reading,
+    // and the reason a backend writes CRLF
     screen.write('one\r\ntwo\r\nthree');
 
     expect(screen.written).toEqual(['one', 'two', 'three']);

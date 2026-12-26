@@ -252,7 +252,9 @@ becomes a directory or a file, for `readExtension()` and `inspectExtension()` al
 
 SIG-999 left both out, and an app installed with Yarn PnP -- which has no `node_modules` --
 could not name a dependency as an extension. `findPackage()` in `manifest.ts` now asks, in
-`require()`'s order: Yarn, the `node_modules` walk, `NODE_PATH`.
+`require()`'s order: Yarn, the `node_modules` walk, `NODE_PATH`. `sigil add` finds
+a registry package by it too (SIG-1528), through `internal/toolchain`, and passes
+`what` so that the message for an unreadable directory says "registry".
 
 - **Yarn is asked through `pnpapi`, and nothing of Yarn is depended on.** The gate is
   `process.versions.pnp`, which Yarn's runtime sets and nothing else does, so a run without
@@ -786,8 +788,7 @@ loader resolves relative today.
   leads to and never beside a default that wins. `schemaModule()` is still `findSchema().file`, and
   unchanged for the passes that ask only where the schema is: two exports of one file handed to
   `main()` are still that file, marked `ambiguous`, and the reader reads none of them. A numeric key is its string in a spread too (`...(on ? { 1: x } : {})`):
-  `carries()` and `lacksKey()` ask `spelledKey()`, which is `propertyKey()` and a number, and
-  `propertyKey()` is unchanged for everything else that asks it. What is still not read is a schema
+  `propertyKey()` reads a numeric key as that string for every reader (SIG-1510). What is still not read is a schema
   written in the entry's own `main()` call and exported by nothing, or a local `const` of one --
   a build refuses that entry, and `check` reads it as it always did, by reading nothing.
   `['__proto__']` is read as the prototype setter, which errs silent.
@@ -1038,8 +1039,8 @@ bundled. A built command module is a chunk with no directory, so it fails where 
   that was followed), `test/build/schema-module.test.ts` (`findSchema().export`),
   `test/build/bundled-extensions.test.ts` (the plan, the generated wrapper evaluated on its own) and
   `test/extension-bundled.test.ts`, which builds a host whose command and an inline command of its
-  mount an extension, **deletes it**, and runs the built app. Sabotaged by taking `spelledKey()` out
-  of `carries()` (six cases) and of `lacksKey()` (one), the followed export out of the reader (two),
+  mount an extension, **deletes it**, and runs the built app. Sabotaged by taking a numeric key's
+  reading out of `carries()` (six cases) and of `lacksKey()` (one), the followed export out of the reader (two),
   the file and the position out of `settledKey()` (one), `baseDir: dirname(parsed.file)` out of a
   command's map (six), `loaded` out of the reader (two), the `load` wrap out of the printed tree (two), the walk of the inline
   commands out of `bundleSite()` (two), the command modules out of `planExtensions()` in `bundle()`

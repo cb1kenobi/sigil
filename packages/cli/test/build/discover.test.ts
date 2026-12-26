@@ -45,6 +45,113 @@ async function withSchema<T>(
   }
 }
 
+describe('a spread after a command the build could not read said nothing of replacing it (SIG-1491)', () => {
+  it('should fail each spread that may carry commands it cannot read', async () => {
+    const source = [
+      "const more = () => ({ build: './commands/a.js' });",
+      'export default {',
+      '  baseDir: import.meta.dirname,',
+      "  commands: { ...more(), build: './commands/a.js', ...more() },",
+      '};',
+      '',
+    ].join('\n');
+
+    await withSchema(source, (dir) => {
+      const { diagnostics } = readAppCommands(discoverApp(dir));
+      const unseen =
+        '"commands" spreads another object the build cannot read, so a built app would not have it';
+      expect(diagnostics.map((d) => [d.severity, d.message])).toStrictEqual([
+        ['error', unseen],
+        ['error', unseen],
+      ]);
+    });
+  });
+
+  // what a spread declares is in the app, so what fails it fails the build (SIG-1535)
+  it.each([
+    ['carries', '...{ late: { path: name() } }'],
+    ['of a missing module carries', "...{ late: './commands/gone.js' }"],
+    ['of a module that does not parse carries', "...{ late: './commands/a.js' }"],
+  ])('should fail a command a spread %s', async (what, entry) => {
+    const source = [
+      "const name = () => './commands/a.js';",
+      `export default { baseDir: import.meta.dirname, commands: { ${entry} } };`,
+      '',
+    ].join('\n');
+    const module = what.includes('parse') ? 'export default {' : undefined;
+
+    await withSchema(
+      source,
+      (dir) => {
+        const { diagnostics } = readAppCommands(discoverApp(dir));
+        expect(diagnostics.map((d) => d.severity)).toContain('error');
+        expect(diagnostics.map((d) => d.message).join()).not.toContain('leaves it out');
+      },
+      module
+    );
+  });
+
+  it.each([
+    ['a computed key declares', "['late']: { path: name() }"],
+    ['a computed key gives a computed value', "['late']: name()"],
+    ['a spread gives a computed value', '...{ late: name() }'],
+  ])('should leave out, without failing the build, a command %s', async (_what, entry) => {
+    const source = [
+      "const name = () => './commands/a.js';",
+      `export default { baseDir: import.meta.dirname, commands: { ${entry} } };`,
+      '',
+    ].join('\n');
+
+    await withSchema(source, (dir) => {
+      const { commands, diagnostics } = readAppCommands(discoverApp(dir));
+      expect(commands).toMatchObject({ commands: [] });
+      expect(diagnostics.map((d) => d.severity)).not.toContain('error');
+      expect(diagnostics.at(-1)?.message).toBe(
+        'the "late" command cannot be read, so the built app leaves it out altogether'
+      );
+    });
+  });
+
+  it.each(['7', '7n', '[7]'])(
+    'should leave out, without failing the build, an unreadable command under the key %s (SIG-1510)',
+    async (key) => {
+      const source = [
+        "const name = () => './commands/a.js';",
+        `export default { baseDir: import.meta.dirname, commands: { ${key}: { path: name() } } };`,
+        '',
+      ].join('\n');
+
+      await withSchema(source, (dir) => {
+        const { commands, diagnostics } = readAppCommands(discoverApp(dir));
+        expect(commands).toMatchObject({ commands: [] });
+        expect(diagnostics.map((d) => d.severity)).not.toContain('error');
+        expect(diagnostics.at(-1)?.message).toBe(
+          'the "7" command cannot be read, so the built app leaves it out altogether'
+        );
+      });
+    }
+  );
+
+  it('should not read a const spread into commands that something else spreads too', async () => {
+    // a spread is a shallow copy, so writing the copy writes the command
+    const source = [
+      "const more = { late: { path: './commands/a.js' } };",
+      'const copy = { ...more };',
+      "copy.late.path = './commands/b.js';",
+      'export default { baseDir: import.meta.dirname, commands: { ...more } };',
+      '',
+    ].join('\n');
+
+    await withSchema(source, (dir) => {
+      const { commands, diagnostics } = readAppCommands(discoverApp(dir));
+      expect(commands).toMatchObject({ commands: [] });
+      expect(diagnostics.map((d) => d.message)).toStrictEqual([
+        '"commands" spreads another object the build cannot read, so a built app would not have it',
+      ]);
+    });
+  });
+});
+
 /**
  * The one refusal a placeholder gets for a spread that may carry its `name`,
  * `path` or `load` (SIG-433, SIG-434), left out of a test about another key.
@@ -644,9 +751,18 @@ export default {
           '!quiet': undefined,
         });
 
+        // a numeric key is a name a build does not carry either (SIG-1510)
+        const unbaked = (command: string, key: string) => [
+          'warning',
+          `the "${command}" command declares "${key}" in the schema, which \`sigil build\` does not carry into a built app (SIG-320); it applies when the app runs from source and not after a build`,
+        ];
         expect(diagnostics.map((d) => [d.severity, d.message])).toStrictEqual([
           ['error', runtime.nulled],
+          unbaked('keyed', '1'),
+          unbaked('keyed', '1'),
+          unbaked('second', '0'),
           ['error', runtime.zero],
+          unbaked('zero', '0'),
         ]);
         for (const name of ['array', 'string', 'keyed']) {
           expect(at(list, name).desc, name).toBe('Build the app');

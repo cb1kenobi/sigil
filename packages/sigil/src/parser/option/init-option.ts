@@ -1,5 +1,6 @@
 import { Internal, InternalOption, InternalState, Option } from '../../types.js';
 import { assertSectionTitle } from '../../util/assert-label.js';
+import { assertProducibleChoices } from '../../util/assert-producible.js';
 import { camelCase } from '../../util/camel-case.js';
 import { copyDeclaration } from '../../util/copy-declaration.js';
 import { diagnostic } from '../../util/diagnostic.js';
@@ -329,6 +330,8 @@ export function initOptionSync(
   }
 
   const label = long[Symbol.iterator]().next().value || short[Symbol.iterator]().next().value;
+
+  assertProducibleChoices(opt, `option ${label}`);
 
   // the option is a plain object: `choices`, `default`, `multiple`,
   // `required`, `transform`, and `type` are read on every parse, so changing

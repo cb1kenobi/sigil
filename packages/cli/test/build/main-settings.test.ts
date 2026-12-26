@@ -142,6 +142,15 @@ describe('settings passed to main()', () => {
       expect(found(`${RUNTIME}main({ schema, settings: {} });`)).toEqual([]);
     });
 
+    it('should read the last of `settings` written twice (SIG-1473)', () => {
+      expect(found(`${RUNTIME}main({ settings: { assertCwd: false }, settings: {} });`)).toEqual(
+        []
+      );
+      expect(found(`${RUNTIME}main({ settings: {}, settings: { assertCwd: false } });`)).toEqual([
+        '2:22',
+      ]);
+    });
+
     it('should say nothing about a method called settings', () => {
       expect(found(`${RUNTIME}main({ settings() { return {}; } });`)).toEqual([]);
     });

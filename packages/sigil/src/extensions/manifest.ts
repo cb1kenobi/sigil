@@ -349,9 +349,15 @@ function realDirectory(dir: string): string {
  * package's own dependencies are looked for where a package manager that links put them.
  *
  * `why` is what Yarn said when it refused the name, for the message that says nothing was found.
+ * `what` is what the package is being looked for as, for the message that says one cannot be
+ * read: `sigil add` finds a registry package by this walk too (SIG-1528).
  */
-function findPackage(name: string, from: string): { found?: string; why?: string } {
-  const pnp = findThroughPnp(name, from);
+export function findPackage(
+  name: string,
+  from: string,
+  what = 'extension'
+): { found?: string; why?: string } {
+  const pnp = findThroughPnp(name, from, what);
   if (pnp.found !== undefined) {
     return pnp;
   }
@@ -360,7 +366,7 @@ function findPackage(name: string, from: string): { found?: string; why?: string
     // Windows compares the segment without regard to case, as it does every name
     const segment = process.platform === 'win32' ? basename(dir).toLowerCase() : basename(dir);
     if (segment !== 'node_modules') {
-      const found = packageIn(join(dir, 'node_modules'), name);
+      const found = packageIn(join(dir, 'node_modules'), name, what);
       if (found !== undefined) {
         return { found };
       }
@@ -373,7 +379,7 @@ function findPackage(name: string, from: string): { found?: string; why?: string
 
   // `require()` reads it after the walk, and a relative entry is the working directory's
   for (const entry of (process.env['NODE_PATH'] ?? '').split(delimiter)) {
-    const found = entry === '' ? undefined : packageIn(resolve(entry), name);
+    const found = entry === '' ? undefined : packageIn(resolve(entry), name, what);
     if (found !== undefined) {
       return { found };
     }
@@ -387,12 +393,12 @@ function findPackage(name: string, from: string): { found?: string; why?: string
  * here": an entry that is there and cannot be read is an error, where going on to the next
  * place would mount a different package and say nothing.
  */
-function packageIn(modules: string, name: string): string | undefined {
-  return directoryAt(join(modules, ...name.split('/')), name);
+function packageIn(modules: string, name: string, what: string): string | undefined {
+  return directoryAt(join(modules, ...name.split('/')), name, what);
 }
 
 /** `candidate` as a real path if it is a directory, by the rule of {@link packageIn}. */
-function directoryAt(candidate: string, name: string): string | undefined {
+function directoryAt(candidate: string, name: string, what: string): string | undefined {
   try {
     if (statSync(candidate).isDirectory()) {
       return realpathSync(candidate);
@@ -401,7 +407,7 @@ function directoryAt(candidate: string, name: string): string | undefined {
     const code = (cause as NodeJS.ErrnoException).code;
     if (code !== 'ENOENT' && code !== 'ENOTDIR') {
       throw new ExtensionError(
-        `The extension "${escapeControls(name)}" is in ${escapeControls(candidate)}, which cannot be read: ${escapeControls(errorMessage(cause))}`,
+        `The ${what} "${escapeControls(name)}" is in ${escapeControls(candidate)}, which cannot be read: ${escapeControls(errorMessage(cause))}`,
         { cause }
       );
     }
@@ -421,7 +427,11 @@ function directoryAt(candidate: string, name: string): string | undefined {
  * for -- is a name not found here, with Yarn's own words kept for the message; the walk
  * still runs, so a project whose `.pnp.cjs` does not cover `from` loses nothing it had.
  */
-function findThroughPnp(name: string, from: string): { found?: string; why?: string } {
+function findThroughPnp(
+  name: string,
+  from: string,
+  what: string
+): { found?: string; why?: string } {
   if (!process.versions['pnp']) {
     return {};
   }
@@ -449,7 +459,7 @@ function findThroughPnp(name: string, from: string): { found?: string; why?: str
 
   // what Yarn names is read by the rule the walk follows, so an entry that is there and cannot
   // be read stops the lookup, and a file (Yarn answers a main file outside the tree) is not one
-  return typeof location === 'string' ? { found: directoryAt(resolve(location), name) } : {};
+  return typeof location === 'string' ? { found: directoryAt(resolve(location), name, what) } : {};
 }
 
 function inspect(path: string, shown: string): ExtensionProgram {
