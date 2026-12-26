@@ -79,6 +79,20 @@ async function mount(
 }
 
 describe('TerminalView', () => {
+  it('should tell the child its size when an emulator listener throws from the resize (SIG-1518)', async () => {
+    const m = await mount();
+    const stop = m.vt.on('change', () => {
+      throw new Error('boom');
+    });
+    const self = { content: { x: 0, y: 0, width: 7, height: 2 } } as unknown as Element;
+
+    expect(() => m.element.onResize?.(self)).toThrow('boom');
+    stop();
+
+    expect(m.sizes.at(-1)).toEqual({ cols: 7, rows: 2 });
+    expect([m.vt.cols, m.vt.rows]).toEqual([7, 2]);
+  });
+
   it('should draw what the emulator holds, and follow what is written after', async () => {
     const m = await mount();
     await m.write('hello\r\nworld');

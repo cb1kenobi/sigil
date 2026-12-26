@@ -549,6 +549,17 @@ makes it testable with a fixture directory and no bundler at all.
   schema as written. This is about a key's string value: a `path` property is
   imported as a file.
 
+- **A relative path in an `index` module's `commands` is refused (SIG-1488).**
+  From source it is relative to the module, and a built app has no file for it,
+  so it crashed there while the build said nothing. `refuseIndexPaths()` in
+  `tree.ts` reports the file and line, for a string, a list entry, a map value, an inline command's `path` and a nested
+  command's `commands`. A string or list entry of the module's own `commands`
+  naming a module the walk found is left alone, since a built app skips it
+  (SIG-1460). Left alone too are an absolute path, and what is computed, which
+  is not read. A module's `baseDir` excuses nothing: a walked `index` does not
+  read it from source. Bundling was the other choice and needs the export
+  rewritten at run time.
+
 - **The build reads a routed directory's `commands.json` through the runtime's
   reader and bakes it.** SIG-324. `readRoutes()` reads the file out of the
   listing it already has and applies each entry to its route, so `tree.ts`
@@ -1685,9 +1696,14 @@ makes it testable with a fixture directory and no bundler at all.
   built `a` where source runs `b`, and `{ 7: a }` was left out. `propertyKey()`
   says so for every reader, so there is no second reading of a number. A command
   under a numeric key that cannot be read is left out with warnings, as under a
-  computed key, since the build used to leave it out. The baked tree is keyed by
-  the command's name, so where the name is the key, integer keys register first
-  in both. A placeholder `name` over an integer-like key can still reorder them. A template literal value with no
+  computed key, since the build used to leave it out. The build registers in the
+  order source does (SIG-1517): `readInline()` lists an inline map in the order
+  JavaScript lists its keys, integer keys first, and `printCommands()` prints an
+  array of declarations with a `name` each, instead of an object keyed by name,
+  only where that object would list them in another order -- a command named `7`
+  under the key `seven`, or a routed `7.js` after a `+a.js` -- or where two
+  commands of a level share a name, of which an object keeps one. Who keeps a
+  shared alias is that order. A template literal value with no
   substitutions is read for the same reason: it is a string somebody wrote. A
   non-boolean `hidden` is refused rather than read as truthy, because the runtime
   throws on one rather than coercing it: reading `hidden: 1` as `true` would bake
@@ -7627,10 +7643,25 @@ a linked directory must not fail one. The directory worked out where no
 `src/components` as the link: `add` refuses it, and `check` **warns**, because
 no value in a file is wrong and an app may share its components that way and
 never run `add`. A workspace that shares components with a
-sibling package, by path or by link, passes `--dir`. Not covered: a link below
-the components directory, or a destination file that is a link, is written
-through; the copy itself asks no real path. A dangling link at a destination
-file needs no `--force` either, since `existsSync()` reads it as no file there.
+sibling package, by path or by link, passes `--dir`.
+
+**A file is not written through a link that leaves (SIG-1514).** A copy follows
+a link at its destination, so a dangling `components/spinner.ts` pointing
+beside the app was created there with no `--force`, and `--force` wrote
+through a live one. `planAdd()` asks where each file would land --
+`realPathOf()` for a link at the file, dangling or a chain of them, then
+`landsAt()` for the folders, those below the components directory included --
+and refuses one outside the app, naming the link. It suggests `--dir` only
+where the components directory itself leads out, since for a link below it the
+file would be refused again or land a folder too deep. A typed `--dir` may be outside the app, so a
+file may land inside it too; a directory worked out or read from `sigil.json`
+may not add to that. `--force` changes nothing: it
+says a file may be replaced, not where. A link that stays inside is written
+through, as before. It is asked while planning, so a refusal, or a link loop's
+`ELOOP`, leaves no file of the plan written. Not covered: a link made between
+the plan and the copy, which the question before writing leaves time for, and a
+hard link. A write that fails for its own reason can still leave the earlier
+files, a link to a folder that is not there among them.
 
 ### `sigil package`: a binary, and which runtime is inside it
 
