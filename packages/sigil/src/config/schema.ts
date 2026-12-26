@@ -1,4 +1,5 @@
 import { __ } from '../i18n/index.js';
+import { assertProducibleChoices } from '../util/assert-producible.js';
 import { CLIError } from '../util/cli-error.js';
 import { envValue } from '../util/env-value.js';
 import { escapeControls } from '../util/escape-controls.js';
@@ -68,6 +69,11 @@ export function readSchema(schema: ConfigSchema | undefined): Setting[] {
     if (setting.choices !== undefined && !Array.isArray(setting.choices)) {
       throw new Error(`Setting "${escapeControls(path)}" choices must be an array`);
     }
+
+    // a setting has no `transform`, so only the three properties config reads
+    // are handed over: a stray one must not switch the check off
+    const { choices, default: fallback, type } = setting;
+    assertProducibleChoices({ choices, default: fallback, type }, `setting "${path}"`);
 
     if (setting.merge !== undefined && setting.merge !== 'concat' && setting.merge !== 'replace') {
       throw new Error(`Setting "${escapeControls(path)}" merge must be "concat" or "replace"`);

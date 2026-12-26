@@ -1,4 +1,5 @@
 import { Argument, InternalState, Internal, InternalArgument } from '../../types.js';
+import { assertProducibleChoices } from '../../util/assert-producible.js';
 import { camelCase } from '../../util/camel-case.js';
 import { copyDeclaration } from '../../util/copy-declaration.js';
 import { diagnostic } from '../../util/diagnostic.js';
@@ -7,7 +8,6 @@ import { escapeControls } from '../../util/escape-controls.js';
 import { lockDerived } from '../../util/lock-derived.js';
 import { resolveDesc } from '../../util/resolve-desc.js';
 import { DATA_TYPES } from '../../util/transform.js';
-import { assertProducibleChoices } from '../assert-producible.js';
 
 // foo         optional
 // <foo>       required
