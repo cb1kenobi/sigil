@@ -779,6 +779,27 @@ without destroying it is SIG-154's.
   method: `jsonCanHold()` passes one unwalked, so `toJSON: () => [1, 2]` wrote a
   file the next read refused.
 
+- **A `toJSON` is asked once a write, by `resolveToJson()`, and what is checked
+  is what is written (SIG-1519, SIG-1523).** The JSON store asked
+  `JSON.stringify` alone, so an answer that led back to its object overflowed,
+  and one written over an object the file held was diffed by the method's own
+  object rather than by its answer. The answer is then normalized by a
+  `JSON.parse(JSON.stringify())`, so `NaN`, `undefined`, a `Date` and a second
+  `toJSON` on an answer mean what they did: the walk drops that method, which
+  `JSON.stringify` would otherwise call. `canRepresent()` asks too, for the
+  cycle and the throw alone, so `set()` refuses them; what an answer holds is
+  still not judged by `jsonCanHold()`. The YAML store shares the walk, without
+  `json`, and keeps its limit of 100 nested answers. The JSON store has none:
+  no limit may refuse what saved before, and an endless chain runs out of stack.
+
+- **A value nested too deeply is refused by name, and there is no depth limit
+  (SIG-1520).** Every walk recurses, so where it fails is the runtime's stack.
+  `rewrite()` reads a stack overflow out of a render as that refusal, before
+  anything is written, and `canRepresent()` through `answerWithinStack()` does
+  the same for `set()`. Only V8's and JavaScriptCore's own message counts, so no
+  other `RangeError` is renamed. `Config`'s own copies of a value and of what a
+  layer read are not covered.
+
 - **A file that is not there, and a file holding nothing but whitespace, both
   read as an empty document.** The first is the ordinary state of a config file --
   an app ships defaults and the user has written nothing yet -- which is the call

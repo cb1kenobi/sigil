@@ -1,11 +1,13 @@
 import { lossesOf } from './fidelity.js';
 import { PARSE_OPTIONS } from './options.js';
-import { assertReadable, rootOf, type ReadShape } from './read.js';
-import { under, yamlCanHold } from './represent.js';
+import { assertReadable, rootOf, tooDeep, type ReadShape } from './read.js';
+import { under, yamlCanHoldPlain, yamlPlain } from './represent.js';
 import { candidates, reshape, shapeOf, type Shape } from './shape.js';
 import { applyInto } from './write.js';
 import {
+  answerWithinStack,
   claim,
+  isStackOverflow,
   readText,
   readTextSync,
   type RenderText,
@@ -187,13 +189,17 @@ export function yaml(path: string, opts: YamlStoreOptions = {}): WritableConfigS
     }
 
     const read: ReadShape = { lines: new LineCounter(), what: escapeControls(source) };
-    const { doc, losses } = parse(raw, read);
+    try {
+      const { doc, losses } = parse(raw, read);
 
-    // the null root and the must-hold-a-map refusal are `rootOf()`'s, which is
-    // the one reader `render()` shares -- the two used to be written here only
-    const value = rootOf(doc, read);
+      // the null root and the must-hold-a-map refusal are `rootOf()`'s, which is
+      // the one reader `render()` shares -- the two used to be written here only
+      const value = rootOf(doc, read);
 
-    return losses ? { value, wouldLose: losses } : { value };
+      return losses ? { value, wouldLose: losses } : { value };
+    } catch (e: unknown) {
+      throw isStackOverflow(e) ? tooDeep(read) : e;
+    }
   };
 
   /**
@@ -228,34 +234,45 @@ export function yaml(path: string, opts: YamlStoreOptions = {}): WritableConfigS
     // the moment they were written -- and this one answers for the merged
     // document, or a part of `value` this write is not claiming would refuse a
     // write that never touches it
-    const ok = yamlCanHold(held, '', current);
-    if (ok !== true) {
-      throw new Error(`Cannot write ${escapeControls(source)}: ${escapeControls(ok)}`);
+    const plain = yamlPlain(held, '');
+    const ok = plain.refusal ?? yamlCanHoldPlain(plain.value, '', current);
+    if (plain.refusal !== undefined || ok !== true) {
+      throw new Error(`Cannot write ${escapeControls(source)}: ${escapeControls(ok as string)}`);
     }
 
-    applyInto(doc, current, held, read);
+    applyInto(doc, current, plain.value, read);
 
     return reshape(doc.toString(style), shape, doc);
   };
 
   return {
     canRepresent(value: unknown, at: string): true | string {
-      const ok = yamlCanHold(value, at);
-      if (ok === true) {
-        return ok;
-      }
-      // a `NaN` the file already holds is handed back with the list or mapping
-      // around it, so the file is asked: read here and only here, on the way
-      // to a refusal
-      let file: unknown;
-      try {
-        file = document(readTextSync(source)).value;
-      } catch {
-        // a file that no longer reads holds nothing to keep, and the answer
-        // this owes is about the value
-        return ok;
-      }
-      return yamlCanHold(value, at, at === '' ? file : at.split('.').reduce(under, file));
+      return answerWithinStack(() => {
+        const plain = yamlPlain(value, at);
+        if (plain.refusal !== undefined) {
+          return plain.refusal;
+        }
+        const ok = yamlCanHoldPlain(plain.value, at);
+        if (ok === true) {
+          return ok;
+        }
+        // a `NaN` the file already holds is handed back with the list or mapping
+        // around it, so the file is asked: read here and only here, on the way
+        // to a refusal
+        let file: unknown;
+        try {
+          file = document(readTextSync(source)).value;
+        } catch {
+          // a file that no longer reads holds nothing to keep, and the answer
+          // this owes is about the value
+          return ok;
+        }
+        return yamlCanHoldPlain(
+          plain.value,
+          at,
+          at === '' ? file : at.split('.').reduce(under, file)
+        );
+      });
     },
     format,
     async read(): Promise<ConfigDocument> {

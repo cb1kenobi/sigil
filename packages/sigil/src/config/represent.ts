@@ -1,3 +1,4 @@
+import { errorMessage } from '../util/error-message.js';
 import { escapeControls } from '../util/escape-controls.js';
 import { isPlainObject } from './dotted.js';
 
@@ -20,9 +21,9 @@ import { isPlainObject } from './dotted.js';
  * matters -- its JSON form is an ISO string and the schema's own `date` type
  * reads one back, so it round trips through this module rather than through
  * JSON alone -- and a plain object with a `toJSON` is the same statement
- * somebody wrote by hand. What that method **answers** is not checked, because
- * checking means calling a caller's code during a guard; `serialize()` throws
- * for the one answer that would reach a file broken.
+ * somebody wrote by hand. What that method **answers** is not checked against
+ * this table: `resolveToJson()` calls it, once, and the store writes the answer
+ * as `JSON.stringify` would.
  *
  * Not translated. A value handed to `set()` is the **app's** own, and a file
  * cannot hold anything JSON cannot represent by construction, so nothing a user
@@ -89,6 +90,215 @@ export function jsonCanHold(value: unknown, path: string): true | string {
  */
 export function atPath(answer: string, where: string): string {
   return where === '' ? answer : `${answer} (at "${escapeControls(where)}")`;
+}
+
+/** Whether an error is the runtime running out of stack, on V8 or JavaScriptCore. */
+export function isStackOverflow(e: unknown): boolean {
+  return e instanceof RangeError && /^Maximum call stack size exceeded\.?$/.test(e.message);
+}
+
+/** What a store says of a value its recursion cannot reach the bottom of. */
+export const NESTED_TOO_DEEPLY = 'the value is nested too deeply';
+
+/**
+ * A store's `canRepresent()` answer, with a stack overflow read as a refusal of
+ * the value (SIG-1520): every check walks by recursion.
+ */
+export function answerWithinStack(ask: () => true | string): true | string {
+  try {
+    return ask();
+  } catch (e: unknown) {
+    if (!isStackOverflow(e)) {
+      throw e;
+    }
+    return NESTED_TOO_DEEPLY;
+  }
+}
+
+/** A value with every `toJSON` in it already asked, or why it cannot be. */
+export type Resolved = { value: unknown; refusal?: undefined } | { refusal: string };
+
+/** How `resolveToJson()` calls a `toJSON`, and how far it follows one. */
+export interface ResolveOptions {
+  /**
+   * As `JSON.stringify` does it: `toJSON` is handed its key, every object is
+   * walked by its own keys, and a `toJSON` method left on an answer is dropped.
+   * Otherwise as `yaml` does it: no argument, plain objects and arrays only,
+   * and the method stays for the store to refuse.
+   */
+  json?: boolean;
+  /** How many `toJSON` answers may be nested, where the format sets a limit. */
+  maxDepth?: number;
+}
+
+/** Thrown out of the walk to carry a refusal. */
+class Refusal {
+  readonly why: string;
+  constructor(why: string) {
+    this.why = why;
+  }
+}
+
+/** The `toJSON` answers the walk is inside: how many, and where the first was. */
+interface Unwrapped {
+  depth: number;
+  where: string;
+}
+
+/** Whether `JSON.stringify` writes an object by its own keys. */
+function byKeys(value: object): boolean {
+  return !(
+    value instanceof Number ||
+    value instanceof String ||
+    value instanceof Boolean ||
+    value instanceof BigInt
+  );
+}
+
+/** A copy a walk can write into, holes, prototype and other keys kept. */
+function writable(value: object): Record<string, unknown> {
+  const list = Array.isArray(value);
+  const all = Object.getOwnPropertyDescriptors(value) as unknown as Record<
+    PropertyKey,
+    PropertyDescriptor
+  >;
+
+  for (const key of Reflect.ownKeys(all)) {
+    const it = all[key as string] as PropertyDescriptor;
+    // an array's `length` cannot be made configurable
+    if (!(list && key === 'length')) {
+      it.configurable = true;
+    }
+    if ('writable' in it) {
+      it.writable = true;
+    }
+  }
+
+  const copy = list ? [] : (Object.create(Object.getPrototypeOf(value) as object | null) as object);
+  return Object.defineProperties(copy, all) as Record<string, unknown>;
+}
+
+/**
+ * A value with each `toJSON` in it asked **once** and replaced by its answer, so
+ * that what a store checks is what it writes (SIG-1523) and an answer that leads
+ * back to its own object is refused rather than recursed into (SIG-1503,
+ * SIG-1519). The value itself where nothing in it has a `toJSON`, and never
+ * modified. An invalid `Date` is left as it is, for the store to answer for.
+ *
+ * @param value - The value.
+ * @param path - What to call it, which is a dotted path from the caller's own.
+ * @param opts - Which serializer's calls to make.
+ * @returns The resolved value, or why it cannot be resolved.
+ * @throws A stack overflow, for a value nested deeper than the runtime reaches.
+ */
+export function resolveToJson(value: unknown, path: string, opts: ResolveOptions = {}): Resolved {
+  const { json = false, maxDepth } = opts;
+  const seen = new WeakSet<object>();
+
+  const resolve = (
+    value: unknown,
+    where: string,
+    key: string,
+    outer: Unwrapped | undefined,
+    unwrap: boolean
+  ): unknown => {
+    if (typeof value !== 'object' || value === null) {
+      return value;
+    }
+
+    if (seen.has(value)) {
+      throw new Refusal(atPath('a value that refers back to itself', where));
+    }
+
+    const toJSON = (value as { toJSON?: unknown }).toJSON;
+
+    if (
+      unwrap &&
+      typeof toJSON === 'function' &&
+      !(value instanceof Date && Number.isNaN(value.getTime()))
+    ) {
+      const inside = { depth: (outer?.depth ?? 0) + 1, where: outer?.where ?? where };
+      if (maxDepth !== undefined && inside.depth > maxDepth) {
+        throw new Refusal(
+          atPath(
+            `its toJSON answers nest more than ${maxDepth} deep, so it may never end`,
+            inside.where
+          )
+        );
+      }
+
+      let said: unknown;
+      try {
+        said = json ? toJSON.call(value, key) : toJSON.call(value);
+      } catch (e: unknown) {
+        // answers nested until the stack ran out, rather than a method that threw
+        if (inside.depth > 1 && isStackOverflow(e)) {
+          throw e;
+        }
+        throw new Refusal(
+          atPath(`its own toJSON threw: ${errorMessage(e).split('\n')[0] as string}`, where)
+        );
+      }
+
+      // the answer is inside this value, so one that leads back here is a
+      // cycle. A `toJSON` that answers itself is not: it is called once
+      if (said !== value) {
+        seen.add(value);
+      }
+      try {
+        return resolve(said, where, key, inside, false);
+      } finally {
+        seen.delete(value);
+      }
+    }
+
+    const list = Array.isArray(value);
+    if (!list && !(json ? byKeys(value) : isPlainObject(value))) {
+      return value;
+    }
+
+    let copy: Record<string, unknown> | undefined;
+    // `JSON.stringify` calls no second `toJSON` on an answer, so the store's
+    // own serializer must not find one there
+    if (json && !unwrap && typeof toJSON === 'function') {
+      copy = list
+        ? writable(value)
+        : (Object.fromEntries(Object.entries(value)) as Record<string, unknown>);
+      delete copy.toJSON;
+    }
+
+    // one frame a level, so no helper in the loop. An array is walked by its
+    // indexes, so that a hole stays one
+    const keys = list ? undefined : Object.keys(value);
+    const count = keys === undefined ? (value as unknown[]).length : keys.length;
+    seen.add(value);
+    for (let i = 0; i < count; i++) {
+      const at = keys === undefined ? `${i}` : (keys[i] as string);
+      // a hole, or the `toJSON` just dropped
+      if (!Object.hasOwn(copy ?? value, at)) {
+        continue;
+      }
+      const it = (value as Record<string, unknown>)[at];
+      const next = resolve(it, where === '' ? at : `${where}.${at}`, at, outer, true);
+      if (!Object.is(next, it)) {
+        copy ??= writable(value);
+        copy[at] = next;
+      }
+    }
+    // no `finally`: whatever throws ends the whole walk
+    seen.delete(value);
+
+    return copy ?? value;
+  };
+
+  try {
+    return { value: resolve(value, path, path.slice(path.lastIndexOf('.') + 1), undefined, true) };
+  } catch (e: unknown) {
+    if (e instanceof Refusal) {
+      return { refusal: e.why };
+    }
+    throw e;
+  }
 }
 
 /** The walk, with the objects it is inside. */

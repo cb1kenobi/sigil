@@ -1022,3 +1022,59 @@ describe('a quoted "<<" key was saved bare, and read back as a merge (SIG-1502)'
     expect(yaml(path).readSync().value).toEqual({ '<<': { p: 1 } });
   });
 });
+
+describe('a value nested too deeply to walk (SIG-1520)', () => {
+  // far past any stack, so that the machine's does not decide the test. Never
+  // compared or printed, which would overflow in the test itself
+  const deep = (): object => {
+    let value: object = { p: 1 };
+    for (let i = 0; i < 100_000; i++) {
+      value = { a: value };
+    }
+    return value;
+  };
+  const flow = `a: 1\nc: ${'{a: '.repeat(100_000)}1${'}'.repeat(100_000)}\n`;
+
+  it('should name the file and leave it as it was', async () => {
+    const path = file('a: 1\n');
+    const refusal = `Cannot write ${path}: the value is nested too deeply`;
+
+    expect(() => yaml(path).writeSync({ a: deep() })).toThrow(refusal);
+    await expect(yaml(path).write({ a: deep() })).rejects.toThrow(refusal);
+    expect(yaml(path).canRepresent?.(deep(), 'a')).toBe('the value is nested too deeply');
+    expect(read(path)).toBe('a: 1\n');
+  });
+
+  it('should name a file nested that deeply, read or written over', async () => {
+    const path = file(flow);
+    const refusal = `Failed to read ${path}: it is nested too deeply`;
+
+    expect(() => yaml(path).readSync()).toThrow(refusal);
+    await expect(yaml(path).read()).rejects.toThrow(refusal);
+    expect(() => yaml(path).writeSync({ a: 2 })).toThrow(refusal);
+    expect(read(path) === flow).toBe(true);
+  });
+});
+
+describe('a toJSON that changed its answer between the check and the write (SIG-1523)', () => {
+  it.each([
+    ['a new file', ''],
+    ['a file holding a mapping there', 'a:\n  p: 0\n'],
+  ])('should ask it once and write that answer, into %s', (_, source) => {
+    const path = file(source);
+    let asked = 0;
+    const value = { toJSON: () => (asked++ ? Symbol('later') : { p: 1 }) };
+
+    yaml(path).writeSync({ a: value });
+
+    expect(asked).toBe(1);
+    expect(read(path)).toBe('a:\n  p: 1\n');
+  });
+
+  it('should hand it no key, as yaml does', () => {
+    const path = absent();
+    yaml(path).writeSync({ a: { toJSON: (...args: unknown[]) => args.length } });
+
+    expect(read(path)).toBe('a: 0\n');
+  });
+});
