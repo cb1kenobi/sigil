@@ -1,0 +1,7 @@
+{
+  "name": "alias-order",
+  "type": "module",
+  "dependencies": {
+    "@ttylabs/sigil": "*"
+  }
+}
