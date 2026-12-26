@@ -717,6 +717,46 @@ export default { commands, run() { console.log(Object.keys(commands), commands.a
     }
   }, 60_000);
 
+  it('should follow a const commands through writes, branches and cycles (SIG-1529)', async () => {
+    const app = moduleApp('sigil-build-const-writes-', {
+      'index.ts': `export default {
+  name: 'index-commands',
+  baseDir: import.meta.dirname,
+  commands: { tree: './commands' },
+};\n`,
+      'made.js': 'export default () => {};\n',
+      // may be written to, so may hold a path
+      'commands/passed.js':
+        "import register from '../made.js';\nconst commands = {};\nregister(commands);\nexport default { commands };\n",
+      'commands/aliased.js':
+        "const commands = {};\nconst other = commands;\nother.up = '../x.js';\nexport default { commands };\n",
+      'commands/entered.js':
+        "const up = { run() {} };\nup.path = '../x.js';\nexport default { commands: { up } };\n",
+      'commands/into.js':
+        "const commands = {};\n[commands.up] = ['../x.js'];\nexport default { commands };\n",
+      'commands/assigned.js':
+        "const commands = { a: {} };\nObject.assign(commands.a, { path: '../x.js' });\nexport default { commands };\n",
+      // holds no path, and says nothing
+      'commands/branched.js': `const dev = process.env.DEV;
+export default {
+  commands: { a: { run() {} }, ...(dev ? { b: { run() {} } } : {}), ...(dev && { c: { run() {} } }) },
+};\n`,
+      // a cycle ends, and a const used twice is said once
+      'commands/cycled.js':
+        'const a = [...b];\nconst b = [...a];\nconst m = { ...m };\nexport default { commands: { x: { commands: a }, y: { commands: m } } };\n',
+      'commands/twice.js':
+        "const up = { path: '../x.js' };\nexport default { commands: { a: up, b: up } };\n",
+    });
+
+    const { err } = await sigil('check', app);
+    for (const file of ['passed', 'aliased', 'entered', 'into', 'assigned']) {
+      expect(err).toMatch(new RegExp(`${file}\\.js:\\d+:\\d+: warning: .*computes a path`));
+    }
+    expect(err).not.toContain(displayPath(join('commands', 'branched.js')));
+    expect(err).not.toContain('Maximum call stack');
+    expect(err.match(/twice\.js:\d+:\d+: error:/g)).toHaveLength(1);
+  }, 60_000);
+
   it('should warn of a computed path in a command module, which a built app may not follow', async () => {
     // SIG-1515. The build said nothing, and the built app crashed on the command
     const app = moduleApp('sigil-build-computed-paths-', {

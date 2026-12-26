@@ -57,7 +57,7 @@ import {
   propertyKey,
   unwrapShallow,
 } from './literals.ts';
-import { writesTo } from './main-settings.ts';
+import { mayWriteTo } from './main-settings.ts';
 import { locate, parseModule, type ParsedModule } from './parse-module.ts';
 import { CLIError } from '@ttylabs/sigil';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
@@ -508,6 +508,13 @@ export function refuseRelativePaths(
   module: { readonly walked?: ReadonlySet<string>; readonly isPackage?: boolean } = {}
 ): void {
   const { walked, isPackage } = module;
+  const said = new Set<Expression>();
+  const say = (at: Expression, message: string, severity: Diagnostic['severity']) => {
+    if (!said.has(at)) {
+      said.add(at);
+      diagnostics.push({ ...locate(parsed, at.start), message, severity });
+    }
+  };
   const resolver = sealedResolver(parsed);
   const stringOf = (value: Expression) => {
     const node = unwrapShallow(value);
@@ -525,17 +532,17 @@ export function refuseRelativePaths(
         : walked
           ? ', or move the module into the directory so that it is walked'
           : ', or make the command a directory with this module as its index and the other module beside it, so that it is walked';
-      diagnostics.push({
-        ...locate(parsed, at.start),
-        message: `the "${escapeControls(name)}" command's ${walked ? 'index module' : 'module'} gives "${key}" the path "${escapeControls(path)}", which is relative to the module, so a built app has no file for it to name; declare the command there with a "load" that imports its module${move}, and remove the path`,
-        severity: 'error',
-      });
+      say(
+        at,
+        `the "${escapeControls(name)}" command's ${walked ? 'index module' : 'module'} gives "${key}" the path "${escapeControls(path)}", which is relative to the module, so a built app has no file for it to name; declare the command there with a "load" that imports its module${move}, and remove the path`,
+        'error'
+      );
     }
   };
 
   // a value held in a `const` of the module is read as one written where it is
-  // used (SIG-1529). A map or a list the module also writes to may hold more
-  // than it was declared with, which is said
+  // used (SIG-1529). One the module may also write to may hold more than it was
+  // declared with, which is said
   const held = (value: Expression, holds?: 'commands', seen = new Set<string>()): Expression => {
     const node = unwrapShallow(value);
     if (node.type !== 'Identifier' || seen.has(node.name)) {
@@ -549,21 +556,21 @@ export function refuseRelativePaths(
     ) {
       return value;
     }
-    if (holds && writesTo(parsed, node.name)) {
+    if (holds && mayWriteTo(parsed, node.name)) {
       computed(node, 'commands');
     }
     return held(init, holds, seen.add(node.name));
   };
   const computed = (at: Expression, key: 'commands' | 'path') => {
-    diagnostics.push({
-      ...locate(parsed, at.start),
-      message: `the "${escapeControls(name)}" command's ${walked ? 'index module' : 'module'} computes a path in "${key}", which the build cannot read; from source a relative one is relative to the module, and a built app has no file there, so the command works built only if the path is absolute and the file is where the app runs; declare the command with a "load" that imports its module to be sure`,
-      severity: 'warning',
-    });
+    say(
+      at,
+      `the "${escapeControls(name)}" command's ${walked ? 'index module' : 'module'} computes a path in "${key}", which the build cannot read; from source a relative one is relative to the module, and a built app has no file there, so the command works built only if the path is absolute and the file is where the app runs; declare the command with a "load" that imports its module to be sure`,
+      'warning'
+    );
   };
 
-  // the commands being read, so that one that holds itself ends
-  const open = new Set<ObjectExpression>();
+  // the commands, maps and lists being read, so that one that holds itself ends
+  const open = new Set<object>();
   const command = (declared: ObjectExpression) => {
     if (open.has(declared)) {
       return;
@@ -577,7 +584,7 @@ export function refuseRelativePaths(
     open.delete(declared);
   };
   const entry = (value: Expression, listed: boolean) => {
-    const declared = objectLiteral(held(value));
+    const declared = objectLiteral(held(value, 'commands'));
     if (declared) {
       command(declared);
       return;
@@ -589,37 +596,71 @@ export function refuseRelativePaths(
     }
     refuse(value, 'commands');
   };
-  const list = (
-    elements: Extract<Expression, { type: 'ArrayExpression' }>['elements'],
-    listed: boolean
-  ) => {
-    for (const element of elements) {
+  // what a spread brings, through a condition's branches: each literal it can
+  // be is handed to `read`, and anything it cannot be is said
+  const spread = (value: Expression, read: (literal: Expression) => boolean): void => {
+    const node = unwrapShallow(held(value, 'commands'));
+    if (node.type === 'ConditionalExpression') {
+      spread(node.consequent, read);
+      spread(node.alternate, read);
+    } else if (node.type === 'LogicalExpression') {
+      // the left of `&&` is what decides, and brings nothing
+      if (node.operator !== '&&') {
+        spread(node.left as Expression, read);
+      }
+      spread(node.right, read);
+    } else if (
+      !isUndefined(node) &&
+      !['boolean', 'null'].includes(literalType(node) ?? '') &&
+      !read(node)
+    ) {
+      computed(value, 'commands');
+    }
+  };
+  const list = (node: Extract<Expression, { type: 'ArrayExpression' }>, listed: boolean): void => {
+    if (open.has(node)) {
+      return;
+    }
+    open.add(node);
+    for (const element of node.elements) {
       if (element?.type === 'SpreadElement') {
-        const spread = unwrapShallow(held(element.argument, 'commands'));
-        if (spread.type === 'ArrayExpression') {
-          list(spread.elements, listed);
-        } else {
-          computed(element.argument, 'commands');
-        }
+        spread(element.argument, (literal) => {
+          if (literal.type !== 'ArrayExpression') {
+            return false;
+          }
+          list(literal, listed);
+          return true;
+        });
       } else if (element) {
         entry(element, listed);
       }
     }
+    open.delete(node);
   };
   // the members of a map, a spread's among them; the last spelling of a key is
   // the one the object holds
-  const members = (map: ObjectExpression): (readonly [string | object, Expression])[] =>
-    flatten(map, resolver).flatMap((member) => {
+  const members = (map: ObjectExpression): (readonly [string | object, Expression])[] => {
+    if (open.has(map)) {
+      return [];
+    }
+    open.add(map);
+    const found = flatten(map, resolver).flatMap((member) => {
       if (member.type !== 'SpreadElement') {
         return [[propertyKey(member) ?? member, member.value as Expression] as const];
       }
-      const inner = objectLiteral(held(member.argument, 'commands'));
-      if (inner) {
-        return members(inner);
-      }
-      computed(member.argument, 'commands');
-      return [];
+      const inside: (readonly [string | object, Expression])[] = [];
+      spread(member.argument, (literal) => {
+        const inner = objectLiteral(literal);
+        if (inner) {
+          inside.push(...members(inner));
+        }
+        return inner !== undefined;
+      });
+      return inside;
     });
+    open.delete(map);
+    return found;
+  };
   // `listed` is whether a string here is one the walk's own commands stand beside
   const commands = (declared: ObjectExpression, listed: boolean) => {
     const property = lastPlain(declared, 'commands', resolver);
@@ -637,7 +678,7 @@ export function refuseRelativePaths(
         entry(member, false);
       }
     } else if (node.type === 'ArrayExpression') {
-      list(node.elements, listed);
+      list(node, listed);
     } else if (
       stringOf(value) !== undefined ||
       isUndefined(value) ||
