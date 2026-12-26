@@ -6182,6 +6182,8 @@ ticket's three questions are answered here.
   -- an entry holding the separator, an empty entry, space around an entry, a
   pattern that does not take `', '` -- the prompt rejects with a `PromptError`
   rather than showing a list the first Enter would change.
+- **The settled line is `joinList()`'s too (SIG-1478)**, as the field and the default hint
+  are: joined with `', '` it read as a different list under another separator.
 - **No quoting, no escape.** An entry cannot contain its own separator. A caller who
   needs one picks another separator; quoting rules are a parser in a text field.
 - **A paste is `pastedLine()`'s**: line breaks become spaces, so a block pasted one
@@ -7678,9 +7680,8 @@ that a line can land above a live region without the caller holding it.
   second argument for it. This is the existing mechanism extended by a stream, not
   a second one. A stderr that is **not a screen** (`2> errors.log`) skips the erase
   and repaint: there is nothing to get out of the way of and it would only flicker.
-- **A carriage return goes with every line feed on a screen** -- the canvas
-  backend's `crlf()` reasoning: raw mode turns the terminal's own translation off
-  and this cannot see whether it is on.
+- **A carriage return goes with every line feed on a screen**, and
+  `writeStatus()` is what adds it: see `src/terminal/AGENTS.md` (SIG-1474).
 - **Quiet is per level.** `info`, `success`, `step` and `message` are progress and
   are dropped; `warn` and `error` are never dropped, because "a result is not a
   progress report" (`src/style/output.ts`) and a quiet run that swallowed an error
@@ -12227,6 +12228,9 @@ exported beside them as pure functions.
   and leaving every file but a rename to the agreeing split lost the names of two
   different binaries and of prefixes like `a/x/` and `b/y/` (round 3). The names
   are read once the header is, because those lines come after `diff --git`.
+  Choosing the split is linear in the line (SIG-1486): a space is judged from
+  what one pass over the line found, never by building its two halves, which
+  was quadratic on a line of many spaces.
   `diffView()` draws none of them, not even their names, so its output for
   any patch is what it was. This changes what `parsePatch()` returns for a patch
   of nothing but a binary file, from `[]` to one file, and it was taken knowingly:

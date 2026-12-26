@@ -45,6 +45,7 @@ import { registerSchemaCommand } from './schema-command.js';
 import { resolveSettings } from './settings.js';
 import { unexpectedArgument, unknownOption } from './suggest.js';
 import { detectVersion, registerVersion } from './version.js';
+import { whole } from './whole.js';
 
 const { log } = debug('sigil:parser');
 
@@ -377,20 +378,6 @@ async function initArgv(state: ParseState): Promise<void> {
       type: 'Unknown',
     });
   }
-}
-
-/**
- * A token as it was typed, for every place that hands one on rather than reading
- * it as an option: a value after the terminator, and a positional argument.
- * `inputs` is the split form -- `--foo=bar` was taken apart into a name and a
- * value in the very first pass, before anything knew what the token would turn
- * out to be -- so flattening it turns one token into two.
- *
- * @param entry - The parsed entry.
- * @returns The typed token, or the inputs where nothing recorded one.
- */
-function whole(entry: ParsedBase): (string | undefined)[] {
-  return entry.orig === undefined ? entry.inputs : [entry.orig];
 }
 
 /**
@@ -1390,8 +1377,11 @@ async function parseArgv(state: ParseState): Promise<void> {
         }
 
         // commands only resolve against the innermost context, otherwise a
-        // token repeating a command name would match a second time
-        const cmd = contexts[0][Internal].commands.find(subject);
+        // token repeating a command name would match a second time. Matched on
+        // the token as typed: `subject` is only its first half where it was split
+        // at an `=`, and `-Dfoo=bar` is not the name of a command `-Dfoo`
+        const typed = arg.orig ?? subject;
+        const cmd = contexts[0][Internal].commands.find(typed);
         if (cmd) {
           log(`Found command "${cmd.name}"`);
 
@@ -1419,7 +1409,7 @@ async function parseArgv(state: ParseState): Promise<void> {
 
           emit({
             cmd: loaded,
-            inputs: arg.inputs,
+            inputs: whole(arg),
             type: 'Command',
           });
 
@@ -1446,13 +1436,13 @@ async function parseArgv(state: ParseState): Promise<void> {
         // is the coloned form read, and only when every segment resolves: a
         // token that is a value keeps being one, which is what lets `mycli fetch
         // http://example.com` through unchanged. See `command/topic.ts`
-        const segments = subject === undefined ? undefined : splitTopic(subject, separator);
+        const segments = typed === undefined ? undefined : splitTopic(typed, separator);
         // grows `contexts` with what resolved, and leaves it alone when the
         // token turns out not to be a path
         const topic = segments && (await resolveTopic(contexts, segments));
 
         if (topic) {
-          log(`Found command path "${subject}"`);
+          log(`Found command path "${typed}"`);
 
           state.cmd = contexts[0];
 

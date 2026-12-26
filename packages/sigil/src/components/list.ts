@@ -260,7 +260,7 @@ export function list(opts: ListOptions): Promise<string[]> {
         // the field is `nowrap` and was cut to what the head left it, so the
         // answer settles in the slot every prompt settles in, `textPrompt()`'s reason
         field.setProps({ display: 'none' });
-        settled.show(answer.join(', '));
+        settled.show(joinList(answer, separator));
         setPromptNote(complaint, undefined);
       },
 
