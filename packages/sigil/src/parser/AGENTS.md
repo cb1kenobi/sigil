@@ -1460,10 +1460,23 @@ stays 1.
   `choiceToken()` (ISO for a date, JSON for `json`, a string one included, quotes
   and all) in completion, the palette, the command reference and a prompt's
   "pass ..." message -- help writes it as it writes any value -- and
-  `@ttylabs/sigil/coerce` publishes both for ejected components. **Not covered:** a
-  choice of another type than the declaration's, such as the string
-  `'2024-06-15'` on a `date` or `'1'` on an `int`, still matches nothing.
-  Refusing it when the schema is built was not done.
+  `@ttylabs/sigil/coerce` publishes both for ejected components. A choice of
+  another type than the declaration's is refused where the option or argument is
+  built, the entry below.
+- **A choice the type can never produce is refused (SIG-1498).** The string
+  `'2024-06-15'` on a `date` or `'1'` on an `int` matched nothing, so the option
+  refused every value. `assertProducibleChoices()` throws
+  `SIGIL_CONTRADICTORY_DECLARATION` from `initOption()` and `initArg()`, naming the
+  first such choice. The choices are not coerced: the inferred type is built from
+  them as written. Only what is certain is refused: `auto`, `json` (`input`
+  from a program hands it any value as it is) and a declaration with a
+  `transform` (it may return anything, uncoerced unless a string) are skipped, a
+  choice equal to a non-string `default` or one of its members stands (`null` for
+  "none"), and an `undefined` or `false` entry is passed over (a conditional
+  entry, or what a negated twin writes). Not covered: a config setting's
+  `choices`; a `type`, `choices`, `default` or `transform` a hook changes after
+  the declaration is built; and a value of another type that a hook writes on
+  `state.argv`, whose choice is refused although the hook could have produced it.
 - **A refused value is spelled the way a choice is (SIG-1497).** `Invalid value`
   and `SIGIL_DEFAULT_INVALID` used `String()`, so a `json` object read
   `[object Object]` and a `date` came out in the machine's local time.
@@ -2415,8 +2428,15 @@ resolution.
   appends a list or a path to the walked commands, which go first and as the
   commands they already are. A command the module names (a map key, or an inline
   declaration in a list) replaces the walked one, as a key always did, and the walked
-  one, its aliases included, is never registered, unless the replacement is gated off
-  in a list. A path that brings a **different file** of a walked name throws
+  one, its aliases included, is never registered, unless the replacement is gated off.
+  A map's key is held to that as a list's entry is (SIG-1490): `withWalked()`'s spread
+  has already dropped the walked command from the map, so `addSiblings()` puts it
+  back, first as walked commands are, and the loaded command's `commands` still echo
+  the module's. So, unlike a list's, a `subcommandLoaded` hook's `{ ...cmd }`
+  rebuilds from a map that no longer holds the walked command: a limit of one key
+  holding one value. A key with a path is not asked, since its gate is read when it
+  loads.
+  A path that brings a **different file** of a walked name throws
   `SIGIL_COMMAND_NAME_TAKEN`, as two routes do; the walked file listed again is
   skipped, so an index listing its siblings keeps running and keeps what
   `commands.json` said. A replaced walked command is out of it, so what else claims
