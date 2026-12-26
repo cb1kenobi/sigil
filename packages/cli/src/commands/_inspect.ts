@@ -54,6 +54,7 @@ import {
   readSettled,
   resolveCommandTree,
   schemaModule,
+  settleListed,
   TemplateCompileError,
   templateDiagnostics,
   typeCheck,
@@ -135,6 +136,8 @@ export interface InspectOptions {
   readonly cwd: string;
   /** The schema module, when the conventions find the wrong one. */
   readonly entry?: string;
+  /** The `--features` given, which change what is judged while the app is read. */
+  readonly features?: readonly string[];
   /**
    * Whether the build is of an executable of the app's own (`--bin`), which calls `main()`
    * itself with the schema it has: there is no generated entry to bundle an extension
@@ -172,7 +175,9 @@ export function inspect(options: InspectOptions): Inspection {
   const types = typeCheck({ cwd: app.root });
   diagnostics.push(...types.diagnostics);
 
-  const found = findCommands(app, options.commands, diagnostics);
+  const read: Diagnostic[] = [];
+  const found = findCommands(app, options.commands, read);
+  diagnostics.push(...settleListed(read, settledBy(app.root, options.features)));
 
   const catalogs = readAppCatalogs(app);
   diagnostics.push(...checkTranslations(app, catalogs, diagnostics));
@@ -645,6 +650,27 @@ export function createNotes(): Notes {
  */
 export function configFile(root: string): string {
   return join(root, CONFIG_FILES.find((name) => existsSync(join(root, name))) ?? CONFIG_FILES[0]);
+}
+
+/**
+ * The features this run settles, for what is judged while the app is read.
+ *
+ * Nothing where the file or the flag cannot be read: the command that settles
+ * them reads both again, and is the one that says why.
+ *
+ * @param root - The app's root.
+ * @param flags - The `--features` given.
+ * @returns Each settled name and whether it is on.
+ */
+function settledBy(
+  root: string,
+  flags: readonly string[] | undefined
+): ReadonlyMap<string, boolean> {
+  try {
+    return readSettled(readSigilConfig(root).features, flags).values;
+  } catch {
+    return new Map();
+  }
 }
 
 /**

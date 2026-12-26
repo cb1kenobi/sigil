@@ -54,7 +54,7 @@
  * declaration, `[]`, down through its inline commands.
  */
 
-import { sealedResolver, lacksResolver } from './bindings.ts';
+import { importedAs, sealedResolver, lacksResolver } from './bindings.ts';
 import type { Diagnostic } from './diagnostic.ts';
 import type { DiscoveredApp } from './discover.ts';
 import { defaultObject, type DefaultObject } from './extract.ts';
@@ -79,7 +79,7 @@ import { walkTree, type ResolvedCommand } from './tree.ts';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { extensionPackageName } from '@ttylabs/sigil/extensions';
 import { readFileSync } from 'node:fs';
-import { dirname, posix } from 'node:path';
+import { dirname, join, posix, resolve } from 'node:path';
 import type { Expression } from 'oxc-parser';
 
 /** One entry of a schema's `extensions` map. */
@@ -443,10 +443,12 @@ export function readCommandExtensions(commands: readonly ResolvedCommand[]): Sch
  * The directory the schema says its relative paths resolve against, when it says so
  * in a way that can be read.
  *
- * `import.meta.dirname` is the directory of the module it is written in, and an
- * absolute string literal is itself. Anything else -- a call, a name, a relative
- * string, a `baseDir` a later spread may have replaced -- is not known, and a build
- * that guessed would resolve a path to a directory the app never meant.
+ * `import.meta.dirname` is the directory of the module it is written in, an
+ * absolute string literal is itself, and `join()` or `resolve()` from `node:path`
+ * over one of those and string literals is what it computes (SIG-1531). Anything
+ * else -- another call, a name, a relative string, a `baseDir` a later spread may
+ * have replaced -- is not known, and a build that guessed would resolve a path to
+ * a directory the app never meant.
  *
  * @param parsed - The module.
  * @param schema - The schema's object literal.
@@ -456,7 +458,7 @@ export function readCommandExtensions(commands: readonly ResolvedCommand[]): Sch
  *   answers from any machine (SIG-1043).
  * @returns The directory, or `undefined`.
  */
-function baseDirIn(
+export function baseDirIn(
   parsed: ParsedModule,
   schema: Parameters<typeof flatten>[0],
   lacks: ReturnType<typeof lacksResolver>,
@@ -467,7 +469,55 @@ function baseDirIn(
     return undefined;
   }
 
-  const value = unwrapShallow(field.node);
+  return dirOf(parsed, field.node, windows);
+}
+
+/**
+ * The directory a `baseDir` value names, whatever may replace it later.
+ *
+ * @param parsed - The module.
+ * @param property - The property that spells it.
+ * @param windows - As for `baseDirIn()`.
+ * @returns The directory, or `undefined` for a value this cannot read.
+ */
+export function writtenBaseDir(
+  parsed: ParsedModule,
+  property: Property,
+  windows?: boolean
+): string | undefined {
+  return property.kind === 'init' && !property.method
+    ? dirOf(parsed, property.value as Expression, windows)
+    : undefined;
+}
+
+/**
+ * The directory an expression names.
+ *
+ * @param parsed - The module.
+ * @param node - The expression.
+ * @param windows - As for `baseDirIn()`.
+ * @returns The directory, or `undefined`.
+ */
+function dirOf(parsed: ParsedModule, node: Expression, windows?: boolean): string | undefined {
+  const value = unwrapShallow(node);
+  return value.type === 'CallExpression'
+    ? joinedDir(parsed, value, windows)
+    : writtenDir(parsed, value, windows);
+}
+
+/**
+ * The directory `import.meta.dirname` or an absolute string literal names.
+ *
+ * @param parsed - The module.
+ * @param value - The expression.
+ * @param windows - As for `baseDirIn()`.
+ * @returns The directory, or `undefined`.
+ */
+function writtenDir(
+  parsed: ParsedModule,
+  value: Expression,
+  windows?: boolean
+): string | undefined {
   if (
     value.type === 'MemberExpression' &&
     !value.computed &&
@@ -485,6 +535,61 @@ function baseDirIn(
 }
 
 /**
+ * What `join()` or `resolve()` from `node:path` computes, over a directory
+ * `writtenDir()` reads and string literals.
+ *
+ * @param parsed - The module.
+ * @param call - The call.
+ * @param windows - As for `baseDirIn()`.
+ * @returns The directory, or `undefined`.
+ */
+function joinedDir(
+  parsed: ParsedModule,
+  call: Extract<Expression, { type: 'CallExpression' }>,
+  windows?: boolean
+): string | undefined {
+  const { callee } = call;
+  let local: string | undefined;
+  let member: string | undefined;
+  if (callee.type === 'Identifier') {
+    local = callee.name;
+  } else if (
+    callee.type === 'MemberExpression' &&
+    !callee.computed &&
+    callee.object.type === 'Identifier' &&
+    callee.property.type === 'Identifier'
+  ) {
+    local = callee.object.name;
+    member = callee.property.name;
+  }
+
+  const from = local === undefined ? undefined : importedAs(parsed, local);
+  if (!from || (from.specifier !== 'node:path' && from.specifier !== 'path')) {
+    return undefined;
+  }
+
+  const whole = from.name === '*' || from.name === 'default';
+  const name = member === undefined ? from.name : whole ? member : undefined;
+  if (name !== 'join' && name !== 'resolve') {
+    return undefined;
+  }
+
+  const [first, ...rest] = call.arguments;
+  const dir =
+    first && first.type !== 'SpreadElement'
+      ? writtenDir(parsed, unwrapShallow(first), windows)
+      : undefined;
+  const parts = rest.map((part) =>
+    part.type === 'SpreadElement' ? undefined : literalString(part)
+  );
+  if (dir === undefined || parts.includes(undefined)) {
+    return undefined;
+  }
+
+  return (name === 'join' ? join : resolve)(dir, ...(parts as string[]));
+}
+
+/**
  * Whether a schema, or a command, is seen to set no `baseDir` at all.
  *
  * Not the same question as `baseDirIn()`, which answers `undefined` for one that is set and cannot
@@ -495,7 +600,7 @@ function baseDirIn(
  * @param lacks - Whether a name visibly holds no key.
  * @returns Whether it sets none.
  */
-function setsNoBaseDir(
+export function setsNoBaseDir(
   parsed: ParsedModule,
   declaration: Parameters<typeof flatten>[0],
   lacks: Lacks
