@@ -2809,6 +2809,12 @@ export default { ...base, commands: { fresh: './commands/a.js' } };\n`;
 export default { commands: { two: './commands/a.js' } };\n`,
       ],
       [
+        'the default export cannot be read and another is exported',
+        `const one = { commands: { one: './commands/a.js' } };
+export const schema = { commands: { two: './commands/a.js' } };
+export default pick(one, 1);\n`,
+      ],
+      [
         'neither is',
         `const one = { commands: { one: './commands/a.js' } };
 const two = { commands: { two: './commands/a.js' } };
@@ -2824,7 +2830,7 @@ export default pick(one, two);\n`,
         expect(diagnostics.map((d) => [d.severity, d.message])).toEqual([
           [
             'error',
-            'found 2 schemas in this module; export one of them as the default, or pass --commands to say which command directory to check',
+            "found 2 schemas in this module; export the app's schema as the default and no other, or pass --commands to say which command directory to check",
           ],
         ]);
       });
@@ -2835,39 +2841,82 @@ export default pick(one, two);\n`,
       [
         'spread from a const',
         `const more = { x: { commands: ['./commands/a.js'] } };
-export default { commands: { ...more } };\n`,
+export default wrap({ commands: { ...more } }, 1);\n`,
       ],
       [
         'named by the schema',
         `const more = { x: { commands: ['./commands/a.js'] } };
-export default { commands: more };\n`,
+export default wrap({ commands: more }, 1);\n`,
       ],
       [
         'named in the map, entry by entry',
         `const x = { commands: ['./commands/a.js'] };
-export default { commands: { x } };\n`,
+export default wrap({ commands: { x } }, 1);\n`,
       ],
       [
         'a list held by a const',
         `const more = [{ name: 'x', commands: ['./commands/a.js'] }];
-export default { commands: more };\n`,
+export default wrap({ commands: more }, 1);\n`,
       ],
       [
         'a map that has a command named "commands"',
         `const more = { commands: { commands: ['./commands/a.js'] } };
-export default { commands: { ...more } };\n`,
+export default wrap({ commands: { ...more } }, 1);\n`,
       ],
       [
         'a map spread into a map a const holds',
         `const inner = { x: { commands: ['./commands/a.js'] } };
 const more = { ...inner };
-export default { commands: { ...more } };\n`,
+export default wrap({ commands: { ...more } }, 1);\n`,
       ],
     ])('should not take a command in a map %s for a schema', async (_what, source) => {
       await withSchema(source, (dir) => {
         const { diagnostics } = readAppCommands(discoverApp(dir));
 
         expect(diagnostics.map((d) => d.message).join()).not.toContain('schemas in this module');
+      });
+    });
+
+    it.each([
+      // [how the schema is reached, the entry, the module it is in]
+      [
+        'a named export the entry makes its default',
+        `export { cli as default } from './app.js';\n`,
+        `export default { commands: { wrong: './commands/a.js' } };
+export const cli = { commands: { right: './commands/a.js' } };\n`,
+      ],
+    ])('should read %s (SIG-1537)', async (_what, entry, app) => {
+      await withSchema(entry, (dir) => {
+        if (app) {
+          writeFileSync(join(dir, 'src', 'app.js'), app);
+        }
+        const { commands } = readAppCommands(discoverApp(dir));
+
+        expect(commands).toMatchObject({ kind: 'inline', commands: [{ name: 'right' }] });
+      });
+    });
+
+    it.each([
+      // [what a map names, the module: the name is not the const's own alone]
+      [
+        'a parameter of the same name',
+        `const app = { commands: { one: './commands/a.js' } };
+const define = (a, _) => a;
+export function nest(app) { return { commands: { app } }; }
+export default define(app, {});\n`,
+      ],
+      [
+        'a const the default export is handed',
+        `const app = { commands: { one: './commands/a.js' } };
+export const suite = { commands: { app } };
+export default define(app, {});\n`,
+      ],
+    ])('should not leave out a literal where a map names %s (SIG-1537)', async (_what, source) => {
+      await withSchema(source, (dir) => {
+        const { commands, diagnostics } = readAppCommands(discoverApp(dir));
+
+        expect(commands).toBeUndefined();
+        expect(diagnostics.map((d) => d.severity)).toEqual(['error']);
       });
     });
 

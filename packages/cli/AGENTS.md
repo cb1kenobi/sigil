@@ -1395,12 +1395,15 @@ makes it testable with a fixture directory and no bundler at all.
   `commandParts()` in `bindings.ts` follows every `commands` value through
   literals, lists and the module's consts, and `schemasWith()` claims none of
   what it reaches, for every key, so the catalog and `features` readers agree. A
-  literal the module exports or hands `main()` is never left out. Where more
-  than one is left, `soleSchemaWith()` takes the one among `exportedLiterals()`
-  when that is exactly one, so what this file says elsewhere of two literals
-  holds only where an export does not choose. Where it cannot choose, the command
-  tree is an **error** (it was a warning, which built an app with no commands);
-  the catalogs still warn. The catalog check keeps the files of the literals it
+  literal the module exports or hands `main()` is never left out where the build
+  recognises the export, nor is one a default-exported call is handed, and a
+  name bound more than once is not followed. Where more than one is left,
+  `soleSchemaWith()` takes the literal behind the named export `findSchema()`
+  followed there, and otherwise the one among `exportedLiterals()` when that is
+  exactly one, the default where there is a default export. So what this file
+  says elsewhere of two literals holds only where an export does not choose, and
+  two exported literals are still two. Where it cannot choose, the command tree
+  is an **error** (it was a warning, which built an app with no commands); the catalogs still warn. The catalog check keeps the files of the literals it
   did not choose, for the clean guard.
 
   **Two schemas mean neither for the catalogs as for the commands, and a getter of

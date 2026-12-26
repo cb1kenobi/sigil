@@ -64,7 +64,7 @@ import { nameRestorer } from './keep-names.ts';
 import { appFile, generateLauncher } from './launcher.ts';
 import { carriedAddons, runtimeNeeds } from './native-packages.ts';
 import { MODULE_RE, parses, parseTree } from './parse-module.ts';
-import { schemaModule } from './schema-module.ts';
+import { findSchema, schemaModule } from './schema-module.ts';
 import {
   createShaker,
   STYLE_MODULE,
@@ -779,6 +779,7 @@ async function bundleOnce(options: BundleOptions): Promise<BundleResult> {
   const folding: FeaturePlugins | undefined = features?.size
     ? featurePlugins({
         own: ownedBy(app.root, plan),
+        followed: findSchema(app.entry),
         schema: schemaModule(app.entry),
         settled: features,
       })

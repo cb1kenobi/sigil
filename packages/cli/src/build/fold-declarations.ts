@@ -53,6 +53,7 @@ import {
   type Property,
 } from './literals.ts';
 import { locate, parseModule } from './parse-module.ts';
+import type { FoundSchema } from './schema-module.ts';
 import { walk } from './walk.ts';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
 import MagicString from 'magic-string';
@@ -127,12 +128,14 @@ const ERASED: ReadonlySet<string> = new Set([
  * @param file - The module's path; its extension decides TypeScript and JSX.
  * @param source - The module's source.
  * @param settled - Each settled name and whether it is on.
+ * @param followed - What `findSchema()` answered, for the app's schema module.
  * @returns What was found, or `undefined` for a module with no declaration of a feature.
  */
 export function foldDeclarations(
   file: string,
   source: string,
-  settled: ReadonlyMap<string, boolean>
+  settled: ReadonlyMap<string, boolean>,
+  followed?: FoundSchema
 ): DeclarationsFold | undefined {
   // the function's own fast path, as `foldReads()` has: the build narrows on the same text
   if (!DECLARATIONS_RE.test(source)) {
@@ -187,9 +190,9 @@ export function foldDeclarations(
 
   /** Reads the schema's `features` literal and dooms the entries settled off. */
   function featuresBlock(): ObjectExpression | undefined {
-    const { schema, schemas } = soleSchemaWith(parsed, 'features');
+    const { schema, schemas } = soleSchemaWith(parsed, 'features', followed);
 
-    if (schemas.length > 1) {
+    if (!schema && schemas.length > 1) {
       fail(
         schemas[1]!.start,
         `found ${schemas.length} schemas in this module that declare \`features\`, and the build cannot say which the app runs, so it cannot delete the features it settles off`

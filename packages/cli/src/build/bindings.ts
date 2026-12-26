@@ -583,6 +583,16 @@ function commandParts(parsed: ParsedModule): Set<ObjectExpression> {
   });
 
   const exported = new Set(exportedLiterals(parsed));
+  // what a call in the default export is handed may be what the app runs,
+  // though nothing says which argument is
+  const value = exportedAs(parsed, 'default');
+  const call = value && unwrapShallow(value);
+  for (const argument of call?.type === 'CallExpression' ? call.arguments : []) {
+    if (argument.type === 'Identifier') {
+      names.add(argument.name);
+    }
+  }
+
   for (const node of pending) {
     const value = unwrapShallow(node);
     if (value.type === 'Identifier') {
@@ -622,8 +632,16 @@ function commandParts(parsed: ParsedModule): Set<ObjectExpression> {
   return held;
 }
 
-/** What a module-scope declaration of `name` is initialized with. */
+/**
+ * What the module-scope declaration of `name` is initialized with, where it is
+ * the only binding of that name: a parameter or a local of the same name may be
+ * what a map names, and there is no scope tree here to say.
+ */
 function initOf(parsed: ParsedModule, name: string): Expression | undefined {
+  if (bindingSites(parsed).get(name) !== 1) {
+    return undefined;
+  }
+
   for (const node of parsed.program.body) {
     const declaration = node.type === 'ExportNamedDeclaration' ? node.declaration : node;
     if (declaration?.type === 'VariableDeclaration') {
@@ -638,32 +656,102 @@ function initOf(parsed: ParsedModule, name: string): Expression | undefined {
 
 /**
  * The schema of a module: the one `schemasWith()` finds when it finds exactly
- * one, and where it finds more, the one of them the module exports or hands
- * `main()`, when that is exactly one. Otherwise none (SIG-737, SIG-1537).
+ * one, and where it finds more, the one the app runs when that can be told
+ * (SIG-737, SIG-1537). Otherwise none.
  *
- * Two literals that each declare `key` are two answers to "which object does the
- * app run", and the module cannot say which without being run. Reading the first
- * by source order is choosing by accident, so neither reader reads either: the
- * command tree warns and asks for `--commands`, and the catalog check warns and
- * checks nothing. One rule for the two readers, since `readAppCommands()` had it
- * and `readAppCatalogs()` took `schemas[0]`.
+ * Where `findSchema()` followed a named export here, the app runs the literal
+ * behind that export and no other. Otherwise it is the one among
+ * `exportedLiterals()` when that is exactly one, and, in a module with a default
+ * export, only when it is the default: two exported literals are not chosen
+ * between.
+ *
+ * Two literals that each declare `key` with nothing to choose between them are
+ * two answers to "which object does the app run", and reading the first by source
+ * order is choosing by accident, so no reader reads either. One rule for the
+ * readers that ask, since `readAppCommands()` had it and `readAppCatalogs()`
+ * took `schemas[0]`.
  *
  * @param parsed - The module.
  * @param key - The property to look for.
+ * @param followed - What `findSchema()` answered, where this is the module it
+ * sent the reader to.
  * @returns The schema, where there is one, and every candidate, in source order.
  */
 export function soleSchemaWith(
   parsed: ParsedModule,
-  key: string
+  key: string,
+  followed: { readonly ambiguous?: true; readonly export?: string } = {}
 ): { schema: ObjectExpression | undefined; schemas: ObjectExpression[] } {
   const schemas = schemasWith(parsed, key);
   if (schemas.length < 2) {
     return { schema: schemas[0], schemas };
   }
 
-  const exported = exportedLiterals(parsed);
-  const run = schemas.filter((schema) => exported.includes(schema));
+  if (followed.ambiguous) {
+    return { schema: undefined, schemas };
+  }
+
+  // the export followed here, where one was, or the default export the built app
+  // would read
+  const name =
+    followed.export ?? (exportedAs(parsed, 'default') === undefined ? undefined : 'default');
+  let run: ObjectExpression[];
+  if (name !== undefined && name !== 'default') {
+    const literal = exportedLiteral(parsed, name);
+    run = schemas.filter((schema) => schema === literal);
+  } else {
+    run = schemas.filter((schema) => exportedLiterals(parsed).includes(schema));
+    // another literal exported beside an export nothing can read is not the app's
+    if (name === 'default' && run[0] !== exportedLiteral(parsed, name)) {
+      run = [];
+    }
+  }
   return { schema: run.length === 1 ? run[0] : undefined, schemas };
+}
+
+/**
+ * What a module exports under a name: the expression of `export default`, the
+ * value of `export const name`, or the local a specifier exports as it.
+ */
+function exportedAs(parsed: ParsedModule, name: string): Expression | undefined {
+  for (const node of parsed.program.body) {
+    if (name === 'default' && node.type === 'ExportDefaultDeclaration') {
+      return node.declaration as Expression;
+    }
+    if (node.type !== 'ExportNamedDeclaration') {
+      continue;
+    }
+    if (node.declaration?.type === 'VariableDeclaration') {
+      const found = node.declaration.declarations.find(
+        (each) => each.id.type === 'Identifier' && each.id.name === name
+      );
+      if (found?.init) {
+        return found.init;
+      }
+    }
+    const specifier = node.source
+      ? undefined
+      : node.specifiers.find(
+          (each) =>
+            ((each.exported as { name?: string }).name ??
+              (each.exported as { value?: string }).value) === name
+        );
+    if (specifier) {
+      return specifier.local as unknown as Expression;
+    }
+  }
+}
+
+/** The object literal behind an export, where it can be told. */
+function exportedLiteral(parsed: ParsedModule, name: string): ObjectExpression | undefined {
+  const value = exportedAs(parsed, name);
+  if (!value) {
+    return undefined;
+  }
+  const inner = unwrapShallow(value);
+  return inner.type === 'Identifier'
+    ? bindingObject(parsed, inner.name, true)
+    : literalOf(value, true);
 }
 
 /**
