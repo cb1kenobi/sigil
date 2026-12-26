@@ -20,6 +20,7 @@ import {
   box,
   cellStyle,
   type Element,
+  finiteSize,
   raw,
   renderToString,
   text as textNode,
@@ -238,7 +239,7 @@ function buildView(
  * @returns The context, whose `room` is the width the document is drawn at.
  */
 export function markdownContext(opts: MarkdownOptions, asked: number, live: boolean): Context {
-  const given = Math.floor(asked);
+  const given = Math.floor(finiteSize(asked) ?? 0);
   const width = Math.max(
     MIN_WIDTH,
     given > 0 ? given : terminalWidth({ env: opts.env, stream: opts.stream })

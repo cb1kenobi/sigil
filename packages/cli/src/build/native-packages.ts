@@ -29,6 +29,7 @@ import {
   targetLibc,
 } from './addons.ts';
 import { hostTarget, type Target } from './compile.ts';
+import { landsAt } from './discover.ts';
 import { CLIError } from '@ttylabs/sigil';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
 import {
@@ -38,7 +39,7 @@ import {
 } from '@ttylabs/sigil/internal/addon';
 import { byCodeUnit } from '@ttylabs/sigil/reference';
 import { createHash } from 'node:crypto';
-import { readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, join, relative, sep } from 'node:path';
 
 /** What a package says about where it runs. */
@@ -138,7 +139,9 @@ function readPackage(dir: string):
     })
   | undefined {
   try {
-    const real = realpathSync(dir);
+    // one spelling for every path compared below: `realpathSync` keeps a Windows short name
+    // (`RUNNER~1`) as it was asked, and the bundler may name the same file either way
+    const real = landsAt(dir);
     const manifest = JSON.parse(readFileSync(join(real, 'package.json'), 'utf-8')) as {
       cpu?: unknown;
       dependencies?: Record<string, unknown>;
@@ -239,11 +242,21 @@ export function dependencyTree(root: string, also: readonly string[] = []): Tree
   return [...found.values()];
 }
 
-/** The `.node` files in a package's own directory, which is everything under it but a nested `node_modules`. */
+/**
+ * The `.node` files in a package's own directory, which is everything under it but a nested
+ * `node_modules`.
+ *
+ * A linked folder is followed, wherever it goes, because the package's own loader follows it
+ * (SIG-1483). A file is named by the path through the link, which is the one that loader asks for.
+ * A link back to a folder the walk is inside, or to one that holds the package, is a loop.
+ */
 function nodeFilesIn(dir: string): string[] {
   const files: string[] = [];
+  const root = landsAt(dir);
+  // the real folders on the way down to the one being read
+  const open = new Set<string>();
 
-  const walk = (at: string): void => {
+  const walk = (at: string, real: string): void => {
     let entries;
     try {
       entries = readdirSync(at, { withFileTypes: true });
@@ -251,21 +264,43 @@ function nodeFilesIn(dir: string): string[] {
       return;
     }
 
+    open.add(real);
+
     for (const entry of entries) {
       const path = join(at, entry.name);
+      let folder = entry.isDirectory();
+      let target = join(real, entry.name);
 
-      if (entry.isDirectory()) {
-        // what is below a `node_modules` is a package of its own, and is read if it is in the tree
-        if (entry.name !== 'node_modules' && entry.name !== '.git') {
-          walk(path);
+      if (entry.isSymbolicLink()) {
+        try {
+          folder = statSync(path).isDirectory();
+          target = landsAt(path);
+        } catch {
+          // a link to nothing
+          continue;
         }
-      } else if (entry.name.endsWith('.node')) {
-        files.push(path);
+      }
+
+      if (!folder) {
+        if (entry.name.endsWith('.node')) {
+          files.push(path);
+        }
+        continue;
+      }
+
+      // what is below a `node_modules` is a package of its own, and is read if it is in the tree
+      const skipped = [entry.name, basename(target)].includes('node_modules');
+      const loop = open.has(target) || root.startsWith(join(target, sep));
+
+      if (!skipped && entry.name !== '.git' && !loop) {
+        walk(path, target);
       }
     }
+
+    open.delete(real);
   };
 
-  walk(dir);
+  walk(dir, root);
 
   return files.sort();
 }
@@ -542,12 +577,15 @@ export interface Embed extends PackageAddon {
  * package says it is for another platform is **left out**, so the binary for each target carries
  * exactly its own and the module the bundle holds for the rest finds nothing to load.
  *
+ * One file may be listed under more than one package and path, where a link gives it a second
+ * (SIG-1483): each is what some loader asks for it by, and the binary holds the bytes once.
+ *
  * @param discovered - What `addonsFor()` found for the target.
  * @param reached - What the bundle holds, as the plugin recorded it.
  * @param tree - The dependency tree, to read a reached addon's package against.
  * @param target - What is being packaged for.
  * @param libc - The libc of the target's binary.
- * @returns The addons, each once, sorted by package and path.
+ * @returns The addons, each package and path once, sorted by them.
  */
 export function embedsFor(
   discovered: readonly PackageAddon[],
@@ -559,7 +597,7 @@ export function embedsFor(
   const files = new Map<string, PackageAddon>(discovered.map((addon) => [addon.file, addon]));
 
   for (const one of reached) {
-    const file = realpathOf(one.file);
+    const file = landsAt(one.file);
     const ownedBy = ownerDir(file, tree);
     const owner = tree.find((pkg) => pkg.dir === ownedBy);
 
@@ -601,15 +639,6 @@ function ownerDir(file: string, tree: readonly TreePackage[]): string | undefine
   return tree
     .filter((pkg) => file.startsWith(`${pkg.dir}${sep}`))
     .sort((a, b) => b.dir.length - a.dir.length)[0]?.dir;
-}
-
-/** A path with its symlinks resolved, or as it was when it cannot be. */
-function realpathOf(path: string): string {
-  try {
-    return realpathSync(path);
-  } catch {
-    return path;
-  }
 }
 
 /**
