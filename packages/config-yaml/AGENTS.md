@@ -96,8 +96,11 @@ the diff and the three write refusals, `src/fidelity.ts` is `wouldLose`,
 - **A merge source that is not a map is refused with its line (SIG-1521).**
   `toJS()` threw for it with no position. `assertReadable()` asks the same
   question first, of the value, each item of a sequence and what an alias names,
-  and says it as a syntax error is said. An alias to an anchor that comes later
-  is left to the alias refusal, and any other fault is reported before this one.
+  and says it as a syntax error is said, the first such key only. Any other
+  fault is reported before this one. What an alias names is noted as the walk
+  passes it, since `Alias.resolve()` searches the whole document: asked once per
+  merge, 2,000 merged anchors took 9 seconds to read. An alias to a list with a
+  bad item is pointed at, not the list.
 
 - **"Unique" means "the same path segment", which is a collision `yaml` does not
   have.** It checks uniqueness by comparing scalar values with `===`, which is

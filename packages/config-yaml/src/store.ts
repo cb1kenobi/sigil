@@ -136,8 +136,9 @@ export function yaml(path: string, opts: YamlStoreOptions = {}): WritableConfigS
     const { body, shape } = shapeOf(raw);
     const doc = parseDocument(body, { ...PARSE_OPTIONS, lineCounter: read.lines });
 
-    markStringMerges(doc);
     assertReadable(doc, read);
+    // after it, which refuses a document too deep to walk before anything does
+    markStringMerges(doc);
 
     let best:
       | {

@@ -299,20 +299,19 @@ export function assertReadable(doc: Document, read: ReadShape): void {
   }
 
   let fault: string | undefined;
-  let merge: string | undefined;
-  // the anchors `visit()` has passed, in document order, each with whether it
-  // is on a merge key. An alias whose source is not in here yet points
+  // the anchors `visit()` has passed, in document order, each with its node, the
+  // last of a name being the one an alias after it means. An alias whose source
+  // is not in here yet points
   // **forward**: YAML requires an anchor to be defined before the alias that
   // refers to it, and `yaml` reports nothing about one. `doc.errors` is empty,
   // and `toJS()` and `toString()` each throw `Unresolved alias` with nothing a
   // reader can act on
-  const anchors = new Map<string, boolean>();
+  const anchors = new Map<string, Node>();
 
   const anchorOf = (node: Node): void => {
     const name = (node as { anchor?: string }).anchor;
     if (typeof name === 'string') {
-      // a merge key is the one scalar whose value is a symbol
-      anchors.set(name, isScalar(node) && typeof node.value === 'symbol');
+      anchors.set(name, node);
     }
   };
 
@@ -384,50 +383,35 @@ export function assertReadable(doc: Document, read: ReadShape): void {
     }
   };
 
-  // a merge source `toJS()` would refuse with no line: `yaml` takes a mapping,
-  // a sequence of mappings, or an alias to either. An alias to nothing yet is
-  // left to `Alias` below, which says what is wrong with it
-  const unmergeable = (node: unknown): boolean => {
-    const source = isAlias(node) ? node.resolve(doc) : node;
-    return source !== undefined && !isMap(source);
-  };
+  // checked after the walk, which is what learns what each alias names:
+  // `Alias.resolve()` searches the whole document on every call
+  const merges: Pair[] = [];
+  const targets = new Map<unknown, Node>();
 
   visit(doc, {
     Pair(_key, pair) {
-      const key = pair.key;
-      if (fault !== undefined || !isScalar(key) || typeof key.value !== 'symbol') {
-        return;
+      if (isScalar(pair.key) && typeof pair.key.value === 'symbol') {
+        merges.push(pair);
       }
-      const value = isAlias(pair.value) ? pair.value.resolve(doc) : pair.value;
-      const bad = isSeq(value)
-        ? value.items.find(unmergeable)
-        : unmergeable(pair.value)
-          ? pair.value
-          : undefined;
-      if (bad === undefined) {
-        return;
-      }
-      // a value left empty has no width, and may sit on the next line, so the
-      // key is pointed at for it
-      const [from, to] = (bad as Node | null)?.range ?? [0, 0];
-      const { line, col } = read.lines.linePos(from < to ? from : key.range![0]);
-      merge = __`Failed to parse ${read.what}: ${`Merge sources must be maps or map aliases at line ${line}, column ${col}:`}`;
     },
     Alias(_key, node, path) {
       if (fault !== undefined) {
         return;
       }
       tagged(node);
-      if (!anchors.has(node.source)) {
+      const target = anchors.get(node.source);
+      if (target === undefined) {
         fault = __`${read.what}:${lineAt(node, read)}: the alias *${escapeControls(node.source)} comes before the anchor it refers to`;
         return;
       }
       // `toJS()` answers an alias to a merge key with `yaml`'s own
       // `Symbol(<<)`, which is no config value
-      if (anchors.get(node.source)) {
+      // a merge key is the one scalar whose value is a symbol
+      if (isScalar(target) && typeof target.value === 'symbol') {
         fault = __`${read.what}:${lineAt(node, read)}: the alias *${escapeControls(node.source)} refers to a merge key, which is not a config value`;
         return;
       }
+      targets.set(node, target);
       // an alias whose own anchor is on one of its ancestors is a **cycle**, and
       // `toJS()` builds it: measured, `a: &x\n  b: *x` answers a value where
       // `v.a.b === v.a`. Core refuses a cycle on the way into a layer, so this
@@ -532,13 +516,38 @@ export function assertReadable(doc: Document, read: ReadShape): void {
     },
   });
 
-  // said as the parser says a syntax error, so it is a `CLIError` as those are
-  if (fault === undefined && merge !== undefined) {
-    throw new CLIError(merge);
-  }
-
   if (fault !== undefined) {
     throw new Error(fault);
+  }
+
+  // a merge source `toJS()` would refuse with no line: `yaml` takes a mapping,
+  // a sequence of mappings, or an alias to either
+  const source = (node: unknown): unknown => (isAlias(node) ? targets.get(node) : node);
+
+  for (const pair of merges) {
+    const value = source(pair.value);
+    const item = isSeq(value) ? value.items.find((it) => !isMap(source(it))) : undefined;
+    // an alias is pointed at rather than the list it names, which is elsewhere
+    const bad = isSeq(value)
+      ? item === undefined
+        ? undefined
+        : isAlias(pair.value)
+          ? pair.value
+          : item
+      : isMap(value)
+        ? undefined
+        : pair.value;
+    if (bad === undefined) {
+      continue;
+    }
+    // a value left empty has no width, and may sit on the next line, so the key
+    // is pointed at for it
+    const [from, to] = (bad as Node | null)?.range ?? [0, 0];
+    const { line, col } = read.lines.linePos(from < to ? from : (pair.key as Node).range![0]);
+    // said as the parser says a syntax error, so it is a `CLIError` as those are
+    throw new CLIError(
+      __`Failed to parse ${read.what}: ${`Merge sources must be maps or map aliases at line ${line}, column ${col}:`}`
+    );
   }
 }
 

@@ -107,9 +107,21 @@ export function markStringMerges(doc: Document): void {
   });
 }
 
-/** A tag's `stringify`, with a marked string written plain again. */
+/**
+ * A tag's `stringify`, with a marked string written plain again. The writer
+ * changes a node's value in place, so a marked node given another one is put
+ * back to plain, which is how the file had it.
+ */
 function asWritten(stringify: NonNullable<ScalarTag['stringify']>): ScalarTag['stringify'] {
-  return (item: Scalar, ...rest) => (STRING_MERGES.has(item) ? '<<' : stringify(item, ...rest));
+  return (item: Scalar, ...rest) => {
+    if (STRING_MERGES.has(item)) {
+      if (item.value === '<<') {
+        return '<<';
+      }
+      item.type = 'PLAIN';
+    }
+    return stringify(item, ...rest);
+  };
 }
 
 /**

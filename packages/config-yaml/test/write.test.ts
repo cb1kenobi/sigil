@@ -1101,6 +1101,19 @@ describe('a !!str << key was a merge until the first save (SIG-1522)', () => {
     expect(yaml(path).readSync().value).toEqual(value);
   });
 
+  it.each([
+    ['c: !!str <<\n', { c: 'hello' }, 'c: !!str hello\n'],
+    ['c: ! <<\n', { c: 'hello' }, 'c: ! hello\n'],
+    ['c: !!str <<\n', { c: '' }, 'c: !!str ""\n'],
+    ['c: [a, !!str <<]\n', { c: ['<<', 'a'] }, 'c: ["<<", !!str a]\n'],
+  ])('should write another string set over one, %j', (source, value, expected) => {
+    const path = file(source);
+    yaml(path).writeSync(value);
+
+    expect(read(path)).toBe(expected);
+    expect(yaml(path).readSync().value).toEqual(value);
+  });
+
   it('should set a value under one and keep the key as written', () => {
     const path = file('c:\n  !!str <<: {p: 1}\n');
     yaml(path).writeSync({ c: { '<<': { p: 2 } } });
