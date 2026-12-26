@@ -46,7 +46,19 @@ describe('the base directory of a schema', () => {
   });
 
   it.each([
+    ["import { join } from 'node:path';", "join(import.meta.dirname, 'lib')"],
+    ["import { resolve as at } from 'path';", "at(import.meta.dirname, 'lib')"],
+    ["import path from 'node:path';", "path.join(import.meta.dirname, 'lib')"],
+  ])('should be what node:path computes, after %s', (imported, written) => {
+    // SIG-1531: and so an extension beside one is bundled from there
+    expect(baseDirOf(`${imported}\nexport default { baseDir: ${written}, ${map} };`)).toBe(
+      resolve(dirname(file), 'lib')
+    );
+  });
+
+  it.each([
     ['none', ''],
+    ['a join that is not node:path', "baseDir: join(import.meta.dirname, 'lib'),"],
     ['a relative string', "baseDir: './here',"],
     ['a call', 'baseDir: here(),'],
     ['a name', 'baseDir: here,'],

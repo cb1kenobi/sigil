@@ -119,6 +119,7 @@ export {
   isFile,
   landsAt,
   readAppCommands,
+  settleListed,
   readDeclaredFeatures,
   readManifest,
   resolveSpecifier,
