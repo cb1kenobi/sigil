@@ -73,7 +73,7 @@ import {
   wantsExtension,
   wantsShared,
 } from '../build/index.ts';
-import { readSigilConfig } from '../config.ts';
+import { configFile, readSigilConfig } from '../config.ts';
 import { isQuiet, reportLevel, writeSummary } from '../report.ts';
 import {
   appRuns,
@@ -88,7 +88,6 @@ import {
   type CheckReport,
   clean,
   commandsFound,
-  configFile,
   createNotes,
   DEFAULT_BUILD_OUT,
   failure,

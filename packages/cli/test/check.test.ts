@@ -3,10 +3,19 @@ import { checkReport, type Inspection } from '../src/commands/_inspect.ts';
 import { run, schema } from '../src/index.js';
 import { linkedFixture } from './copy-fixture.ts';
 import { readRoutes } from '@ttylabs/sigil/internal/routes';
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 const fixtures = resolve(dirname(fileURLToPath(import.meta.url)), 'fixtures');
 
@@ -625,6 +634,27 @@ describe('sigil check', () => {
       expect(err).toContain('no problems found');
       expect(process.exitCode).toBeFalsy();
     });
+  });
+
+  it('should warn of a src/components that is a link out, and fail one the file names (SIG-1505)', async () => {
+    // `add` refuses to write to either; only the second is a wrong value in a file
+    const dir = linkedFixture(join(fixtures, 'buildable'), 'sigil-check-components-');
+    const outside = mkdtempSync(join(tmpdir(), 'sigil-check-linked-'));
+    onTestFinished(() => rmSync(outside, { force: true, recursive: true }));
+    // a junction, which Windows makes without privileges
+    symlinkSync(outside, join(dir, 'src', 'components'), 'junction');
+
+    const conventional = await sigil('check', dir);
+    expect(conventional.err).toMatch(
+      /warning: The components directory "src\/components" is .* on disk/
+    );
+    expect(conventional.err).not.toContain('error:');
+    expect(process.exitCode).toBeFalsy();
+
+    writeFileSync(join(dir, 'sigil.json'), JSON.stringify({ components: 'src/components' }));
+    const named = await sigil('check', dir);
+    expect(named.err).toContain('sigil.json: error: "components" in sigil.json must name');
+    expect(process.exitCode).toBe(1);
   });
 
   describe('a build.out that build refuses because it would empty the app (SIG-540)', () => {
