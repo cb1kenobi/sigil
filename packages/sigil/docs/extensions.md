@@ -197,7 +197,8 @@ directories of the home directory that `require()` also reads are not.
 A node or executable extension is started as a child, and a child gets Yarn's hook from `NODE_OPTIONS`, which `yarn node` sets and `node -r ./.pnp.cjs` does not.
 
 **A package that is a sigil extension is [bundled](#a-sigil-extension-with-a-literal-path-is-bundled)**
-when the schema sets `baseDir: import.meta.dirname` or an absolute `baseDir` -- a command's module
+when the schema sets a `baseDir` the build can read (`import.meta.dirname`, an absolute path, or a
+`join()` or `resolve()` of one) -- a command's module
 needs none, and is looked from the directory it is in -- `sigil build` looks for it exactly as
 above, from that directory, and puts its module in the app, so a
 packaged binary mounts it with no `node_modules` beside it. With no `baseDir` the name is

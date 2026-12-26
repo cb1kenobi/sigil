@@ -249,6 +249,18 @@ describe("reading where an app's commands are", () => {
       ]);
     });
 
+    it('should try a baseDir a later spread may replace as written, and say so', async () => {
+      // SIG-1531
+      const { diagnostics } = await withSchema(
+        "import { join } from 'node:path';\nlet other = {};\nexport default { baseDir: join(import.meta.dirname, 'lib'), ...other, commands: ['./a.js'] };\n",
+        (dir) => readAppCommands(discoverApp(dir))
+      );
+
+      expect(diagnostics.map((d) => d.message)).toContainEqual(
+        expect.stringContaining('may replace it, so this resolves')
+      );
+    });
+
     it('should follow a load() to the module beside it', () => {
       // the `.js` to `.ts` fallback is the convention this repo follows
       // itself: a TypeScript ES module imports its neighbour as `./build.js`
@@ -2396,7 +2408,8 @@ export default { baseDir: import.meta.dirname, commands: { stale: './commands/a.
       );
 
       it.each([
-        ['a string', "'/srv/app'"],
+        // drive-qualified on Windows, where a rooted path with no drive is not one place
+        ['a string', JSON.stringify(resolve('/srv/app'))],
         ['a call', 'process.cwd()'],
         ['a name', 'dir'],
       ])('did not warn that a baseDir of %s sets none, which it may not', async (what, value) => {

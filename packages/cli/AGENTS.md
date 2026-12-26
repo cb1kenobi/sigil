@@ -588,7 +588,9 @@ makes it testable with a fixture directory and no bundler at all.
   is not spelled changes nothing. A `commands` list is read as the runtime
   registers it (`readList()`): a path is unnamed, so a package is itself, a
   directory is every route in it and a file is named by the file, an object is
-  its `name`, and a later name wins. An entry that cannot be read is an error
+  its `name`, and a later name wins, with a warning, or an error where the
+  later one is behind a feature, since the runtime then keeps the earlier one
+  while it is off and a built tree holds one. An entry that cannot be read is an error
   naming that entry, since the built app would lack it.
 
 - **A relative path in a command module's `commands` is refused (SIG-1488,

@@ -678,22 +678,28 @@ export function readAppCommands(app: DiscoveredApp): {
   // the runtime resolves a path the schema declares against its `baseDir`, so
   // that is what is read where the source states one (SIG-1531)
   const stated = baseDirIn(parsed, schema, lacksResolver(parsed));
-  const base = stated ?? schemaDir;
-  // said only of a `baseDir` the schema spells, and not of one a later spread
-  // leaves in doubt where what is written is the directory tried anyway
-  const spelledBaseDir = plainOrAccessor(schema, 'baseDir', parsed);
+  // one a later spread may replace is tried as written, as a nested `commands` is
+  const spelled = lastSpelling(schema, 'baseDir', parsed);
+  const asWritten = spelled && writtenBaseDir(parsed, spelled);
+  const base = stated ?? asWritten ?? schemaDir;
+  // said only of a `baseDir` the schema spells, and not where the directory
+  // tried is the schema's own and nothing but a later spread leaves it in doubt
   const unreadable =
     stated === undefined &&
-    spelledBaseDir !== undefined &&
+    spelled !== undefined &&
     !setsNoBaseDir(parsed, schema, lacksResolver(parsed)) &&
-    writtenBaseDir(parsed, spelledBaseDir) !== schemaDir;
+    asWritten !== schemaDir;
   const unreadableBaseDir = (): Diagnostic => ({
     ...locate(parsed, declared.value.start),
     message:
-      `the build cannot read the schema's "baseDir", so this resolves the relative paths of ` +
-      `"commands" against ${displayPath(schemaDir)}, which may not be where the app looks; ` +
-      `write it as \`import.meta.dirname\`, or a \`join()\` or \`resolve()\` from "node:path" ` +
-      `of it and strings`,
+      asWritten === undefined
+        ? `the build cannot read the schema's "baseDir", so this resolves the relative paths of ` +
+          `"commands" against ${displayPath(schemaDir)}, which may not be where the app looks; ` +
+          `write it as \`import.meta.dirname\`, or a \`join()\` or \`resolve()\` from "node:path" ` +
+          `of it and strings`
+        : `a spread or a computed key after "baseDir" may replace it, so this resolves the ` +
+          `relative paths of "commands" against ${displayPath(asWritten)}, which may not be ` +
+          `where the app looks; write "baseDir" after it`,
     severity: 'warning',
   });
 
@@ -811,14 +817,14 @@ export function readAppCommands(app: DiscoveredApp): {
 
 /**
  * The last spelling of a key in an object, through the spreads the build can
- * resolve, as a value where it is one.
+ * resolve: a value, an accessor or a method.
  *
  * @param object - The object.
  * @param key - The key.
  * @param parsed - The module.
  * @returns The property, or `undefined` where nothing spells it.
  */
-function plainOrAccessor(
+function lastSpelling(
   object: ObjectExpression,
   key: string,
   parsed: ParsedModule
@@ -891,14 +897,35 @@ function readList(
   diagnostics: Diagnostic[]
 ): ResolvedCommand[] {
   const commands = new Map<string, ResolvedCommand>();
-  const add = (found: readonly ResolvedCommand[]) => {
+  // the runtime does not register one whose feature is off, so the earlier one
+  // stands there, and it keeps the earlier one's other spellings; a tree holds
+  // one command of a name
+  const add = (found: readonly ResolvedCommand[], at: { start: number }) => {
     for (const command of found) {
-      commands.set(commandName(command.name).name, command);
+      const { name } = commandName(command.name);
+      if (commands.has(name)) {
+        const gated = command.feature !== undefined;
+        diagnostics.push({
+          ...locate(parsed, at.start),
+          message:
+            `"commands" lists "${escapeControls(name)}" twice` +
+            (gated
+              ? `, the later one behind a feature, and a built app cannot keep the earlier one for when it is off; give one of them another name`
+              : `, and a built app keeps only the later one, without the earlier one's aliases`),
+          severity: gated ? 'error' : 'warning',
+        });
+      }
+      commands.set(name, command);
     }
   };
 
   for (const [index, element] of list.elements.entries()) {
     if (element === null) {
+      diagnostics.push({
+        ...locate(parsed, list.start),
+        message: `entry ${index + 1} of "commands" is empty, which the app refuses`,
+        severity: 'error',
+      });
       continue;
     }
 
@@ -922,7 +949,7 @@ function readList(
     const value = unwrapShallow(element);
     const asPath = literalString(value);
     if (asPath !== undefined) {
-      add(readUnnamed(asPath, value, from, parsed, diagnostics));
+      add(readUnnamed(asPath, value, from, parsed, diagnostics), element);
       continue;
     }
 
@@ -939,7 +966,7 @@ function readList(
       continue;
     }
 
-    add([readCommand(name, value, from, parsed, diagnostics)]);
+    add([readCommand(name, value, from, parsed, diagnostics)], element);
   }
 
   return [...commands.values()];

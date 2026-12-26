@@ -509,6 +509,42 @@ export default {
     expect(built).toBe(source);
   }, 60_000);
 
+  it('should refuse a list that writes a name twice with the later behind a feature', async () => {
+    // SIG-1532: the built app lacked the command while the feature was off
+    const app = moduleApp('sigil-build-command-list-gated-', {
+      'index.ts': `export default {
+  name: 'index-commands',
+  baseDir: import.meta.dirname,
+  features: { beta: {} },
+  commands: ['./x.js', { name: 'x', feature: 'beta', path: './beta.js' }],
+};\n`,
+      'x.js': says('stable'),
+      'beta.js': says('beta'),
+    });
+
+    const { err } = await sigil('build', app, '--out', out);
+    expect(err).toContain('"commands" lists "x" twice, the later one behind a feature');
+    expect(process.exitCode).toBe(1);
+  }, 60_000);
+
+  it('should refuse a list that writes a name twice with the later behind a feature', async () => {
+    // SIG-1532: the built app lacked the command while the feature was off
+    const app = moduleApp('sigil-build-command-list-gated-', {
+      'index.ts': `export default {
+  name: 'index-commands',
+  baseDir: import.meta.dirname,
+  features: { beta: {} },
+  commands: ['./x.js', { name: 'x', feature: 'beta', path: './beta.js' }],
+};\n`,
+      'x.js': says('stable'),
+      'beta.js': says('beta'),
+    });
+
+    const { err } = await sigil('build', app, '--out', out);
+    expect(err).toContain('"commands" lists "x" twice, the later one behind a feature');
+    expect(process.exitCode).toBe(1);
+  }, 60_000);
+
   it('should name the list entry it cannot read, rather than call the list computed', async () => {
     const app = moduleApp('sigil-build-command-list-computed-', {
       'index.ts': `const other = './one.js';
