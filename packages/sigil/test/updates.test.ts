@@ -102,7 +102,10 @@ async function runWorker(
  * a process starts and which the worker inherits from this one. It is set for as
  * long as the server is open and put back by `close()`.
  */
-async function serveRegistry(body: unknown): Promise<{
+async function serveRegistry(
+  body: unknown,
+  status = 200
+): Promise<{
   close: () => Promise<void>;
   registryURL: string;
   requests: () => number;
@@ -114,8 +117,12 @@ async function serveRegistry(body: unknown): Promise<{
   let requests = 0;
   const server = https.createServer({ cert, key }, (_req, res) => {
     requests++;
+    res.statusCode = status;
     res.setHeader('content-type', 'application/json');
-    res.end(JSON.stringify(body));
+    if (status >= 300 && status < 400) {
+      res.setHeader('location', '/moved');
+    }
+    res.end(body === undefined ? '' : JSON.stringify(body));
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address() as AddressInfo;
@@ -1588,6 +1595,35 @@ holder.unref();
         const { connections, latest } = await checkWith(ts);
         expect(connections, ts).to.equal(1);
         expect(latest, ts).to.equal(undefined);
+      }
+    });
+  });
+
+  // a 3xx was parsed as the answer: one with a body was accepted, version and
+  // all, and one without failed as `Unexpected end of JSON input` (SIG-1472)
+  describe('A redirect read as an answer', () => {
+    it.each([
+      ['with a body', 301, { latest: '2.0.0' }, 'Moved Permanently'],
+      ['with no body', 302, undefined, 'Found'],
+      ['with a body', 307, { latest: '2.0.0' }, 'Temporary Redirect'],
+    ])('should reject a redirect %s, naming %i', async (_, status, body, text) => {
+      const registry = await serveRegistry(body, status);
+      try {
+        const cacheDir = await generateTmpDir();
+        await expect(
+          check({
+            cacheDir,
+            packageName: 'snooplogg',
+            packageVersion: '1.0.0',
+            registryURL: registry.registryURL,
+            wait: true,
+          })
+        ).rejects.toThrow(`Update check failed ${status} ${text}`);
+        // not followed, and nothing kept
+        expect(registry.requests()).to.equal(1);
+        expect(readdirSync(cacheDir)).to.deep.equal([]);
+      } finally {
+        await registry.close();
       }
     });
   });

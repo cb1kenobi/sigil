@@ -589,7 +589,13 @@ as the tree goes. An `index` module beside them is that command itself — its
 directory called `index` is refused, since the name is already taken by the
 directory itself and anything inside it would be unreachable, and so is a
 package whose `package.json` name is `index` or `@scope/index`, and an
-alias spelled `index`. A
+alias spelled `index`. An
+`index` module may declare `commands` of its own, as an object, a list or a
+path, and they are added to the ones in the directory. One it declares by name,
+under a key or inline in a list, replaces the directory's command of that name,
+and a path to another file for that name is refused. A path it declares is
+relative to the module's file, which a built app does not have, so declare
+commands by name in an app you build. A
 directory with no `index` is a namespace: it matches, it lists what is under it,
 and it has no `run`. A subdirectory holding a `package.json` is a package: its
 `exports` says which module is the command, its manifest names and describes it,
@@ -852,7 +858,7 @@ even when a later one is missing.
 
 | Property    | Type                     | Notes                                                            |
 | ----------- | ------------------------ | ---------------------------------------------------------------- |
-| `choices`   | `unknown[]`              | Allowed values; validated when present                           |
+| `choices`   | `unknown[]`              | Allowed values; a `Date` or a `json` one is compared by value    |
 | `complete`  | `function`               | Suggests values; never validates                                 |
 | `default`   | `unknown`                | Used when the argument is absent                                 |
 | `desc`      | `string \| () => string` | Description for help                                             |
@@ -1235,7 +1241,7 @@ declared, `-vXY=z` sets `-v` and leaves the positional `-XY=z`.
 | Property    | Type                     | Notes                                                                                          |
 | ----------- | ------------------------ | ---------------------------------------------------------------------------------------------- |
 | `alias`     | `string \| string[]`     | Extra short or long names                                                                      |
-| `choices`   | `unknown[]`              | Allowed values; the format needs a hint                                                        |
+| `choices`   | `unknown[]`              | Allowed values, a `Date` or `json` one by value; the format needs a hint                       |
 | `complete`  | `function`               | Suggests values; the format needs a hint                                                       |
 | `default`   | `unknown`                | Used when absent                                                                               |
 | `desc`      | `string \| () => string` | Description for help                                                                           |
@@ -1267,7 +1273,7 @@ declared, `-vXY=z` sets `-v` and leaves the positional `-XY=z`.
 | `auto`   | guesses bool, then date, then number, JSON      | varies    |
 
 The parser's coercion is published as `@ttylabs/sigil/coerce` (`transformValue()`,
-`envValue()`, `daysInMonth()`), for code that has to agree with it; see
+`envValue()`, `daysInMonth()`, `sameValue()`, `choiceToken()`), for code that has to agree with it; see
 [`sigil/coerce`](../README.md#sigilcoerce).
 
 `string` is the default. `auto` is opt-in because its guesses are lossy —

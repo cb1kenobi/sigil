@@ -175,6 +175,17 @@ and `TextDecoder`, which is what the zero-dependency rule asks of it.
   release are held to the nearest edge cell, as xterm holds them, rather than dropped.
   Dropping the release left the child with the button down, so vim stayed in its drag
   selection and the next click carried the old drag on.
+- **An extra button is sent as itself or not at all (SIG-1466).** Buttons 8 to 11 are
+  codes 128 to 131, which SGR and the UTF-8 form carry. The legacy bytes cannot (the code
+  plus 32 is past 127) and X10 tracking is the three buttons, so there they are not sent:
+  press, drag and release alike, since a release in the legacy form is button 3 and would
+  otherwise arrive with no press before it. They used to reach the child as a left click.
+- **A full reset clears the character REP repeats, and a soft one does not (SIG-1467).**
+  RIS starts the terminal over, so `CSI b` after it has nothing to repeat. This emulator
+  keeps the character across every other sequence, SGR, cursor motion and erases
+  included, and DECSTR is left with them. xterm differs: it forgets the character after
+  any control sequence, DECSTR among them. Matching that is a change to REP as a whole
+  and not to the soft reset alone.
 - **The cursor is the terminal's own, and only while the view has the focus**
   (SIG-825). It was drawn by inverting its cell, which never blinked and could not be a
   bar or an underline across a cell, and which screen readers and IMEs, that follow the

@@ -2140,3 +2140,41 @@ describe('createDecrypt()', () => {
     });
   });
 });
+
+describe('an interval no timer can wait (SIG-1480)', () => {
+  function asked(opts: Partial<Parameters<typeof decryptReveal>[1]>): number[] {
+    vi.useFakeTimers();
+    const spy = vi.spyOn(globalThis, 'setTimeout');
+    try {
+      const scope = createEffects();
+      scope.setScheduler((run) => run());
+      const dispose = createRoot(
+        (release) => {
+          decryptReveal(decryptState('secret'), {
+            animate: () => true,
+            now: () => 0,
+            ...opts,
+          });
+          return release;
+        },
+        scope.effect,
+        (error) => {
+          throw error;
+        }
+      );
+      dispose();
+      return spy.mock.calls.map((call) => call[1] as number);
+    } finally {
+      spy.mockRestore();
+      vi.useRealTimers();
+    }
+  }
+
+  it.each([Infinity, 2 ** 31])('should take the default for an interval of %s', (interval) => {
+    expect(asked({ interval })).to.deep.equal(asked({}));
+  });
+
+  it.each([Infinity, 2 ** 31])('should take the default for a revealInterval of %s', (wait) => {
+    expect(asked({ jumble: 0, revealInterval: wait })).to.deep.equal(asked({ jumble: 0 }));
+  });
+});

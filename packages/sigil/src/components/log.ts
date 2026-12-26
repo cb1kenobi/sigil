@@ -479,16 +479,11 @@ export function createLog(opts: LogOptions = {}): Log {
   }
 
   /**
-   * Writes finished lines to stderr, above whatever is repainting.
-   *
-   * A carriage return goes with every line feed on a screen, for the reason
-   * `crlf()` in the canvas backend gives: whether the line discipline is
-   * translating a bare one is not something this can see, and raw mode turns it
-   * off. A file keeps the plain line feeds it would have had.
+   * Writes finished lines to stderr, above whatever is repainting. `writeStatus()`
+   * is what ends them for a screen.
    */
   function send(lines: string[]): void {
-    const eol = terminal.stderr.isTTY === true ? '\r\n' : '\n';
-    terminal.writeStatus(`${lines.join(eol)}${eol}`);
+    terminal.writeStatus(`${lines.join('\n')}\n`);
   }
 
   async function stream(
