@@ -551,8 +551,11 @@ makes it testable with a fixture directory and no bundler at all.
   none. Both now read it as a key's string value is read: walked, or a package's
   entry, with the key and the object's own properties kept, as beside a `path`
   to a file (`openDirectory()` in the runtime, asked at load). What the object
-  declares in `commands` sits beside what the walk finds, so a name in both and
-  a `passthrough` beside routes are errors here as they are there. A file named
+  declares in `commands` sits beside what the walk finds, so a name or alias in
+  both and a `passthrough` beside routes are errors here as they are there.
+  Every other module in the directory is a route, so a helper beside an
+  `index` is renamed with a leading `_`, where a build used to take the
+  `index` alone. A file named
   without its extension is not guessed by the runtime, so a key's string value
   and a `path` that reach one only by adding it are refused with the file and
   line. A `load` is an `import()` and is not asked. A package reached by

@@ -551,9 +551,20 @@ await main({ schema, argv: process.argv.slice(2) });\n`
       expect(err).toContain('2 errors');
       expect(process.exitCode).toBe(1);
     }
+    // a file that is there, under an extension a route does not have, is not this
+    // refusal's to make
+    writeFileSync(join(app, 'src', 'ui.jsx'), 'export default { run() {} };\n');
+    writeFileSync(
+      join(app, 'src', 'index.ts'),
+      "export default { name: 'index-commands', baseDir: import.meta.dirname, commands: { ui: './ui.jsx' } };\n"
+    );
+    const { err } = await sigil('check', app);
+    expect(err).not.toContain('names no module');
   }, 60_000);
 
   it('should refuse what the app refuses beside a directory path', async () => {
+    // and the app from source does refuse them, which the walk did not for a name
+    // (round 1): it replaced the declared command and said nothing
     // SIG-1513. A name in the directory and in `commands`, and `passthrough`
     // beside routes, both of which one object literal would let through
     const app = moduleApp('sigil-build-path-beside-', {
@@ -563,15 +574,34 @@ await main({ schema, argv: process.argv.slice(2) });\n`
   commands: {
     db: { path: './db', commands: { down: {} } },
     run: { path: './db', passthrough: true },
+    other: { path: './db', commands: { 'up, down': {} } },
   },
 };\n`,
       'db/down.js': 'export default { run() {} };\n',
     });
+    writeFileSync(
+      join(app, 'dev.js'),
+      `import { main } from '@ttylabs/sigil';
+import schema from './src/index.ts';
+await main({ schema, argv: process.argv.slice(2) });\n`
+    );
+    for (const argv of [
+      ['db', 'down'],
+      ['run', 'down'],
+      ['other', 'down'],
+    ]) {
+      const result = spawnSync(process.execPath, ['dev.js', ...argv], {
+        cwd: app,
+        encoding: 'utf-8',
+      });
+      expect(result.status, argv.join(' ')).not.toBe(0);
+    }
 
     const { err } = await sigil('build', app, '--out', out);
     expect(err).toContain('declares "down", which its directory holds too');
     expect(err).toContain('passthrough');
-    expect(err).toContain('2 errors');
+    expect(err).toContain('the "other" command declares "down"');
+    expect(err).toContain('3 errors');
     expect(process.exitCode).toBe(1);
   }, 60_000);
 

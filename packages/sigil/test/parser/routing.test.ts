@@ -2083,6 +2083,15 @@ describe("an object's path naming a directory, which failed on the directory imp
     expect(result.cmd?.desc).to.equal('entry');
   });
 
+  it('should refuse a command it declares that the directory holds too', async () => {
+    const dir = app({ 'db/down.mjs': module('down') });
+    const schema = { baseDir: dir, commands: { db: { path: './db', commands: { down: {} } } } };
+
+    await expect(parse({ argv: ['db', 'down'], schema })).rejects.toThrow(
+      'holds it, and "commands" declares it'
+    );
+  });
+
   it('should refuse one that holds nothing that could be a command', async () => {
     const dir = app({ 'db/readme.txt': 'no' });
 

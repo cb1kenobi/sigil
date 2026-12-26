@@ -1105,9 +1105,13 @@ async function routeCommand(route: Route): Promise<InternalCommand> {
  * Asked when the command loads rather than when it is built, so that a `path`
  * costs no read until argv or help reaches it.
  *
- * @param internal - The command, with a `path`.
+ * @param cmd - The command, with a `path`.
+ * @throws If the declaration's own `commands` holds a name the directory does
+ *   too: the walk would replace it without a word, where a built app, whose tree
+ *   holds both as one object, would keep it. And for `passthrough` beside routes.
  */
-function openDirectory(internal: InternalCommand[typeof Internal]): void {
+function openDirectory(cmd: InternalCommand): void {
+  const internal = cmd[Internal];
   const path = internal.path!;
   // asked of `stat` first, so that a path to a file is not a directory read
   const entries = statSync(path, { throwIfNoEntry: false })?.isDirectory() && readDirectory(path);
@@ -1122,6 +1126,33 @@ function openDirectory(internal: InternalCommand[typeof Internal]): void {
   }
 
   assertRoutable(entries, path);
+
+  // a second listing, only where the declaration has something the walk could
+  // contradict. An extension's command is left to the walk, since the app's own
+  // win a name over one
+  if (internal.commands.size || cmd.passthrough) {
+    const { routes } = readRoutes(path)!;
+    // asked here as well as of the merge with an `index`, which a directory
+    // with none never reaches
+    if (cmd.passthrough && routes.length) {
+      throw diagnostic(
+        Error,
+        'SIGIL_CONTRADICTORY_DECLARATION',
+        passthroughConflictMessage('commands', cmd.name)
+      );
+    }
+    for (const { name } of routes) {
+      const declared = internal.commands.get(name);
+      if (declared?.name === name && !declared[Internal].extension) {
+        throw diagnostic(
+          Error,
+          'SIGIL_COMMAND_NAME_TAKEN',
+          `Cannot register command "${escapeControls(name)}": the directory "${escapeControls(path)}" holds it, and "commands" declares it beside its "path"`
+        );
+      }
+    }
+  }
+
   internal.dir = path;
   internal.path = undefined;
 }
@@ -1138,7 +1169,7 @@ function openDirectory(internal: InternalCommand[typeof Internal]): void {
 export async function loadCommandDir(cmd: InternalCommand): Promise<void> {
   const internal = cmd[Internal];
   if (!internal.dir && internal.path) {
-    openDirectory(internal);
+    openDirectory(cmd);
   }
   const { dir } = internal;
 

@@ -854,8 +854,9 @@ function readCommand(
     }
 
     const module = resolveSpecifier(from, asPath);
-    // the runtime adds no extension, and takes no file without one here
-    if (module !== undefined && !moduleName(dir)) {
+    // the runtime adds no extension, and takes no file without one here. A file
+    // that is there under an extension of its own is not asked about
+    if (module !== undefined && !moduleName(dir) && !(isFile(dir) && extname(dir))) {
       refuseExtensionless(name, asPath, module, { at: value, diagnostics, parsed });
     }
     return {
@@ -1081,15 +1082,18 @@ function besideDirectory(
   const { at, diagnostics, parsed, passthrough, routing } = context;
   const { name } = commandName(walked.name);
 
-  // the runtime registers both in one command, which refuses a name taken twice,
-  // where one object literal would silently keep the last
-  const found = new Set(walked.commands.map((child) => commandName(child.name).name));
-  for (const child of declared) {
-    const childName = commandName(child.name).name;
-    if (found.has(childName)) {
+  // the runtime registers both in one command, which refuses a name or an alias
+  // taken twice, where one object literal would keep the last or hold both
+  const spellings = ({ alias = [], name: nameString }: ResolvedCommand) => {
+    const { aliases, name: parsedName } = parseName(nameString);
+    return [parsedName, ...aliases, ...alias];
+  };
+  const found = new Set(walked.commands.flatMap(spellings));
+  for (const spelling of declared.flatMap(spellings)) {
+    if (found.has(spelling)) {
       diagnostics.push({
         ...locate(parsed, at.start),
-        message: `the "${escapeControls(name)}" command declares "${escapeControls(childName)}", which its directory holds too, so the app refuses it; remove one of them`,
+        message: `the "${escapeControls(name)}" command declares "${escapeControls(spelling)}", which its directory holds too, so the app refuses it; remove one of them`,
         severity: 'error',
       });
     }
