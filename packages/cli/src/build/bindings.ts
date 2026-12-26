@@ -37,7 +37,9 @@ import {
   type Lacks,
   type Property,
 } from './literals.ts';
+import { mayWriteTo } from './main-settings.ts';
 import { type ParsedModule } from './parse-module.ts';
+import { RUNTIME } from './runtime.ts';
 import { exportedLiterals } from './schema-module.ts';
 import { walk } from './walk.ts';
 import type {
@@ -517,15 +519,22 @@ function lacksKey(parsed: ParsedModule, name: string, key: string): boolean {
  *
  * @param parsed - The module.
  * @param key - The property to look for.
+ * @param run - The literal behind the export the app runs, where it can be told.
+ * @param settled - Whether that is what the export holds, so that an accessor of
+ * `key` on it is the schema's.
  * @returns The schemas, in source order.
  */
 export function schemasWith(
   parsed: ParsedModule,
   key: string,
-  run?: ObjectExpression
+  run?: ObjectExpression,
+  settled = false
 ): ObjectExpression[] {
   const resolve = sealedResolver(parsed);
   const exported = exportedParts(parsed, key, resolve);
+  if (run && settled) {
+    exported.add(run);
+  }
   const held = commandParts(parsed, run);
   const found = outermostWhere(
     parsed.program,
@@ -608,8 +617,8 @@ function commandParts(parsed: ParsedModule, run?: ObjectExpression): Set<ObjectE
       // each name once, which is what stops consts that name each other
       if (!names.has(value.name)) {
         names.add(value.name);
-        const init = initOf(parsed, value.name);
-        if (init) {
+        const init = constInit(parsed, value.name);
+        if (init && !mayWriteTo(parsed, value.name, mainCalls(parsed))) {
           pending.push(init);
         }
       }
@@ -695,15 +704,18 @@ export function soleSchemaWith(
   // would read
   const name =
     followed.export ?? (exportedAs(parsed, 'default') === undefined ? undefined : 'default');
-  const literal =
-    followed.ambiguous || name === undefined ? undefined : exportedLiteral(parsed, name);
+  const { literal, settled } =
+    followed.ambiguous || name === undefined
+      ? { literal: undefined, settled: false }
+      : exportedLiteral(parsed, name);
 
-  const schemas = schemasWith(parsed, key, literal);
+  const schemas = schemasWith(parsed, key, literal, settled);
   if (schemas.length < 2) {
     return { schema: schemas[0], schemas };
   }
 
-  if (followed.ambiguous) {
+  // an export that another object may have been put behind chooses nothing
+  if (followed.ambiguous || (literal && !settled)) {
     return { schema: undefined, schemas };
   }
 
@@ -722,6 +734,9 @@ export function soleSchemaWith(
     );
     // another literal exported beside an export nothing can read is not the app's
     if (name === 'default' && run[0] !== literal) {
+      run = [];
+    }
+    if (name === undefined && run[0] && mayBeReplaced(parsed, run[0])) {
       run = [];
     }
   }
@@ -768,28 +783,87 @@ function declaresNone(parsed: ParsedModule, literal: ObjectExpression, key: stri
 }
 
 /**
- * The object literal behind an export, where it can be told: through consts that
- * name one another, and one-argument calls over them.
+ * The object literal behind an export, through names that name one another and
+ * one-argument calls over them.
+ *
+ * It is `settled` where every name on the way is a `const` that nothing may
+ * write to, so the literal is what the module exports. Where it is not, the
+ * literal is only the one the names were first given.
  */
-function exportedLiteral(parsed: ParsedModule, name: string): ObjectExpression | undefined {
-  const seen = new Set<string>();
-  let value = exportedAs(parsed, name);
-  while (value) {
-    const literal = literalOf(value, true);
-    if (literal) {
-      return literal;
+function exportedLiteral(
+  parsed: ParsedModule,
+  name: string
+): { literal: ObjectExpression | undefined; settled: boolean } {
+  const names = new Set<string>();
+  const handed = mainCalls(parsed);
+  // `export let app = {…}` answers with the literal, and is a binding all the same
+  for (const node of parsed.program.body) {
+    if (
+      node.type === 'ExportNamedDeclaration' &&
+      node.declaration?.type === 'VariableDeclaration' &&
+      node.declaration.declarations.some(
+        (each) => each.id.type === 'Identifier' && each.id.name === name
+      )
+    ) {
+      names.add(name);
     }
+  }
+
+  let value = exportedAs(parsed, name);
+  let literal: ObjectExpression | undefined;
+  while (value) {
+    handed.add(value);
+    literal = literalOf(value, true);
 
     let inner = unwrapShallow(value);
     if (inner.type === 'CallExpression' && inner.arguments.length === 1) {
+      handed.add(inner);
       inner = unwrapShallow(inner.arguments[0] as Expression);
     }
-    if (inner.type !== 'Identifier' || seen.has(inner.name)) {
-      return undefined;
+    if (literal || inner.type !== 'Identifier' || names.has(inner.name)) {
+      break;
     }
-    seen.add(inner.name);
+    names.add(inner.name);
     value = initOf(parsed, inner.name);
   }
+
+  const settled = [...names].every(
+    (each) => constInit(parsed, each) !== undefined && !mayWriteTo(parsed, each, handed)
+  );
+  return { literal, settled };
+}
+
+/**
+ * Whether a literal is held by a name that something may write to, or that is not
+ * a `const`.
+ */
+function mayBeReplaced(parsed: ParsedModule, literal: ObjectExpression): boolean {
+  return parsed.program.body.some((node) => {
+    const declaration = node.type === 'ExportNamedDeclaration' ? node.declaration : node;
+    return (
+      declaration?.type === 'VariableDeclaration' &&
+      declaration.declarations.some(
+        (each) =>
+          each.id.type === 'Identifier' &&
+          each.init &&
+          literalOf(each.init as Expression, true) === literal &&
+          (declaration.kind !== 'const' || mayWriteTo(parsed, each.id.name, mainCalls(parsed)))
+      )
+    );
+  });
+}
+
+/** The module's calls of `main()`, which only read what they are handed. */
+function mainCalls(parsed: ParsedModule): Set<Node> {
+  const mains = importBindings(parsed, RUNTIME, 'main');
+  const calls = new Set<Node>();
+  walk(parsed.program, (node) => {
+    if (node.type === 'CallExpression' && calleeName(node.callee, mains) !== undefined) {
+      calls.add(node);
+    }
+    return true;
+  });
+  return calls;
 }
 
 /**

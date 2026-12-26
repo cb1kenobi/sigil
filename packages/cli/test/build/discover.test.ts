@@ -2859,11 +2859,6 @@ export default wrap({ commands: { x } }, 1);\n`,
 export default wrap({ commands: more }, 1);\n`,
       ],
       [
-        'a map that has a command named "commands"',
-        `const more = { commands: { commands: ['./commands/a.js'] } };
-export default wrap({ commands: { ...more } }, 1);\n`,
-      ],
-      [
         'a map spread into a map a const holds',
         `const inner = { x: { commands: ['./commands/a.js'] } };
 const more = { ...inner };
@@ -2953,12 +2948,28 @@ export default built;\n`,
           }
           const { commands } = readAppCommands(discoverApp(dir));
 
-          // never the map's own literal, which holds the app's
+          // the app's own, never the map's literal, which holds it
           const names = commands?.kind === 'inline' ? commands.commands.map((c) => c.name) : [];
-          expect(names).not.toContain('wrong');
+          expect(names).toStrictEqual(['right']);
         });
       }
     );
+
+    it.each([
+      ['a let', 'let more = { x: { commands: ["./commands/a.js"] } };'],
+      [
+        'a const something writes to',
+        'const more = { x: { commands: ["./commands/a.js"] } };\nObject.assign(more, {});',
+      ],
+    ])('should not follow a map into %s (SIG-1537)', async (_what, map) => {
+      await withSchema(`${map}\nexport default wrap({ commands: { ...more } }, 1);\n`, (dir) => {
+        const { diagnostics } = readAppCommands(discoverApp(dir));
+
+        expect(diagnostics.map((d) => d.message)).toStrictEqual([
+          expect.stringContaining('found 2 schemas'),
+        ]);
+      });
+    });
 
     it('should say nothing of helpers where the default export declares no commands (SIG-1537)', async () => {
       const source = `const file = { title: 'File', commands: [{ label: 'a' }] };
