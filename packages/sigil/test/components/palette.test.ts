@@ -993,10 +993,9 @@ describe('commandPalette()', () => {
   });
 
   it('should offer no choice the parser would refuse', async () => {
-    // a `date` declaration with `choices` has no argv spelling the parser will
-    // match, because `assertChoices()` compares a `Date` by identity -- so
-    // every choice is left out and `select()` rejects by name rather than the
-    // palette agreeing to a token that fails
+    // a string choice on a `date` matches no parsed value, so every choice is
+    // left out and `select()` rejects by name rather than the palette agreeing
+    // to a token that fails
     const ui = screenSetup({ columns: 60, rows: 12 });
     const answer = settle(
       open(
@@ -1004,7 +1003,7 @@ describe('commandPalette()', () => {
         await appState({
           commands: {
             build: {
-              args: [{ choices: [new Date('2024-01-01')], name: '<when>', type: 'date' }],
+              args: [{ choices: ['2024-01-01'], name: '<when>', type: 'date' }],
               run(): void {},
             },
           },

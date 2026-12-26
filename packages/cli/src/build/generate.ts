@@ -256,6 +256,11 @@ function printCommand(
   }
 
   if (command.commands.length) {
+    // a directory's subcommands were walked, and its `index` module's own add to them as
+    // they do from source, which the runtime cannot tell without being told (SIG-1460)
+    if (command.kind === 'directory' && command.module) {
+      fields.push(`${pad}[Symbol.for('@ttylabs/sigil.walkedCommands')]: true,`);
+    }
     fields.push(`${pad}commands: ${printCommands(command.commands, from, depth + 1, wrapped)},`);
   }
 

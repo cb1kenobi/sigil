@@ -5499,7 +5499,7 @@ the half a list and a highlight need.
 
   Every value a **field** collects goes through it, **including a declared
   choice**, and for one commit
-  it did not: the choices branch spelled a choice with `tokenOf()` and offered it
+  it did not: the choices branch spelled a choice with a function of its own and offered it
   unchecked, so a `yesno` argument declaring `choices: [true, false]` was offered
   as `true` and `transformValue('true', 'yesno')` throws -- the palette agreeing
   to a value the parse then refused, which is the one divergence the whole design
@@ -5515,15 +5515,14 @@ the half a list and a highlight need.
   a universal claim about a function with four callers, falsified by reading the
   fourth.
 
-  Two things came out of that. `tokenOf()` is **type-aware** -- a `yesno` boolean
+  Two things came out of that. `choiceToken()` is **type-aware** -- a `yesno` boolean
   is `yes`/`no`, because that is the vocabulary the type takes -- and
   `offeredChoices()` leaves out a choice the check refuses rather than offering
   it. Hiding one is the smaller loss; where it hides them all, `select()` rejects
   by name, which is the right answer for a declaration with no value argv can
-  reach. A `date` or a `json` declaration with `choices` is exactly that, because
-  `assertChoices()` compares a `Date` and an object by **identity** -- which is
-  true of a command line too, and is one of the parser's oddities this inherits on
-  purpose rather than papers over.
+  reach, such as a string choice on an `int`. A `date` or a `json` choice is
+  reached by its ISO or JSON spelling, `choiceToken()`, and compared by value,
+  `sameValue()`, as the parser does (SIG-1463).
 
 - **A positional value the parser would read as an option is refused, and that is
   the parser's property surfaced rather than a rule this invents.**
@@ -6183,6 +6182,8 @@ ticket's three questions are answered here.
   -- an entry holding the separator, an empty entry, space around an entry, a
   pattern that does not take `', '` -- the prompt rejects with a `PromptError`
   rather than showing a list the first Enter would change.
+- **The settled line is `joinList()`'s too (SIG-1478)**, as the field and the default hint
+  are: joined with `', '` it read as a different list under another separator.
 - **No quoting, no escape.** An entry cannot contain its own separator. A caller who
   needs one picks another separator; quoting rules are a parser in a text field.
 - **A paste is `pastedLine()`'s**: line breaks become spaces, so a block pasted one
@@ -7679,9 +7680,8 @@ that a line can land above a live region without the caller holding it.
   second argument for it. This is the existing mechanism extended by a stream, not
   a second one. A stderr that is **not a screen** (`2> errors.log`) skips the erase
   and repaint: there is nothing to get out of the way of and it would only flicker.
-- **A carriage return goes with every line feed on a screen** -- the canvas
-  backend's `crlf()` reasoning: raw mode turns the terminal's own translation off
-  and this cannot see whether it is on.
+- **A carriage return goes with every line feed on a screen**, and
+  `writeStatus()` is what adds it: see `src/terminal/AGENTS.md` (SIG-1474).
 - **Quiet is per level.** `info`, `success`, `step` and `message` are progress and
   are dropped; `warn` and `error` are never dropped, because "a result is not a
   progress report" (`src/style/output.ts`) and a quiet run that swallowed an error
@@ -12228,6 +12228,9 @@ exported beside them as pure functions.
   and leaving every file but a rename to the agreeing split lost the names of two
   different binaries and of prefixes like `a/x/` and `b/y/` (round 3). The names
   are read once the header is, because those lines come after `diff --git`.
+  Choosing the split is linear in the line (SIG-1486): a space is judged from
+  what one pass over the line found, never by building its two halves, which
+  was quadratic on a line of many spaces.
   `diffView()` draws none of them, not even their names, so its output for
   any patch is what it was. This changes what `parsePatch()` returns for a patch
   of nothing but a binary file, from `[]` to one file, and it was taken knowingly:
@@ -14207,6 +14210,27 @@ is recorded in that directory's file.
   `sigil reference` writes at the top of every page it gives a file of its own, so
   the renderer the ticket names as a consumer would have drawn each of them with a
   heading reading `description: ...`. A `---` that never closes is markdown.
+- **A block is front matter only when it opens with a key (SIG-1484).** Without a
+  YAML parser, two rules with prose between them looked the same, and the prose
+  was dropped. The first line inside that is neither blank nor a comment (`#`)
+  must be `key:` followed by a space or the end of the line, at column 0, the key
+  holding no white space unless it is quoted. So a block with no such line --
+  empty, blank, or comments only -- is markdown: an empty one is two rules, and a
+  `#` line is a heading somebody wrote, so nothing is lost either way. The
+  errors are chosen to be that way round: front matter opening with a spaced bare
+  key (`last updated: x`) or a list is drawn, and prose whose first word ends in a
+  colon (`Note: x`) between two rules is still taken for front matter.
+- **A setext underline is never a lazy line, and a fence is one test (SIG-1485).**
+  `- foo`, `[^1]: foo` or `> foo` followed by `===` or `--` is a paragraph
+  `foo ===` in the container. A container hands its lines to `blocks()` with its
+  prefix off, where the lazy line looks like any underline, so the ones that would
+  read as one are recorded in a set of line indexes, passed down through nested
+  containers, and skipped by the paragraph's setext check. A `---` is still a
+  rule, which ends the container. As any lazy line does here, it stays in the
+  container even where no paragraph is open to continue (`- # a`, `===`), a
+  simplification this keeps. `openingFence()` is what both a fence and
+  `interrupts()` ask, so backticks whose info string holds a backtick end no
+  paragraph.
 - **Emphasis and links are CommonMark's own algorithm, because nothing else gets
   the edge cases right.** A recursive "find the closing `*`" is shorter and wrong
   in exactly the cases the ticket listed as edge cases: delimiter runs with their
