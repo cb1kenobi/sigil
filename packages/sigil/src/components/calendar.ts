@@ -8,7 +8,13 @@
  * See "A calendar" in this directory's AGENTS.md.
  */
 
-import { box, type Element, renderToString, text as textNode } from '../element/index.js';
+import {
+  box,
+  type Element,
+  finiteSize,
+  renderToString,
+  text as textNode,
+} from '../element/index.js';
 import { __, locale as i18nLocale } from '../i18n/index.js';
 import { terminal as defaultTerminal } from '../terminal/index.js';
 import { type StyledOptions, themedCascade } from '../theme/index.js';
@@ -330,6 +336,7 @@ export interface CalendarGrid {
  */
 export function calendarGrid(opts: CalendarGridOptions, indent = 0): CalendarGrid {
   const config = readConfig(opts);
+  const pad = Math.max(0, Math.floor(finiteSize(indent) ?? 0));
   const title = textNode('', {
     class: 'sigil-calendar-title sigil-heading',
     'text-align': 'center',
@@ -352,7 +359,7 @@ export function calendarGrid(opts: CalendarGridOptions, indent = 0): CalendarGri
       class: 'sigil-calendar',
       'flex-direction': 'column',
       'flex-shrink': 0,
-      'padding-left': Math.max(0, Math.floor(indent)),
+      'padding-left': pad,
     },
     title,
     box(
@@ -413,7 +420,7 @@ export function calendarGrid(opts: CalendarGridOptions, indent = 0): CalendarGri
         }
       }
     },
-    width: WIDTH + Math.max(0, Math.floor(indent)),
+    width: WIDTH + pad,
   };
 }
 

@@ -1,4 +1,4 @@
-import { box, type Element, text as textNode } from '../element/index.js';
+import { box, type Element, finiteSize, text as textNode } from '../element/index.js';
 import { __ } from '../i18n/index.js';
 import { reportProgress } from '../output.js';
 import { createEffect } from '../renderer/index.js';
@@ -116,7 +116,8 @@ function barCells(
   empty: string
 ): { cells: number; done: number } {
   const per = columnsPer(filled, empty);
-  const columns = Math.max(1, Math.floor(width));
+  // a width that is not finite draws nothing, as `NaN` always has
+  const columns = Math.max(1, Math.floor(finiteSize(width) ?? NaN));
   const cells = Math.max(1, Math.floor(columns / per));
 
   // rounded down, like the percentage beside it: a cell is filled once the work
@@ -373,8 +374,9 @@ export function progressView(state: ProgressState, opts: ProgressViewOptions): E
  * @returns Columns.
  */
 export function resolveBarWidth(asked: number | undefined, terminal: Terminal): number {
-  if (asked && asked > 0) {
-    return Math.floor(asked);
+  const width = finiteSize(asked);
+  if (width && width > 0) {
+    return Math.floor(width);
   }
 
   return Math.min(40, Math.max(10, Math.floor(terminal.width / 3)));

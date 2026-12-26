@@ -1084,6 +1084,11 @@ describe('whether the schema names its own checker', () => {
     expect(reads(body)).toBe('names');
   });
 
+  it('should read the last of an `updateCheck` written twice, not the first (SIG-1473)', () => {
+    expect(reads('updateCheck: false, updateCheck: true')).toBe('asks');
+    expect(reads('updateCheck: true, updateCheck: false')).toBeUndefined();
+  });
+
   it('should see a builder imported under another name', () => {
     expect(
       reads(

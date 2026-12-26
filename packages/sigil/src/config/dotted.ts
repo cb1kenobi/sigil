@@ -11,6 +11,7 @@
  * message that echoes the path raw puts what was typed on the terminal (SIG-558).
  */
 import { escapeControls } from '../util/escape-controls.js';
+import { isPlainObject } from '../util/same-value.js';
 
 /**
  * The three keys a dotted path may not name.
@@ -75,26 +76,6 @@ export function segments(path: string | undefined): string[] {
   }
 
   return parts;
-}
-
-/**
- * Whether a value is a plain object: one this module may merge into and walk
- * through rather than treat as a leaf.
- *
- * A class instance, a `Date`, a `Map` and a function are all leaves, because
- * merging into one makes no sense -- what would the result be an instance of?
- * So the structure this module owns is plain objects and arrays, and everything
- * else is a value it carries by reference.
- *
- * @param value - The value.
- * @returns Whether it is a plain object.
- */
-export function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    return false;
-  }
-  const proto = Object.getPrototypeOf(value) as object | null;
-  return proto === Object.prototype || proto === null;
 }
 
 /**
@@ -217,3 +198,5 @@ export function deletePath(root: Record<string, unknown>, parts: readonly string
 
   return true;
 }
+
+export { isPlainObject };

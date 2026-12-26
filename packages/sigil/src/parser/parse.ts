@@ -715,7 +715,7 @@ function checkChoices(
   const value = resolved(state, dest);
 
   if (isDeclaredDefault(state, dest)) {
-    const [outside] = outsideChoices(it.choices, value);
+    const [outside] = outsideChoices(it.choices, value, !!it.multiple);
     if (outside) {
       // untagged (SIG-677): a declaration the app wrote wrongly, which nobody at
       // the terminal can answer, so the maintainer reads it in English
@@ -728,7 +728,7 @@ function checkChoices(
     return;
   }
 
-  fromArgv(() => assertChoices(it.choices, value, label));
+  fromArgv(() => assertChoices(it.choices, value, label, !!it.multiple));
 }
 
 /**

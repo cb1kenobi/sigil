@@ -3822,6 +3822,8 @@ clipping ancestor until the element is on screen, keeping `margin` cells visible
 answers whether anything scrolled right then; it reads where the element is from the last
 arrange, so it also asks the frame to look again after the next layout.
 `noSize()` is the `measure` of a `raw` element that takes no room of its own.
+`finiteSize(size)` answers the size if it is finite and `undefined` if it is not, so a
+component's default answers for `Infinity` and `NaN`.
 
 `paragraph(runs, props?)` is one block of prose. A `text` wears one style, so
 three of them in a row wrap as three boxes; a paragraph is a wrapping row of
@@ -4131,10 +4133,11 @@ which is what a template error points at. It is the one type this entry exports,
 the signature of six of the seven. These are written from `@ttylabs/sigil/template`, with
 `box` and `text` from `@ttylabs/sigil/element`; from the root, `main`,
 `errorHandler` and `CLIError`; from `@ttylabs/sigil/i18n`, `loadMountedCatalog`
-and the `__` tag; and two keys, `Symbol.for('@ttylabs/sigil.builtCrashes')` and
-`Symbol.for('@ttylabs/sigil.bundledExtension')`, which a build writes on the schema
-and on a bundled extension's declaration to say how an app crashes and what was
-bundled into it. That list is the whole of the protocol, and a new import in what a
+and the `__` tag; and three keys, `Symbol.for('@ttylabs/sigil.builtCrashes')`,
+`Symbol.for('@ttylabs/sigil.bundledExtension')` and
+`Symbol.for('@ttylabs/sigil.walkedCommands')`, which a build writes on the schema,
+on a bundled extension's declaration and on a routed directory's command to say
+how an app crashes, what was bundled into it and that its commands were walked. That list is the whole of the protocol, and a new import in what a
 build writes is a new entry on it.
 
 ### `sigil/jsx-runtime` and `sigil/jsx-dev-runtime`
@@ -10135,10 +10138,24 @@ there for a component you write yourself too:
 - `noSize()`, from `@ttylabs/sigil/element`, is the measure of a `raw` element
   that takes no room of its own, such as an absolute one sized by its insets: the
   scroll box's track and thumb and the pane's edge.
+- `finiteSize(size)`, from `@ttylabs/sigil/element`, is the size, or
+  `undefined` for one that is not finite. A size option that is `Infinity` or
+  `NaN` is read as not given by `rule()`, a progress bar's `barWidth`,
+  `outline()`, `calendar()`'s `indent`, a toast's `width` and the debug
+  overlay's `height`. `renderBar()` draws nothing for one.
 - `MAX_TIMER_DELAY`, from `@ttylabs/sigil/renderer`, is the longest a timer can
   be asked to wait, 2^31 - 1 milliseconds: past it the platform fires at once.
   The toast refuses a timeout past it and the clock waits in pieces no longer
   than it.
+- `fitsTimer(delay)`, from `@ttylabs/sigil/renderer`, is whether a timer can
+  wait that long: a finite number no greater than `MAX_TIMER_DELAY`. A
+  spinner's and `tasks()`'s `interval`, a stopwatch or timer's `tick`, a
+  typewriter's `interval` and a decrypt's `interval` and `revealInterval` take
+  their default for one that does not fit, and a tooltip refuses such a `delay`,
+  as `tasks()` refuses such a retry `delay`.
+- `spinnerInterval(asked, frames)`, from `@ttylabs/sigil/components/spinner`,
+  is how often a spinner draws: the interval asked for, else the set's, else 80.
+  `tasks()` asks it for its spinner.
 - `COMPONENT_NAMES`, from `@ttylabs/sigil/renderer`, is the name of every component the
   framework exports -- `For`, `Show`, `ScrollBox` and the rest -- as a read-only array. An
   owner path on a coded error is `in <For> > <Row> > effect`, and each name in it is
@@ -11448,7 +11465,8 @@ what its paint and its measure read through `get()` is what it is repainted and 
 out again for, so no effect has to sit beside it. `createBranch()` makes a child owner
 and its disposer, which is what `Show` and `For` mount a branch into. `MAX_TIMER_DELAY`
 (2^31 - 1 ms) is the longest a `setTimeout()` can wait; a longer delay fires at once, so
-a timer that may be longer waits in pieces. `COMPONENT_NAMES` is the framework's own
+a timer that may be longer waits in pieces. `fitsTimer(delay)` is whether a delay is a
+finite number within that limit. `COMPONENT_NAMES` is the framework's own
 component names, for a bundler's `mangle.reserved`, so an owner path in an error still
 reads `<For>`; `sigil build` passes it for you.
 
@@ -12627,7 +12645,8 @@ holds, or `undefined` where it is not there -- and they refuse a file that is no
 UTF-8, naming it and the offset of the first bad byte, rather than reading every
 such byte as U+FFFD for a write to put back; a UTF-8 byte order mark is kept as
 U+FEFF, and a UTF-16 one is refused by name; `claim(theirs, value, paths,
-source)` is what a write with `WriteOptions.paths` should leave in the file; and
+source)` is what a write with `WriteOptions.paths` should leave in the file, and
+refuses a `value` that is not a plain object, or has a `toJSON` method; and
 `rewrite(source, render, value, opts)` and `rewriteSync()` read the file, hand
 its text to your store's `render` -- a `RenderText` -- and write the result back
 only where it changed, so a write that changes nothing fires no watcher.
@@ -13295,7 +13314,13 @@ costs about two seconds on node 24 and later, and up to six on node 22 for a fil
 Turns a string into a value of a declared data type, the way the parser does.
 
 ```js
-import { daysInMonth, envValue, transformValue } from '@ttylabs/sigil/coerce';
+import {
+  choiceToken,
+  daysInMonth,
+  envValue,
+  sameValue,
+  transformValue,
+} from '@ttylabs/sigil/coerce';
 
 transformValue('8080', 'int'); // 8080
 transformValue('yes', 'bool'); // true
@@ -13303,14 +13328,42 @@ transformValue('2024-06-15', 'date'); // a Date
 transformValue('eight', 'int'); // throws: Invalid integer: eight
 daysInMonth(2024, 2); // 29
 envValue({ PORT: '', APP_PORT: '80' }, ['PORT', 'APP_PORT']); // '80': the first set and not empty
+sameValue(new Date(0), new Date(0)); // true: what `choices` is compared with
+choiceToken({ a: 1 }, 'json'); // '{"a":1}': what a choice is typed as
 ```
 
-It is the function behind `--port 8080`, so whatever it accepts is what the
+`sameValue()` is how the parser compares a value with `choices`: a `Date` by its
+time, a plain object or an array by what is in it, anything else by identity (with
+`NaN` equal to itself and `0` to `-0`). `choiceToken(choice, type)` is how a
+declared choice is spelled on a command line: a `Date` as its ISO string and a
+`json` choice as JSON.
+
+`transformValue()` is the function behind `--port 8080`, so whatever it accepts is what the
 command line accepts, and the sentence it throws is the parser's. That is what
 `number()`, `date()` and the command palette rely on, and why `sigil add` can
 copy them into an app: an ejected prompt asks the same function the parser does,
 rather than carrying a second opinion of what a date is. It is a subpath and not
 a name on the root so that a command which only answers `--version` never loads it.
+
+Its second argument is an `OptionDataType`, which `@ttylabs/sigil` exports, so a
+check of your own can take any type an option declares:
+
+```ts
+import type { OptionDataType } from '@ttylabs/sigil';
+import { transformValue } from '@ttylabs/sigil/coerce';
+
+/** Why an answer would be refused, or nothing when the parser takes it. */
+function refusal(value: string, type: OptionDataType): string | undefined {
+  try {
+    transformValue(value, type);
+  } catch (error) {
+    return (error as Error).message;
+  }
+}
+
+refusal('8080', 'int'); // undefined
+refusal('eight', 'int'); // 'Invalid integer: eight'
+```
 
 `daysInMonth(year, month)` is how many days a month has -- the last day of it, for
 a `month` of 1 to 12 and the full four-digit `year`. It is the Gregorian rule
@@ -13714,6 +13767,13 @@ since an update check never fails the command; `sigil check`, `sigil build` and
 object literal and fail with the same message, and `DEBUG=sigil:updates` shows
 one they cannot read, such as a checker held in a variable or a schema defined outside the entry module. `checkedChecker()`
 is exported for a tool that wants to ask it itself.
+
+A redirect is not followed. A check whose URL answers with one has failed, so
+point the checker at the address that answers: a `custom` URL that redirects, as
+a GitHub release asset's does, is not one that works. `check()` with
+`wait: true` rejects, naming the status. The automatic check shows no error and,
+as for any other failure, goes on reporting what the last successful check
+found, if anything.
 
 An endpoint that wants a header, or answers `v1.2.3` where the app's version is
 `1.2.3`, says so with `headers` and `prefix`:

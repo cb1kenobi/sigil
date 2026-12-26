@@ -29,6 +29,7 @@ import { byCodeUnit } from '../util/by-code-unit.js';
 import { descriptionLine } from '../util/description-line.js';
 import { errorMessage } from '../util/error-message.js';
 import { withoutUnsafe } from '../util/escape-controls.js';
+import { choiceToken } from '../util/transform.js';
 
 const { log } = debug('sigil:completion');
 
@@ -409,7 +410,7 @@ export function declaredValues(type: string, choices: readonly unknown[]): strin
  * @returns The tokens in declaration order, repeats included.
  */
 export function choiceTokens(type: string, choices: readonly unknown[]): string[] {
-  return choices.map((choice) => tokenFor(choice, type));
+  return choices.map((choice) => choiceToken(choice, type));
 }
 
 /**
@@ -444,29 +445,6 @@ export function choiceTokens(type: string, choices: readonly unknown[]): string[
  */
 export function typeable(value: string): boolean {
   return value !== '' && withoutUnsafe(value) === value;
-}
-
-/**
- * One choice, as it has to be typed.
- *
- * A `yesno` coerces `yes` to `true`, so a declaration whose choices are the
- * booleans is reachable only by the words -- offering `true` there is offering a
- * token the parser turns into a value the choice check then refuses. Everything
- * else is `String()`, which is what the value was written as.
- *
- * A `date` or a `json` choice is compared by identity, so no token can ever
- * match one; it is still offered as what it prints, because leaving the list
- * empty would fall back to file completion and that says less.
- *
- * @param choice - The declared value.
- * @param type - The data type.
- * @returns The token.
- */
-function tokenFor(choice: unknown, type: string): string {
-  if (typeof choice === 'boolean' && type === 'yesno') {
-    return choice ? 'yes' : 'no';
-  }
-  return String(choice);
 }
 
 /**

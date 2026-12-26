@@ -257,12 +257,11 @@ describe('assertChoices', () => {
     expect(() => assertChoices(['a'], undefined, 'x')).to.not.throw();
   });
 
-  it('should compare by identity, which a Date and an object cannot satisfy', () => {
-    // the oddity worth sharing rather than copying: a `choices` list of either
-    // is a declaration no value can satisfy, and that is true of a command line
-    // as well
-    expect(() => assertChoices([new Date(0)], new Date(0), 'x')).toThrow(/Invalid value/);
-    expect(() => assertChoices([{ a: 1 }], { a: 1 }, 'x')).toThrow(/Invalid value/);
+  it('should compare a Date by its time and an object by what is in it (SIG-1463)', () => {
+    expect(() => assertChoices([new Date(0)], new Date(0), 'x')).to.not.throw();
+    expect(() => assertChoices([{ a: 1 }], { a: 1 }, 'x')).to.not.throw();
+    expect(() => assertChoices([new Date(0)], new Date(1), 'x')).toThrow(/Invalid value/);
+    expect(() => assertChoices([{ a: 1 }], { a: 1, b: 2 }, 'x')).toThrow(/Invalid value/);
   });
 });
 
