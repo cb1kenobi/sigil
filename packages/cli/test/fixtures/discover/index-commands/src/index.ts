@@ -3,5 +3,6 @@ export default {
   desc: 'A fixture app whose index modules declare commands',
   name: 'index-commands',
   baseDir: import.meta.dirname,
+  features: { beta: {} },
   commands: './commands',
 };

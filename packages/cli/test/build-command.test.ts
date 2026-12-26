@@ -186,6 +186,9 @@ describe('sigil build', () => {
       [['tail', 'migrate'], 'migrated tail\n'],
       // a directory holding only an `index` with `passthrough` (SIG-1489)
       [['pass', '--x', 'y'], '--x y\n'],
+      // a replacement whose feature is off, by key and by list entry (SIG-1490)
+      [['gated-map', 'migrate'], 'migrated gated-map\n'],
+      [['gated-list', 'migrate'], 'migrated gated-list\n'],
     ] as const) {
       const result = run(...argv);
       expect(result.status, result.stderr).toBe(0);

@@ -439,3 +439,29 @@ describe('reading a document', () => {
     });
   });
 });
+
+describe('an alias to a merge key was read as a Symbol (SIG-1494)', () => {
+  it.each([
+    ['a value', 'b: &b {p: 1}\nc:\n  &m <<: *b\nd: *m\n', 4],
+    ['a list item', 'b: &b {p: 1}\nc:\n  &m <<: *b\nd:\n  - *m\n', 5],
+    ['a merge source', 'b: &b {p: 1}\nc:\n  &m <<: *b\nd:\n  <<: *m\n', 5],
+  ])('should refuse it as %s, naming the line', (_name, source, line) => {
+    const path = file(source);
+
+    expect(() => yaml(path).readSync()).toThrow(
+      `${path}:${line}: the alias *m refers to a merge key, which is not a config value`
+    );
+  });
+
+  it('should read an anchored merge key nothing aliases', () => {
+    const value = yaml(file('b: &b {p: 1}\nc:\n  &m <<: *b\n')).readSync().value;
+
+    expect(value).toEqual({ b: { p: 1 }, c: { p: 1 } });
+  });
+
+  it('should take the later node of an anchor name the merge key had', () => {
+    const value = yaml(file('b: &b {p: 1}\nc:\n  &m <<: *b\nd: &m 2\ne: *m\n')).readSync().value;
+
+    expect(value).toMatchObject({ d: 2, e: 2 });
+  });
+});
