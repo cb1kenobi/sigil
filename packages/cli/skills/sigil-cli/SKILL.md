@@ -226,6 +226,9 @@ These are the runtime's routing rules (its skill explains them); this is what
   cannot read. Declare the command with a `load`, or make it a directory.
 - **Error:** `passthrough` beside `commands`, whether both are in one place or
   one is in a command module and the other in the schema that names it.
+- **Error:** a declared path that names a file only with an extension added or
+  swapped, such as `./data.js` for `data.ts`. `check` alone also **warns** of a
+  `.jsx` or `.tsx` path, which loads only once built.
 - A module whose name starts with `_` (`_util.ts`) is not a command, which is
   how to keep a helper inside `src/commands/`.
 

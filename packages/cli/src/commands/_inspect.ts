@@ -221,7 +221,7 @@ export function inspect(options: InspectOptions): Inspection {
     catalogFiles: catalogs.files,
     commandDir: found.dir,
     commands: found.commands,
-    diagnostics,
+    diagnostics: options.checkOnly ? diagnostics : diagnostics.filter((each) => !each.checkOnly),
     root: found.root,
     types,
   };

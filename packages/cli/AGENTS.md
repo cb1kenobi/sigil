@@ -563,6 +563,17 @@ makes it testable with a fixture directory and no bundler at all.
   line. A `load` is an `import()` and is not asked. A package reached by
   `path` shows no manifest `description`, in either.
 
+- **A declared path is resolved as the runtime resolves it (SIG-1524,
+  SIG-1525).** A `path` or a key's string value with no `./` is relative, not
+  a package's name, and the schema's `commands` naming one file is one command
+  named by the file (`readFileCommand()`). A `.js` path where only the `.ts`
+  is there is an error, as a missing extension is (`refuseGuessed()`). A
+  `.jsx` or `.tsx` path is a warning from `sigil check` alone
+  (`Diagnostic.checkOnly`): the app cannot load it from source, and an app
+  only ever run built would be told at every build. A `load` is an `import()`
+  and is asked none of this. `--bin` takes a `commands` naming a file as it
+  takes a key naming one, and follows neither.
+
 - **A relative path in a command module's `commands` is refused (SIG-1488,
   SIG-1512).** From source it is relative to the module, and a built app has no
   file for it, so it crashed there while the build said nothing.
