@@ -594,6 +594,20 @@ makes it testable with a fixture directory and no bundler at all.
   spread among them, is an error naming that entry, since the built app would
   lack it.
 
+- **What a schema command declares as `commands` is read or fails the build
+  (SIG-1535, SIG-1536).** A spread in a map was a warning, a readable one
+  included, and a nested list was dropped with the SIG-320 warning, so both
+  built an app without commands the source app has. A map is read through
+  `flatten()` and `sealedResolver()` now, as a command object is, the last
+  spelling of a name winning where the first stands; a spread that is left is
+  an error unless `mayCarry()`, asked for any key, says it brings none. A
+  nested list is `readList()`'s, and any other nested `commands` that is not
+  written `undefined` is an error (`readNested()`). A nested path to a
+  directory is one of those: the runtime reads it and this pass does not. A
+  command **object** that spreads something unreadable is still only warned
+  about (SIG-726), since a mixin that carries no `commands` is the usual one,
+  and so is a computed key in a map.
+
 - **A relative path in a command module's `commands` is refused (SIG-1488,
   SIG-1512).** From source it is relative to the module, and a built app has no
   file for it, so it crashed there while the build said nothing.
@@ -1254,16 +1268,11 @@ makes it testable with a fixture directory and no bundler at all.
     neither refused nor reported. A const that is also refused is reported twice
     at worst. A key written to the const later (`shared.options = {}`) is not in
     its literal, and was not reported until SIG-736, the entry below.
-  - **A placeholder whose only `commands` is an accessor or a method is
-    `warnUnbaked()`'s, and its wording is the right one (SIG-732).** The build
-    cannot run a getter, so the built app has none of the subcommands the runtime
-    gets from it; the message `declares "commands" in the schema, which sigil
-    build does not carry into a built app ... it applies when the app runs from
-    source and not after a build, so write it as an object literal of commands`
-    says exactly that, for a getter, a setter and a method, and it is the message a path or a
-    list of paths gets. A second message for the accessor was not written: it
-    would say the same thing in more words, and two messages for one dropped
-    property is two to keep in step. Pinned for all three, and built against
+  - **A placeholder whose only `commands` is an accessor or a method fails the
+    build (SIG-732, SIG-1536).** The build cannot run a getter, so the built app
+    would have none of the subcommands the runtime gets from it. It gets the
+    message any unreadable nested `commands` does, for a getter, a setter and
+    a method. Pinned for all three, and built against
     source by `placeholder-getter` in `discover/shared-base` (`x sub` runs from
     source and not built). The same shape on the **schema** was reported as `no
     "commands" found in this module`, and a schema whose only `locales` is one
@@ -1435,9 +1444,9 @@ makes it testable with a fixture directory and no bundler at all.
   (`initCommand()` copies the declaration and `loadCommand()` merges it over a
   module that left the key `undefined`), and the baked tree holds `desc`,
   `hidden`, `alias`, `default`, `name`, the module and a nested `commands` written
-  as an object literal. So `run` (an inline handler with no module prints help and
+  as an object literal or a list. So `run` (an inline handler with no module prints help and
   exits 0), `options`, `args`, `examples`, `format`, `hooks`, `help`,
-  custom data, and a nested `commands` given as a path or a list are
+  custom data are
   dropped, and a placeholder with `options: { '--force': { type: 'bool' } }` and
   `args: [{ name: 'target' }]` answers `remove --force x` as
   `{"force":true,"target":"x"}` from source and `{"force":"x"}` built. That is a

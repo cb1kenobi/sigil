@@ -572,6 +572,163 @@ export default {
     }
   }, 60_000);
 
+  /** Expects check and build to fail on an app, saying each of the messages. */
+  async function bothRefuse(app: string, messages: readonly string[]) {
+    for (const command of [
+      ['check', app],
+      ['build', app, '--out', out],
+    ]) {
+      process.exitCode = 0;
+      const { err } = await sigil(...command);
+      for (const message of messages) {
+        expect(err).toContain(message);
+      }
+      expect(err).not.toContain('SIG-320');
+      expect(process.exitCode).toBe(1);
+    }
+    process.exitCode = 0;
+  }
+
+  const spreadRefused =
+    'error: "commands" spreads another object the build cannot read, so a built app would not have it';
+
+  it.each([
+    ['an imported map', "import { more } from './more.js';\n", '{ ...more }'],
+    ['a call', "const more = () => ({ two: './two.js' });\n", '{ ...more() }'],
+    ['a condition', '', "{ ...(process.argv && { two: './two.js' }) }"],
+    [
+      'a nested command',
+      "import { more } from './more.js';\n",
+      '{ db: { commands: { ...more } } }',
+    ],
+    [
+      'a command two deep',
+      "import { more } from './more.js';\n",
+      '{ db: { commands: { more: { commands: { ...more } } } } }',
+    ],
+  ])(
+    'should refuse a spread of commands it cannot read: %s',
+    async (_what, before, commands) => {
+      // SIG-1535: a warning, so the build succeeded without the spread's commands
+      const app = moduleApp('sigil-build-command-map-spread-', {
+        'index.ts': `${before}export default { name: 'index-commands', baseDir: import.meta.dirname, commands: ${commands} };\n`,
+        'more.js': "export const more = { two: './two.js' };\n",
+        'two.js': says('two'),
+      });
+
+      await bothRefuse(app, [spreadRefused]);
+    },
+    60_000
+  );
+
+  it('should read the spreads of a commands map that it can, the last of a name winning', async () => {
+    // SIG-1535: every spread was dropped, a readable one too
+    const app = moduleApp('sigil-build-command-map-readable-', {
+      'index.ts': `const off = false;
+const more = { two: './two.js', one: './other.js' };
+export default {
+  name: 'index-commands',
+  baseDir: import.meta.dirname,
+  commands: {
+    one: './one.js',
+    ...more,
+    ...{ three: './three.js' },
+    ...{},
+    ...(off && {}),
+    ...(off ? {} : undefined),
+    ...(null ?? {}),
+    db: { commands: { ...more } },
+  },
+};\n`,
+      'one.js': says('one'),
+      'other.js': says('other'),
+      'two.js': says('two'),
+      'three.js': says('three'),
+    });
+
+    await bothRun(app, [
+      [['one'], 'other\n'],
+      [['two'], 'two\n'],
+      [['three'], 'three\n'],
+      [['db', 'two'], 'two\n'],
+      [['db', 'one'], 'other\n'],
+    ]);
+  }, 60_000);
+
+  it('should build the lists of commands on commands of the schema, at any depth', async () => {
+    // SIG-1536: dropped with a warning, so the built app had none of them
+    const app = moduleApp('sigil-build-command-nested-list-', {
+      'index.ts': `import { join } from 'node:path';
+export default {
+  name: 'index-commands',
+  baseDir: join(import.meta.dirname, 'mods'),
+  commands: {
+    db: {
+      desc: 'db',
+      commands: [
+        './two.js',
+        { name: 'three', path: './three.js' },
+        { name: 'deep', commands: ['./four.js'] },
+      ],
+    },
+    grp: { path: './grp', commands: ['./five.js'] },
+  },
+};\n`,
+      'mods/two.js': says('two'),
+      'mods/three.js': says('three'),
+      'mods/four.js': says('four'),
+      'mods/five.js': says('five'),
+      'mods/grp/six.js': says('six'),
+    });
+
+    await bothRun(app, [
+      [['db', 'two'], 'two\n'],
+      [['db', 'three'], 'three\n'],
+      [['db', 'deep', 'four'], 'four\n'],
+      [['grp', 'five'], 'five\n'],
+      [['grp', 'six'], 'six\n'],
+    ]);
+  }, 60_000);
+
+  it('should say of a nested list what it says of the list of the schema', async () => {
+    const app = moduleApp('sigil-build-command-nested-list-said-', {
+      'index.ts': `const more = ['./two.js'];
+export default {
+  name: 'index-commands',
+  baseDir: import.meta.dirname,
+  commands: { db: { commands: ['./one.js', './one.js', ...more] } },
+};\n`,
+      'one.js': says('one'),
+      'two.js': says('two'),
+    });
+
+    await bothRefuse(app, [
+      '"commands" lists "one" twice',
+      'error: entry 3 of "commands" spreads another list the build cannot read',
+    ]);
+  }, 60_000);
+
+  it.each([
+    ['a path', '', "'./sub'"],
+    ['a name', "const sub = ['./two.js'];\n", 'sub'],
+    ['a call', "const sub = () => ['./two.js'];\n", 'sub()'],
+  ])(
+    'should refuse a nested commands it cannot read at all: %s',
+    async (_what, before, commands) => {
+      // SIG-1536: the SIG-320 warning, so the build succeeded without them
+      const app = moduleApp('sigil-build-command-nested-unread-', {
+        'index.ts': `${before}export default { name: 'index-commands', baseDir: import.meta.dirname, commands: { db: { commands: ${commands} } } };\n`,
+        'two.js': says('two'),
+        'sub/two.js': says('two'),
+      });
+
+      await bothRefuse(app, [
+        'error: the "db" command\'s "commands" is not a list or an object literal',
+      ]);
+    },
+    60_000
+  );
+
   it('should name the list entry it cannot read, rather than call the list computed', async () => {
     const app = moduleApp('sigil-build-command-list-computed-', {
       'index.ts': `const other = './one.js';
@@ -2771,20 +2928,17 @@ await main({ schema, argv: process.argv.slice(1) });`;
       expect(built('a').stdout).not.toBe('a ran\n');
     }, 60_000);
 
-    it('should say a placeholder whose only commands is a getter has none in the built app', async () => {
-      // SIG-732. From source `x sub` is a command, because the runtime calls the
-      // getter; the build cannot run one, so the built app has no `sub`. It is the
-      // `warnUnbaked()` message that says so, and it is the right one: a getter is
-      // dropped whole, as a path to a directory of commands is
-      const { built, err, source } = await build('placeholder-getter');
+    it('should fail on a placeholder whose only commands is a getter', async () => {
+      // SIG-732, SIG-1536. From source `x sub` is a command, because the runtime
+      // calls the getter; the build cannot run one, so the built app would have no
+      // `sub`
+      const { err, source } = await build('placeholder-getter');
 
       expect(err).toContain(
-        'the "x" command declares "commands" in the schema, which `sigil build` does not carry into a built app (SIG-320); it applies when the app runs from source and not after a build, so write it as an object literal of commands, which is the one form the build reads'
+        'the "x" command\'s "commands" is not a list or an object literal, so the build cannot read it and a built app would not have its subcommands; write it as one, or make the command a directory'
       );
-      expect(process.exitCode).toBeFalsy();
+      expect(process.exitCode).toBe(1);
       expect(source('x', 'sub').stdout).toBe('b ran\n');
-      expect(built('x', 'sub').stdout).not.toBe('b ran\n');
-      expect(built('x').stdout).toBe(source('x').stdout);
     }, 60_000);
 
     it('should say a schema whose only commands is a getter cannot be built, and not that it has none (SIG-734)', async () => {

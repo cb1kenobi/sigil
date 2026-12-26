@@ -1594,9 +1594,9 @@ export default {
           const list = commands?.kind === 'inline' ? commands.commands : [];
 
           expect(diagnostics.map((d) => d.message)).toEqual([
-            'the "x" command declares "commands" in the schema, which `sigil build` does not carry into a built app (SIG-320); it applies when the app runs from source and not after a build, so write it as an object literal of commands, which is the one form the build reads',
+            'the "x" command\'s "commands" is not a list or an object literal, so the build cannot read it and a built app would not have its subcommands; write it as one, or make the command a directory',
           ]);
-          expect(diagnostics[0]!.severity).toBe('warning');
+          expect(diagnostics[0]!.severity).toBe('error');
           expect(at(list, 'x').commands).toEqual([]);
         });
       }
@@ -1718,8 +1718,6 @@ export default {
       const messages = diagnostics.map((d) => d.message);
       expect(messages.find((m) => m.includes('"run"'))).toContain("command's module");
       expect(messages.find((m) => m.includes('"options"'))).toContain("command's module");
-      expect(messages.find((m) => m.includes('"commands"'))).not.toContain('module');
-      expect(messages.find((m) => m.includes('"commands"'))).toContain('object literal');
 
       // `quiet` declares only what is baked, and `remove` has a `load` of its
       // own that is not mentioned either
@@ -1731,7 +1729,6 @@ export default {
         'remove.hooks',
         'remove.options',
         'tagged.tag',
-        'nested.commands',
         // a nested placeholder is read like any other
         'drop.run',
       ]);

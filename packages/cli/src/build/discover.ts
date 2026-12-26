@@ -800,7 +800,7 @@ export function readAppCommands(app: DiscoveredApp): {
     return { diagnostics, found: true, root: false };
   }
 
-  if (unreadable && hasRelativePaths(declared.value)) {
+  if (unreadable && hasRelativePaths(declared.value, resolver)) {
     diagnostics.push(unreadableBaseDir());
   }
 
@@ -1015,9 +1015,10 @@ function readUnnamed(
  * Whether a `commands` value writes a relative path, anywhere in it.
  *
  * @param value - The value.
+ * @param resolve - The object literal a spread name holds.
  * @returns Whether it does.
  */
-function hasRelativePaths(value: Expression): boolean {
+function hasRelativePaths(value: Expression, resolve: ReturnType<typeof sealedResolver>): boolean {
   const node = unwrapShallow(value);
   const asPath = literalString(node);
   if (asPath !== undefined) {
@@ -1026,15 +1027,18 @@ function hasRelativePaths(value: Expression): boolean {
 
   if (node.type === 'ArrayExpression') {
     return node.elements.some(
-      (element) => element !== null && element.type !== 'SpreadElement' && isRelativeEntry(element)
+      (element) =>
+        element !== null && element.type !== 'SpreadElement' && isRelativeEntry(element, resolve)
     );
   }
 
+  const object = objectLiteral(node);
   return (
-    objectLiteral(node)?.properties.some(
+    object !== undefined &&
+    flatten(object, resolve).some(
       (property) =>
-        property.type !== 'SpreadElement' && isRelativeEntry(property.value as Expression)
-    ) ?? false
+        property.type !== 'SpreadElement' && isRelativeEntry(property.value as Expression, resolve)
+    )
   );
 }
 
@@ -1044,9 +1048,10 @@ function hasRelativePaths(value: Expression): boolean {
  * the module it is written in, and is not one.
  *
  * @param value - The command.
+ * @param resolve - The object literal a spread name holds.
  * @returns Whether it does.
  */
-function isRelativeEntry(value: Expression): boolean {
+function isRelativeEntry(value: Expression, resolve: ReturnType<typeof sealedResolver>): boolean {
   const node = unwrapShallow(value);
   const object = objectLiteral(node);
   if (!object) {
@@ -1064,7 +1069,7 @@ function isRelativeEntry(value: Expression): boolean {
       const asPath = literalString(inner);
       return asPath !== undefined && !isAbsolute(asPath);
     }
-    return key === 'commands' && hasRelativePaths(inner);
+    return key === 'commands' && hasRelativePaths(inner, resolve);
   });
 }
 
@@ -1075,7 +1080,7 @@ function isRelativeEntry(value: Expression): boolean {
  * @param from - What its specifiers are relative to.
  * @param parsed - The module, for positions.
  * @param diagnostics - Where to report.
- * @returns One command per property.
+ * @returns One command per name, the last spelling of each.
  */
 function readInline(
   object: ObjectExpression,
@@ -1083,15 +1088,22 @@ function readInline(
   parsed: ParsedModule,
   diagnostics: Diagnostic[]
 ): ResolvedCommand[] {
-  const commands: ResolvedCommand[] = [];
+  // as the object evaluates: a later spelling of a name replaces an earlier one
+  // where the earlier one stands
+  const spelled = new Map<string, Expression>();
 
-  for (const property of object.properties) {
+  // through the spreads the build can resolve, as every other object here is read
+  for (const property of flatten(object, sealedResolver(parsed))) {
     if (property.type === 'SpreadElement') {
-      diagnostics.push({
-        ...locate(parsed, property.start),
-        message: '"commands" spreads another object, which may carry commands this cannot see',
-        severity: 'warning',
-      });
+      // an error, as a list's is, unless it visibly brings no command (SIG-1535)
+      if (mayCarry(property, undefined)) {
+        diagnostics.push({
+          ...locate(parsed, property.start),
+          message:
+            '"commands" spreads another object the build cannot read, so a built app would not have it',
+          severity: 'error',
+        });
+      }
       continue;
     }
 
@@ -1119,10 +1131,58 @@ function readInline(
       continue;
     }
 
-    commands.push(readCommand(name, property.value, from, parsed, diagnostics));
+    spelled.set(name, property.value as Expression);
   }
 
-  return commands;
+  return [...spelled].map(([name, value]) => readCommand(name, value, from, parsed, diagnostics));
+}
+
+/**
+ * Reads the subcommands a command of the schema declares: an object literal or a
+ * list, read as the schema's own are. Anything else that declares something is
+ * an error, since the built app would not have them (SIG-1536).
+ *
+ * @param nested - The command's `commands`.
+ * @param name - What the command is called.
+ * @param from - What its specifiers are relative to.
+ * @param parsed - The module, for positions.
+ * @param diagnostics - Where to report.
+ * @returns The subcommands.
+ */
+function readNested(
+  nested: Property | undefined,
+  name: string,
+  from: string,
+  parsed: ParsedModule,
+  diagnostics: Diagnostic[]
+): ResolvedCommand[] {
+  if (!nested) {
+    return [];
+  }
+
+  if (nested.kind === 'init' && !nested.method) {
+    const object = objectLiteral(nested.value);
+    if (object) {
+      return readInline(object, from, parsed, diagnostics);
+    }
+
+    const list = unwrapShallow(nested.value);
+    if (list.type === 'ArrayExpression') {
+      return readList(list, from, parsed, diagnostics);
+    }
+
+    // any other value the runtime registers as commands, or throws over
+    if (writtenUndefined(nested.value)) {
+      return [];
+    }
+  }
+
+  diagnostics.push({
+    ...locate(parsed, nested.start),
+    message: `the "${escapeControls(name)}" command's "commands" is not a list or an object literal, so the build cannot read it and a built app would not have its subcommands; write it as one, or make the command a directory`,
+    severity: 'error',
+  });
+  return [];
 }
 
 /**
@@ -1221,6 +1281,8 @@ function readCommand(
     // carries no `commands` is the usual one, and dropping subcommands the app
     // has is the worse of the two ways to be wrong
     keepReplaced: 'the built app has the subcommands as written',
+    // one that cannot be kept is lost, with everything under it
+    replacedSeverity: 'error',
     name: commandName(named).name,
     parsed,
     severity: 'warning',
@@ -1306,11 +1368,7 @@ function readCommand(
     }
 
     if (!pkg) {
-      const commands = nested
-        ? objectLiteral(nested.value)
-          ? readInline(objectLiteral(nested.value)!, from, parsed, diagnostics)
-          : []
-        : [];
+      const commands = readNested(nested, commandName(named).name, from, parsed, diagnostics);
       const walked = keyedDirectory(named, target, specifier!, {
         at: value,
         diagnostics,
@@ -1380,11 +1438,7 @@ function readCommand(
   // `desc` is used: the module's key is printed as a thunk over the tag, as the
   // string-path spelling above already does by spreading the facts
   const desc = own.declaresDesc ? own : facts;
-  const commands = nested
-    ? objectLiteral(nested.value)
-      ? readInline(objectLiteral(nested.value)!, from, parsed, diagnostics)
-      : []
-    : [];
+  const commands = readNested(nested, commandName(named).name, from, parsed, diagnostics);
 
   return settle({
     ...routing,
@@ -1398,6 +1452,11 @@ function readCommand(
     name: named,
     ...(passthrough !== undefined ? { passthrough } : {}),
   });
+}
+
+/** Whether a value is written as `undefined` or `void 0`, which is as if it were not. */
+function writtenUndefined(node: Expression): boolean {
+  return isUndefined(node) || literalType(node) === 'undefined';
 }
 
 /**
@@ -2000,6 +2059,7 @@ function readSpelled(
     name: string;
     keepReplaced?: string;
     parsed: ParsedModule;
+    replacedSeverity?: Diagnostic['severity'];
     severity: Diagnostic['severity'];
   }
 ): Property | undefined {
@@ -2010,7 +2070,7 @@ function readSpelled(
     replaced &&
     keepReplaced !== undefined &&
     declared.kind === 'init' &&
-    objectLiteral(declared.value)
+    (objectLiteral(declared.value) || unwrapShallow(declared.value).type === 'ArrayExpression')
   ) {
     // what is written is baked and what may replace it is said: for a key whose
     // loss is worse than its being wrong, which a spread that carries no such key
@@ -2027,7 +2087,11 @@ function readSpelled(
     diagnostics.push({
       ...locate(parsed, declared.start),
       message: replacedMessage(name, key, consequence),
-      severity,
+      // nothing is lost where what is written is `undefined`
+      severity:
+        declared.kind === 'init' && writtenUndefined(declared.value)
+          ? severity
+          : (report.replacedSeverity ?? severity),
     });
     return undefined;
   }
@@ -2670,8 +2734,9 @@ const NAME_UNREADABLE =
  *
  * What is carried is exactly what `readCommand()` reads: `desc` and `hidden`
  * (the lift), `alias`, `default` and `name` (routing), `path` and `load` (the
- * module), `passthrough` (whether it claims argv, SIG-1003), and `commands` when it is
- * an object literal.
+ * module), and `passthrough` (whether it claims argv, SIG-1003). `commands` the
+ * object itself spells is never said here: `readNested()` reads it or fails the
+ * build (SIG-1536).
  *
  * Properties only, of what the literal spells (`flatten()`). A spread or a
  * computed key that is not a literal can carry anything, and is reported here for nothing -- the reads above report it only for the `desc`,
@@ -2710,7 +2775,15 @@ function warnUnbaked(
     const literal =
       operand?.type === 'Identifier' ? visibleLiteral(parsed, operand.name) : undefined;
     if (!literal || operand?.type !== 'Identifier') {
-      return [{ at: member.start, key: keyOf(member), written: false, value: valueOf(member) }];
+      return [
+        {
+          at: member.start,
+          key: keyOf(member),
+          own: true,
+          written: false,
+          value: valueOf(member),
+        },
+      ];
     }
 
     const spelled = flatten(literal).map((property) => ({
@@ -2718,24 +2791,25 @@ function warnUnbaked(
       key: keyOf(property),
       value: valueOf(property),
       written: false,
+      own: false,
     }));
     const held = new Set(spelled.map((each) => each.key));
     const written = [...(writtenKeys(parsed, operand.name) ?? [])]
       .filter((key) => !held.has(key))
-      .map((key) => ({ at: member.start, key, value: undefined, written: true }));
+      .map((key) => ({ at: member.start, key, value: undefined, written: true, own: false }));
     return [...spelled, ...written];
   });
 
-  for (const { at, key, value, written } of members) {
+  for (const { at, key, value, written, own = false } of members) {
     if (key === undefined || key === '__proto__' || refused.has(key)) {
       continue;
     }
 
-    // `commands` is carried only in the one shape the build reads, and the
-    // others are dropped whole -- a path to a directory of them, a list. What was
-    // written to a const is not read at all
+    // the object's own `commands` is `readNested()`'s. A const the build gave up
+    // on may hold one, which the spread is warned about where it is a literal, and
+    // here where it is not or was written to the const
     if (key === 'commands') {
-      if (!written && value !== undefined && objectLiteral(value)) {
+      if (own || (!written && value !== undefined && objectLiteral(value))) {
         continue;
       }
     } else if (BAKED.has(key)) {
@@ -2780,10 +2854,6 @@ function valueOf(member: ObjectExpression['properties'][number]): Expression | u
  * @returns A clause to follow the message, led by its own punctuation.
  */
 function advice(key: string): string {
-  if (key === 'commands') {
-    return ', so write it as an object literal of commands, which is the one form the build reads';
-  }
-
   if (MODULE_OWNED.has(key)) {
     return ", so declare it in the command's module instead";
   }
