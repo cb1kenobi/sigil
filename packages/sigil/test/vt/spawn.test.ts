@@ -1,5 +1,5 @@
 import { createEmulator, type Emulator } from '../../src/vt/emulator.js';
-import { type EmulatorChild, spawnInEmulator } from '../../src/vt/spawn.js';
+import { deliverFromChild, type EmulatorChild, spawnInEmulator } from '../../src/vt/spawn.js';
 import { whichSync } from '../../src/which.js';
 import { bunPty } from '../bun-pty.js';
 import { copyExecutable, writeExecutable } from '../executable.js';
@@ -1086,6 +1086,20 @@ const timer = setInterval(() => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it('should throw nothing back into its caller, with no onError (SIG-1526)', async () => {
+    const queued: (() => void)[] = [];
+    vi.spyOn(globalThis, 'queueMicrotask').mockImplementation((callback) => {
+      queued.push(callback);
+    });
+    const fail = (): never => {
+      throw new Error('boom');
+    };
+
+    expect(() => deliverFromChild(fail, 'x', undefined, 'Error in test')).not.toThrow();
+    expect(queued).toHaveLength(1);
+    expect(queued[0]).toThrow('boom');
   });
 
   it('should hand each error to onError, and go on reading both pipes and report the exit', async () => {

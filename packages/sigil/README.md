@@ -13485,7 +13485,8 @@ const child = spawnInEmulator(vt, 'npm', ['test'], {
 Without `onError` it is an uncaught exception. Either way the child's output goes on being
 read and shown, and `exited` still resolves. An `onError` that throws is written to stderr,
 with what it was given, and sets the exit code. Code that feeds an emulator from a source of
-its own gets the same from `writeFromChild(vt, data, onError)`.
+its own gets the same from `writeFromChild(vt, data, onError)`, and a function other than an
+emulator's `write()` from `deliverFromChild(receive, data, onError, 'Error in my source')`.
 
 **Bytes or text.** `write()` takes either. Bytes are decoded as UTF-8 with a
 decoder that keeps a character split across two reads, which is the way a pipe
