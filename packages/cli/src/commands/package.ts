@@ -247,6 +247,7 @@ const pkg: AnyCommand = command({
       commands: argv.commands as string | undefined,
       cwd: String(argv.dir ?? '.'),
       entry: argv.entry as string | undefined,
+      features: argv.features as string[] | undefined,
     });
 
     let counts = data ? tally(found.diagnostics) : reportDiagnostics(found);

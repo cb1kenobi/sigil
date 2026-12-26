@@ -57,6 +57,7 @@ import {
   isUndefined,
   isWrongType,
   lastPlain,
+  lastReplacing,
   literalBoolean,
   literalString,
   literalType,
@@ -878,6 +879,106 @@ function readFileCommand(
 }
 
 /**
+ * The gate one entry of a name is registered behind: the feature of its
+ * placeholder, its `commands.json` entry or its package, `undefined` for none,
+ * and `null` for one the build cannot read. A feature a lazily loaded module
+ * declares is not one, since the module is registered whatever it says.
+ */
+type Gate = string | null | undefined;
+
+/** What each diagnostic about a name listed more than once was judged from. */
+const listed = new WeakMap<Diagnostic, { gates: readonly Gate[]; name: string }>();
+
+/**
+ * Says that a `commands` list writes a name more than once.
+ *
+ * From source the last entry whose feature is on is the command, and a built
+ * tree holds the last entry alone, so the two differ exactly where the last one
+ * is gated and some earlier one is not behind the same gate (SIG-1532). A
+ * feature the build settles on is no gate, and an entry settled off is not there.
+ *
+ * @param at - Where the last entry is.
+ * @param name - The name.
+ * @param gates - What each entry of it is gated by, in order.
+ * @param settled - The features the build settles.
+ * @returns The diagnostic.
+ */
+function listedAgain(
+  at: { column: number; file: string; line: number },
+  name: string,
+  gates: readonly Gate[],
+  settled: ReadonlyMap<string, boolean> = new Map()
+): Diagnostic {
+  // `false` is an entry that is never registered
+  const [last, ...earlier] = gates
+    .map((gate) => {
+      const value = typeof gate === 'string' ? settled.get(gate) : undefined;
+      return value === undefined ? gate : value ? undefined : false;
+    })
+    .toReversed();
+  const differs =
+    last !== undefined &&
+    earlier.some((gate) => gate !== false && (last === null || gate !== last));
+  const two = gates.length === 2;
+  const diagnostic: Diagnostic = {
+    ...at,
+    message:
+      `"commands" lists "${escapeControls(name)}" ${two ? 'twice' : `${gates.length} times`}` +
+      (differs
+        ? `, the ${two ? 'later' : 'last'} one behind a feature, and a built app cannot keep ${two ? 'the' : 'an'} earlier one for when it is off; give one of them another name`
+        : `, and a built app keeps only the ${two ? 'later' : 'last'} one, without the earlier ${two ? "one's" : "ones'"} aliases`),
+    severity: differs ? 'error' : 'warning',
+  };
+  listed.set(diagnostic, { gates, name });
+  return diagnostic;
+}
+
+/**
+ * Judges the names a list writes more than once again, for the features a build
+ * settles, which are not known while the app is read.
+ *
+ * @param diagnostics - What reading the app turned up.
+ * @param settled - Each settled name and whether it is on.
+ * @returns The diagnostics, with those judged again.
+ */
+export function settleListed(
+  diagnostics: readonly Diagnostic[],
+  settled: ReadonlyMap<string, boolean>
+): Diagnostic[] {
+  return diagnostics.map((diagnostic) => {
+    const found = listed.get(diagnostic);
+    return found
+      ? listedAgain(diagnostic as Required<Diagnostic>, found.name, found.gates, settled)
+      : diagnostic;
+  });
+}
+
+/**
+ * Whether a list's object entry may be gated by a feature the build cannot
+ * read: a computed value, an accessor, or a spread or computed key that may
+ * carry one over whatever is written.
+ *
+ * @param object - The entry.
+ * @param parsed - The module.
+ * @returns Whether it may.
+ */
+function gateUnread(object: ObjectExpression, parsed: ParsedModule): boolean {
+  const members = flatten(object, sealedResolver(parsed));
+  const written = members.findLastIndex(
+    (member) => member.type !== 'SpreadElement' && propertyKey(member) === 'feature'
+  );
+  if (lastReplacing(members, 'feature', lacksResolver(parsed)) > written) {
+    return true;
+  }
+
+  const gate = members[written] as Property | undefined;
+  return (
+    gate !== undefined &&
+    (gate.kind !== 'init' || (!isUndefined(gate.value) && literalString(gate.value) === undefined))
+  );
+}
+
+/**
  * Reads a `commands` list into commands, as the runtime registers it: each
  * path unnamed, so a package is one command under its own name, a directory is
  * every route in it and a file is one command named by the file, and each
@@ -898,11 +999,12 @@ function readList(
 ): ResolvedCommand[] {
   const commands = new Map<string, ResolvedCommand>();
   // how often each name is written, and where last
-  const written = new Map<string, { at: number; times: number }>();
-  const add = (found: readonly ResolvedCommand[], at: { start: number }) => {
+  const written = new Map<string, { at: number; gates: Gate[] }>();
+  const add = (found: readonly ResolvedCommand[], at: { start: number }, unread = false) => {
     for (const command of found) {
       const { name } = commandName(command.name);
-      written.set(name, { at: at.start, times: (written.get(name)?.times ?? 0) + 1 });
+      const gates = written.get(name)?.gates ?? [];
+      written.set(name, { at: at.start, gates: [...gates, unread ? null : command.feature] });
       commands.set(name, command);
     }
   };
@@ -950,28 +1052,16 @@ function readList(
       continue;
     }
 
-    add([readCommand(name, value, from, parsed, diagnostics)], element);
+    add([readCommand(name, value, from, parsed, diagnostics)], element, gateUnread(object, parsed));
   }
 
   // judged once the list is read, by the entry that wins: the runtime does not
   // register one whose feature is off, so an earlier one stands there, and a
   // tree holds one command of a name
-  for (const [name, { at, times }] of written) {
-    if (times === 1) {
-      continue;
+  for (const [name, { at, gates }] of written) {
+    if (gates.length > 1) {
+      diagnostics.push(listedAgain(locate(parsed, at), name, gates));
     }
-
-    const gated = commands.get(name)!.feature !== undefined;
-    const two = times === 2;
-    diagnostics.push({
-      ...locate(parsed, at),
-      message:
-        `"commands" lists "${escapeControls(name)}" ${two ? 'twice' : `${times} times`}` +
-        (gated
-          ? `, the ${two ? 'later' : 'last'} one behind a feature, and a built app cannot keep ${two ? 'the' : 'an'} earlier one for when it is off; give one of them another name`
-          : `, and a built app keeps only the ${two ? 'later' : 'last'} one, without the earlier ${two ? "one's" : "ones'"} aliases`),
-      severity: gated ? 'error' : 'warning',
-    });
   }
 
   return [...commands.values()];

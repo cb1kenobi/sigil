@@ -576,6 +576,219 @@ export default {
     expect(process.exitCode).toBe(1);
   }, 60_000);
 
+  /**
+   * How one entry of a `commands` list is gated: not at all, or behind a feature
+   * by its object (`obj:a`), a spread in it (`spread:a`), a `commands.json`, the
+   * package it names, the module it names, or a value or spread the build cannot
+   * read.
+   */
+  type Entry =
+    | 'computed:a'
+    | 'json:a'
+    | 'module:a'
+    | 'obj'
+    | 'obj:a'
+    | 'obj:b'
+    | 'picked:a'
+    | 'pkg:a'
+    | 'spread:a';
+
+  /**
+   * An app whose list writes `c<row>` once for each entry of each row, or only
+   * the last of them, which is what a built tree holds of a name. Each command
+   * prints its place in its row.
+   */
+  function listedApp(rows: ReadonlyMap<string, readonly Entry[]>, lastOnly = false): string {
+    const files: Record<string, string> = {};
+    const list: string[] = [];
+    for (const [name, entries] of rows) {
+      for (const [index, entry] of entries.entries()) {
+        if (lastOnly && index < entries.length - 1) {
+          continue;
+        }
+        const [kind, feature] = entry.split(':');
+        const at = `${name}-${index}`;
+        const gate = feature === undefined ? '' : `feature: '${feature}', `;
+        const module = (gated = '') =>
+          `export default { ${gated}run() { console.log('${index}'); } };\n`;
+        const object = (first: string, then = '') =>
+          list.push(`{ ${first}name: '${name}', ${then}path: './o/${at}.js' }`);
+
+        if (kind === 'json') {
+          files[`d/${at}/${name}.js`] = module();
+          files[`d/${at}/commands.json`] = JSON.stringify({ [name]: { feature } });
+          list.push(`'./d/${at}'`);
+        } else if (kind === 'pkg') {
+          files[`p/${at}/package.json`] =
+            `{ "name": "${name}", "type": "module", "exports": "./main.js" }`;
+          files[`p/${at}/main.js`] = module(gate);
+          list.push(`'./p/${at}'`);
+        } else if (kind === 'module') {
+          files[`m/${at}/${name}.js`] = module(gate);
+          list.push(`'./m/${at}/${name}.js'`);
+        } else {
+          files[`o/${at}.js`] = module();
+          if (kind === 'computed') {
+            object('', 'feature: F, ');
+          } else if (kind === 'picked') {
+            object('...pick(), ');
+          } else if (kind === 'spread') {
+            object('', `...{ ${gate}}, `);
+          } else {
+            object('', gate);
+          }
+        }
+      }
+    }
+
+    // only where a row asks, since a build that settles a feature off refuses a gate it
+    // cannot delete
+    const picked = [...rows.values()].flat().includes('picked:a');
+    files['index.ts'] = `const F: string = 'a';
+${picked ? "const pick = (): { feature?: string } => ({ feature: 'a' });" : ''}
+export default {
+  name: 'index-commands',
+  baseDir: import.meta.dirname,
+  features: { a: {}, b: {} },
+  commands: [
+    ${list.join(',\n    ')},
+  ],
+};\n`;
+    return moduleApp('sigil-build-command-listed-', files);
+  }
+
+  /**
+   * What every name prints in every state of the two features, from source or
+   * from the built app, one process for the whole table.
+   */
+  function printed(
+    app: string,
+    built: string | undefined,
+    names: readonly string[],
+    states: readonly string[]
+  ): Record<string, string> {
+    writeFileSync(
+      join(app, 'table.js'),
+      `import { pathToFileURL } from 'node:url';
+import { main } from '@ttylabs/sigil';
+const [built, names, states] = JSON.parse(process.argv[2]);
+const schema = built ? undefined : (await import('./src/index.ts')).default;
+const log = console.log;
+const all = {};
+let load = 0;
+for (const state of states) {
+  for (const name of names) {
+    const said = [];
+    console.log = (word) => said.push(word);
+    process.env.INDEX_COMMANDS_FEATURES = state;
+    process.argv = [process.argv[0], built ?? 'dev.js', name];
+    if (built) {
+      await import(pathToFileURL(built).href + '?' + load++);
+    } else {
+      await main({ schema, argv: [name] });
+    }
+    all[name + ' ' + state] = said.join();
+  }
+}
+process.exitCode = 0;
+log(JSON.stringify(all));\n`
+    );
+    const result = spawnSync(
+      process.execPath,
+      ['table.js', JSON.stringify([built, names, states])],
+      { cwd: app, encoding: 'utf-8' }
+    );
+    expect(result.status, result.stderr).toBe(0);
+    return JSON.parse(result.stdout) as Record<string, string>;
+  }
+
+  const plain: readonly Entry[] = ['obj', 'obj:a', 'obj:b'];
+  const gates: readonly Entry[] = [...plain, 'json:a', 'pkg:a', 'module:a'];
+  const two = gates.flatMap((first) => gates.map((last): Entry[] => [first, last]));
+  const three = plain.flatMap((first) =>
+    plain.flatMap((second) => plain.map((last): Entry[] => [first, second, last]))
+  );
+
+  it.each([
+    {
+      flags: [],
+      // the build cannot read the first one's gate, so it cannot know the two agree
+      // and a module's own gate does not keep it from being registered, so from source the
+      // earlier one is still listed with the feature off, and refused only when run
+      cautious: [
+        ['computed:a', 'obj:a'],
+        ['module:a', 'obj:a'],
+        ['module:a', 'json:a'],
+        ['module:a', 'pkg:a'],
+      ] as Entry[][],
+      states: ['a,b', 'a,-b', '-a,b', '-a,-b'],
+      rows: [
+        ...two,
+        ...three,
+        ...(['computed:a', 'picked:a', 'spread:a'] as const).flatMap((last): Entry[][] => [
+          ['obj', last],
+          ['obj:a', last],
+        ]),
+        ['computed:a', 'obj'],
+        ['computed:a', 'obj:a'],
+      ] as Entry[][],
+    },
+    { flags: ['--features', 'a'], cautious: [], states: ['a,b', 'a,-b'], rows: [...two, ...three] },
+    // a build that settles a feature off refuses a module that declares it, so there is no
+    // such app
+    {
+      flags: ['--features', '-a'],
+      cautious: [],
+      states: ['-a,b', '-a,-b'],
+      rows: [...two.filter((row) => !row.includes('module:a')), ...three],
+    },
+  ])(
+    'should fail a listed name exactly where the built app would differ, $flags',
+    async ({ cautious, flags, rows, states }) => {
+      // SIG-1532: a built tree holds the last entry of a name alone, so what a
+      // build of that entry prints is what the built app would print
+      const table = new Map(rows.map((entries, row) => [`c${row}`, entries]));
+      const names = [...table.keys()];
+      const written = listedApp(table);
+      const source = printed(written, undefined, names, states);
+
+      const lasts = listedApp(table, true);
+      // `picked` and `computed` are gates the build warns of and cannot bake
+      const alone = await sigil('build', lasts, '--out', out, ...flags);
+      expect(process.exitCode, alone.err).toBeFalsy();
+      const built = printed(lasts, join(out, 'index-commands.mjs'), names, states);
+
+      const differs = names.filter((name) =>
+        states.some((state) => source[`${name} ${state}`] !== built[`${name} ${state}`])
+      );
+      const { err } = await sigil('build', written, '--out', out, ...flags);
+      const failed = new Set(
+        [...err.matchAll(/lists "(c\d+)" (?:twice|3 times), the (?:later|last) one behind/g)].map(
+          (found) => found[1]
+        )
+      );
+      const label = (name: string) => `${name} ${table.get(name)!.join(' ')}`;
+      const extra = new Set(cautious.map((row) => row.join(' ')));
+      expect(names.filter((name) => failed.has(name)).map(label)).toEqual(
+        names
+          .filter((name) => differs.includes(name) || extra.has(table.get(name)!.join(' ')))
+          .map(label)
+      );
+      expect(process.exitCode).toBe(differs.length ? 1 : 0);
+
+      // and the rows that pass, built as written
+      process.exitCode = 0;
+      const passing = listedApp(new Map([...table].filter(([name]) => !failed.has(name))));
+      const whole = await sigil('build', passing, '--out', out, ...flags);
+      expect(process.exitCode, whole.err).toBeFalsy();
+      const kept = names.filter((name) => !failed.has(name));
+      expect(printed(passing, join(out, 'index-commands.mjs'), kept, states)).toEqual(
+        printed(passing, undefined, kept, states)
+      );
+    },
+    120_000
+  );
+
   it('should only warn of a list that writes a name twice with the earlier behind a feature', async () => {
     // SIG-1532: the later one wins whether the feature is on or off
     const app = moduleApp('sigil-build-command-list-gated-first-', {

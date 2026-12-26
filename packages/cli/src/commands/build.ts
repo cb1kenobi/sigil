@@ -186,6 +186,7 @@ const build: AnyCommand = command({
       commands: argv.commands as string | undefined,
       cwd: String(argv.dir ?? '.'),
       entry: argv.entry as string | undefined,
+      features: argv.features as string[] | undefined,
       ownBin: argv.bin !== undefined,
     });
 

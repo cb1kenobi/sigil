@@ -588,10 +588,15 @@ makes it testable with a fixture directory and no bundler at all.
   is not spelled changes nothing. A `commands` list is read as the runtime
   registers it (`readList()`): a path is unnamed, so a package is itself, a
   directory is every route in it and a file is named by the file, an object is
-  its `name`, and a later name wins, with a warning, or an error where the
-  last one is behind a feature, since the runtime then keeps an earlier one
-  while it is off and a built tree holds one. That is judged once the list is
-  read: a gated entry that an ungated one follows wins nowhere. An entry that cannot be read, a
+  its `name`, and a later name wins, with a warning. It is an error where the two
+  would differ (`listedAgain()`): from source the last entry whose feature is on
+  is the command and a built tree holds the last alone, so that is where the last
+  one is gated and an earlier one is not behind the same gate, or either gate is
+  one the build cannot read. The gate is the one an entry is registered behind,
+  so a module's own `feature`, read when it loads, is none. What the build
+  settles is taken into it (`settleListed()`): settled on is no gate, settled off
+  is an entry that is not there. The table in `build-command.test.ts` holds the
+  source and the built app to each other. An entry that cannot be read, a
   spread among them, is an error naming that entry, since the built app would
   lack it.
 
