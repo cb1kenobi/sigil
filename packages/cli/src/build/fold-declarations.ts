@@ -52,6 +52,7 @@ import {
   objectLiteral,
   propertyKey,
   spelledKey,
+  unreadKey,
   unwrapShallow,
   type Property,
 } from './literals.ts';
@@ -249,9 +250,7 @@ export function foldDeclarations(
   function declaration(object: ObjectExpression): boolean {
     const spelling = spellingIn(parsed, object, 'feature', true);
     const direct = object.properties.filter(
-      (member) =>
-        member.type !== 'SpreadElement' &&
-        keyOf(member as { computed: boolean; key: Node }) === 'feature'
+      (member) => member.type !== 'SpreadElement' && spelledKey(member as Property) === 'feature'
     );
 
     if (!direct.length) {
@@ -373,7 +372,7 @@ export function foldDeclarations(
     if (
       parent?.type === 'Property' &&
       parent.value === node &&
-      !parent.computed &&
+      !unreadKey(parent as Property) &&
       parents.get(parent)?.type === 'ObjectExpression'
     ) {
       // only a `commands` map's entry is deleted: a map the build cannot place may be an
@@ -381,9 +380,9 @@ export function foldDeclarations(
       if (heldBy(parents.get(parent)!) === 'commands') {
         // with every earlier entry of its key, which deleting this one alone would uncover
         const map = parents.get(parent) as ObjectExpression;
-        const key = keyOf(parent as Property);
+        const key = spelledKey(parent as Property);
         for (const entry of map.properties.slice(0, map.properties.indexOf(parent as Property))) {
-          if (key !== undefined && entry.type !== 'SpreadElement' && keyOf(entry) === key) {
+          if (key !== undefined && entry.type !== 'SpreadElement' && spelledKey(entry) === key) {
             doom(map, entry);
           }
         }
@@ -538,7 +537,7 @@ export function foldDeclarations(
       parent.value === node &&
       parents.get(parent)?.type === 'ObjectExpression' &&
       (heldBy(parents.get(parent)!) === 'options' ||
-        (!parent.computed && (propertyKey(parent as Property) ?? '').startsWith('-')));
+        (propertyKey(parent as Property) ?? '').startsWith('-'));
 
     const added =
       parent?.type === 'CallExpression' &&
@@ -579,9 +578,7 @@ export function foldDeclarations(
     while (holder && ERASED.has(holder.type)) {
       holder = parents.get(holder);
     }
-    return holder?.type === 'Property' && !holder.computed
-      ? propertyKey(holder as Property)
-      : undefined;
+    return holder?.type === 'Property' ? propertyKey(holder as Property) : undefined;
   }
 
   /**
@@ -683,12 +680,6 @@ export function foldDeclarations(
     },
     removed,
   };
-}
-
-/** The key of a property, a computed one included where it is a string written out. */
-function keyOf(member: { computed: boolean; key: Node }): string | undefined {
-  const key = member.key as Expression;
-  return member.computed ? literalString(key) : spelledKey(member as never);
 }
 
 /** Failures in source order, which is the order an author fixes them in. */

@@ -58,7 +58,14 @@ import {
   type ImportBindings,
 } from './bindings.ts';
 import { EXTENSIONS, resolveSpecifier, RUNTIME } from './discover.ts';
-import { bindingObject, literalOf, plainProperty, propertyKey, unwrapShallow } from './literals.ts';
+import {
+  bindingObject,
+  literalOf,
+  plainProperty,
+  propertyKey,
+  unreadKey,
+  unwrapShallow,
+} from './literals.ts';
 import { parseModule, type ParsedModule } from './parse-module.ts';
 import { walk } from './walk.ts';
 import { readFileSync } from 'node:fs';
@@ -333,7 +340,7 @@ function mainSchemas(parsed: ParsedModule): (string | undefined)[] {
       // `main({ argv })` hands over no schema, and a spread or a computed key may
       if (!written) {
         const hidden = argument.properties.some(
-          (property) => property.type === 'SpreadElement' || property.computed
+          (property) => property.type === 'SpreadElement' || unreadKey(property)
         );
         if (hidden) {
           names.push(undefined);

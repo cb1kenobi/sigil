@@ -60,6 +60,7 @@ import {
   lastPlain,
   plainProperty,
   propertyKey,
+  unreadKey,
   unwrapShallow,
   type Property,
 } from './literals.ts';
@@ -150,9 +151,8 @@ export function mainSettingsIn(parsed: ParsedModule): readonly MainSettingsCall[
  * Whether a property is `__proto__: value` in an object literal, which sets the
  * prototype and is not a key.
  *
- * A shorthand `{ __proto__ }` and a computed `['__proto__']` do create a key, and a
- * computed one is already refused as unreadable; a method named `__proto__` is a
- * key too.
+ * A shorthand `{ __proto__ }` and a computed `['__proto__']` do create a key, which is
+ * why `computed` is asked; a method named `__proto__` is a key too.
  *
  * @param property - The property.
  * @returns Whether it is the prototype setter.
@@ -266,7 +266,7 @@ function schemaSettingsKeys(app: DiscoveredApp): ReadonlySet<string> | undefined
   // The `__proto__` inside `settings` is different: `settings` travels by reference
   // and `read()` walks its prototype, which `namedKeys()` bails on
   if (
-    schema.properties.some((property) => property.type === 'SpreadElement' || property.computed)
+    schema.properties.some((property) => property.type === 'SpreadElement' || unreadKey(property))
   ) {
     return undefined;
   }
