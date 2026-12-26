@@ -115,6 +115,10 @@ Merge keys are on because without them a `<<` reads as a literal key spelled
 `<<` — a file that reads **wrong** rather than one that errors, which is the
 worst of the three outcomes available. A quoted `"<<"` is an ordinary key: it
 stays quoted through a save, and a `<<` key that a save adds is written quoted.
+So is a `!!str <<` or `! <<` one, whose tag says it is a string: it reads as an
+ordinary key and is saved as you wrote it. A merge key whose value is not a map,
+a list of maps or an alias to either stops the file from being read, with the
+line and column.
 
 ### A write that touches one is refused
 

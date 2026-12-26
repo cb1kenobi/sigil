@@ -252,7 +252,9 @@ becomes a directory or a file, for `readExtension()` and `inspectExtension()` al
 
 SIG-999 left both out, and an app installed with Yarn PnP -- which has no `node_modules` --
 could not name a dependency as an extension. `findPackage()` in `manifest.ts` now asks, in
-`require()`'s order: Yarn, the `node_modules` walk, `NODE_PATH`.
+`require()`'s order: Yarn, the `node_modules` walk, `NODE_PATH`. `sigil add` finds
+a registry package by it too (SIG-1528), through `internal/toolchain`, and passes
+`what` so that the message for an unreadable directory says "registry".
 
 - **Yarn is asked through `pnpapi`, and nothing of Yarn is depended on.** The gate is
   `process.versions.pnp`, which Yarn's runtime sets and nothing else does, so a run without

@@ -3,6 +3,7 @@ import { editsFor } from '../src/write.js';
 import { absent, file, read } from './helpers.js';
 import { createConfigSync } from '@ttylabs/sigil/config';
 import { describe, expect, it } from 'vitest';
+import { Alias } from 'yaml';
 
 /**
  * The widest argument list `Array.prototype.push` is called with while `run` runs,
@@ -1076,5 +1077,99 @@ describe('a toJSON that changed its answer between the check and the write (SIG-
     yaml(path).writeSync({ a: { toJSON: (...args: unknown[]) => args.length } });
 
     expect(read(path)).toBe('a: 0\n');
+  });
+});
+
+describe('a save searched the document once for each merge (SIG-1492)', () => {
+  it('should take a reused anchor name as the last one before the alias', () => {
+    const body = 'a: &x {p: 1}\nc:\n  <<: *x\n  p: 2\nd: &x {q: 1}\ne:\n  <<: *x\n  p: 2\n';
+    const path = file(body);
+    const drop = (name: string) => {
+      const value = structuredClone(yaml(path).readSync().value) as Record<string, any>;
+      delete value[name].p;
+      yaml(path).writeSync(value);
+    };
+
+    expect(() => drop('c')).toThrow(/comes from the merge key on line 3/);
+    drop('e');
+    expect(yaml(path).readSync().value).toMatchObject({ e: { q: 1 } });
+  });
+
+  it('should name the merge key that gives the key, of two', () => {
+    const path = file('a: &a {q: 1}\nb: &b {p: 1}\nc:\n  <<: *a\n  <<: *b\n  p: 2\n');
+    const value = structuredClone(yaml(path).readSync().value) as Record<string, any>;
+    delete value.c.p;
+
+    expect(() => yaml(path).writeSync(value)).toThrow(/comes from the merge key on line 5/);
+  });
+
+  it('should save a file of many merges without a search for each', () => {
+    let body = 'a: 1\n';
+    for (let i = 0; i < 50; i++) {
+      body += `b${i}: &b${i} {p: ${i}}\nc${i}:\n  <<: *b${i}\n`;
+    }
+    const path = file(body);
+    const value = structuredClone(yaml(path).readSync().value) as Record<string, any>;
+    value.a = 2;
+    value.c49.p = 100;
+
+    const resolve = Alias.prototype.resolve;
+    let searches = 0;
+    Alias.prototype.resolve = function (...args: Parameters<typeof resolve>) {
+      // a search of the whole document, where there is no context to cache it
+      searches += args[1] === undefined ? 1 : 0;
+      return resolve.apply(this, args);
+    };
+    try {
+      yaml(path).writeSync(value);
+    } finally {
+      Alias.prototype.resolve = resolve;
+    }
+
+    expect(searches).toBe(0);
+    expect(yaml(path).readSync().value).toEqual(value);
+  });
+});
+
+describe('a !!str << key was a merge until the first save (SIG-1522)', () => {
+  it.each([
+    ['in a block map', 'a: 1\nc:\n  !!str <<: {p: 1}\n'],
+    ['in a flow map', 'a: 1\nc: {!!str <<: {p: 1}, q: 2}\n'],
+    ['with the non-specific tag', 'a: 1\nc:\n  ! <<: {p: 1}\n'],
+    ['holding a number, which no merge takes', 'a: 1\nc:\n  !!str <<: 3\n'],
+    ['as a value', 'a: 1\nc: !!str <<\n'],
+    ['beside a real merge', 'a: 1\nb: &b {p: 1}\nc:\n  <<: *b\n  !!str <<: 3\n'],
+  ])('should read and save as the string it says it is, %s', (_, source) => {
+    const path = file(source);
+    const value = structuredClone(yaml(path).readSync().value) as Record<string, unknown>;
+
+    expect(JSON.stringify(value.c)).toContain('<<');
+    expect(yaml(path).readSync().wouldLose).toBeUndefined();
+
+    value.a = 2;
+    yaml(path).writeSync(value);
+
+    expect(read(path)).toBe(source.replace('a: 1', 'a: 2'));
+    expect(yaml(path).readSync().value).toEqual(value);
+  });
+
+  it.each([
+    ['c: !!str <<\n', { c: 'hello' }, 'c: !!str hello\n'],
+    ['c: ! <<\n', { c: 'hello' }, 'c: ! hello\n'],
+    ['c: !!str <<\n', { c: '' }, 'c: !!str ""\n'],
+    ['c: [a, !!str <<]\n', { c: ['<<', 'a'] }, 'c: ["<<", !!str a]\n'],
+  ])('should write another string set over one, %j', (source, value, expected) => {
+    const path = file(source);
+    yaml(path).writeSync(value);
+
+    expect(read(path)).toBe(expected);
+    expect(yaml(path).readSync().value).toEqual(value);
+  });
+
+  it('should set a value under one and keep the key as written', () => {
+    const path = file('c:\n  !!str <<: {p: 1}\n');
+    yaml(path).writeSync({ c: { '<<': { p: 2 } } });
+
+    expect(read(path)).toBe('c:\n  !!str <<: {p: 2}\n');
   });
 });

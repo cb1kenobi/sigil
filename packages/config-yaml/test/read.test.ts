@@ -3,6 +3,7 @@ import { absent, file } from './helpers.js';
 import { tempDir } from './temp.js';
 import { createConfigSync } from '@ttylabs/sigil/config';
 import { describe, expect, it } from 'vitest';
+import { Alias } from 'yaml';
 
 describe('reading a document', () => {
   it('should read a mapping as a config value, typed', () => {
@@ -463,5 +464,60 @@ describe('an alias to a merge key was read as a Symbol (SIG-1494)', () => {
     const value = yaml(file('b: &b {p: 1}\nc:\n  &m <<: *b\nd: &m 2\ne: *m\n')).readSync().value;
 
     expect(value).toMatchObject({ d: 2, e: 2 });
+  });
+});
+
+describe('an invalid merge key was refused with no line (SIG-1521)', () => {
+  const at = (line: number, column: number) =>
+    `Merge sources must be maps or map aliases at line ${line}, column ${column}:`;
+
+  it.each([
+    ['a number', 'a: 1\nc:\n  <<: 1\n', 3, 7],
+    ['no value', 'c:\n  <<:\n', 2, 3],
+    ['no value, with a key after it', 'c:\n  <<:\n  d: 1\n', 2, 3],
+    ['a bare key in a flow map', 'c: {<<}\n', 1, 5],
+    ['an alias to a number', 'a: &a 1\nc:\n  <<: *a\n', 3, 7],
+    ['one bad entry in a list', 'b: &b {p: 1}\nc:\n  <<: [*b, 2, *b]\n', 3, 12],
+    ['one bad alias in a list', 'a: &a x\nc:\n  <<:\n    - {p: 1}\n    - *a\n', 5, 7],
+    ['a list in a list', 'c:\n  <<: [[]]\n', 2, 8],
+    ['the first of two', 'c:\n  <<: 1\nd:\n  <<: 2\n', 2, 7],
+    ['an alias to a list with a bad item', 'b: &b [{p: 1}, 2]\nc:\n  <<: *b\n', 3, 7],
+    ['an alias to an anchor inside the same list', 'c:\n  <<: [{k: &y 1}, *y]\n', 2, 19],
+  ])('should name the line and column, for %s', (_, source, line, column) => {
+    const path = file(source);
+
+    expect(() => yaml(path).readSync()).toThrow(`Failed to parse ${path}: ${at(line, column)}`);
+  });
+
+  it('should take each alias for the last anchor of its name before it', () => {
+    const source = 'a: &x {p: 1}\nb:\n  <<: *x\nd: &x 2\n';
+
+    expect(yaml(file(source)).readSync().value).toMatchObject({ b: { p: 1 } });
+  });
+
+  it('should not search the document again for each merged alias', () => {
+    const one = (i: number) => `b${i}: &b${i} {p: 1}\nk${i}:\n  <<: *b${i}\n`;
+    const path = file(Array.from({ length: 200 }, (_, i) => one(i)).join(''));
+    let asked = 0;
+    const resolve = Alias.prototype.resolve;
+    Alias.prototype.resolve = function (this: Alias, ...args: Parameters<typeof resolve>) {
+      // `toJS()` passes a context, which caches; a call without one walks it all
+      asked += args[1] === undefined ? 1 : 0;
+      return resolve.apply(this, args);
+    } as typeof resolve;
+
+    try {
+      yaml(path).readSync();
+    } finally {
+      Alias.prototype.resolve = resolve;
+    }
+
+    expect(asked).toBe(0);
+  });
+
+  it('should leave an alias to an anchor that comes later to its own refusal', () => {
+    expect(() => yaml(file('c:\n  <<: *b\nb: &b {p: 1}\n')).readSync()).toThrow(
+      /the alias \*b comes before/
+    );
   });
 });
