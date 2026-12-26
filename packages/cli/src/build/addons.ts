@@ -1516,8 +1516,11 @@ export function addonsBesidePlugin(options: BesideOptions): {
   };
 
   return {
-    // what the graph reached, and what the hook carries beside it: a file both name is one
-    addons: () => [...new Map([...carriedByTree, ...loaded]).values()],
+    // what the graph reached, and what the hook carries beside it: a file both name is one, by
+    // the name it is written under, since a link gives it a second path (SIG-1483)
+    addons: () => [
+      ...new Map([...carriedByTree, ...loaded].map(([, addon]) => [addon.key, addon])).values(),
+    ],
     plugin,
     unused: () => unused,
   };

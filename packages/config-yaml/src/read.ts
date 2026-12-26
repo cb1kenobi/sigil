@@ -1,5 +1,5 @@
 import { CLIError } from '@ttylabs/sigil';
-import { isPlainObject } from '@ttylabs/sigil/config';
+import { isPlainObject, isStackOverflow } from '@ttylabs/sigil/config';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { __ } from '@ttylabs/sigil/i18n';
 import {
@@ -135,6 +135,11 @@ export interface ReadShape {
   what: string;
 }
 
+/** The refusal of a file the runtime's stack cannot walk (SIG-1520). */
+export function tooDeep(read: ReadShape): CLIError {
+  return new CLIError(__`Failed to read ${read.what}: it is nested too deeply`);
+}
+
 /** The line an offset is on, 1-based, or 0 where there is no offset to read. */
 function lineAt(node: Node, read: ReadShape): number {
   const at = node.range?.[0];
@@ -232,6 +237,36 @@ function firstDuplicate(node: unknown): number | undefined {
 }
 
 /**
+ * The node each alias names, which is the last one before it in the document to
+ * carry that anchor. An alias with no anchor before it is left out.
+ *
+ * Built in one pass, since `Alias.resolve()` searches the whole document on
+ * every call.
+ *
+ * @param doc - The parsed document.
+ * @returns The targets.
+ */
+export function aliasTargets(doc: Document): ReadonlyMap<unknown, Node> {
+  const anchors = new Map<string, Node>();
+  const targets = new Map<unknown, Node>();
+
+  visit(doc, {
+    Node(_key, node) {
+      if (isAlias(node)) {
+        const target = anchors.get(node.source);
+        if (target !== undefined) {
+          targets.set(node, target);
+        }
+      } else if (typeof node.anchor === 'string') {
+        anchors.set(node.anchor, node);
+      }
+    },
+  });
+
+  return targets;
+}
+
+/**
  * Refuses a document that would read as something other than what it says.
  *
  * Walked **before** `toJS()` rather than after, which is not an ordering nicety
@@ -258,6 +293,12 @@ export function assertReadable(doc: Document, read: ReadShape): void {
   // escape sequence \<ESC>`, a block scalar header, an unresolved tag -- and
   // the source is the config file's rather than ours (SIG-412)
   const first = doc.errors[0];
+
+  // `yaml` catches its own stack overflow while composing a collection, and
+  // reports it as this
+  if (first?.code === 'RESOURCE_EXHAUSTION') {
+    throw tooDeep(read);
+  }
 
   // a duplicate key is reported unless the parser's first error is earlier in
   // the file. For a document with a second fault that is not always the one
@@ -288,19 +329,12 @@ export function assertReadable(doc: Document, read: ReadShape): void {
   }
 
   let fault: string | undefined;
-  // the anchors `visit()` has passed, which is document order -- so an alias
-  // whose source is not in here yet points **forward**. YAML requires an anchor
-  // to be defined before the alias that refers to it, and `yaml` reports
-  // nothing about one: `doc.errors` is empty, and `toJS()` and `toString()`
-  // each throw `Unresolved alias` with nothing a reader can act on
-  const anchors = new Set<string>();
-
-  const anchorOf = (node: Node): void => {
-    const name = (node as { anchor?: string }).anchor;
-    if (typeof name === 'string') {
-      anchors.add(name);
-    }
-  };
+  // an alias with no target points
+  // **forward**: YAML requires an anchor to be defined before the alias that
+  // refers to it, and `yaml` reports nothing about one. `doc.errors` is empty,
+  // and `toJS()` and `toString()` each throw `Unresolved alias` with nothing a
+  // reader can act on
+  const targets = aliasTargets(doc);
 
   // an integer the source names and JS cannot hold is a **different integer**,
   // which is the one failure a caller cannot detect -- and is the framework's
@@ -370,14 +404,30 @@ export function assertReadable(doc: Document, read: ReadShape): void {
     }
   };
 
+  // checked after the walk, so that the faults it finds are reported first
+  const merges: Pair[] = [];
+
   visit(doc, {
+    Pair(_key, pair) {
+      if (isScalar(pair.key) && typeof pair.key.value === 'symbol') {
+        merges.push(pair);
+      }
+    },
     Alias(_key, node, path) {
       if (fault !== undefined) {
         return;
       }
       tagged(node);
-      if (!anchors.has(node.source)) {
+      const target = targets.get(node);
+      if (target === undefined) {
         fault = __`${read.what}:${lineAt(node, read)}: the alias *${escapeControls(node.source)} comes before the anchor it refers to`;
+        return;
+      }
+      // `toJS()` answers an alias to a merge key with `yaml`'s own
+      // `Symbol(<<)`, which is no config value
+      // a merge key is the one scalar whose value is a symbol
+      if (isScalar(target) && typeof target.value === 'symbol') {
+        fault = __`${read.what}:${lineAt(node, read)}: the alias *${escapeControls(node.source)} refers to a merge key, which is not a config value`;
         return;
       }
       // an alias whose own anchor is on one of its ancestors is a **cycle**, and
@@ -396,7 +446,6 @@ export function assertReadable(doc: Document, read: ReadShape): void {
         return;
       }
       tagged(node);
-      anchorOf(node);
       for (const pair of node.items) {
         const key = pair.key as Node | null;
         // a scalar key is a path segment, whatever its own type: `1: a` reads
@@ -473,19 +522,47 @@ export function assertReadable(doc: Document, read: ReadShape): void {
       if (fault === undefined) {
         tagged(node);
         counted(node);
-        anchorOf(node);
       }
     },
     Seq(_key, node) {
       if (fault === undefined) {
         tagged(node);
-        anchorOf(node);
       }
     },
   });
 
   if (fault !== undefined) {
     throw new Error(fault);
+  }
+
+  // a merge source `toJS()` would refuse with no line: `yaml` takes a mapping,
+  // a sequence of mappings, or an alias to either
+  const source = (node: unknown): unknown => (isAlias(node) ? targets.get(node) : node);
+
+  for (const pair of merges) {
+    const value = source(pair.value);
+    const item = isSeq(value) ? value.items.find((it) => !isMap(source(it))) : undefined;
+    // an alias is pointed at rather than the list it names, which is elsewhere
+    const bad = isSeq(value)
+      ? item === undefined
+        ? undefined
+        : isAlias(pair.value)
+          ? pair.value
+          : item
+      : isMap(value)
+        ? undefined
+        : pair.value;
+    if (bad === undefined) {
+      continue;
+    }
+    // a value left empty has no width, and may sit on the next line, so the key
+    // is pointed at for it
+    const [from, to] = (bad as Node | null)?.range ?? [0, 0];
+    const { line, col } = read.lines.linePos(from < to ? from : (pair.key as Node).range![0]);
+    // said as the parser says a syntax error, so it is a `CLIError` as those are
+    throw new CLIError(
+      __`Failed to parse ${read.what}: ${`Merge sources must be maps or map aliases at line ${line}, column ${col}:`}`
+    );
   }
 }
 
@@ -562,13 +639,12 @@ function unshare(value: unknown): unknown {
  * empty and `toJS()` raises `Unresolved alias`. `assertReadable()` refuses that
  * document first, so what is left reaching this catch is a shape neither it nor
  * `doc.errors` has met -- which this used to call a tripwire for a case nobody
- * has. **Two shapes a file can hold reach it**, and both are a user's file
- * rather than a hypothetical: a merge source that is not a map (`<<: 1`, an
- * empty `<<:`, `<<: [1, 2]`) throws `Merge sources must be maps or map
- * aliases`, and one anchor aliased past `toJS()`'s own `maxAliasCount` throws
- * `Excessive alias count indicates a resource exhaustion attack`. The wrap is
- * what puts the file on each of those; neither carries a line, which is the
- * honest limit of it.
+ * has. **One shape a file can hold reaches it**, and it is a user's file rather
+ * than a hypothetical: one anchor aliased past `toJS()`'s own `maxAliasCount`
+ * throws `Excessive alias count indicates a resource exhaustion attack`. The
+ * wrap is what puts the file on it, and it carries no line, which is the honest
+ * limit of it. A merge source that is not a map threw here too, until
+ * `assertReadable()` found it first and named its line (SIG-1521).
  *
  * And it is **unshared**, for the reason above.
  *
@@ -581,6 +657,9 @@ export function readDocument(doc: Document, read: ReadShape): unknown {
   try {
     return unshare(doc.toJS());
   } catch (e: unknown) {
+    if (isStackOverflow(e)) {
+      throw e;
+    }
     throw new CLIError(
       __`Failed to read ${read.what}: ${escapeControls((e as Error).message.split('\n')[0])}`
     );

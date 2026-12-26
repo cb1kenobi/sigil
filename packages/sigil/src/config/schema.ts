@@ -1,4 +1,5 @@
 import { __ } from '../i18n/index.js';
+import { assertProducibleChoices } from '../util/assert-producible.js';
 import { CLIError } from '../util/cli-error.js';
 import { envValue } from '../util/env-value.js';
 import { escapeControls } from '../util/escape-controls.js';
@@ -68,6 +69,11 @@ export function readSchema(schema: ConfigSchema | undefined): Setting[] {
     if (setting.choices !== undefined && !Array.isArray(setting.choices)) {
       throw new Error(`Setting "${escapeControls(path)}" choices must be an array`);
     }
+
+    // a setting has no `transform`, so only the three properties config reads
+    // are handed over: a stray one must not switch the check off
+    const { choices, default: fallback, type } = setting;
+    assertProducibleChoices({ choices, default: fallback, type }, `setting "${path}"`);
 
     if (setting.merge !== undefined && setting.merge !== 'concat' && setting.merge !== 'replace') {
       throw new Error(`Setting "${escapeControls(path)}" merge must be "concat" or "replace"`);
@@ -181,13 +187,13 @@ function coerceSetting(value: Record<string, unknown>, it: Setting, where: strin
       // own `__proto__` in it entered as a string with no keys to refuse. See
       // `copyValue()` for what that came to
       const items = at.map((item) => checkValue(item, type));
-      assertChoices(it.setting.choices, items, settingLabel(it.path));
+      assertChoices(it.setting.choices, items, settingLabel(it.path), type, true);
       writePath(value, it.parts, copyValue(items, where));
       return;
     }
 
     const one = checkValue(at, type);
-    assertChoices(it.setting.choices, one, settingLabel(it.path));
+    assertChoices(it.setting.choices, one, settingLabel(it.path), type);
     writePath(value, it.parts, copyValue(one, where));
   } catch (e: unknown) {
     throw new CLIError(
@@ -269,10 +275,11 @@ export function defaultsOf(settings: readonly Setting[]): Record<string, unknown
     const coerced = typeof raw === 'string' ? transformValue(raw, typeOf(it.setting)) : raw;
     const value = it.setting.multiple && !Array.isArray(coerced) ? [coerced] : coerced;
 
-    assertChoices(it.setting.choices, value, settingLabel(it.path));
+    const label = settingLabel(it.path);
+    assertChoices(it.setting.choices, value, label, typeOf(it.setting), !!it.setting.multiple);
     // and again: a `default` is the app's own object, which may have come out of
     // a `JSON.parse` of something it read
-    writePath(out, it.parts, copyValue(value, settingLabel(it.path)));
+    writePath(out, it.parts, copyValue(value, label));
   }
 
   return out;
@@ -316,10 +323,11 @@ export function envOf(
     // variable can only hand over one value at a time, so one value is the list
     const value = transformValue(raw, type);
     const one = it.setting.multiple ? [value] : value;
-    assertChoices(it.setting.choices, one, settingLabel(it.path));
+    const label = settingLabel(it.path);
+    assertChoices(it.setting.choices, one, label, type, !!it.setting.multiple);
     // the same third door: `DATA='{"__proto__":{...}}'` on a `json` setting is
     // a string that becomes an object here
-    writePath(out, it.parts, copyValue(one, settingLabel(it.path)));
+    writePath(out, it.parts, copyValue(one, label));
   }
 
   return out;

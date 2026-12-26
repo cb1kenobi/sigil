@@ -1,4 +1,10 @@
-import { box, type Element, renderToString, text as textNode } from '../element/index.js';
+import {
+  box,
+  type Element,
+  finiteSize,
+  renderToString,
+  text as textNode,
+} from '../element/index.js';
 import { type StyledOptions, themedCascade } from '../theme/index.js';
 import { byCodeUnit } from '../util/by-code-unit.js';
 import { maxOf, stringWidth } from '../width/index.js';
@@ -391,8 +397,8 @@ export function tableView(
   rows: readonly TableRow[],
   opts: TableOptions = {}
 ): { element: Element; width: number } {
-  const gap = opts.gap === undefined ? 2 : Math.max(0, Math.floor(opts.gap));
-  const indent = Math.max(0, Math.floor(opts.indent ?? 0));
+  const gap = Math.max(0, Math.floor(finiteSize(opts.gap) ?? 2));
+  const indent = Math.max(0, Math.floor(finiteSize(opts.indent) ?? 0));
   const { cells, columns, headers } = tableCells(rows, opts);
   const head = opts.head ?? columns.some((column) => column.header !== undefined);
   const widths = tableWidths(headers, cells, { columns, head });
