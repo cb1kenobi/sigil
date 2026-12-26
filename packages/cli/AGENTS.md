@@ -634,8 +634,10 @@ makes it testable with a fixture directory and no bundler at all.
   held in a `const` of the module is followed and judged as the inline one, a
   list's spread of one included (SIG-1529); a map or a list the module also
   writes to (a member assigned, a `push()`, `Object.assign()`) is warned of as
-  computed as well, and a read of it is not. Another `const` name for it is no
-  write; that name's writes are what count. A condition or a `||`/`??`, whether
+  computed as well, and a read of it is not. Another `const` name for it, or for
+  a member of it, is no write; that name's writes are what count. A member handed
+  to a function is a write as the whole is, unless it is written down as a string,
+  a number or a function. A condition or a `||`/`??`, whether
   it is the whole `commands`, an entry, a spread or a `const`, is judged branch
   by branch, and the left of `&&` brings nothing. A spread into a map or a list that
   cannot be followed is warned of too. A `commands`

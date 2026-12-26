@@ -64,6 +64,9 @@ import { EXTENSIONS, isFile, RUNTIME, type DiscoveredApp } from './discover.ts';
 import { defaultObject } from './extract.ts';
 import {
   isUndefined,
+  lastPlain,
+  literalType,
+  objectLiteral,
   plainProperty,
   propertyKey,
   unwrapShallow,
@@ -323,9 +326,11 @@ export function mentions(parsed: ParsedModule, name: string): number {
 
 /**
  * Whether the module may write to what a name holds: a member of it is
- * assigned, updated, deleted or destructured into, it is added to as a list, it
- * is given another name that is not a `const` or that the module may write to in
- * turn, or it is handed to a function that is not one of `Object`'s readers.
+ * assigned, updated, deleted or destructured into, it is added to as a list, or
+ * it or a member of it is given another name that is not a `const` or that the
+ * module may write to in turn, or is handed to a function that is not one of
+ * `Object`'s readers or `console`'s. A member written down as a string, a number or a function
+ * holds nothing to write to.
  *
  * @param parsed - The module.
  * @param name - The name.
@@ -347,6 +352,42 @@ export function mayWriteTo(
     const bare = unwrapShallow(node as Expression);
     return bare.type === 'MemberExpression' && (is(bare.object) || holds(bare.object));
   };
+  // what a name, or a member of one, was declared as, where the source says
+  const declaredAs = (node: Node, names = new Set<string>()): Expression | undefined => {
+    const bare = unwrapShallow(node as Expression);
+    if (bare.type === 'Identifier') {
+      const init = names.has(bare.name) ? undefined : constInit(parsed, bare.name);
+      return init && declaredAs(init, names.add(bare.name));
+    }
+    if (bare.type !== 'MemberExpression') {
+      return bare;
+    }
+    const object = declaredAs(bare.object, names);
+    const literal = object && objectLiteral(object);
+    return literal && !bare.computed && bare.property.type === 'Identifier'
+      ? (lastPlain(literal, bare.property.name)?.value as Expression | undefined)
+      : undefined;
+  };
+  // it, or a member of it that may be written to through what it is given to
+  const shares = (node: Node): boolean => {
+    if (is(node)) {
+      return true;
+    }
+    const bare = unwrapShallow(node as Expression);
+    if (
+      !holds(bare) ||
+      (bare.type === 'MemberExpression' &&
+        bare.property.type === 'Identifier' &&
+        !bare.computed &&
+        bare.property.name === 'length')
+    ) {
+      return false;
+    }
+    const declared = declaredAs(bare);
+    return !/^(bigint|boolean|function|null|number|string)$/.test(
+      (declared && literalType(declared)) ?? ''
+    );
+  };
   const targets = (target: Node): boolean => {
     let found = false;
     walk(target, (node) => {
@@ -367,9 +408,9 @@ export function mayWriteTo(
     } else if (node.type === 'UnaryExpression' && node.operator === 'delete') {
       found ||= holds(node.argument);
     } else if (node.type === 'VariableDeclarator') {
-      // another `const` of it is another name for it, so what is done to that one
-      // is what counts
-      if (is(node.init)) {
+      // another `const` of it, or of a member, is another name for it, so what is
+      // done to that one is what counts
+      if (node.init && shares(node.init)) {
         const { id } = node;
         found ||=
           id.type !== 'Identifier' ||
@@ -378,23 +419,20 @@ export function mayWriteTo(
       }
     } else if (node.type === 'CallExpression') {
       const { callee } = node;
-      const [first] = node.arguments;
       const method =
         callee.type === 'MemberExpression' && callee.property.type === 'Identifier'
           ? callee.property.name
           : '';
-      // `Object.assign(m.a, ...)` writes to a member handed to it
-      const assigns = /^(assign|defineProperties|defineProperty|set)$/.test(method);
       const reads =
         callee.type === 'MemberExpression' &&
         callee.object.type === 'Identifier' &&
-        callee.object.name === 'Object' &&
-        /^(entries|freeze|hasOwn|keys|values)$/.test(method);
+        (callee.object.name === 'console' ||
+          (callee.object.name === 'Object' &&
+            /^(entries|freeze|hasOwn|keys|values)$/.test(method)));
       found ||=
         (/^(fill|push|splice|unshift)$/.test(method) && holds(callee)) ||
-        (assigns && first !== undefined && first.type !== 'SpreadElement' && holds(first)) ||
         (!reads &&
-          node.arguments.some((argument) => argument.type !== 'SpreadElement' && is(argument)));
+          node.arguments.some((argument) => argument.type !== 'SpreadElement' && shares(argument)));
     }
     return !found;
   });

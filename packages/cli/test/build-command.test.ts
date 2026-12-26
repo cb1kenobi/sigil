@@ -981,7 +981,7 @@ export default { commands: { up } };\n`
       'commands/mapped.js': "import m from '../made.js';\nexport default { commands: { ...m } };\n",
       // read, and not written to: nothing to say
       'commands/read.js': `const commands = { a: { run() {} } };
-export default { commands, run() { console.log(Object.keys(commands), commands.a); } };\n`,
+export default { commands, run() { console.log(Object.keys(commands), commands, commands.a); } };\n`,
     });
 
     for (const command of [
@@ -1211,6 +1211,48 @@ export default { commands: at };\n`,
       expect(err).toMatch(new RegExp(`${file}\\.js:\\d+:\\d+: warning: .*computes a path`));
     }
     expect(err).not.toContain('Maximum call stack');
+  }, 60_000);
+
+  it('should warn where a member of a const is handed to what may write to it (SIG-1529)', async () => {
+    const up = "const commands = { up: { desc: 'up', run() {} } };\n";
+    const end = 'export default { commands };\n';
+    const register = "import register from '../made.js';\n";
+    const app = moduleApp('sigil-build-command-member-writes-', {
+      'index.ts': tree,
+      'made.js': "export default (command) => {\n  command.path = '../x.js';\n};\n",
+      'commands/handed.js': `${register}${up}register(commands.up);\n${end}`,
+      'commands/keyed.js': `${register}${up}register(commands['up']);\n${end}`,
+      'commands/named.js': `${up}const up = commands.up;\nup.path = '../x.js';\n${end}`,
+      'commands/loose.js': `${up}let up = commands.up;\nup.path = '../x.js';\n${end}`,
+      // a member only read, and one that is a string or a function
+      'commands/read.js': `${up}const up = commands.up;
+console.log(up.desc, commands.up.desc, Object.keys(commands.up));
+${end}`,
+      'commands/counted.js':
+        "const commands = [{ name: 'b', run() {} }];\nconsole.log(commands.length);\nexport default { commands };\n",
+    });
+
+    const { err } = await sigil('check', app);
+    for (const file of ['handed', 'keyed', 'named', 'loose']) {
+      expect(err).toMatch(new RegExp(`${file}\\.js:\\d+:\\d+: warning: .*computes a path`));
+    }
+    for (const file of ['read', 'counted']) {
+      expect(err).not.toContain(`${file}.js`);
+    }
+  }, 60_000);
+
+  it('should not read what is on the left of && as commands (SIG-1529)', async () => {
+    // a written const there was warned of as a computed path
+    const app = moduleApp('sigil-build-command-and-', {
+      'index.ts': tree,
+      'commands/flagged.js': `const flags = {};
+flags.dev = true;
+export default { commands: { ...(flags && { b: { run() { console.log('b'); } } }) } };\n`,
+    });
+
+    await bothRun(app, [[['tree', 'flagged', 'b'], 'b\n']]);
+    const { err } = await sigil('check', app);
+    expect(err).not.toContain('warning');
   }, 60_000);
 
   it('should warn of a computed path in a command module, which a built app may not follow', async () => {
