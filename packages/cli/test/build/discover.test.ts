@@ -2788,21 +2788,86 @@ export default {
         'a const that is read',
         `const base = { commands: { old: './commands/a.js' } };\nconsole.log(base.commands);`,
       ],
-    ])('kept reading %s as a schema of its own, as it was', async (_what, declaration) => {
-      // SIG-728. What the build cannot show to be a part of the schema is not
-      // taken for one: the module still has two, and the build still says it
-      // cannot choose between them
+    ])('read the default export where %s is a second literal', async (_what, declaration) => {
+      // SIG-728 counted both and refused; the export says which the app runs (SIG-1537)
       const source = `${declaration}
 export default { ...base, commands: { fresh: './commands/a.js' } };\n`;
 
+      await withSchema(source, (dir) => {
+        const { commands, diagnostics } = readAppCommands(discoverApp(dir));
+
+        expect(commands).toMatchObject({ kind: 'inline', commands: [{ name: 'fresh' }] });
+        expect(diagnostics).toEqual([]);
+      });
+    });
+
+    it.each([
+      // [which of two literals the app runs cannot be told, the module]
+      [
+        'both are exported',
+        `export const schema = { commands: { one: './commands/a.js' } };
+export default { commands: { two: './commands/a.js' } };\n`,
+      ],
+      [
+        'neither is',
+        `const one = { commands: { one: './commands/a.js' } };
+const two = { commands: { two: './commands/a.js' } };
+export default pick(one, two);\n`,
+      ],
+    ])('should fail two schemas where %s', async (_what, source) => {
+      // SIG-1537: a warning left an app with no commands, built with exit 0
       await withSchema(source, (dir) => {
         const { commands, diagnostics, found } = readAppCommands(discoverApp(dir));
 
         expect(found).toBe(true);
         expect(commands).toBeUndefined();
-        expect(diagnostics.map((d) => d.message)).toEqual([
-          'found 2 schemas in this module; pass --commands to say which command directory to check',
+        expect(diagnostics.map((d) => [d.severity, d.message])).toEqual([
+          [
+            'error',
+            'found 2 schemas in this module; export one of them as the default, or pass --commands to say which command directory to check',
+          ],
         ]);
+      });
+    });
+
+    it.each([
+      // [where the map is, the module]
+      [
+        'spread from a const',
+        `const more = { x: { commands: ['./commands/a.js'] } };
+export default { commands: { ...more } };\n`,
+      ],
+      [
+        'named by the schema',
+        `const more = { x: { commands: ['./commands/a.js'] } };
+export default { commands: more };\n`,
+      ],
+      [
+        'named in the map, entry by entry',
+        `const x = { commands: ['./commands/a.js'] };
+export default { commands: { x } };\n`,
+      ],
+      [
+        'a list held by a const',
+        `const more = [{ name: 'x', commands: ['./commands/a.js'] }];
+export default { commands: more };\n`,
+      ],
+      [
+        'a map that has a command named "commands"',
+        `const more = { commands: { commands: ['./commands/a.js'] } };
+export default { commands: { ...more } };\n`,
+      ],
+      [
+        'a map spread into a map a const holds',
+        `const inner = { x: { commands: ['./commands/a.js'] } };
+const more = { ...inner };
+export default { commands: { ...more } };\n`,
+      ],
+    ])('should not take a command in a map %s for a schema', async (_what, source) => {
+      await withSchema(source, (dir) => {
+        const { diagnostics } = readAppCommands(discoverApp(dir));
+
+        expect(diagnostics.map((d) => d.message).join()).not.toContain('schemas in this module');
       });
     });
 

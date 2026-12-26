@@ -789,6 +789,60 @@ log(JSON.stringify(all));\n`
     120_000
   );
 
+  it.each([
+    ['written beside another', 'const more = { x: { commands: ["./two.js"] } };'],
+    [
+      'of a command named "commands"',
+      'const more = { x: { commands: { commands: { commands: ["./two.js"] } } } };',
+    ],
+  ])(
+    'should build a shared map %s, whose command has commands of its own',
+    async (_where, shared) => {
+      // SIG-1537: the command was taken for a second schema, and the app was built
+      // with no commands and exit 0
+      const app = moduleApp('sigil-build-command-shared-map-', {
+        'index.ts': `${shared}
+export default {
+  name: 'index-commands',
+  baseDir: import.meta.dirname,
+  commands: { one: './one.js', ...more },
+};\n`,
+        'one.js': says('one'),
+        'two.js': says('two'),
+      });
+
+      await bothRun(app, [
+        [['one'], 'one\n'],
+        [
+          shared.includes('commands: { commands') ? ['x', 'commands', 'two'] : ['x', 'two'],
+          'two\n',
+        ],
+      ]);
+      const { err } = await sigil('check', app);
+      expect(err).not.toContain('schemas in this module');
+      expect(process.exitCode).toBeFalsy();
+    },
+    60_000
+  );
+
+  it.each(['build', 'check'])(
+    'should fail a %s of two schemas it cannot choose between',
+    async (command) => {
+      const app = moduleApp('sigil-build-command-two-schemas-', {
+        'index.ts': `export const schema = { commands: { one: './one.js' } };
+export default { name: 'index-commands', baseDir: import.meta.dirname, commands: { one: './one.js' } };\n`,
+        'one.js': says('one'),
+      });
+
+      const { err } = await sigil(command, app, ...(command === 'build' ? ['--out', out] : []));
+
+      expect(err).toContain('error: found 2 schemas in this module');
+      expect(process.exitCode).toBe(1);
+      expect(existsSync(join(out, 'index-commands.mjs'))).toBe(false);
+    },
+    60_000
+  );
+
   it('should only warn of a list that writes a name twice with the earlier behind a feature', async () => {
     // SIG-1532: the later one wins whether the feature is on or off
     const app = moduleApp('sigil-build-command-list-gated-first-', {

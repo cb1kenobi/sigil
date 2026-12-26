@@ -428,18 +428,15 @@ describe('reading an app`s catalogs', () => {
       ]);
     });
 
-    it('should keep counting a base the build cannot show is only spread as a schema, and check neither (SIG-737)', async () => {
+    it('should check the default export where an exported base is a second literal (SIG-1537)', async () => {
       // SIG-728. An exported base may be changed by whoever imports it, so it is not
-      // a part of the schema and is a second schema. The first of the two literals was
-      // read until SIG-737, which was checking by source order
+      // a part of the schema; the default export says which of the two the app runs
       const read = await withSchema(
         `export const base = { locales: { ${loader('de')} } };\nexport default { ...base, locales: { ${loader('fr')} } };\n`
       );
 
-      expect(read.catalogs).toEqual([]);
-      expect(read.diagnostics.map((d) => d.message)).toEqual([
-        expect.stringContaining('found 2 schemas in this module that declare "locales"'),
-      ]);
+      expect(read.catalogs.map((catalog) => catalog.locale)).toEqual(['fr']);
+      expect(read.diagnostics).toEqual([]);
     });
   });
 

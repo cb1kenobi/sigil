@@ -437,7 +437,7 @@ describe('readDeclaredFeatures', () => {
     ],
     [
       'two schemas that declare them',
-      'const a = { name: "a", features: { x: {} } }; export default { name: "b", features: { y: {} }, commands: { a } };',
+      'export const schema = { name: "a", features: { x: {} } }; export default { name: "b", features: { y: {} } };',
       'schemas in this module',
     ],
   ])('should refuse to guess from %s', (_label, source, message) => {

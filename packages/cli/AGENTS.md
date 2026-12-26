@@ -1388,6 +1388,21 @@ makes it testable with a fixture directory and no bundler at all.
   two groups and the getter's build test, and emptying `writtenKeys()` fails
   all of the third.
 
+  **What a `commands` map holds is no schema, and an export says which of two is
+  (SIG-1537).** A const map spread into the schema, `const more = { x: { commands:
+  [...] } }`, spells no `commands` itself, so the walk went into it and claimed
+  `x`: two schemas, a warning, and an app built with no commands and exit 0.
+  `commandParts()` in `bindings.ts` follows every `commands` value through
+  literals, lists and the module's consts, and `schemasWith()` claims none of
+  what it reaches, for every key, so the catalog and `features` readers agree. A
+  literal the module exports or hands `main()` is never left out. Where more
+  than one is left, `soleSchemaWith()` takes the one among `exportedLiterals()`
+  when that is exactly one, so what this file says elsewhere of two literals
+  holds only where an export does not choose. Where it cannot choose, the command
+  tree is an **error** (it was a warning, which built an app with no commands);
+  the catalogs still warn. The catalog check keeps the files of the literals it
+  did not choose, for the clean guard.
+
   **Two schemas mean neither for the catalogs as for the commands, and a getter of
   `commands` is followed as far as the runtime reads it without guessing (SIG-737,
   SIG-738).** Follow-ups of the entry above, from its review.
@@ -1979,7 +1994,8 @@ makes it testable with a fixture directory and no bundler at all.
   command may hold `commands` of its own, so everything nested inside one is a
   subcommand the walk reaches anyway. More than one _outermost_ schema in a
   module is an ambiguity this cannot resolve, and choosing by source order would
-  be choosing by accident, so it says so and asks for `--commands`.
+  be choosing by accident, so it fails and asks for `--commands`
+  (SIG-1537: unless the module exports one of them).
 - **...and a schema with no `commands` but a `run` is a single-command app,
   which the build refused outright.** `no "commands" found in this module` is the
   right answer for an app that forgot them and the wrong one for an app that has

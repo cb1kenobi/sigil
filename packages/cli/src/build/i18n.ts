@@ -424,6 +424,13 @@ export function readAppCatalogs(app: DiscoveredApp): AppCatalogs {
     return { catalogs, declared: true, diagnostics, files: [...new Set(files)] };
   }
 
+  // the other literals' files are kept for the clean guard all the same, since
+  // the bundle holds their `import()`s as well
+  for (const other of schemas.filter((each) => each !== schema)) {
+    const unrun = lastPlain(other, 'locales', resolver);
+    files.push(...loaderFiles(unrun && objectLiteral(unrun.value), dirname(schemaFile)));
+  }
+
   const own = lastPlain(schema, 'locales', resolver);
   const declared = own && objectLiteral(own.value);
 

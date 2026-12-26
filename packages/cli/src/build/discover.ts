@@ -638,8 +638,8 @@ export function readAppCommands(app: DiscoveredApp): {
     // between, and choosing by source order would be choosing by accident
     diagnostics.push({
       ...locate(parsed, schemas[1]!.start),
-      message: `found ${schemas.length} schemas in this module; pass --commands to say which command directory to check`,
-      severity: 'warning',
+      message: `found ${schemas.length} schemas in this module; export one of them as the default, or pass --commands to say which command directory to check`,
+      severity: 'error',
     });
     return { diagnostics, found: true, root: false };
   }

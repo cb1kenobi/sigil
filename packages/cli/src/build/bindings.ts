@@ -509,6 +509,9 @@ function lacksKey(parsed: ParsedModule, name: string, key: string): boolean {
  * spell the key and cannot be seen to carry it, which leaves `base` the only
  * schema there is.
  *
+ * Nor is anything a `commands` map or list holds, however it gets there: that is a
+ * command, or a map of them (`commandParts()`, SIG-1537).
+ *
  * One rule for the two readers that ask, since two answers to "which object is
  * the schema" is the defect this is for.
  *
@@ -519,11 +522,13 @@ function lacksKey(parsed: ParsedModule, name: string, key: string): boolean {
 export function schemasWith(parsed: ParsedModule, key: string): ObjectExpression[] {
   const resolve = sealedResolver(parsed);
   const exported = exportedParts(parsed, key, resolve);
+  const held = commandParts(parsed);
   const found = outermostWhere(
     parsed.program,
     (object) =>
-      lastPlain(object, key, resolve) !== undefined ||
-      (exported.has(object) && spellsAccessor(object, key))
+      !held.has(object) &&
+      (lastPlain(object, key, resolve) !== undefined ||
+        (exported.has(object) && spellsAccessor(object, key)))
   );
 
   return found.filter((object) => {
@@ -551,8 +556,90 @@ export function schemasWith(parsed: ParsedModule, key: string): ObjectExpression
 }
 
 /**
- * The schema `schemasWith()` finds when it finds exactly one, and none when it
- * finds more (SIG-737).
+ * The object literals of a module that are part of a `commands` map or list: the
+ * map or list itself and every entry in it, at any depth, whether it is written in
+ * the schema or held by a `const` that is spread or named there (SIG-1537). None
+ * of them is a schema, however many `commands` of its own an entry has.
+ *
+ * A literal the module exports, or hands `main()`, is never one: the app runs it.
+ *
+ * @param parsed - The module.
+ * @returns The literals.
+ */
+function commandParts(parsed: ParsedModule): Set<ObjectExpression> {
+  const held = new Set<ObjectExpression>();
+  const names = new Set<string>();
+  const pending: Expression[] = [];
+
+  walk(parsed.program, (node) => {
+    if (node.type === 'ObjectExpression') {
+      for (const member of node.properties) {
+        if (member.type === 'Property' && propertyKey(member) === 'commands') {
+          pending.push(member.value as Expression);
+        }
+      }
+    }
+    return true;
+  });
+
+  const exported = new Set(exportedLiterals(parsed));
+  for (const node of pending) {
+    const value = unwrapShallow(node);
+    if (value.type === 'Identifier') {
+      // each name once, which is what stops consts that name each other
+      if (!names.has(value.name)) {
+        names.add(value.name);
+        const init = initOf(parsed, value.name);
+        if (init) {
+          pending.push(init);
+        }
+      }
+      continue;
+    }
+
+    if (value.type === 'ArrayExpression') {
+      for (const element of value.elements) {
+        if (element) {
+          pending.push(element.type === 'SpreadElement' ? element.argument : element);
+        }
+      }
+      continue;
+    }
+
+    const object = literalOf(node, true);
+    if (object && !exported.has(object) && !held.has(object)) {
+      held.add(object);
+      // a map's entries. A command's own keys are walked too and lead nowhere a
+      // schema could be that its `commands` above did not
+      for (const member of object.properties) {
+        pending.push(
+          member.type === 'SpreadElement' ? member.argument : (member.value as Expression)
+        );
+      }
+    }
+  }
+
+  return held;
+}
+
+/** What a module-scope declaration of `name` is initialized with. */
+function initOf(parsed: ParsedModule, name: string): Expression | undefined {
+  for (const node of parsed.program.body) {
+    const declaration = node.type === 'ExportNamedDeclaration' ? node.declaration : node;
+    if (declaration?.type === 'VariableDeclaration') {
+      for (const declarator of declaration.declarations) {
+        if (declarator.id.type === 'Identifier' && declarator.id.name === name) {
+          return declarator.init ?? undefined;
+        }
+      }
+    }
+  }
+}
+
+/**
+ * The schema of a module: the one `schemasWith()` finds when it finds exactly
+ * one, and where it finds more, the one of them the module exports or hands
+ * `main()`, when that is exactly one. Otherwise none (SIG-737, SIG-1537).
  *
  * Two literals that each declare `key` are two answers to "which object does the
  * app run", and the module cannot say which without being run. Reading the first
@@ -570,7 +657,13 @@ export function soleSchemaWith(
   key: string
 ): { schema: ObjectExpression | undefined; schemas: ObjectExpression[] } {
   const schemas = schemasWith(parsed, key);
-  return { schema: schemas.length === 1 ? schemas[0] : undefined, schemas };
+  if (schemas.length < 2) {
+    return { schema: schemas[0], schemas };
+  }
+
+  const exported = exportedLiterals(parsed);
+  const run = schemas.filter((schema) => exported.includes(schema));
+  return { schema: run.length === 1 ? run[0] : undefined, schemas };
 }
 
 /**
