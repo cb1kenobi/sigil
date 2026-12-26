@@ -667,3 +667,9 @@ describe('pickDate() at a narrow width', () => {
     expect(ui.log[0]).to.equal('? When? -001-06-15');
   });
 });
+
+describe('an indent that is not finite (SIG-1479)', () => {
+  it.each([Infinity, NaN])('should not indent for %s', (indent) => {
+    expect(lines({ indent })).to.deep.equal(lines());
+  });
+});

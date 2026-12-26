@@ -15,3 +15,17 @@
  * than from here, so that a copy has one import of that subpath and not two.
  */
 export const MAX_TIMER_DELAY: number = 2 ** 31 - 1;
+
+/**
+ * Whether a timer can be asked to wait this long: a finite number no greater
+ * than `MAX_TIMER_DELAY`. `NaN`, `Infinity` and anything past the limit are
+ * delays the platform fires at once, so a component given one as an interval
+ * reads it as it reads any other bad value (SIG-1480). The lower bound is the
+ * caller's, since a spinner needs more than zero and a typewriter takes zero.
+ *
+ * @param delay - Milliseconds.
+ * @returns Whether `setTimeout()` would wait that long.
+ */
+export function fitsTimer(delay: number): boolean {
+  return Number.isFinite(delay) && delay <= MAX_TIMER_DELAY;
+}
