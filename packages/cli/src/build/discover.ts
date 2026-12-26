@@ -1164,7 +1164,12 @@ function readCommand(
     // ...or a directory, which the runtime walks, whatever a file beside it is
     // called (SIG-1487)
     const dir = isAbsolute(asPath) ? asPath : resolve(from, asPath);
-    const walked = keyedDirectory(name, dir, asPath, { at: value, diagnostics, parsed });
+    const walked = keyedDirectory(name, dir, asPath, {
+      at: value,
+      beside: { declares: new Set(namesArgs(name) ? (['args'] as const) : []) },
+      diagnostics,
+      parsed,
+    });
     if (walked) {
       return walked;
     }
@@ -1227,10 +1232,6 @@ function readCommand(
   const own = placeholderFacts(object, parsed, diagnostics, named);
   const routing = placeholderRouting(object, parsed, diagnostics, named);
   const passthrough = placeholderPassthrough(object, parsed, diagnostics, named);
-  // where what a built app leaves out is said, once it is known what of it is
-  // refused
-  const mark = diagnostics.length;
-
   // what the *placeholder* declares is what help shows before the module loads,
   // so a `desc` here -- readable or not -- is the answer to every question the
   // module's own readability could have raised, which is why it silences them.
@@ -1254,6 +1255,9 @@ function readCommand(
   // arguments written into the name, `'db <x>'`, are `args` to a module's
   // `passthrough` and have words of their own beside the object's
   const inline = namesArgs(named);
+  // where what a built app leaves out is said, once it is known what of it is
+  // refused
+  const mark = diagnostics.length;
   const contradicts = passthrough === true && (declares.size > 0 || inline);
   if (contradicts) {
     for (const key of declares) {
@@ -1278,7 +1282,7 @@ function readCommand(
     const refused = new Set(
       PASSTHROUGH_CONFLICTS.filter((key) => {
         const message = passthroughConflictMessage(key, commandName(named).name);
-        return diagnostics.some((each) => each.message === message);
+        return diagnostics.slice(mark).some((each) => each.message === message);
       })
     );
     const unbaked: Diagnostic[] = [];

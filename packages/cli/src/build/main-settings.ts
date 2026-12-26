@@ -68,7 +68,7 @@ import { walk } from './walk.ts';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { ObjectExpression, SpreadElement } from 'oxc-parser';
+import type { ObjectExpression, SpreadElement, Node } from 'oxc-parser';
 
 /** Where a `main()` call passes settings. */
 export interface MainSettingsCall {
@@ -315,30 +315,42 @@ export function mentions(parsed: ParsedModule, name: string): number {
 }
 
 /**
- * How many of those mentions use the name as a binding, rather than as the name
- * of a property: `{ m }` is one, and neither `{ m: 1 }` nor `x.m` is any.
+ * Whether the module writes to what a name holds: assigns, updates or deletes a
+ * member of it, adds to it as a list, or hands it to `Object.assign()`.
  *
  * @param parsed - The module.
  * @param name - The name.
- * @returns The count.
+ * @returns Whether it does.
  */
-export function bindingMentions(parsed: ParsedModule, name: string): number {
-  let count = mentions(parsed, name);
+export function writesTo(parsed: ParsedModule, name: string): boolean {
+  const holds = (node: Node | undefined): boolean =>
+    node?.type === 'MemberExpression' &&
+    ((node.object.type === 'Identifier' && node.object.name === name) || holds(node.object));
+  let found = false;
 
   walk(parsed.program, (node) => {
-    const key =
-      node.type === 'Property' && !node.computed
-        ? node.key
-        : node.type === 'MemberExpression' && !node.computed
-          ? node.property
-          : undefined;
-    if (key?.type === 'Identifier' && key.name === name) {
-      count--;
+    if (node.type === 'AssignmentExpression') {
+      found ||= holds(node.left);
+    } else if (node.type === 'UpdateExpression') {
+      found ||= holds(node.argument);
+    } else if (node.type === 'UnaryExpression' && node.operator === 'delete') {
+      found ||= holds(node.argument);
+    } else if (node.type === 'CallExpression' && node.callee.type === 'MemberExpression') {
+      const { object, property } = node.callee;
+      const method = property.type === 'Identifier' ? property.name : '';
+      const [first] = node.arguments;
+      found ||=
+        (/^(push|splice|unshift)$/.test(method) && holds(node.callee)) ||
+        (object.type === 'Identifier' &&
+          object.name === 'Object' &&
+          (method === 'assign' || method === 'defineProperty') &&
+          first?.type === 'Identifier' &&
+          first.name === name);
     }
-    return true;
+    return !found;
   });
 
-  return count;
+  return found;
 }
 
 /**

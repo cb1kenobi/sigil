@@ -688,6 +688,11 @@ export default { commands: { up } };\n`
       'commands/imported.js':
         "import made from '../made.js';\nexport default { commands: made };\n",
       'made.js': 'export default { a: { run() {} } };\n',
+      'commands/spread.js': "import l from '../made.js';\nexport default { commands: [...l] };\n",
+      'commands/mapped.js': "import m from '../made.js';\nexport default { commands: { ...m } };\n",
+      // read, and not written to: nothing to say
+      'commands/read.js': `const commands = { a: { run() {} } };
+export default { commands, run() { console.log(Object.keys(commands), commands.a); } };\n`,
     });
 
     for (const command of [
@@ -700,12 +705,13 @@ export default { commands: { up } };\n`
           new RegExp(`${file.replace('.', '\\.')}:1:\\d+: error: .*the path "../more/up.js"`)
         );
       }
-      for (const file of ['changed.js', 'imported.js']) {
+      for (const file of ['changed.js', 'imported.js', 'spread.js', 'mapped.js']) {
         expect(err).toMatch(
           new RegExp(`${file.replace('.', '\\.')}:\\d+:\\d+: warning: .*computes a path`)
         );
       }
-      expect(err.match(/computes a path/g)).toHaveLength(2);
+      expect(err.match(/computes a path/g)).toHaveLength(4);
+      expect(err).not.toContain(displayPath(join('commands', 'read.js')));
       expect(process.exitCode).toBe(1);
       process.exitCode = 0;
     }
@@ -859,12 +865,14 @@ await main({ schema, argv: process.argv.slice(2) });\n`
     fmt: { path: './passes.js', format: ['json'] },
     'named <x>': './passes.js',
     spelled: { name: 'spelled <x>', path: './passes.js' },
+    'dir <x>': './dir',
     own: { passthrough: true, path: './takes.js' },
     both: { passthrough: true, args: ['<x>'], path: './plain.js' },
     inline: { passthrough: true, name: 'inline <x>', path: './plain.js' },
   },
 };\n`,
       'passes.js': passes,
+      'dir/index.js': passes,
       'plain.js': 'export default { run() {} };\n',
       'takes.js': "export default { args: ['<y>'], options: { '-y': 'y' }, run() {} };\n",
     });
@@ -886,6 +894,7 @@ await main({ schema: { ...schema, commands: { [name]: schema.commands[name] } },
       ['own', 'args'],
       ['own', 'options'],
       ['both', 'args'],
+      ['dir', 'args'],
     ] as const;
     for (const command of [
       ['check', app],
@@ -899,7 +908,7 @@ await main({ schema: { ...schema, commands: { [name]: schema.commands[name] } },
       expect(err).toContain('Cannot combine "passthrough" with inline arguments in the "inline"');
       // an error for it is all that is said of it
       expect(err).not.toContain('SIG-320');
-      expect(err).toContain('9 errors');
+      expect(err).toContain('10 errors');
       expect(process.exitCode).toBe(1);
     }
 
@@ -911,7 +920,7 @@ await main({ schema: { ...schema, commands: { [name]: schema.commands[name] } },
         { cwd: app, encoding: 'utf-8' }
       );
       expect(result.status).toBe(1);
-      expect(result.stderr).toContain(`in the "${name}" command`);
+      expect(result.stderr).toMatch(new RegExp(`"(args|options|format)" in the "${name}" command`));
     }
   }, 60_000);
 

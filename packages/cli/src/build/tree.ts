@@ -57,7 +57,7 @@ import {
   propertyKey,
   unwrapShallow,
 } from './literals.ts';
-import { bindingMentions } from './main-settings.ts';
+import { writesTo } from './main-settings.ts';
 import { locate, parseModule, type ParsedModule } from './parse-module.ts';
 import { CLIError } from '@ttylabs/sigil';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
@@ -483,9 +483,10 @@ export function resolveDirectory(
  * One spelling does work built and is left alone: a string of an `index`
  * module's `commands`, alone or in a list, naming a module the walk already
  * found, which the runtime skips (SIG-1460). Only what is written literally is
- * judged an error, a `const` string of the same module included. A path the
- * module computes is not read, and is a warning (SIG-1515): it works built only
- * where it is absolute and the file is there.
+ * judged an error, what a `const` of the same module holds included, a string, a
+ * map or a list (SIG-1529). A path the module computes, and a `commands` or a
+ * spread into one that cannot be followed, is not read, and is a warning
+ * (SIG-1515): it works built only where it is absolute and the file is there.
  *
  * Asked of every module the runtime reads from a file. One a `load` imports is
  * not one: from source a path in it is read from the working directory, as in a
@@ -533,27 +534,25 @@ export function refuseRelativePaths(
   };
 
   // a value held in a `const` of the module is read as one written where it is
-  // used (SIG-1529). One named anywhere else too may be changed there, which is
-  // said, and what it is written as is read all the same
-  const followed = new Set<Expression>();
-  const held = (value: Expression): Expression => {
+  // used (SIG-1529). A map or a list the module also writes to may hold more
+  // than it was declared with, which is said
+  const held = (value: Expression, holds?: 'commands', seen = new Set<string>()): Expression => {
     const node = unwrapShallow(value);
-    if (node.type !== 'Identifier') {
+    if (node.type !== 'Identifier' || seen.has(node.name)) {
       return value;
     }
     const init = constInit(parsed, node.name);
-    if (!init || followed.has(init)) {
+    const inner = init && unwrapShallow(init);
+    if (
+      !inner ||
+      (inner.type !== 'ArrayExpression' && inner.type !== 'Identifier' && !objectLiteral(inner))
+    ) {
       return value;
     }
-    const inner = unwrapShallow(init);
-    if (inner.type !== 'ArrayExpression' && inner.type !== 'Identifier' && !objectLiteral(inner)) {
-      return value;
-    }
-    followed.add(init);
-    if (bindingMentions(parsed, node.name) > 2) {
+    if (holds && writesTo(parsed, node.name)) {
       computed(node, 'commands');
     }
-    return held(init);
+    return held(init, holds, seen.add(node.name));
   };
   const computed = (at: Expression, key: 'commands' | 'path') => {
     diagnostics.push({
@@ -563,12 +562,19 @@ export function refuseRelativePaths(
     });
   };
 
+  // the commands being read, so that one that holds itself ends
+  const open = new Set<ObjectExpression>();
   const command = (declared: ObjectExpression) => {
+    if (open.has(declared)) {
+      return;
+    }
+    open.add(declared);
     const path = lastPlain(declared, 'path', resolver);
     if (path) {
       refuse(path.value as Expression, 'path');
     }
     commands(declared, false);
+    open.delete(declared);
   };
   const entry = (value: Expression, listed: boolean) => {
     const declared = objectLiteral(held(value));
@@ -583,6 +589,37 @@ export function refuseRelativePaths(
     }
     refuse(value, 'commands');
   };
+  const list = (
+    elements: Extract<Expression, { type: 'ArrayExpression' }>['elements'],
+    listed: boolean
+  ) => {
+    for (const element of elements) {
+      if (element?.type === 'SpreadElement') {
+        const spread = unwrapShallow(held(element.argument, 'commands'));
+        if (spread.type === 'ArrayExpression') {
+          list(spread.elements, listed);
+        } else {
+          computed(element.argument, 'commands');
+        }
+      } else if (element) {
+        entry(element, listed);
+      }
+    }
+  };
+  // the members of a map, a spread's among them; the last spelling of a key is
+  // the one the object holds
+  const members = (map: ObjectExpression): (readonly [string | object, Expression])[] =>
+    flatten(map, resolver).flatMap((member) => {
+      if (member.type !== 'SpreadElement') {
+        return [[propertyKey(member) ?? member, member.value as Expression] as const];
+      }
+      const inner = objectLiteral(held(member.argument, 'commands'));
+      if (inner) {
+        return members(inner);
+      }
+      computed(member.argument, 'commands');
+      return [];
+    });
   // `listed` is whether a string here is one the walk's own commands stand beside
   const commands = (declared: ObjectExpression, listed: boolean) => {
     const property = lastPlain(declared, 'commands', resolver);
@@ -590,38 +627,17 @@ export function refuseRelativePaths(
       return;
     }
 
-    const written = property.value as Expression;
-    const value = held(written);
+    const value = held(property.value as Expression, 'commands');
     const map = objectLiteral(value);
+    const node = unwrapShallow(value);
     if (map) {
-      // the last spelling of a key is the one the object holds
-      const held = new Map(
-        flatten(map, resolver).flatMap((member) =>
-          member.type === 'SpreadElement'
-            ? []
-            : [[propertyKey(member) ?? member, member.value as Expression] as const]
-        )
-      );
-      held.delete('__proto__');
-      for (const member of held.values()) {
+      const last = new Map(members(map));
+      last.delete('__proto__');
+      for (const member of last.values()) {
         entry(member, false);
       }
-    } else if (unwrapShallow(value).type === 'ArrayExpression') {
-      const list = unwrapShallow(value) as Extract<Expression, { type: 'ArrayExpression' }>;
-      for (const element of list.elements) {
-        if (element && element.type !== 'SpreadElement') {
-          entry(element, listed);
-        } else if (element) {
-          const spread = unwrapShallow(held(element.argument));
-          if (spread.type === 'ArrayExpression') {
-            for (const each of spread.elements) {
-              if (each && each.type !== 'SpreadElement') {
-                entry(each, listed);
-              }
-            }
-          }
-        }
-      }
+    } else if (node.type === 'ArrayExpression') {
+      list(node.elements, listed);
     } else if (
       stringOf(value) !== undefined ||
       isUndefined(value) ||
