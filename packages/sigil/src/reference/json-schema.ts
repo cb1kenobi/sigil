@@ -218,8 +218,8 @@ function isJson(value: unknown): boolean {
  * comes back as itself -- which drops a string choice `'7'` on an `int`, since
  * `'7'` arrives as `7` and `7` is not among the choices, and drops a choice JSON
  * cannot carry at all. A `Date` is the one value that is rewritten rather than
- * dropped: it has a JSON spelling the `date` type reads back as the same
- * instant.
+ * dropped: it has a JSON spelling the `date` type (and `auto`) reads back as
+ * the same instant.
  *
  * @param value - The value.
  * @param type - The declared data type.
@@ -227,7 +227,8 @@ function isJson(value: unknown): boolean {
  */
 function asSent(value: unknown, type: string): unknown {
   if (value instanceof Date) {
-    return type === 'date' && !Number.isNaN(value.getTime()) ? value.toISOString() : undefined;
+    const readable = type === 'date' || type === 'auto';
+    return readable && !Number.isNaN(value.getTime()) ? value.toISOString() : undefined;
   }
   if (!isJson(value)) {
     return undefined;
@@ -255,7 +256,7 @@ function itemSchema(type: string, choices: readonly unknown[]): JsonSchema {
     // left out rather than failing the schema: a list whose every entry is
     // left out is `enum: []`, which is true -- nothing can be sent that the
     // command will take
-    schema.enum = choices.filter((choice) => asSent(choice, type) !== undefined);
+    schema.enum = choices.map((choice) => asSent(choice, type)).filter((it) => it !== undefined);
   }
   return schema;
 }

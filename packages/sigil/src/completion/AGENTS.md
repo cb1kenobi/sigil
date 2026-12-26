@@ -767,7 +767,7 @@ command, wired beside `registerHelp()` and `registerVersion()`.
   `yesno` coerces `yes` to `true`, so the tokens that reach a `choices: [true,
   false]` are `yes` and `no` -- offering `true` would offer a token the choice
   check then refuses, which is the divergence the whole design is written against.
-  The same rule `tokenOf()` already keeps for the palette's prompts.
+  `choiceToken()` is where that is written, for completion and the palette alike.
 
 - **The program name is refused unless it is a single word, because one of the
   three places it appears cannot be quoted.** A script names its program in

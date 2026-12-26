@@ -476,6 +476,8 @@ export class Emulator {
     this.#pen = { attrs: 0, bg: DEFAULT_COLOR, fg: DEFAULT_COLOR, link: 0 };
     this.#tabs = defaultTabs(this.#cols);
     this.#title = '';
+    // after a full reset REP has nothing to repeat; see the entry in AGENTS.md
+    this.#lastPrinted = '';
     for (const line of this.#mainLines) {
       line.clear(0, this.#cols, DEFAULT_COLOR);
     }

@@ -663,6 +663,34 @@ describe('flex keywords', () => {
   });
 });
 
+describe('a bare number in the basis position of flex was dropped', () => {
+  /** What `flex` expands to, as grow, shrink and basis. */
+  const flex = (value: string): unknown[] => {
+    const style = declare({ flex: value });
+    return [style.flexGrow, style.flexShrink, style.flexBasis];
+  };
+
+  it('should read a third number as a basis in cells', () => {
+    expect(flex('0 0 10')).toEqual([0, 0, cells(10)]);
+    expect(flex('2 3 0')).toEqual([2, 3, cells(0)]);
+  });
+
+  it('should read the basis before the two factors or after them', () => {
+    expect(flex('10ch 2 3')).toEqual([2, 3, cells(10)]);
+    expect(flex('2 3 auto')).toEqual([2, 3, AUTO]);
+    expect(flex('10 auto')).toEqual([10, 1, AUTO]);
+    expect(flex('50% 2')).toEqual([2, 1, percent(50)]);
+  });
+
+  it('should refuse what has no place, rather than drop it', () => {
+    // a basis between the factors, a second basis, and a third number that
+    // is not a length
+    for (const value of ['1 auto 1', '1 10ch 2', '1 10ch 10', '10ch 0 auto', '0 0 1.5']) {
+      expect(() => declare({ flex: value }), value).toThrow(StyleError);
+    }
+  });
+});
+
 describe('none is only where it means something', () => {
   it('should refuse it on a property that has no "no limit"', () => {
     for (const property of ['width', 'min-width', 'flex-basis', 'margin-top', 'top']) {

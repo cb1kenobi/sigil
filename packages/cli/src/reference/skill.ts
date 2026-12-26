@@ -24,7 +24,7 @@
  * than none, so it is generated where the surface is.
  */
 
-import { referenceDocument } from './markdown.ts';
+import { cell, code, paragraph, referenceDocument, table, text } from './markdown.ts';
 import type { UsageErrorCode } from '@ttylabs/sigil';
 import { descriptionLine } from '@ttylabs/sigil/internal/toolchain';
 import {
@@ -104,17 +104,6 @@ function skillDescription(program: string, desc: string | undefined, json: boole
 }
 
 /**
- * A table cell, as `markdown.ts` writes one: a bar is the cell's end, so it is
- * escaped, and a description is one line.
- *
- * @param text - The text.
- * @returns The cell.
- */
-function cell(text: string): string {
-  return descriptionLine(text).replaceAll('|', '\\|');
-}
-
-/**
  * What running a command does, as its annotations say, for a table.
  *
  * @param cmd - The command.
@@ -172,18 +161,20 @@ export function skillFiles(surface: CommandSurface, opts: SkillOptions = {}): Sk
     `description: ${JSON.stringify(skillDescription(program, root?.desc, json))}`,
     '---',
     '',
-    `# \`${program}\``,
+    `# ${code(program)}`,
     '',
-    ...(root?.desc ? [descriptionLine(root.desc), ''] : []),
-    `This skill was written by \`sigil reference --skill\` from ${program}'s own command declarations, so it describes the version it was generated from. Every option of every command is in [reference.md](reference.md).`,
+    ...(root?.desc ? [paragraph(root.desc), ''] : []),
+    `This skill was written by \`sigil reference --skill\` from ${text(descriptionLine(program))}'s own command declarations, so it describes the version it was generated from. Every option of every command is in [reference.md](reference.md).`,
     '',
     '## Commands',
     '',
-    '| Command | What it does | Running it |',
-    '| --- | --- | --- |',
-    ...runnable.map(
-      (cmd) =>
-        `| \`${[program, ...cmd.path].join(' ')}\` | ${cmd.desc ? cell(cmd.desc) : '--'} | ${effects(cmd)} |`
+    ...table(
+      ['Command', 'What it does', 'Running it'],
+      runnable.map((cmd) => [
+        code([program, ...cmd.path].join(' ')),
+        cmd.desc ? cell(cmd.desc) : '--',
+        effects(cmd),
+      ])
     ),
     '',
     '"Read-only" changes nothing, "destructive" may delete or overwrite data, and "idempotent" can be run again with the same input safely. A dash is a command that declares none of the three, which says nothing either way: ask before running it where a mistake would cost something.',
@@ -191,8 +182,8 @@ export function skillFiles(surface: CommandSurface, opts: SkillOptions = {}): Sk
     '## Calling it',
     '',
     schemaCommand
-      ? `- **Read the input before guessing it.** \`${program} schema\` prints every command's input as JSON Schema, keyed by the option's destination, with what each command declares about running it as MCP tool annotations; \`${program} schema <command>\` prints one. \`${program} <command> --help\` is the same thing for a person.`
-      : `- **Read the input before guessing it.** Every option of every command is in [reference.md](reference.md), and \`${program} <command> --help\` prints the same for one command.`,
+      ? `- **Read the input before guessing it.** ${code(`${program} schema`)} prints every command's input as JSON Schema, keyed by the option's destination, with what each command declares about running it as MCP tool annotations; ${code(`${program} schema <command>`)} prints one. ${code(`${program} <command> --help`)} is the same thing for a person.`
+      : `- **Read the input before guessing it.** Every option of every command is in [reference.md](reference.md), and ${code(`${program} <command> --help`)} prints the same for one command.`,
     ...(json
       ? [
           `- **Ask for JSON where a command offers it.** A command whose options include \`--json\` (or \`--format <name>\`) writes its result to stdout as JSON with \`--json\`, and its error to stderr as \`{"error":{"message","name","code"}}\`.`,

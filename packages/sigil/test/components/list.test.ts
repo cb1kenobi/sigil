@@ -146,6 +146,16 @@ describe('list()', () => {
       expect((await answer).value).toStrictEqual(['a,b', 'c']);
     });
 
+    it('should not settle on a comma-joined line for another separator (SIG-1478)', async () => {
+      const { answer, ui } = ask({ separator: ';' });
+
+      await keys(ui.stdin, 'a,b; c');
+      await type(ui.stdin, ENTER);
+
+      expect(await answer).toStrictEqual({ value: ['a,b', 'c'] });
+      expect(ui.log).to.deep.equal(['? Tags a,b; c']);
+    });
+
     it('should split on a regular expression separator', async () => {
       const { answer, ui } = ask({ separator: /[\s,]+/ });
 

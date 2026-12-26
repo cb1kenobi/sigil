@@ -36,7 +36,7 @@ import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { isInside } from '@ttylabs/sigil/paths';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 
 /**
  * Whether a value is a JSON object: not `null`, which `typeof` calls one, and
@@ -436,7 +436,7 @@ export function planAdd(
         entry: name,
         exists: existsSync(to),
         from,
-        shown: displayPath(join(relativeTo(root, to))),
+        shown: displayPath(relative(root, to)),
         to,
       });
     }
@@ -504,12 +504,4 @@ function confine(
     `${escapeControls(registry.pkg)}'s "${escapeControls(name)}" has a file whose ${field} is ${escapeControls(JSON.stringify(path))}, which is not a path inside ${where}. ` +
       `That is a bug in the registry, and nothing was written.`
   );
-}
-
-/** A path relative to the app, kept readable when it escapes the root. */
-function relativeTo(root: string, path: string): string {
-  const rel = resolve(path).startsWith(resolve(root))
-    ? resolve(path).slice(resolve(root).length + 1)
-    : path;
-  return rel || path;
 }
