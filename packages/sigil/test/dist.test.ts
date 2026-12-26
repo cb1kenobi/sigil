@@ -2007,6 +2007,7 @@ const TOOLCHAIN = [
   'descriptionLine',
   'emit',
   'Expr',
+  'findPackage',
   'FEATURE_NAME',
   'FEATURES_DEFINE',
   'getQuiet',

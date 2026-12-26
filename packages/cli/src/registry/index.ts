@@ -34,9 +34,10 @@ import { configFile, readSigilConfig } from '../config.ts';
 import { CLIError, errorMessage } from '@ttylabs/sigil';
 import { realPathOf } from '@ttylabs/sigil/config';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
+import { extensionPackageName } from '@ttylabs/sigil/extensions';
+import { findPackage } from '@ttylabs/sigil/internal/toolchain';
 import { isInside } from '@ttylabs/sigil/paths';
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 
 /**
@@ -194,32 +195,56 @@ export function readConfig(root: string): AddConfig {
  * the entry begins, which is why this counts rather than splitting on the last
  * slash -- `@acme/components` is a package and `components/date-picker` is not.
  *
+ * The package part is held to be a package name, asked of the rule a mounted
+ * extension is read by: it becomes a path under `node_modules`, so `..` there is
+ * the folder above the app (SIG-1527). A spec with a backslash is a Windows path
+ * and is refused too.
+ *
  * @param spec - What was typed.
  * @returns The package to resolve, and the entry inside it.
+ * @throws If there is no entry, or the package is not a package name.
  */
 export function parseSpec(spec: string): { entry: string; pkg: string } {
   const parts = spec.split('/');
+
+  if (spec.includes('\\')) {
+    throw notASpec(spec);
+  }
 
   if (parts.length === 1) {
     return { entry: spec, pkg: DEFAULT_REGISTRY };
   }
 
   const take = spec.startsWith('@') ? 2 : 1;
+  const pkg = parts.slice(0, take).join('/');
+
+  // the same name back, since `npm:name` is read as `name`
+  if (extensionPackageName(pkg) !== pkg) {
+    throw notASpec(spec);
+  }
 
   if (parts.length <= take) {
     throw new CLIError(`"${escapeControls(spec)}" names a package but no entry inside it`);
   }
 
-  return { entry: parts.slice(take).join('/'), pkg: parts.slice(0, take).join('/') };
+  return { entry: parts.slice(take).join('/'), pkg };
+}
+
+/** The refusal of a spec, which says what one looks like. */
+function notASpec(spec: string): CLIError {
+  return new CLIError(
+    `"${escapeControls(spec)}" is not something to add. Write a name from the listing, such as spinner, ` +
+      `or <package>/<entry> or @scope/package/entry for another registry.`
+  );
 }
 
 /**
  * Finds a registry in the app's own dependencies.
  *
- * Resolved through `package.json`, which every package publishes in its
- * `exports` map and which is the one subpath that answers wherever the files
- * actually live. Resolving the package's *main* would import it, which is a
- * registry running code to be read.
+ * Found by the walk a mounted extension is found by, which looks for the
+ * directory: asking `require.resolve()` for `package.json` is refused by an
+ * `exports` that leaves it out (SIG-1528), and resolving the package's *main*
+ * would import it, which is a registry running code to be read.
  *
  * @param root - The app root, which is where resolution starts.
  * @param pkg - The package to look in.
@@ -227,19 +252,16 @@ export function parseSpec(spec: string): { entry: string; pkg: string } {
  * @throws If the package is not installed, or carries no registry.
  */
 export function loadRegistry(root: string, pkg: string): Registry {
-  const require = createRequire(join(root, 'package.json'));
-  let manifestPath: string;
+  const { found } = findPackage(pkg, root, 'registry');
 
-  try {
-    manifestPath = require.resolve(`${pkg}/package.json`);
-  } catch {
+  if (found === undefined) {
     throw new CLIError(
       `${escapeControls(pkg)} is not installed in ${displayPath(root)}. ` +
         `A registry is an ordinary dependency, so install it first.`
     );
   }
 
-  const dir = join(dirname(manifestPath), 'registry');
+  const dir = join(found, 'registry');
   const path = join(dir, 'registry.json');
 
   if (!isFile(path)) {
