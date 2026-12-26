@@ -4567,6 +4567,50 @@ describe('sigil build into its own source', () => {
     expect(kept(here.err)).toBe(kept(elsewhere.err));
   }, 60_000);
 
+  const loaderOf = (locale: string, path = `./lang/${locale}.json`) =>
+    `{ locales: { ${locale}: () => import('${path}', { with: { type: 'json' } }) } }`;
+
+  it.each([
+    ['one helper has a loader', `const a = ${loaderOf('fr')};`, ['fr']],
+    [
+      'two helpers each have one',
+      `const a = ${loaderOf('fr')};\nconst b = ${loaderOf('de')};`,
+      ['de', 'fr'],
+    ],
+    [
+      'one of two helpers computes its own',
+      `const a = ${loaderOf('fr')};
+const b = { locales: { de: () => import(\`./lang/\${process.env.L}.json\`) } };`,
+      ['fr'],
+    ],
+    [
+      'a helper names a catalog that does not parse',
+      `const a = ${loaderOf('fr')};
+const b = ${loaderOf('broken')};`,
+      ['broken', 'fr'],
+    ],
+  ])(
+    'should not clean the catalogs of a literal that is not the schema, where %s (SIG-1537)',
+    async (_what, helpers, locales) => {
+      // the helpers were dropped with their loader files, which the bundle still imports
+      const app = smallApp('helpers', {
+        'index.ts': `${helpers}\nexport default { name: 'x', commands: {} };\n`,
+        ...Object.fromEntries(
+          locales.map((locale) => [`lang/${locale}.json`, locale === 'broken' ? '{' : '{}'])
+        ),
+      });
+
+      const { err } = await sigil('build', app, '--entry', 'index.ts', '--out', 'lang');
+
+      expect(process.exitCode).toBe(1);
+      expect(err).toContain('Refusing to empty');
+      for (const locale of locales) {
+        expect(existsSync(join(app, 'lang', `${locale}.json`))).toBe(true);
+      }
+    },
+    60_000
+  );
+
   it.each([
     ['cli', 'is refused, because it would write cli.mjs over the entry'],
     ['other', 'still builds beside the manifest, which is the escape hatch'],

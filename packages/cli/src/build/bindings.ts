@@ -694,6 +694,8 @@ function initOf(parsed: ParsedModule, name: string): Expression | undefined {
  * @param followed - What `findSchema()` answered, where this is the module it
  * sent the reader to.
  * @returns The schema, where there is one, and every candidate, in source order.
+ * Literals left out because the app's own visibly declares no `key` are in
+ * `ignored`: the module still holds what they name.
  */
 export function soleSchemaWith(
   parsed: ParsedModule,
@@ -702,6 +704,7 @@ export function soleSchemaWith(
 ): {
   schema: ObjectExpression | undefined;
   schemas: ObjectExpression[];
+  ignored?: ObjectExpression[];
   undecided?: true;
   unsettled?: true;
 } {
@@ -723,7 +726,7 @@ export function soleSchemaWith(
     // the app's export is an object that visibly has no `key`, so another one
     // that has it is not the schema (SIG-1539)
     if (literal && settled && !opaque && declaresNone(parsed, literal, key)) {
-      return { schema: undefined, schemas: [] };
+      return { schema: undefined, schemas: [], ignored: schemas };
     }
     // one the export does not lead to is not known to be it
     return leadsTo(parsed, name, only, literal)
@@ -742,7 +745,7 @@ export function soleSchemaWith(
   // the app's own literal is known and visibly declares none, so the others are
   // not its schema, however many there are
   if (literal && !schemas.includes(literal) && declaresNone(parsed, literal, key)) {
-    return { schema: undefined, schemas: [] };
+    return { schema: undefined, schemas: [], ignored: schemas };
   }
 
   let run: ObjectExpression[];
@@ -1230,7 +1233,9 @@ function declaresNoCommands(parsed: ParsedModule, value: Expression): boolean {
   return (
     object !== undefined &&
     !flatten(object, sealedResolver(parsed)).some((member) =>
-      mayCarry(member, 'commands', lacksResolver(parsed))
+      member.type !== 'SpreadElement' && !member.computed
+        ? propertyKey(member) === 'commands'
+        : mayCarry(member, 'commands', lacksResolver(parsed))
     )
   );
 }

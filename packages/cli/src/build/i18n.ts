@@ -393,15 +393,20 @@ export function readAppCatalogs(app: DiscoveredApp): AppCatalogs {
   const files: string[] = [];
   const file = displayPath(schemaFile);
 
-  const { schema, schemas } = soleSchemaWith(parsed, 'locales', followed);
-
-  if (!schemas.length) {
-    return { catalogs, declared: false, diagnostics, files };
-  }
-
+  const { schema, schemas, ignored = [] } = soleSchemaWith(parsed, 'locales', followed);
   // through the spreads the build can resolve, as `readAppCommands()` reads
   // `commands`: a sealed base's `locales` are the schema's (SIG-728)
   const resolver = sealedResolver(parsed);
+  // what a literal's loaders name, which the clean guard keeps whether or not it
+  // is the schema: the module imports them
+  const namedBy = (each: ObjectExpression): string[] => {
+    const own = lastPlain(each, 'locales', resolver);
+    return loaderFiles(own && objectLiteral(own.value), dirname(schemaFile));
+  };
+
+  if (!schemas.length) {
+    return { catalogs, declared: false, diagnostics, files: ignored.flatMap(namedBy) };
+  }
 
   if (!schema) {
     // which of them the app runs cannot be told without running it, and checking
@@ -417,20 +422,14 @@ export function readAppCatalogs(app: DiscoveredApp): AppCatalogs {
       message: `found ${schemas.length === 1 ? 'a schema' : `${schemas.length} schemas`} in this module that declare${schemas.length === 1 ? 's' : ''} "locales", so the catalogs are not checked: which ${schemas.length === 1 ? 'object' : 'of them'} the app runs cannot be told without running it`,
       severity: 'warning',
     });
-    for (const candidate of schemas) {
-      const own = lastPlain(candidate, 'locales', resolver);
-      files.push(...loaderFiles(own && objectLiteral(own.value), dirname(schemaFile)));
-    }
+    files.push(...schemas.flatMap(namedBy));
 
     return { catalogs, declared: true, diagnostics, files: [...new Set(files)] };
   }
 
   // the other literals' files are kept for the clean guard all the same, since
   // the bundle holds their `import()`s as well
-  for (const other of schemas.filter((each) => each !== schema)) {
-    const unrun = lastPlain(other, 'locales', resolver);
-    files.push(...loaderFiles(unrun && objectLiteral(unrun.value), dirname(schemaFile)));
-  }
+  files.push(...schemas.filter((each) => each !== schema).flatMap(namedBy));
 
   const own = lastPlain(schema, 'locales', resolver);
   const declared = own && objectLiteral(own.value);
