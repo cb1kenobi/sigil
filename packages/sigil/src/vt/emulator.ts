@@ -110,7 +110,10 @@ export interface EmulatorEvents {
   change: [];
   /** What the terminal says back to the program: a position report, a device report. */
   reply: [data: string];
-  /** The program set a title. Control and format characters are already gone. */
+  /**
+   * The program set a title, with control and format characters already gone, or a
+   * full reset cleared one, which is `''`.
+   */
   title: [title: string];
 }
 
@@ -475,6 +478,7 @@ export class Emulator {
     this.#softReset();
     this.#pen = { attrs: 0, bg: DEFAULT_COLOR, fg: DEFAULT_COLOR, link: 0 };
     this.#tabs = defaultTabs(this.#cols);
+    const titled = this.#title !== '';
     this.#title = '';
     // after a full reset REP has nothing to repeat; see the entry in AGENTS.md
     this.#lastPrinted = '';
@@ -494,6 +498,10 @@ export class Emulator {
       this.#linkChars = 0;
       this.#sweepAt = MIN_SWEEP;
       this.#sweepHoldOff = 0;
+    }
+    // last, so a listener reads an emulator that has been reset
+    if (titled) {
+      this.#emit('title', '');
     }
   }
 

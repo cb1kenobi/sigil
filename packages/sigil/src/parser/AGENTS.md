@@ -1464,6 +1464,19 @@ stays 1.
   choice of another type than the declaration's, such as the string
   `'2024-06-15'` on a `date` or `'1'` on an `int`, still matches nothing.
   Refusing it when the schema is built was not done.
+- **A refused value is spelled the way a choice is (SIG-1497).** `Invalid value`
+  and `SIGIL_DEFAULT_INVALID` used `String()`, so a `json` object read
+  `[object Object]` and a `date` came out in the machine's local time.
+  `refusedToken()` spells the value with `choiceToken()` and escapes it where it is
+  thrown, for options, arguments, defaults and config settings. A `json` string
+  therefore keeps its quotes, as in the list. A `json` or `auto` list that a
+  declaration which is not `multiple` refuses is named whole; for any other type
+  a list comes from a `transform` or the app, and the first member outside the
+  choices is named as before. A prompt's own refusal of a value it did not offer
+  (`notAnAnswer()`) is a separate message and is unchanged. Two limits, both from
+  following the list: a `date` is printed as its ISO instant, which in a zone east
+  of UTC names the day before the one typed, and an object or `Date` that a
+  `transform` puts on any other type is still `String()` of it.
 - **A string a `transform` returns is still judged by the type.** The wrap is on
   the coercion, so `transform: () => 'bug'` on an `int` is `invalid-value`
   whatever wrote the string. Narrower than wrapping the transform call itself,
@@ -2418,7 +2431,16 @@ resolution.
   hand-declared and every shape, a map included, replaced them. `sigil build`
   writes `Symbol.for('@ttylabs/sigil.walkedCommands')` on such a placeholder. A
   path an `index` module declares is still relative to a file a bundle does not
-  have, which is unchanged.
+  have, which is unchanged. **A directory holding only its `index` has no
+  subcommands (SIG-1489):** the merge wrote `commands: {}`, so `passthrough` was
+  refused from source and ran once built. `loadCommandDir()` sets `walked` only
+  where the walk found a route, which is the build's condition for the marker. A
+  route behind a feature that is off still counts, so that the answer does not turn
+  on what is on. `sigil build` and `sigil check` refuse a literal
+  `passthrough: true` in the `index` of a directory with routes, in the runtime's
+  words (`passthroughConflictMessage()`): a built app could only report it as a
+  crash. A computed one is left to the runtime, and only a walked directory is
+  asked: one named by a path under a key is built as its `index` module alone.
 - **Every other place siblings arrive was already ordered.** A directory is
   walked one route at a time in `resolveRoutes()`'s sorted order, both when the
   schema is built and in `loadCommandDir()`; a placeholder's registry is handed
