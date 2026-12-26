@@ -590,8 +590,9 @@ makes it testable with a fixture directory and no bundler at all.
   directory is every route in it and a file is named by the file, an object is
   its `name`, and a later name wins, with a warning, or an error where the
   later one is behind a feature, since the runtime then keeps the earlier one
-  while it is off and a built tree holds one. An entry that cannot be read is an error
-  naming that entry, since the built app would lack it.
+  while it is off and a built tree holds one. An entry that cannot be read, a
+  spread among them, is an error naming that entry, since the built app would
+  lack it.
 
 - **A relative path in a command module's `commands` is refused (SIG-1488,
   SIG-1512).** From source it is relative to the module, and a built app has no
