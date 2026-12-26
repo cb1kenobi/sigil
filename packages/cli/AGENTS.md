@@ -1665,7 +1665,15 @@ makes it testable with a fixture directory and no bundler at all.
   every reader of a declaration's keys asks. Only `flatten()` used to rewrite it,
   so `{ build: './one.js', ['build']: './two.js' }` built an app that ran
   `one.js` where source runs `two.js`. Any other computed key is unread
-  (`unreadKey()`) and may be any name. A template literal value with no
+  (`unreadKey()`) and may be any name. **A numeric key is the string
+  JavaScript makes of it (SIG-1510)**: `1`, `1.0` and `[1]` are `'1'`, `0x10` is
+  `'16'`, `1e3` is `'1000'` and a bigint `1n` is `'1'`, so `{ '1': a, 1: b }`
+  built `a` where source runs `b`, and `{ 7: a }` was left out. `propertyKey()`
+  says so for every reader, so there is no second reading of a number. A command
+  under a numeric key that cannot be read is left out with warnings, as under a
+  computed key, since the build used to leave it out. The baked tree is keyed by
+  the command's name, so where the name is the key, integer keys register first
+  in both. A placeholder `name` over an integer-like key can still reorder them. A template literal value with no
   substitutions is read for the same reason: it is a string somebody wrote. A
   non-boolean `hidden` is refused rather than read as truthy, because the runtime
   throws on one rather than coercing it: reading `hidden: 1` as `true` would bake
@@ -7613,7 +7621,9 @@ beside the app was created there with no `--force`, and `--force` wrote
 through a live one. `planAdd()` asks where each file would land --
 `realPathOf()` for a link at the file, dangling or a chain of them, then
 `landsAt()` for the folders, those below the components directory included --
-and refuses one outside the app. A typed `--dir` may be outside the app, so a
+and refuses one outside the app, naming the link. It suggests `--dir` only
+where the components directory itself leads out, since for a link below it the
+file would be refused again or land a folder too deep. A typed `--dir` may be outside the app, so a
 file may land inside it too; a directory worked out or read from `sigil.json`
 may not add to that. `--force` changes nothing: it
 says a file may be replaced, not where. A link that stays inside is written

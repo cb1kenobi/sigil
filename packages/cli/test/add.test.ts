@@ -577,6 +577,7 @@ describe('a destination that a link takes elsewhere', () => {
     symlinkSync(outside, join(root, 'components'), 'junction');
 
     expect(() => plan('x.ts')).toThrow(refusal);
+    expect(() => plan('x.ts')).toThrow('components leads there through a link; name it with --dir');
     // typed, the same directory is somebody's choice
     expect(plan('x.ts', join(root, 'components')).files).toHaveLength(1);
   });
@@ -586,6 +587,17 @@ describe('a destination that a link takes elsewhere', () => {
     symlinkSync(outside, join(root, 'components', 'sub'), 'junction');
 
     expect(() => plan(join('sub', 'x.ts'))).toThrow(refusal);
+    // `--dir` would refuse it again, or write it a folder too deep
+    for (const dir of [undefined, join(root, 'components')]) {
+      let message = '';
+      try {
+        plan(join('sub', 'deep', 'x.ts'), dir);
+      } catch (err) {
+        ({ message } = err as Error);
+      }
+      expect(message).toContain('components/sub is a link that takes it there; remove it');
+      expect(message).not.toContain('name it with --dir');
+    }
   });
 
   // a file symlink needs a privilege on Windows that a junction does not

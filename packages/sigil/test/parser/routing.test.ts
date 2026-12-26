@@ -883,13 +883,39 @@ describe('filesystem routing', () => {
       await expect(run(dir, 'db', 'm')).rejects.toThrow(/Unexpected argument "m"/);
     });
 
-    it('should keep the walked command when the one that would replace it is gated off', async () => {
-      const dir = app("[{ name: 'migrate', feature: 'beta', run() { return 'own'; } }]");
+    it.each([
+      ['a list', "[{ name: 'migrate', feature: 'beta', run() { return 'own'; } }]"],
+      ['a map', "{ migrate: { feature: 'beta', run() { return 'own'; } } }"],
+      ['a map key with a name string', "{ 'migrate, mm': { feature: 'beta', run() {} } }"],
+      ['a map key naming another command', "{ migrate: { name: 'other', feature: 'beta' } }"],
+    ])(
+      'should keep the walked command when what %s would replace it with is gated off',
+      async (_shape, own) => {
+        // `db/migrate` was lost to a map key whether or not its feature was on (SIG-1490)
+        const dir = app(own);
+        writeFileSync(
+          path.join(dir, 'db', 'commands.json'),
+          JSON.stringify({ migrate: { alias: ['m'] } })
+        );
+        for (const name of ['migrate', 'm']) {
+          const result = await parse({
+            argv: ['db', name],
+            schema: { commands: dir, features: { beta: {} } },
+          });
+          expect((result.cmd!.run as () => unknown)()).to.equal('walked');
+        }
+      }
+    );
+
+    it.each([
+      ['a list', "[{ name: 'migrate', feature: 'beta', run() { return 'own'; } }]"],
+      ['a map', "{ migrate: { feature: 'beta', run() { return 'own'; } } }"],
+    ])('should replace the walked command from %s whose feature is on', async (_shape, own) => {
       const result = await parse({
         argv: ['db', 'migrate'],
-        schema: { commands: dir, features: { beta: {} } },
+        schema: { commands: app(own), features: { beta: { default: true } } },
       });
-      expect((result.cmd!.run as () => unknown)()).to.equal('walked');
+      expect((result.cmd!.run as () => unknown)()).to.equal('own');
     });
 
     it.each([

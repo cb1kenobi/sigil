@@ -118,31 +118,36 @@ export function objectLiteral(
  * The name a property declares, or `undefined` when it does not declare one
  * statically.
  *
- * A computed key written as a string, `['desc']` or a template literal with no
- * substitutions, is that name (SIG-1491): the object holds it under that key,
- * so a reader that skipped it kept whatever was spelled before it. Any other
- * computed key, `[key]` or `[1]`, is `undefined`.
+ * A number written as a key is the string JavaScript makes of it (SIG-1510):
+ * `{ 1: x }`, `{ 1.0: x }` and `{ 0x1: x }` all set `'1'`, `1e21` is `'1e+21'` and
+ * a bigint `1n` is `'1'`, so `{ '1': a, 1: b }` is one key and the last wins.
+ *
+ * A computed key written as a string or a number, `['desc']`, `[1]` or a
+ * template literal with no substitutions, is that name (SIG-1491): the object
+ * holds it under that key, so a reader that skipped it kept whatever was spelled
+ * before it. Any other computed key, `[key]` or `[true]`, is `undefined`.
  *
  * @param property - The property.
  * @returns The key.
  */
 export function propertyKey(property: Property): string | undefined {
-  const { key } = property;
+  const { computed } = property;
+  const key = property.key as Expression;
 
-  if (property.computed) {
-    return literalString(key as Expression);
-  }
-
-  if (key.type === 'Identifier') {
+  if (!computed && key.type === 'Identifier') {
     return key.name;
   }
 
-  // `{ 'desc': 'x' }` is the same declaration written with quotes
-  if (key.type === 'Literal' && typeof key.value === 'string') {
-    return key.value;
+  const value = unwrapShallow(key);
+  if (
+    value.type === 'Literal' &&
+    (typeof value.value === 'number' || typeof value.value === 'bigint')
+  ) {
+    return String(value.value);
   }
 
-  return undefined;
+  // `{ 'desc': 'x' }` is the same declaration written with quotes
+  return literalString(value);
 }
 
 /**
@@ -154,28 +159,6 @@ export function propertyKey(property: Property): string | undefined {
  */
 export function unreadKey(property: Property): boolean {
   return property.computed && propertyKey(property) === undefined;
-}
-
-/**
- * The key a property spells, a number written as a key included.
- *
- * `propertyKey()` and a numeric key: `{ 1: x }` and `{ 1.0: x }` and `{ 0x1: x }` all set the
- * key `'1'`, which `propertyKey()` does not say because only a string literal is a name to the
- * readers of a command's `desc`. A reader asking what an object **carries** has to ask the
- * language's question, or a spread that sets `'1'` is one that cannot (SIG-1034). `String()` is
- * what the key is: `1e21` is `'1e+21'`, a bigint `1n` is `'1'`.
- *
- * @param property - The property.
- * @returns The key, or `undefined` for a computed one that is not a string, and for one that is not a name or a number.
- */
-export function spelledKey(property: Property): string | undefined {
-  const named = propertyKey(property);
-  if (named !== undefined || property.computed || property.key.type !== 'Literal') {
-    return named;
-  }
-
-  const { value } = property.key;
-  return typeof value === 'number' || typeof value === 'bigint' ? String(value) : undefined;
 }
 
 /**
@@ -293,7 +276,7 @@ function carries(node: Expression, key: string, lacks?: Lacks): boolean {
       return spread.properties.some((inner) =>
         inner.type === 'SpreadElement' || inner.computed
           ? mayCarry(inner, key)
-          : spelledKey(inner) === key
+          : propertyKey(inner) === key
       );
     case 'ArrayExpression':
       // an array copies its indices and nothing else -- unless an element
@@ -403,8 +386,8 @@ export type Member = ObjectExpression['properties'][number];
  * asks what an object spells should be asked of this list and not of the source
  * (SIG-433, SIG-434). What stays a spread is what is not a literal -- a name, a
  * call, a member, an import, a conditional whose arms are not all literals --
- * and what stays unread is a computed key that is not a string: `[key]`, `['de' +
- * 'sc']`, `[1]`, a symbol. Those are the members `mayCarry()` is asked about.
+ * and what stays unread is a computed key that is not a string or a number:
+ * `[key]`, `['de' + 'sc']`, a symbol. Those are the members `mayCarry()` is asked about.
  *
  * A spread of a **name** is a literal too when the caller can say which one it
  * is, and only then (SIG-440): `resolve` answers for a name, and answers only
