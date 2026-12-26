@@ -541,7 +541,8 @@ Copies a component's source from the registry in the app's installed
 - It copies TypeScript even into a JavaScript app; Node runs it without a
   compile step. The copy imports its plumbing from `@ttylabs/sigil` subpaths.
 - A third-party registry is an installed package, named as
-  `sigil add <package>/<entry>`, and one call takes one registry.
+  `sigil add <package>/<entry>`, and one call takes one registry. The package
+  part is a package name, not a path.
 
 ## `sigil reference`
 

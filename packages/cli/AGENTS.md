@@ -549,16 +549,25 @@ makes it testable with a fixture directory and no bundler at all.
   schema as written. This is about a key's string value: a `path` property is
   imported as a file.
 
-- **A relative path in an `index` module's `commands` is refused (SIG-1488).**
-  From source it is relative to the module, and a built app has no file for it,
-  so it crashed there while the build said nothing. `refuseIndexPaths()` in
-  `tree.ts` reports the file and line, for a string, a list entry, a map value, an inline command's `path` and a nested
-  command's `commands`. A string or list entry of the module's own `commands`
-  naming a module the walk found is left alone, since a built app skips it
-  (SIG-1460). Left alone too are an absolute path, and what is computed, which
-  is not read. A module's `baseDir` excuses nothing: a walked `index` does not
-  read it from source. Bundling was the other choice and needs the export
-  rewritten at run time.
+- **A relative path in a command module's `commands` is refused (SIG-1488,
+  SIG-1512).** From source it is relative to the module, and a built app has no
+  file for it, so it crashed there while the build said nothing.
+  `refuseRelativePaths()` in `tree.ts` reports the file and line, for a string,
+  a list entry, a map value, an inline command's `path` and a nested command's
+  `commands`, written literally or through a `const` string of the same module
+  (`constString()`). It asks every module the runtime reads from a file: a
+  walked one, an `index`, a walked or keyed package's entry, and what a key or a
+  `path` names. **Not one a `load` imports**: from source a path in it is read
+  from the working directory, as in a built app, so the two agree. A string or
+  list entry of an `index` module's own `commands` naming a module the walk
+  found is left alone, since a built app skips it (SIG-1460). Left alone too are
+  an absolute path, and what is computed, which is not read and may be fine, as
+  nothing of a module's `commands` is baked; so is a `commands` that only a
+  spread of another object brings, which the readers here do not resolve beyond
+  a sealed `const`. A module's `baseDir` excuses
+  nothing: a module read from a file does not read it from source. Paths on the
+  schema are bundled and not asked about. Bundling a module's was the other
+  choice and needs the export rewritten at run time.
 
 - **The build reads a routed directory's `commands.json` through the runtime's
   reader and bakes it.** SIG-324. `readRoutes()` reads the file out of the
@@ -7662,6 +7671,25 @@ through, as before. It is asked while planning, so a refusal, or a link loop's
 the plan and the copy, which the question before writing leaves time for, and a
 hard link. A write that fails for its own reason can still leave the earlier
 files, a link to a folder that is not there among them.
+
+**A registry is found by the walk a mounted extension is found by (SIG-1528).**
+`require.resolve('<pkg>/package.json')` is refused by an `exports` that leaves
+`./package.json` out, and the bare `catch` called that "not installed".
+`loadRegistry()` asks `findPackage()` on `@ttylabs/sigil/internal/toolchain`
+from the app's root: Yarn PnP when it is running, `node_modules` upwards, then
+`NODE_PATH`, taking the first directory and never asking `exports`. What differs
+from `require`: the app naming itself, which needed its own `exports`, and Node's
+legacy global folders such as `~/.node_modules` are not found, and a nearer
+`node_modules/<pkg>` directory with no `package.json` is now taken, as a mount
+takes it, where `require` passed over it.
+
+**The package half of a spec is a package name (SIG-1527).** It was split off and
+handed to `require.resolve()`, so `sigil add ../spinner` read a registry from
+the folder above the app. `parseSpec()` asks `extensionPackageName()`, the rule
+a declared extension is read by, and wants the same name back, so `npm:x` and
+`x@1` are refused with `.`, `..` and an absolute path; a backslash anywhere is
+refused too. It is asked before anything is read. The rule's edges come with it:
+an unscoped name ending in `.tgz` reads as a file and is refused.
 
 ### `sigil package`: a binary, and which runtime is inside it
 

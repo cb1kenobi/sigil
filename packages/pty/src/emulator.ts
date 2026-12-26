@@ -1,10 +1,6 @@
 import { same, spawn } from './spawn.js';
 import type { Pty, PtyExit, PtyOptions } from './types.js';
-import {
-  type Emulator,
-  type SpawnInEmulatorOptions as PipeOptions,
-  writeFromChild,
-} from '@ttylabs/sigil/vt';
+import { type Emulator, writeFromChild } from '@ttylabs/sigil/vt';
 
 /**
  * What `spawnInEmulator()` takes: everything `spawn()` does but the size, which is the
@@ -12,8 +8,7 @@ import {
  * `windowsVerbatimArguments` was, which its own batch-file refusal tells a caller to
  * use -- is not one this silently drops.
  */
-export interface SpawnInEmulatorOptions
-  extends Omit<PtyOptions, 'cols' | 'rows' | 'env'>, Pick<PipeOptions, 'onError'> {
+export interface SpawnInEmulatorOptions extends Omit<PtyOptions, 'cols' | 'rows' | 'env'> {
   /**
    * The child's environment, over the defaults below and the parent's own.
    * `undefined` removes a variable.

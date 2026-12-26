@@ -202,8 +202,9 @@ and `TextDecoder`, which is what the zero-dependency rule asks of it.
   The `try` is around a listener, never around a byte.
 - **Under a spawn that throw goes to `onError`, or is uncaught from a microtask
   (SIG-1518).** The caller of `write()` is a pipe's `data` listener, which nothing in the
-  app can catch from. `writeFromChild()` is the one place that takes it, for the pipes here
-  and for `@ttylabs/pty`'s `spawnInEmulator()`. With `onError` it is the router's rule
+  app can catch from. `deliverFromChild()` is the one place that takes it: `writeFromChild()`
+  calls it, for the pipes here and for `@ttylabs/pty`'s `spawnInEmulator()`, and so do the
+  `onData` listeners of that package's `spawn()` (SIG-1526). With `onError` it is the router's rule
   (`handOver()`): a handler that throws is written to stderr with what it was given and sets
   the exit code. Without it the error stays an uncaught exception, as an unheard `error`
   event is in Node, but it is thrown from `queueMicrotask()` and not through the stream: a
