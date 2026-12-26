@@ -20,7 +20,7 @@ describe('spawnInEmulator()', () => {
   it("should take every option spawn() does but the size, which is the emulator's", () => {
     // an option added to spawn() and not here is one a TerminalView app cannot use
     expectTypeOf<keyof SpawnInEmulatorOptions>().toEqualTypeOf<
-      Exclude<keyof PtyOptions, 'cols' | 'rows'> | 'onError'
+      Exclude<keyof PtyOptions, 'cols' | 'rows'>
     >();
   });
 

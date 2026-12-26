@@ -21,7 +21,7 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
   reasoning, for the same constraint: an app that never runs a child under a
   terminal pays nothing, and `@ttylabs/sigil` stays at zero dependencies. It
   takes `@ttylabs/sigil` as a peer for `whichSync()`, for the emulator's types and for
-  `writeFromChild()` (SIG-1518), and
+  `writeFromChild()` and `deliverFromChild()` (SIG-1518, SIG-1526), and
   on `@lydell/node-pty`, pinned exactly.
 - **`@ttylabs/sigil` is a peer dependency (SIG-1104).** Recorded in full under "A sigil
   app as an MCP server" in `packages/mcp/AGENTS.md`: `peerDependencies` is
@@ -46,6 +46,13 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
   as the string in that call. A load that fails says what to do about it, and the
   advice depends on `node:sea`'s `isSea()`, asked through `require` because Bun has
   no such module.
+- **Each `onData` listener is called on its own, and nothing is thrown into the backend
+  (SIG-1526).** One that threw used to end the loop, so the listeners after it got
+  nothing, and the error went into node-pty's or Bun's data callback.
+  `deliverFromChild()` takes it, as it does for the emulator under the pipe spawn: the
+  `onError` option, or a throw from a microtask. The listener stays subscribed.
+  `spawnInEmulator()` hands `onError` to `spawn()` as well, and one error is still
+  reported once, since its own listener is `writeFromChild()`, which throws nothing on.
 - **Data is bytes, always.** `onData` hands over a `Uint8Array` on both runtimes and
   every platform: Bun's callback has one, node-pty on POSIX gives a `Buffer` with
   `encoding: null`, and node-pty on Windows gives strings only and warns if asked

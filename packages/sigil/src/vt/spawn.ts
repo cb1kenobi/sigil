@@ -183,14 +183,44 @@ export interface SpawnInEmulatorOptions {
 }
 
 /**
+ * Hands what a child produced to a function of the app's, and takes what it threw.
+ *
+ * For a source that calls the app with nobody to catch: a pipe's `data` listener or a
+ * terminal's data callback. The error goes to `onError`, and one that `onError` throws is
+ * written to stderr with it and sets the exit code. Without `onError` it is thrown again
+ * from a microtask, so it is still an uncaught exception, and never through the source
+ * that delivered the data: a throw out of a `data` listener stops Bun reading that pipe.
+ *
+ * @param receive - What to call with the data.
+ * @param data - What the child wrote.
+ * @param onError - What to call with what `receive` threw.
+ * @param what - What the error is in, as the lead of the lines written when `onError` throws.
+ */
+export function deliverFromChild<T>(
+  receive: (data: T) => void,
+  data: T,
+  onError: ((error: unknown) => void) | undefined,
+  what: string
+): void {
+  try {
+    receive(data);
+  } catch (error) {
+    if (onError === undefined) {
+      queueMicrotask(() => {
+        throw error;
+      });
+    } else {
+      handOver(onError, error, what);
+    }
+  }
+}
+
+/**
  * Writes what a child produced into an emulator, and takes what a listener threw.
  *
  * For whatever feeds an emulator from a pipe or a terminal, where there is no caller
  * for `write()`'s throw to reach. The write has been applied in full by the time it
- * throws. The error goes to `onError`, and one that `onError` throws is written to
- * stderr with it and sets the exit code. Without `onError` it is thrown again from a
- * microtask, so it is still an uncaught exception, and never through the stream that
- * delivered the data: a throw out of a `data` listener stops Bun reading that pipe.
+ * throws. The error is taken as `deliverFromChild()` takes one.
  *
  * @param emulator - Where the output goes.
  * @param data - What the child wrote.
@@ -201,17 +231,7 @@ export function writeFromChild(
   data: Uint8Array | string,
   onError?: (error: unknown) => void
 ): void {
-  try {
-    emulator.write(data);
-  } catch (error) {
-    if (onError === undefined) {
-      queueMicrotask(() => {
-        throw error;
-      });
-    } else {
-      handOver(onError, error, 'Error in emulator');
-    }
-  }
+  deliverFromChild((bytes) => emulator.write(bytes), data, onError, 'Error in emulator');
 }
 
 /** How a child ended. */

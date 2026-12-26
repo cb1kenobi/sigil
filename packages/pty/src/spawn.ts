@@ -1,6 +1,7 @@
 import { spawnBun } from './bun.js';
 import { spawnNode } from './node.js';
 import type { Pty, PtyExit, PtyOptions } from './types.js';
+import { deliverFromChild } from '@ttylabs/sigil/vt';
 import { whichSync } from '@ttylabs/sigil/which';
 import { statSync } from 'node:fs';
 
@@ -223,9 +224,12 @@ export function spawn(
   };
 
   const listeners = new Set<(data: Uint8Array) => void>();
+  const { onError } = options;
+  // each listener on its own, so that one that throws takes nothing from the others, and
+  // nothing is thrown into node-pty's or Bun's data callback
   const deliver = (data: Uint8Array): void => {
     for (const listener of listeners) {
-      listener(data);
+      deliverFromChild(listener, data, onError, 'Error in pty listener');
     }
   };
   const backend = underBun() ? spawnBun(launch, deliver) : spawnNode(launch, deliver);
