@@ -464,10 +464,13 @@ export function planAdd(
       const lands = landsAt(realPathOf(to));
 
       if (!isInside(app, lands) && (chosen === undefined || !isInside(chosen, lands))) {
-        const outside = chosen === undefined ? 'the app' : 'the app and the --dir directory';
+        const [outside, remedy] =
+          chosen === undefined
+            ? ['the app', 'remove the link, or if a directory is the link, name it with --dir']
+            : ['the app and the --dir directory', 'remove the link and run sigil add again'];
         throw new CLIError(
           `${escapeControls(shown)} is ${escapeControls(displayPath(lands))} on disk, which is outside ${outside}. ` +
-            `A link takes it there; remove the link, or name the directory to write to with --dir. Nothing was written.`
+            `A link takes it there; ${remedy}. Nothing was written.`
         );
       }
 
