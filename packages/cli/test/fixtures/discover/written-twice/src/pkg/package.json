@@ -1,0 +1,5 @@
+{
+  "name": "written-twice-pkg",
+  "type": "module",
+  "exports": "./index.js"
+}
