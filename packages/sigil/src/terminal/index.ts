@@ -4,6 +4,7 @@ import { raiseSignal, removeSignalListener } from '../util/held-signal.js';
 import { holdSuspend } from '../util/suspend.js';
 import { DEFAULT_WIDTH, terminalWidth } from '../wrap/index.js';
 import {
+  crlf,
   DISABLE_MOUSE_BUTTONS,
   DISABLE_MOUSE_MOTION,
   DISABLE_MOUSE_SGR,
@@ -181,7 +182,8 @@ export interface Terminal {
    *   what `writeStatus()` calls while this claim is held. A holder that draws
    *   in place has to take part, because only it knows how to get out of the
    *   way and back; one that does not say gets the line written straight
-   *   through.
+   *   through. For a stderr that is a TTY the line arrives ended, with `\r\n`;
+   *   otherwise it is the caller's string, which may lack a newline.
    * @param pause - How to get off the screen while the process is stopped, and back.
    * @returns The claim.
    */
@@ -335,7 +337,8 @@ export interface Terminal {
    * this asks the holder to get out of the way rather than the caller finding
    * it. With no holder it is `writeErr()`.
    *
-   * @param chunk - The line. A trailing newline is added if missing.
+   * @param chunk - The line. A trailing newline is added if missing, and on a
+   *   stderr that is a TTY every line feed goes out with a carriage return.
    * @returns `false` once the far end is gone.
    */
   writeStatus(chunk: string): boolean;
@@ -977,12 +980,17 @@ export function createTerminal(opts: TerminalOptions = {}): Terminal {
         return false;
       }
 
+      const ended = (text: string): string => (text.endsWith('\n') ? text : `${text}\n`);
+      // a screen's line is finished before the holder has it, so that every holder
+      // writes the same bytes. Anything else is handed on as given
+      const line = stderr.isTTY ? crlf(ended(chunk)) : chunk;
+
       if (claim?.active && claim.above) {
-        claim.above(chunk);
+        claim.above(line);
         return true;
       }
 
-      return writeTo(stderr, chunk.endsWith('\n') ? chunk : `${chunk}\n`);
+      return writeTo(stderr, ended(line));
     },
   };
 }

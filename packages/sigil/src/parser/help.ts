@@ -17,6 +17,7 @@ import { resolveTopic } from './command/topic.js';
 import { addFreeFlag } from './option/free-flag.js';
 import { unknownCommand } from './suggest.js';
 import { typedOn } from './typed-on.js';
+import { whole } from './whole.js';
 
 /**
  * The `--help` flag and the `help` command a schema gets for free, so that
@@ -207,7 +208,8 @@ function path(state: ParseState, command: InternalCommand): string[] {
     }
 
     if (parsed.type === 'Unknown') {
-      for (const input of parsed.inputs) {
+      // the token as typed, since a command's name is matched whole (SIG-1461)
+      for (const input of whole(parsed)) {
         if (typeof input === 'string' && input) {
           names.push(input);
         }
