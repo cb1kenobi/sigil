@@ -240,14 +240,14 @@ export type Lacks = (name: string, key: string) => boolean;
  * can be read for what it holds, which is nothing of this key (SIG-730).
  *
  * @param property - A property of an object literal.
- * @param key - The key in question.
+ * @param key - The key in question, or `undefined` for any key at all.
  * @param lacks - Whether a name is a same-module object that visibly holds no
  *   `key`, where the caller can say.
  * @returns Whether it may set `key`.
  */
 export function mayCarry(
   property: ObjectExpression['properties'][number],
-  key: string,
+  key: string | undefined,
   lacks?: Lacks
 ): boolean {
   if (property.type === 'SpreadElement') {
@@ -263,7 +263,7 @@ export function mayCarry(
   }
 
   const name = literalKey(property.key as Expression);
-  return name === undefined || name === key;
+  return name === undefined || key === undefined || name === key;
 }
 
 /**
@@ -274,7 +274,7 @@ export function mayCarry(
  * @param key - The key in question.
  * @returns Whether it may.
  */
-function carries(node: Expression, key: string, lacks?: Lacks): boolean {
+function carries(node: Expression, key: string | undefined, lacks?: Lacks): boolean {
   const spread = unwrapShallow(node);
 
   switch (spread.type) {
@@ -282,23 +282,28 @@ function carries(node: Expression, key: string, lacks?: Lacks): boolean {
       return spread.properties.some((inner) =>
         inner.type === 'SpreadElement' || inner.computed
           ? mayCarry(inner, key)
-          : spelledKey(inner) === key
+          : key === undefined || spelledKey(inner) === key
       );
     case 'ArrayExpression':
       // an array copies its indices and nothing else -- unless an element
       // is itself a spread, which is an expression rather than a literal and
       // so is not read: `[...null]` throws when the object is evaluated
       return (
-        spread.elements.some((element) => element?.type === 'SpreadElement') || INDEX.test(key)
+        spread.elements.some((element) => element?.type === 'SpreadElement') ||
+        (key === undefined ? spread.elements.length > 0 : INDEX.test(key))
       );
     case 'TemplateLiteral':
       // ...and so does a string
-      return INDEX.test(key);
+      return key === undefined || INDEX.test(key);
     case 'Literal':
       // ...and so does a string literal, while a primitive copies nothing:
       // `null`, a boolean, a number, a bigint, and a regular expression,
       // whose one own property is `lastIndex`, which does not enumerate
-      return typeof spread.value === 'string' && !('regex' in spread) && INDEX.test(key);
+      return (
+        typeof spread.value === 'string' &&
+        !('regex' in spread) &&
+        (key === undefined ? spread.value !== '' : INDEX.test(key))
+      );
     case 'ConditionalExpression':
       // the test is never spread, only whichever arm it picks
       return carries(spread.consequent, key, lacks) || carries(spread.alternate, key, lacks);
@@ -310,7 +315,7 @@ function carries(node: Expression, key: string, lacks?: Lacks): boolean {
         ? carries(spread.right, key, lacks)
         : carries(spread.left, key, lacks) || carries(spread.right, key, lacks);
     case 'Identifier':
-      return !lacks?.(spread.name, key) && !isUndefined(spread);
+      return !(key !== undefined && lacks?.(spread.name, key)) && !isUndefined(spread);
     default:
       return !isUndefined(spread);
   }
@@ -445,8 +450,10 @@ export function flatten(
     // `propertyKey()` leaves a computed one `undefined` only because it cannot
     // tell this from `[key]`, which this can
     const text = member.computed ? literalString(member.key as Expression) : undefined;
+    // ...but `['__proto__']` declares a key of that name where `__proto__` sets
+    // the prototype, so it is not said to be the plain one
     members.push(
-      text === undefined
+      text === undefined || text === '__proto__'
         ? member
         : ({
             ...member,

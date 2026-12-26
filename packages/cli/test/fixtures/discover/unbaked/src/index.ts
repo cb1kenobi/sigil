@@ -14,8 +14,6 @@ export default {
     },
     // custom data, which a hook reads off the command
     tagged: { load: () => import('./commands/remove.js'), tag: 'x' },
-    // a nested `commands` in a form the build only reads as an object
-    nested: { commands: './sub' },
     db: { commands: { drop: { run: () => 'dropped' } } },
     // and what is baked is not mentioned
     quiet: {
