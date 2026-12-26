@@ -565,6 +565,26 @@ export function refuseRelativePaths(
     );
   };
 
+  // the names a value that was said to be written to is another name for, each of
+  // which the same write may reach, so that it is said once and where it is used
+  const covered = new Set<string>();
+  const cover = (node: Expression): void => {
+    const bare = unwrapShallow(node);
+    if (bare.type === 'ConditionalExpression') {
+      cover(bare.consequent);
+      cover(bare.alternate);
+    } else if (bare.type === 'LogicalExpression') {
+      cover(bare.left as Expression);
+      cover(bare.right);
+    } else if (bare.type === 'Identifier' && !covered.has(bare.name)) {
+      covered.add(bare.name);
+      const init = constInit(parsed, bare.name);
+      if (init) {
+        cover(init);
+      }
+    }
+  };
+
   // a value held in a `const` of the module is read as one written where it is
   // used (SIG-1529). One the module may also write to may hold more than it was
   // declared with, which is said
@@ -586,8 +606,9 @@ export function refuseRelativePaths(
       return value;
     }
     // a string cannot be written to, whatever it is handed to
-    if (holds && mayHoldMore(inner) && mayWriteTo(parsed, node.name)) {
+    if (holds && !covered.has(node.name) && mayHoldMore(inner) && mayWriteTo(parsed, node.name)) {
       computed(node, 'commands');
+      cover(inner);
     }
     return held(init, holds, seen.add(node.name));
   };
