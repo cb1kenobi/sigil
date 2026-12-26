@@ -34,7 +34,8 @@ describe('an onData listener that throws (SIG-1526)', () => {
           expect(m.chunks.thrown).toBe(m.chunks.heard);
           expect(m.errors.first).toBe(m.chunks.thrown);
           expect(m.errors.emulator).toBe(m.changes);
-          expect(m.errors.second).toBeGreaterThan(1);
+          expect(m.chunks.thrownAgain).toBeGreaterThan(1);
+          expect(m.errors.second).toBe(m.chunks.thrownAgain);
           expect(m.errors.all).toBe(m.errors.first + m.errors.second + m.errors.emulator);
         }, 40_000);
       }

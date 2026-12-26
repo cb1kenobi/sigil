@@ -22,12 +22,24 @@ process.on('uncaughtException', (error) => {
 const onError = mode === 'onError' ? take : undefined;
 const count = (message) => taken.filter((each) => each === message).length;
 
-// a listener that throws on every chunk, ahead of one that reads
+// a listener that asks for the second line, then one that throws on every chunk, then one
+// that reads. The asking one is first, so that the child is answered even where a throw
+// stops the listeners after it
 const pty = spawn(node, [child], { onError });
 const decoder = new TextDecoder();
+const early = new TextDecoder();
 let thrown = 0;
 let heard = 0;
 let text = '';
+let seen = '';
+let asked = false;
+pty.onData((data) => {
+  seen += early.decode(data, { stream: true });
+  if (!asked && seen.includes('one')) {
+    asked = true;
+    pty.write('\r');
+  }
+});
 pty.onData(() => {
   thrown++;
   throw new Error('first');
@@ -46,7 +58,16 @@ vt.on('change', () => {
   throw new Error('emulator');
 });
 const drawn = spawnInEmulator(vt, node, [child], { onError });
+let askedAgain = false;
 drawn.pty.onData(() => {
+  if (!askedAgain && vt.text().join('\n').includes('one')) {
+    askedAgain = true;
+    drawn.write('\r');
+  }
+});
+let thrownAgain = 0;
+drawn.pty.onData(() => {
+  thrownAgain++;
   throw new Error('second');
 });
 await drawn.exited;
@@ -58,7 +79,7 @@ const result = {
   text,
   screen: vt.text().join('\n'),
   // every chunk reached the second listener, and the first was called for each
-  chunks: { thrown, heard },
+  chunks: { thrown, heard, thrownAgain },
   errors: {
     first: count('first'),
     second: count('second'),
