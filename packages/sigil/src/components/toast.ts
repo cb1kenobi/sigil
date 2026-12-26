@@ -23,7 +23,13 @@
  */
 
 import { strip } from '../ansi/index.js';
-import { box, Element, type ElementPropsWithout, text as textNode } from '../element/index.js';
+import {
+  box,
+  Element,
+  type ElementPropsWithout,
+  finiteSize,
+  text as textNode,
+} from '../element/index.js';
 import type { MouseEvent } from '../input/index.js';
 import { getOwner, MAX_TIMER_DELAY, onCleanup, type Owner, timed } from '../renderer/index.js';
 import type { Terminal } from '../terminal/index.js';
@@ -283,7 +289,7 @@ export function showToast(host: ToastHost, opts: ToastOptions): ToastHandle {
     'padding-right': 1,
     position: 'relative',
     ...opts.props,
-    width: Math.max(5, Math.floor(opts.width ?? WIDTH)),
+    width: Math.max(5, Math.floor(finiteSize(opts.width) ?? WIDTH)),
   });
 
   // opaque with no colour, which is the modal's answer and for the modal's
