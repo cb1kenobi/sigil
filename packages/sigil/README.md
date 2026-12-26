@@ -13544,6 +13544,8 @@ keypad, bracketed-paste and mouse modes the program has switched on. A program t
 Kitty keyboard flags is sent Shift-Enter, Escape and Ctrl or Alt over a character as
 `CSI code ; modifiers u`; one that did not is sent the legacy bytes, and a key in a protocol
 it never asked for -- Super-A, a key release, the keypad's Insert -- is sent nothing.
+The extra mouse buttons, `extra1` to `extra4`, are sent only where the report can hold them:
+in the SGR or UTF-8 form, and not under X10 tracking.
 
 **`spawnInEmulator()` runs the program over pipes**, because Node has no
 pseudo-terminal. A bare name is looked up on the child's `PATH` and never in its
