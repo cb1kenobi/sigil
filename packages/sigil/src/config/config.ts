@@ -1,4 +1,5 @@
 import { __ } from '../i18n/index.js';
+import { CLIError } from '../util/cli-error.js';
 import { escapeControls } from '../util/escape-controls.js';
 import { deletePath, isPlainObject, readPath, segments, writePath } from './dotted.js';
 import {
@@ -10,6 +11,7 @@ import {
   shapesAlong,
   type MergeSource,
 } from './merge.js';
+import { isStackOverflow, readTooDeeply } from './represent.js';
 import { coerceLayer, concatPaths, defaultsOf, envOf, readSchema, type Setting } from './schema.js';
 import type {
   ConfigChangeHandler,
@@ -582,7 +584,12 @@ export class Config {
 
     try {
       for (const layer of targets) {
-        const doc = await layer.declared.store.read();
+        let doc: ConfigDocument;
+        try {
+          doc = await layer.declared.store.read();
+        } catch (e: unknown) {
+          throw tooDeep(e, layer.declared);
+        }
         const next = this.#staged(layer, doc, how);
         await (layer.declared.store as WritableConfigStore).write(next.write, {
           ...how,
@@ -631,7 +638,7 @@ export class Config {
     const written: string[] = [];
 
     for (const layer of this.#targets(which)) {
-      const doc = layer.declared.store.readSync();
+      const doc = readLayer(layer.declared);
       const next = this.#staged(layer, doc, how);
       (layer.declared.store as WritableConfigStore).writeSync(next.write, {
         ...how,
@@ -1033,12 +1040,24 @@ export class Config {
     this.#reloading.add(layer.name);
 
     try {
-      let next: Record<string, unknown>;
+      let changed: boolean;
       let doc: ConfigDocument;
+      let before: unknown;
+      const held = layer.value;
       try {
+        before = this.#before();
         doc = layer.declared.store.readSync();
-        next = valueOf(layer.declared, doc, this.#settings);
+        const next = valueOf(layer.declared, doc, this.#settings);
+        changed = !sameValue(next, held);
+        if (changed) {
+          layer.value = next;
+          this.#stale = true;
+          // merged here, so that a value the merge cannot walk is a failed
+          // reload rather than a throw out of every later read
+          this.#view();
+        }
       } catch (e: unknown) {
+        layer.value = held;
         if (recheck) {
           return;
         }
@@ -1051,11 +1070,9 @@ export class Config {
         // ours would be a second one about one failure and would name the layer
         // instead, which is what the app called it rather than what the user
         // can open
-        this.#onError(e);
+        this.#onError(tooDeep(e, layer.declared));
         return;
       }
-
-      const changed = !sameValue(next, layer.value);
 
       // cleared whether or not anything is published, because a successful read
       // means this layer **is** what the file says -- which is exactly what
@@ -1074,10 +1091,12 @@ export class Config {
         return;
       }
 
-      const before = this.#before();
-      layer.value = next;
-      this.#stale = true;
-      this.#publish(before);
+      try {
+        this.#publish(before);
+      } catch (e: unknown) {
+        // the diff recurses too, and this is a timer's callback
+        this.#onError(tooDeep(e, layer.declared));
+      }
     } finally {
       this.#reloading.delete(layer.name);
     }
@@ -1326,6 +1345,23 @@ export class Config {
     paths: readonly string[] | undefined;
     write: Record<string, unknown>;
   } {
+    try {
+      return this.#stage(layer, doc, opts);
+    } catch (e: unknown) {
+      // the copies and the overlay recurse
+      throw tooDeep(e, layer.declared);
+    }
+  }
+
+  #stage(
+    layer: Layer,
+    doc: ConfigDocument,
+    opts: WriteOptions
+  ): {
+    hold: Record<string, unknown>;
+    paths: readonly string[] | undefined;
+    write: Record<string, unknown>;
+  } {
     this.#assertLossless(layer, doc, opts);
 
     const read = doc.value ?? {};
@@ -1550,7 +1586,13 @@ export class Config {
 
   /** Rebuilds the merged view from the layers, the defaults and the environment. */
   #recompute(): void {
-    this.#merged = deepFreeze(mergeLayers(this.#sources(), this.#concat));
+    try {
+      this.#merged = deepFreeze(mergeLayers(this.#sources(), this.#concat));
+    } catch (e: unknown) {
+      // the merge is one walk over every layer, so the one nested deepest is
+      // the one to name
+      throw tooDeep(e, deepest(this.#layers).declared);
+    }
     this.#stale = false;
   }
 
@@ -1811,9 +1853,69 @@ function valueOf(
     throw new Error(`Layer "${escapeControls(layer.name)}" read a value that is not an object`);
   }
 
-  const value = copyValue(read, layer.name) as Record<string, unknown>;
-  coerceLayer(value, settings, layer.name);
-  return value;
+  try {
+    const value = copyValue(read, layer.name) as Record<string, unknown>;
+    coerceLayer(value, settings, layer.name);
+    return value;
+  } catch (e: unknown) {
+    throw tooDeep(e, layer);
+  }
+}
+
+/**
+ * A stack overflow over a layer, as a refusal that names its file, or the layer
+ * where its store has none. Any other error as it came.
+ *
+ * @param e - What was thrown.
+ * @param layer - The layer being walked.
+ * @returns What to throw.
+ */
+function tooDeep(e: unknown, layer: ConfigLayer): unknown {
+  if (!isStackOverflow(e)) {
+    return e;
+  }
+  const { source } = layer.store;
+  return source
+    ? readTooDeeply(escapeControls(source))
+    : new CLIError(
+        __`Failed to read the config layer "${escapeControls(layer.name)}": it is nested too deeply`
+      );
+}
+
+/** Runs a layer's synchronous read, naming the layer where it runs the stack out. */
+function readLayer(layer: ConfigLayer): ConfigDocument {
+  try {
+    return layer.store.readSync();
+  } catch (e: unknown) {
+    throw tooDeep(e, layer);
+  }
+}
+
+/**
+ * The layer whose value is nested the deepest, measured without recursion. A
+ * value in a layer has been copied, so it holds no cycle.
+ */
+function deepest(layers: readonly Layer[]): Layer {
+  let found = layers[0] as Layer;
+  let most = 0;
+
+  for (const layer of layers) {
+    const left: [unknown, number][] = [[layer.value, 1]];
+    for (let next = left.pop(); next; next = left.pop()) {
+      const [value, depth] = next;
+      if (Array.isArray(value) || isPlainObject(value)) {
+        if (depth > most) {
+          most = depth;
+          found = layer;
+        }
+        for (const it of Object.values(value as object)) {
+          left.push([it, depth + 1]);
+        }
+      }
+    }
+  }
+
+  return found;
 }
 
 /**
@@ -1947,7 +2049,11 @@ export async function createConfig(opts: ConfigOptions = {}): Promise<Config> {
 
   const docs: ConfigDocument[] = [];
   for (const layer of declared) {
-    docs.push(await layer.store.read());
+    try {
+      docs.push(await layer.store.read());
+    } catch (e: unknown) {
+      throw tooDeep(e, layer);
+    }
   }
 
   return new Config(opts, docs);
@@ -1982,6 +2088,6 @@ export function createConfigSync(opts: ConfigOptions = {}): Config {
 
   return new Config(
     opts,
-    declared.map((layer) => layer.store.readSync())
+    declared.map((layer) => readLayer(layer))
   );
 }

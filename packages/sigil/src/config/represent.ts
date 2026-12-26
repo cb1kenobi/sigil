@@ -1,3 +1,5 @@
+import { __ } from '../i18n/index.js';
+import { CLIError } from '../util/cli-error.js';
 import { errorMessage } from '../util/error-message.js';
 import { escapeControls } from '../util/escape-controls.js';
 import { isPlainObject } from './dotted.js';
@@ -99,6 +101,16 @@ export function isStackOverflow(e: unknown): boolean {
 
 /** What a store says of a value its recursion cannot reach the bottom of. */
 export const NESTED_TOO_DEEPLY = 'the value is nested too deeply';
+
+/**
+ * The refusal of a file whose nesting runs the stack out on the way in.
+ *
+ * @param what - What to call the file, already escaped.
+ * @returns The error.
+ */
+export function readTooDeeply(what: string): CLIError {
+  return new CLIError(__`Failed to read ${what}: it is nested too deeply`);
+}
 
 /**
  * A store's `canRepresent()` answer, with a stack overflow read as a refusal of

@@ -805,8 +805,22 @@ without destroying it is SIG-154's.
   A method that recurses for ever by itself reads the same way.
   The `config` entry's ceiling in `dist.test.ts` rose from 48 to 64 KiB for
   `resolveToJson()`, 48,148 B to 50,397 B. Only V8's and JavaScriptCore's own message counts, so no
-  other `RangeError` is renamed. `Config`'s own copies of a value and of what a
-  layer read are not covered.
+  other `RangeError` is renamed.
+
+- **A layer too deep to walk is refused by the file, or the layer where there
+  is none (SIG-1533, SIG-1534).** `json()` reads 100,000 levels and `Config`'s
+  copy, merge, freeze and diff each recurse over them, and the XML store's own
+  walks run out near 3,000. Each says `Failed to read ...: it is nested too
+  deeply`, through `readTooDeeply()`, the YAML store's words. That is a
+  catch round each walk rather than a limit or an iterative rewrite: a store's
+  read, the copy and coercion of what it read, the merge, and what a save
+  builds. The merge is one walk over every layer, so the layer named there is
+  the one nested deepest, measured without recursion. A reload merges inside its
+  own `try`, even with nobody watching, so that a value only the merge cannot
+  walk leaves the old one in place and is reported as any failed reload is. Its
+  diff is caught too, since a throw from a timer's callback ends the process;
+  the value is committed by then, and the watchers are not told. `apply()` and
+  `set()` are not covered: they are handed the app's own value.
 
 - **A file that is not there, and a file holding nothing but whitespace, both
   read as an empty document.** The first is the ordinary state of a config file --

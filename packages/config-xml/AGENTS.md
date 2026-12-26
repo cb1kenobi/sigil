@@ -602,6 +602,12 @@ five things core had deliberately not published, which is the entry below.
   app's own string and a control character there is reachable and tested, but it
   is not file content; it is escaped so that the rule has no exception.
 
+- **A file too deep to walk is named (SIG-1533).** The parser reads any depth
+  and the mapping, `readDocument()` and the walks after it, recurses, so about
+  3,000 nested elements threw a bare `RangeError`. `document()` catches the
+  stack overflow and throws `readTooDeeply()` from `@ttylabs/sigil/config`, for
+  both reads. A write already names it, in `rewrite()`.
+
 #### A C0 control character anywhere in a document refuses the read (SIG-581)
 
 - **`@xmldom/xmldom` reads one as whitespace, so a malformed document was read as

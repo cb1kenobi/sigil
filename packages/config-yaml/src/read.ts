@@ -1,5 +1,5 @@
 import { CLIError } from '@ttylabs/sigil';
-import { isPlainObject, isStackOverflow } from '@ttylabs/sigil/config';
+import { isPlainObject, isStackOverflow, readTooDeeply } from '@ttylabs/sigil/config';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { __ } from '@ttylabs/sigil/i18n';
 import {
@@ -133,11 +133,6 @@ export interface ReadShape {
    * remember.
    */
   what: string;
-}
-
-/** The refusal of a file the runtime's stack cannot walk (SIG-1520). */
-export function tooDeep(read: ReadShape): CLIError {
-  return new CLIError(__`Failed to read ${read.what}: it is nested too deeply`);
 }
 
 /** The line an offset is on, 1-based, or 0 where there is no offset to read. */
@@ -297,7 +292,7 @@ export function assertReadable(doc: Document, read: ReadShape): void {
   // `yaml` catches its own stack overflow while composing a collection, and
   // reports it as this
   if (first?.code === 'RESOURCE_EXHAUSTION') {
-    throw tooDeep(read);
+    throw readTooDeeply(read.what);
   }
 
   // a duplicate key is reported unless the parser's first error is earlier in
