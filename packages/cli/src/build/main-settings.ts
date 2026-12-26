@@ -330,7 +330,10 @@ export function mentions(parsed: ParsedModule, name: string): number {
  * it or a member of it is given another name that is not a `const` or that the
  * module may write to in turn, or is handed to a function that is not one of
  * `Object`'s readers or `console`'s. A member written down as a string, a number or a function
- * holds nothing to write to.
+ * holds nothing to write to. What `Object.values()` and `Object.entries()` return
+ * holds the members themselves, so a loop over them, or over the name, may write to
+ * them, and so may a list's method that is not known to only read, since it hands
+ * them to a callback or returns them.
  *
  * @param parsed - The module.
  * @param name - The name.
@@ -350,8 +353,32 @@ export function mayWriteTo(
   // a member of it, however deep
   const holds = (node: Node): boolean => {
     const bare = unwrapShallow(node as Expression);
-    return bare.type === 'MemberExpression' && (is(bare.object) || holds(bare.object));
+    return (
+      bare.type === 'MemberExpression' &&
+      (is(bare.object) || holds(bare.object) || listed(bare.object))
+    );
   };
+  // the `Object` method a call is of
+  const objectMethod = (node: Node): string | undefined =>
+    node.type === 'CallExpression' &&
+    node.callee.type === 'MemberExpression' &&
+    node.callee.object.type === 'Identifier' &&
+    node.callee.object.name === 'Object' &&
+    node.callee.property.type === 'Identifier'
+      ? node.callee.property.name
+      : undefined;
+  // a list of its members, or the thing itself handed back
+  const listed = (node: Node): boolean => {
+    const bare = unwrapShallow(node as Expression);
+    return (
+      bare.type === 'CallExpression' &&
+      /^(entries|freeze|values)$/.test(objectMethod(bare) ?? '') &&
+      bare.arguments.some(handsOn)
+    );
+  };
+  // an argument or an element, spread or not
+  const handsOn = (node: Node | null): boolean =>
+    node !== null && shares(node.type === 'SpreadElement' ? node.argument : node);
   // what a name, or a member of one, was declared as, where the source says
   const declaredAs = (node: Node, names = new Set<string>()): Expression | undefined => {
     const bare = unwrapShallow(node as Expression);
@@ -374,6 +401,18 @@ export function mayWriteTo(
       return true;
     }
     const bare = unwrapShallow(node as Expression);
+    if (bare.type === 'ConditionalExpression') {
+      return shares(bare.consequent) || shares(bare.alternate);
+    }
+    if (bare.type === 'LogicalExpression') {
+      return shares(bare.left) || shares(bare.right);
+    }
+    if (bare.type === 'ArrayExpression') {
+      return bare.elements.some(handsOn);
+    }
+    if (listed(bare)) {
+      return true;
+    }
     if (
       !holds(bare) ||
       (bare.type === 'MemberExpression' &&
@@ -401,7 +440,10 @@ export function mayWriteTo(
   walk(parsed.program, (node) => {
     if (node.type === 'AssignmentExpression') {
       found ||= targets(node.left);
-    } else if (node.type === 'ForOfStatement' || node.type === 'ForInStatement') {
+    } else if (node.type === 'ForOfStatement') {
+      found ||= targets(node.left) || shares(node.right);
+    } else if (node.type === 'ForInStatement') {
+      // its keys are strings
       found ||= targets(node.left);
     } else if (node.type === 'UpdateExpression') {
       found ||= holds(node.argument);
@@ -417,22 +459,27 @@ export function mayWriteTo(
           constInit(parsed, id.name) !== node.init ||
           (!seen.has(id.name) && mayWriteTo(parsed, id.name, seen));
       }
+    } else if (node.type === 'NewExpression') {
+      found ||= node.arguments.some(handsOn);
     } else if (node.type === 'CallExpression') {
       const { callee } = node;
       const method =
         callee.type === 'MemberExpression' && callee.property.type === 'Identifier'
           ? callee.property.name
           : '';
+      // a method of a list: an object's own is one the module wrote
+      const ofList =
+        callee.type === 'MemberExpression' &&
+        shares(callee.object) &&
+        declaredAs(callee.object)?.type !== 'ObjectExpression';
       const reads =
         callee.type === 'MemberExpression' &&
         callee.object.type === 'Identifier' &&
         (callee.object.name === 'console' ||
-          (callee.object.name === 'Object' &&
-            /^(entries|freeze|hasOwn|keys|values)$/.test(method)));
+          /^(entries|freeze|hasOwn|keys|values)$/.test(objectMethod(node) ?? ''));
       found ||=
-        (/^(fill|push|splice|unshift)$/.test(method) && holds(callee)) ||
-        (!reads &&
-          node.arguments.some((argument) => argument.type !== 'SpreadElement' && shares(argument)));
+        (ofList && !/^(includes|indexOf|join|keys|lastIndexOf|toString)$/.test(method)) ||
+        (!reads && node.arguments.some(handsOn));
     }
     return !found;
   });

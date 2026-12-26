@@ -1241,6 +1241,47 @@ ${end}`,
     }
   }, 60_000);
 
+  it('should warn where a loop or a callback may write to the members of a const (SIG-1529)', async () => {
+    const map = 'const commands = { up: {}, down: {} };\n';
+    const list = "const commands = [{ name: 'up' }, { name: 'down' }];\n";
+    const end = 'export default { commands };\n';
+    const writes = {
+      entries: `${map}for (const [k, c] of Object.entries(commands)) c.path = \`./\${k}.js\`;\n`,
+      values: `${map}for (const c of Object.values(commands)) c.path = '../x.js';\n`,
+      list: `${list}for (const c of commands) c.path = '../x.js';\n`,
+      picked: `${map}for (const c of [commands.up, commands.down]) c.path = '../x.js';\n`,
+      each: `${list}commands.forEach((c) => { c.path = '../x.js'; });\n`,
+      eachvalue: `${map}Object.values(commands).forEach((c) => { c.path = '../x.js'; });\n`,
+      indexed: `${map}Object.values(commands)[0].path = '../x.js';\n`,
+      found: `${list}commands.find((c) => c.name === 'up').path = '../x.js';\n`,
+      kept: `${map}const all = Object.values(commands);\nall[0].path = '../x.js';\n`,
+      either: `${map}const c = process.env.UP ? commands.up : commands.down;\nc.path = '../x.js';\n`,
+      keys: `${map}for (const k in commands) commands[k].path = '../x.js';\n`,
+      spread: `import register from '../made.js';\n${list}register(...commands);\n`,
+      made: `${map}class Patch { constructor(c) { c.up.path = '../x.js'; } }\nnew Patch(commands);\n`,
+    };
+    const reads = {
+      names: `${map}for (const k in commands) console.log(k);\nfor (const k of Object.keys(commands)) console.log(k);\n`,
+      shown: `${map}console.log(Object.entries(commands), Object.values(commands).length);\n`,
+      asked: `${list}console.log(commands.includes(1), commands.indexOf(2), commands.length);\n`,
+      ran: `const commands = { up: { run() {} } };\nexport const go = () => commands.up.run();\n`,
+    };
+    const app = moduleApp('sigil-build-command-loops-', {
+      'index.ts': tree,
+      'made.js': "export default (command) => {\n  command.path = '../x.js';\n};\n",
+      ...Object.fromEntries(
+        Object.entries({ ...writes, ...reads }).map(([name, text]) => [
+          `commands/${name}.js`,
+          `${text}${end}`,
+        ])
+      ),
+    });
+
+    const { err } = await sigil('check', app);
+    const warned = [...err.matchAll(/(\w+)\.js:\d+:\d+: warning: .*computes a path/g)];
+    expect(warned.map((match) => match[1]).toSorted()).toEqual(Object.keys(writes).toSorted());
+  }, 60_000);
+
   it('should not read what is on the left of && as commands (SIG-1529)', async () => {
     // a written const there was warned of as a computed path
     const app = moduleApp('sigil-build-command-and-', {
