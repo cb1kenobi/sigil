@@ -694,12 +694,19 @@ function initOf(parsed: ParsedModule, name: string): Expression | undefined {
  * @param followed - What `findSchema()` answered, where this is the module it
  * sent the reader to.
  * @returns The schema, where there is one, and every candidate, in source order.
+ * Literals left out because the app's own visibly declares no `key` are in
+ * `ignored`: the module still holds what they name.
  */
 export function soleSchemaWith(
   parsed: ParsedModule,
   key: string,
   followed: { readonly ambiguous?: true; readonly export?: string } = {}
-): { schema: ObjectExpression | undefined; schemas: ObjectExpression[]; unsettled?: true } {
+): {
+  schema: ObjectExpression | undefined;
+  schemas: ObjectExpression[];
+  ignored?: ObjectExpression[];
+  unsettled?: true;
+} {
   // the export followed here, where one was, or the default export the built app
   // would read
   const name =
@@ -725,7 +732,7 @@ export function soleSchemaWith(
   // the app's own literal is known and visibly declares none, so the others are
   // not its schema, however many there are
   if (literal && !schemas.includes(literal) && declaresNone(parsed, literal, key)) {
-    return { schema: undefined, schemas: [] };
+    return { schema: undefined, schemas: [], ignored: schemas };
   }
 
   let run: ObjectExpression[];
