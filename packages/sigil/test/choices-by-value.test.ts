@@ -87,7 +87,12 @@ describe('a Date or JSON choice (SIG-1463)', () => {
       options: {
         ...options,
         '--any [v]': { choices: [new Date(WHEN), '2024-06-15'], type: 'auto' },
-        '--day [at]': { choices: ['2024-06-15', new Date(WHEN)], type: 'date' },
+        // a transform is how a choice no `date` produces still gets declared (SIG-1498)
+        '--day [at]': {
+          choices: ['2024-06-15', new Date(WHEN)],
+          transform: () => undefined,
+          type: 'date',
+        },
       },
     });
     const schema = inputSchema(app, app.commands[0]);
