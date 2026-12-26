@@ -469,6 +469,7 @@ export function resolveDirectory(
                   ...(inside.routes.length ? (['commands'] as const) : []),
                 ]),
                 passthrough: inside.routes.length ? undefined : beside.passthrough,
+                refused: beside.refused,
               },
             }
           )
@@ -613,13 +614,18 @@ export function refuseRelativePaths(
     open.delete(declared);
   };
   // hands each value a condition or a fallback may come to to `each`, and says
-  // whether `value` is one
-  const branches = (value: Expression, each: (leaf: Expression) => void): boolean => {
+  // whether `value` is one: `some` where it may also come to what is not handed
+  // over, the left of `&&`, and `every` where it may not
+  const branches = (
+    value: Expression,
+    each: (leaf: Expression) => void
+  ): 'every' | 'some' | undefined => {
     const branching = (node: Expression) =>
       node.type === 'ConditionalExpression' || node.type === 'LogicalExpression';
     if (!branching(unwrapShallow(held(value, 'commands')))) {
-      return false;
+      return undefined;
     }
+    let all = true;
     // each condition once, since a `const` may name itself, and one that names
     // another in both branches doubles at every level
     const visited = new Set<Expression>();
@@ -635,6 +641,7 @@ export function refuseRelativePaths(
         } else if (node.type === 'LogicalExpression') {
           // the left of `&&` is what decides, and brings nothing, so it is not read
           if (node.operator === '&&') {
+            all = false;
             visit(node.right);
             return;
           }
@@ -648,7 +655,7 @@ export function refuseRelativePaths(
       }
     };
     visit(value);
-    return true;
+    return all ? 'every' : 'some';
   };
   const entry = (value: Expression, listed: boolean) => {
     if (branches(value, (leaf) => entry(leaf, listed))) {
@@ -669,20 +676,24 @@ export function refuseRelativePaths(
   };
   // what a spread or a whole `commands` brings, through a condition's branches:
   // each value it can be is handed to `read`, and anything it cannot read is
-  // said. Says whether a condition picks among them
+  // said. Says whether one of them is certain to be brought, whichever it is
   const spread = (value: Expression, read: (literal: Expression) => boolean): boolean => {
-    if (branches(value, (leaf) => spread(leaf, read))) {
-      return true;
+    let certain = true;
+    const picked = branches(value, (leaf) => {
+      certain = spread(leaf, read) && certain;
+    });
+    if (picked) {
+      return certain && picked === 'every';
     }
     const node = unwrapShallow(held(value, 'commands'));
-    if (
-      !isUndefined(node) &&
-      !['boolean', 'null'].includes(literalType(node) ?? '') &&
-      !read(node)
-    ) {
+    if (isUndefined(node) || ['boolean', 'null'].includes(literalType(node) ?? '')) {
+      return false;
+    }
+    const known = read(node);
+    if (!known) {
       computed(value, 'commands');
     }
-    return false;
+    return known;
   };
   const list = (node: Extract<Expression, { type: 'ArrayExpression' }>, listed: boolean): void => {
     if (open.has(node)) {
@@ -706,7 +717,8 @@ export function refuseRelativePaths(
   };
   // the values each key of a map may come to hold, a spread's among them. The
   // last one that is certain to be there is the only one, while one a condition
-  // may or may not bring stands beside what it would replace
+  // may or may not bring stands beside what it would replace. One every branch
+  // brings is certain, though which value it has is not
   const members = (map: ObjectExpression): Map<string | object, Member> => {
     const found = new Map<string | object, Member>();
     if (open.has(map)) {
@@ -725,18 +737,20 @@ export function refuseRelativePaths(
         add(propertyKey(member) ?? member, [member.value as Expression], true);
         continue;
       }
-      const maps: ObjectExpression[] = [];
-      const picked = spread(member.argument, (literal) => {
+      const maps: Map<string | object, Member>[] = [];
+      const brought = spread(member.argument, (literal) => {
         const inner = objectLiteral(literal);
         if (inner) {
-          maps.push(inner);
+          maps.push(members(inner));
         }
         return inner !== undefined;
       });
-      for (const inner of maps) {
-        for (const [key, { certain, values }] of members(inner)) {
-          add(key, values, certain && !picked);
-        }
+      for (const key of new Set(maps.flatMap((inner) => [...inner.keys()]))) {
+        add(
+          key,
+          maps.flatMap((inner) => [...(inner.get(key)?.values ?? [])]),
+          brought && maps.every((inner) => inner.get(key)?.certain)
+        );
       }
     }
     open.delete(map);
@@ -907,6 +921,8 @@ export interface Placeholder {
   readonly declares?: ReadonlySet<(typeof PASSTHROUGH_CONFLICTS)[number]>;
   /** Its `passthrough`, which applies where the module declares none. */
   readonly passthrough?: boolean;
+  /** Where each key that is refused is recorded, for what else is said of it. */
+  readonly refused?: Set<string>;
 }
 
 /**
@@ -958,6 +974,7 @@ export function refusePassthroughConflict(
     const at =
       own === true && (declared || beside.declares?.has(key)) ? passthrough.declared : declared;
     if (at) {
+      beside.refused?.add(key);
       diagnostics.push({
         ...locate(parsed, at.start),
         message: passthroughConflictMessage(key, name),

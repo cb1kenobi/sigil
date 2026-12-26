@@ -147,7 +147,7 @@ describe('a spread after a command the build could not read said nothing of repl
       const { commands, diagnostics } = readAppCommands(discoverApp(dir));
       expect(commands).toMatchObject({ commands: [] });
       expect(diagnostics.map((d) => d.message)).toStrictEqual([
-        '"commands" spreads another object the build cannot read, so a built app would not have it',
+        '"commands" spreads "more", which holds commands and is spread more than once, so the build does not read it and a built app would not have them; spread it once, or write the commands in each place',
       ]);
     });
   });
@@ -368,6 +368,43 @@ describe("reading where an app's commands are", () => {
         expect.stringContaining('may replace it, so this resolves')
       );
     });
+
+    it.each([
+      // [what brings the path, the consts, the `commands`, whether it is said]
+      ['a map spread', "const shared = { a: './a.js' };", '{ ...shared }', true],
+      ['a command spread', "const common = { path: './a.js' };", '{ a: { ...common } }', true],
+      [
+        'a listed command spread',
+        "const common = { path: './a.js' };",
+        "[{ ...common, name: 'a' }]",
+        true,
+      ],
+      [
+        'a spread in a subcommand map',
+        "const shared = { a: './a.js' };",
+        '{ b: { commands: { ...shared } } }',
+        true,
+      ],
+      ['a spread the build cannot read', 'const more = make();', '{ ...more }', true],
+      [
+        'no spread, a spread with none',
+        "const common = { desc: 'a' };",
+        '{ a: { ...common, run() {} } }',
+        false,
+      ],
+    ])(
+      'should say it cannot read the baseDir where the path is from %s (SIG-1531)',
+      async (_what, consts, commands, said) => {
+        const { diagnostics } = await withSchema(
+          `${consts}\nexport default { baseDir: here(), commands: ${commands} };\n`,
+          (dir) => readAppCommands(discoverApp(dir))
+        );
+
+        expect(
+          diagnostics.some((d) => d.message.includes(`cannot read the schema's "baseDir"`))
+        ).toBe(said);
+      }
+    );
 
     it('should follow a load() to the module beside it', () => {
       // the `.js` to `.ts` fallback is the convention this repo follows
@@ -1821,6 +1858,32 @@ export default {
         expect(unbaked(diagnostics)).toEqual([]);
       });
     });
+
+    it.each([
+      // [where the subcommand of the same name is, what it is written as, the module]
+      ['written', "commands: { db: { passthrough: true, args: ['<y>'], run() {} } }", undefined],
+      [
+        'in a module',
+        "commands: { db: './sub.js' }",
+        "export default { passthrough: true, args: ['<y>'] };",
+      ],
+    ])(
+      'should warn of args left out beside a refused subcommand of the same name %s (SIG-1530)',
+      async (_what, commands, module) => {
+        await withSchema(
+          `export default { baseDir: import.meta.dirname, commands: { db: { args: ['<x>'], path: './db.js', ${commands} } } };\n`,
+          (dir) => {
+            writeFileSync(join(dir, 'src', 'db.js'), 'export default { run() {} };\n');
+            writeFileSync(join(dir, 'src', 'sub.js'), `${module ?? ''}\n`);
+            const { diagnostics } = readAppCommands(discoverApp(dir));
+            const messages = diagnostics.map((d) => d.message).join('\n');
+
+            expect(messages).toContain('Cannot combine "passthrough" with "args" in the "db"');
+            expect(messages).toContain('the "db" command declares "args" in the schema');
+          }
+        );
+      }
+    );
 
     it('should warn about every property of a placeholder it does not bake', () => {
       const app = discoverApp(join(apps, 'unbaked'));
