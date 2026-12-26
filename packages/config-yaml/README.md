@@ -111,9 +111,14 @@ staging.host     -> 'staging.example.com'
 mirror.retries   -> 3
 ```
 
-`merge: true` is on because without it a `<<` reads as a literal key spelled
+Merge keys are on because without them a `<<` reads as a literal key spelled
 `<<` — a file that reads **wrong** rather than one that errors, which is the
-worst of the three outcomes available.
+worst of the three outcomes available. A quoted `"<<"` is an ordinary key: it
+stays quoted through a save, and a `<<` key that a save adds is written quoted.
+So is a `!!str <<` or `! <<` one, whose tag says it is a string: it reads as an
+ordinary key and is saved as you wrote it. A merge key whose value is not a map,
+a list of maps or an alias to either stops the file from being read, with the
+line and column.
 
 ### A write that touches one is refused
 
@@ -142,7 +147,9 @@ does not touch survives untouched, which is what the diff buys.
 `set('staging.retries', 5)` writes `retries: 5` into `staging`, shadowing the
 merge: the anchor is untouched, `defaults.retries` stays `3`, and a re-read
 answers exactly what was written. (Only the **removal** is refused, because that
-is the one `deleteIn()` answers `false` to.) Shadowing is the only way to make that path
+is the one `deleteIn()` answers `false` to. Removing a key `staging` writes out
+that the merge gives too is refused the same way, since the merged value would
+come back.) Shadowing is the only way to make that path
 hold that value without editing an anchor every map that merges it also reads.
 The surprise — a key that used to track `defaults` now does not — is what a
 `set()` on that path asks for.
@@ -169,6 +176,8 @@ what it names is allowed too.
   and one config path, so without this the second silently wins.
 - **A recursive alias**, whose value is a cycle, and **an alias that comes before
   its anchor**, which `toJS()` and `toString()` both throw about.
+- **An alias to a merge key** (`&m <<: *b`, then `d: *m`), which would read as a
+  JavaScript symbol.
 - **A root that is not a mapping.** Merging `42` or a sequence would make every
   key of every layer below it vanish.
 
@@ -281,9 +290,11 @@ named and the message says only that.
 - **`undefined`**, which YAML writes as `null`. (Core drops a key holding either
   `null` or `undefined` before it reaches a store, so this is for a `write()` you
   made directly.)
-- **`NaN`**, which writes as `.nan` and reads back as `NaN` — a value
-  `checkValue()` refuses on a `number` setting, so writing one produces a config
-  the next run cannot load.
+- **`NaN`**, where the file does not already hold one at that place. It writes
+  as `.nan` and reads back as `NaN`, which `checkValue()` refuses on a `number`
+  setting. A `.nan` the file already holds is kept as it is spelled, and other
+  keys save around it. Moving it, say by removing an earlier item of its list,
+  writes it somewhere new and is refused too.
 - **A `bigint`**, for a different reason from JSON's: `JSON.stringify` _throws_
   for one, where YAML writes `10` happily and it reads back as the **number** 10.
   No data type reads a bigint back.

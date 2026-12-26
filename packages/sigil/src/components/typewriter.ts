@@ -23,7 +23,7 @@
  */
 
 import { box, type Element, text as textNode } from '../element/index.js';
-import { createEffect, onCleanup } from '../renderer/index.js';
+import { createEffect, fitsTimer, onCleanup } from '../renderer/index.js';
 import { State, untrack } from '../signals/index.js';
 import { terminal as defaultTerminal } from '../terminal/index.js';
 import { graphemes } from '../width/index.js';
@@ -334,12 +334,12 @@ export interface TypewriterRevealOptions {
  */
 export function typewriterReveal(state: TypewriterState, opts: TypewriterRevealOptions): void {
   const chunk = opts.chunk ?? graphemes;
-  // `Number.isFinite` rather than a bare comparison, because `Infinity >= 0` is
-  // true and `setTimeout` reads a delay past 2^31-1 as 1 -- so `interval: Infinity`
+  // `fitsTimer()` rather than a bare comparison, because `Infinity >= 0` is true
+  // and `setTimeout` reads a delay past 2^31-1 as 1 -- so `interval: Infinity`
   // asked for "never" and got "as fast as possible", where `NaN` already fell back
   // here. One question rather than two answers to it
   const flat =
-    opts.interval !== undefined && Number.isFinite(opts.interval) && opts.interval >= 0
+    opts.interval !== undefined && fitsTimer(opts.interval) && opts.interval >= 0
       ? opts.interval
       : INTERVAL;
   const pace = opts.pace;
@@ -423,7 +423,7 @@ export function typewriterReveal(state: TypewriterState, opts: TypewriterRevealO
       // as 1 -- so a `Math.max(0, ...)` here was this file saying what the host
       // already says, and it failed its sabotage for exactly that reason. The
       // contract is still asserted; it is simply kept somewhere else
-      held.push(Number.isFinite(earned) ? earned : flat);
+      held.push(fitsTimer(earned) ? earned : flat);
     }
 
     let timer: ReturnType<typeof setTimeout> | undefined;

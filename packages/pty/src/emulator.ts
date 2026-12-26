@@ -1,6 +1,6 @@
 import { same, spawn } from './spawn.js';
 import type { Pty, PtyExit, PtyOptions } from './types.js';
-import type { Emulator } from '@ttylabs/sigil/vt';
+import { type Emulator, writeFromChild } from '@ttylabs/sigil/vt';
 
 /**
  * What `spawnInEmulator()` takes: everything `spawn()` does but the size, which is the
@@ -75,7 +75,7 @@ export function spawnInEmulator(
   });
   // one byte stream into one emulator, so the emulator's own streaming decoder is the
   // only one: a character split across two reads is finished by the second
-  const stopData = pty.onData((data) => emulator.write(data));
+  const stopData = pty.onData((data) => writeFromChild(emulator, data, options.onError));
   const stopReplying = emulator.on('reply', (data) => pty.write(data));
   const exited = pty.exited.then((exit) => {
     stopReplying();

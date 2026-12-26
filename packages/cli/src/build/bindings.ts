@@ -32,7 +32,7 @@ import {
   PLACEHOLDER_KEYS,
   propertyKey,
   spellingOf,
-  spelledKey,
+  unreadKey,
   unwrapShallow,
   type Lacks,
   type Property,
@@ -278,7 +278,7 @@ const sites = new WeakMap<ParsedModule, Map<string, number>>();
  *   it is, the reason `importBindings()` gives the same names up);
  * - initialized with an object literal itself, not a call or a wrapper around
  *   one, whose members are all properties a spread copies as they read -- no
- *   accessor, no `__proto__`, no computed key that is not a string and no spread
+ *   accessor, no `__proto__`, no computed key that is not a string or a number and no spread
  *   of anything but another literal (a spread of a spread is not resolved
  *   twice); and
  * - **named nowhere except as the operand of an object spread** -- never
@@ -429,7 +429,6 @@ export function visibleLiteral(parsed: ParsedModule, name: string): ObjectExpres
     flatten(object).every(
       (member) =>
         member.type !== 'SpreadElement' &&
-        !member.computed &&
         member.kind === 'init' &&
         propertyKey(member) !== undefined &&
         propertyKey(member) !== '__proto__'
@@ -478,11 +477,11 @@ function lacksKey(parsed: ParsedModule, name: string, key: string): boolean {
   }
 
   const spells = flatten(declared.object).some((member) =>
-    member.type === 'SpreadElement' || member.computed
+    member.type === 'SpreadElement' || unreadKey(member)
       ? mayCarry(member, key)
       : // a getter runs when the object is spread, and what a function does is not
         // read here: it is given up on whatever key it is called
-        member.kind !== 'init' || spelledKey(member) === key || propertyKey(member) === '__proto__'
+        member.kind !== 'init' || propertyKey(member) === key || propertyKey(member) === '__proto__'
   );
   return !spells && onlySpread(parsed, name, declared.declarator, key);
 }
@@ -619,7 +618,8 @@ function commandParts(parsed: ParsedModule, run?: ObjectExpression): Set<ObjectE
       if (!names.has(value.name)) {
         names.add(value.name);
         const init = constInit(parsed, value.name);
-        if (init && !mayWriteTo(parsed, value.name)) {
+        // the map it is named in is not another use of it, whatever that is handed to
+        if (init && !mayWriteTo(parsed, value.name, undefined, false)) {
           pending.push(init);
         }
       }
@@ -1714,7 +1714,7 @@ function calleeOf(node: Node): Expression {
 }
 
 /** How many object spreads of `name` there are anywhere inside a node. */
-function spreadsOf(inside: Node, name: string): number {
+export function spreadsOf(inside: Node, name: string): number {
   let count = 0;
   walk(inside, (node) => {
     if (node.type === 'ObjectExpression') {
@@ -1752,7 +1752,7 @@ const READ_AS_VALUE: ReadonlySet<string> = new Set([...PLACEHOLDER_KEYS, 'comman
  * took off the placeholder, so refusing it protected nothing (SIG-725). The
  * keys are the set above and are asked **by what the build reads**, not by what
  * is plausible for a key to hold -- `desc: []` is refused too, though a runtime
- * refuses it as well. A computed key that is not a string never reaches here,
+ * refuses it as well. A computed key that is not a string or a number never reaches here,
  * since the member was already refused.
  */
 function holdsReadObject(member: Property): boolean {
@@ -1846,11 +1846,10 @@ function sealedObjectOf(parsed: ParsedModule, name: string): ObjectExpression | 
 
   // what a spread copies as it reads: an accessor is read at the spread and not
   // by the build, `__proto__` sets a prototype and copies nothing, a computed key
-  // that is not a string names nothing here, and a spread is another question
+  // that is not a string or a number names nothing here, and a spread is another question
   const readable = flatten(object).every(
     (member) =>
       member.type !== 'SpreadElement' &&
-      !member.computed &&
       member.kind === 'init' &&
       propertyKey(member) !== undefined &&
       propertyKey(member) !== '__proto__' &&

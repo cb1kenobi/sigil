@@ -1152,3 +1152,12 @@ describe('attachTooltip(), at a rectangle inside the anchor (SIG-500)', () => {
     ).toThrow('area');
   });
 });
+
+describe('a delay no timer can wait (SIG-1480)', () => {
+  it('should refuse it, as it refuses every bad delay', () => {
+    const s = scene();
+
+    expect(() => tipOn(s, { delay: 2 ** 31 })).to.throw('Expected a tooltip delay in milliseconds');
+    expect(() => tipOn(s, { delay: 2 ** 31 - 1 })).not.to.throw();
+  });
+});

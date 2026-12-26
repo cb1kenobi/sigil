@@ -633,13 +633,15 @@ export function refuseRelativePaths(
           visit(node.consequent);
           visit(node.alternate);
         } else if (node.type === 'LogicalExpression') {
-          // the left of `&&` is what decides, and brings nothing
-          if (node.operator !== '&&') {
-            visit(node.left as Expression);
+          // the left of `&&` is what decides, and brings nothing, so it is not read
+          if (node.operator === '&&') {
+            visit(node.right);
+            return;
           }
+          visit(node.left as Expression);
           // a literal object or list is never passed over by `||` or `??`
           const left = unwrapShallow(held(node.left as Expression, 'commands'));
-          if (node.operator === '&&' || (left.type !== 'ArrayExpression' && !objectLiteral(left))) {
+          if (left.type !== 'ArrayExpression' && !objectLiteral(left)) {
             visit(node.right);
           }
         }
@@ -913,9 +915,12 @@ export interface Placeholder {
  * can only report it as a crash.
  *
  * The runtime merges the module over the object that names it: the module's
- * own keys win where it declares them, and the object's apply where it does
- * not. A pair that is the object's own is the caller's to
- * report, since the runtime refuses it before any module is loaded.
+ * own keys win where they are not `undefined`, and the object's apply where
+ * they are. So where the module passes through and the object has one of these
+ * keys, one of the module's that cannot be read changes nothing: `undefined`
+ * leaves the object's, and anything else is refused itself. A pair that is the
+ * object's own is the caller's to report, since the runtime refuses it before
+ * any module is loaded.
  *
  * @param parsed - The module.
  * @param object - Its default-exported command.

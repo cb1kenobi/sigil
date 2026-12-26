@@ -1200,7 +1200,9 @@ describe('runApp()', () => {
       const { code, output } = await report();
 
       expect(code).toBe(1);
-      expect(output.includes(`Error: frame${gap}broke\n`)).toBe(true);
+      // on a screen, so each of those lines ends with a carriage return too (SIG-1506)
+      const written = `Error: frame${gap}broke\n`.replaceAll('\n', '\r\n');
+      expect(output.includes(written)).toBe(true);
     });
 
     it('should style each line of it on its own when color is on', async () => {

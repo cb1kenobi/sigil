@@ -39,7 +39,9 @@ export {
 export { type Line } from './line.js';
 export {
   type ChildExit,
+  deliverFromChild,
   type EmulatorChild,
   type SpawnInEmulatorOptions,
   spawnInEmulator,
+  writeFromChild,
 } from './spawn.js';
