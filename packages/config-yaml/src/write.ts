@@ -95,6 +95,8 @@ interface Merged {
   line: number;
   /** The keys the map writes out itself. */
   own: ReadonlySet<string>;
+  /** The keys its merge keys give, each with the line of the one that gives it. */
+  given: ReadonlyMap<string, number>;
 }
 
 /** What a write may not touch in this document. Each map is keyed by `keyOf()`. */
@@ -164,6 +166,23 @@ function aliasedAnchors(doc: Document): ReadonlySet<string> {
 
   walk(doc.contents);
   return out;
+}
+
+/**
+ * The keys a merge key's value gives its map: a map, an alias to one, or a
+ * sequence of those, each with whatever it merges itself. `toJS()` is what
+ * reads a source, so there is one implementation of what a `<<` means.
+ */
+function mergedKeys(value: unknown, doc: Document): string[] {
+  const resolved = isAlias(value) ? value.resolve(doc) : value;
+  const sources: unknown[] = isSeq(resolved) ? resolved.items : [resolved];
+
+  return sources.flatMap((item) => {
+    const source = isAlias(item) ? item.resolve(doc) : item;
+    return isMap(source)
+      ? [...(source.toJS(doc, { mapAsMap: true }) as Map<unknown, unknown>).keys()].map(String)
+      : [];
+  });
 }
 
 /**
@@ -247,6 +266,7 @@ export function fencesOf(doc: Document, read: ReadShape): Fences {
 
     if (isMap(node)) {
       const own = new Set<string>();
+      const given = new Map<string, number>();
       let mergeLine: number | undefined;
 
       for (const pair of node.items) {
@@ -257,6 +277,11 @@ export function fencesOf(doc: Document, read: ReadShape): Fences {
         // and reads as one
         if (key && isScalar(key) && typeof key.value === 'symbol') {
           mergeLine = lineOf(key);
+          for (const name of mergedKeys(pair.value, doc)) {
+            if (!given.has(name)) {
+              given.set(name, mergeLine);
+            }
+          }
           // the merge's value is not a path, so the walk below never reaches
           // it, and an anchor there goes when the map does
           const held = sharedIn(pair.value);
@@ -287,7 +312,7 @@ export function fencesOf(doc: Document, read: ReadShape): Fences {
       }
 
       if (mergeLine !== undefined) {
-        merged.set(keyOf(at), { line: mergeLine, own });
+        merged.set(keyOf(at), { line: mergeLine, own, given });
       }
 
       for (const pair of node.items) {
@@ -485,7 +510,9 @@ function assertEditable(edit: Edit, fences: Fences, read: ReadShape): void {
 
   if (buried) {
     throw new Error(
-      __`Cannot write "${escapeControls(dotted(edit.at))}" in ${read.what}: it holds "${escapeControls(dotted(buried.at))}", which carries an anchor another node aliases, on line ${buried.line}`
+      buried.why === 'alias'
+        ? __`Cannot write "${escapeControls(dotted(edit.at))}" in ${read.what}: it holds "${escapeControls(dotted(buried.at))}", which is an alias, on line ${buried.line}`
+        : __`Cannot write "${escapeControls(dotted(edit.at))}" in ${read.what}: it holds "${escapeControls(dotted(buried.at))}", which carries an anchor another node aliases, on line ${buried.line}`
     );
   }
 
@@ -517,7 +544,15 @@ function assertEditable(edit: Edit, fences: Fences, read: ReadShape): void {
     const merge = fences.merged.get(keyOf(edit.at.slice(0, i)));
     const key = edit.at[i] as string;
 
-    if (!merge || merge.own.has(key)) {
+    if (!merge) {
+      continue;
+    }
+
+    const last = i === edit.at.length - 1;
+
+    // removing a key the map writes over a merged one would bring the merged
+    // value back, so the path would still hold one (SIG-1492)
+    if (merge.own.has(key) && !(last && edit.drop && merge.given.has(key))) {
       continue;
     }
 
@@ -525,14 +560,16 @@ function assertEditable(edit: Edit, fences: Fences, read: ReadShape): void {
     // works and is documented: `yaml` writes an own pair that shadows it and
     // the value round-trips. Deeper than that the own pair shadows a subtree it
     // was meant to edit, and a drop has nothing of its own to remove
-    if (i === edit.at.length - 1 && !edit.drop) {
+    if (last && !edit.drop) {
       continue;
     }
 
+    const line = merge.given.get(key) ?? merge.line;
+
     throw new Error(
       edit.drop
-        ? __`Cannot remove "${escapeControls(dotted(edit.at))}" from ${read.what}: it comes from the merge key on line ${merge.line}`
-        : __`Cannot write "${escapeControls(dotted(edit.at))}" in ${read.what}: it comes from the merge key on line ${merge.line}`
+        ? __`Cannot remove "${escapeControls(dotted(edit.at))}" from ${read.what}: it comes from the merge key on line ${line}`
+        : __`Cannot write "${escapeControls(dotted(edit.at))}" in ${read.what}: it comes from the merge key on line ${line}`
     );
   }
 
@@ -739,6 +776,14 @@ export function applyInto(doc: Document, current: unknown, target: unknown, read
 
   openRoot(doc);
 
+  // an object held twice would be written as an anchor and an alias, which the
+  // next save refuses to edit through. A collection is made into a node here
+  // rather than handed over raw, or `toString()` makes one with the default
+  // that does that (SIG-1493). A leaf stays raw, so `setIn()` keeps the
+  // scalar it is set onto, with its quoting
+  const nodeOf = (value: unknown): unknown =>
+    isCollection(value) ? doc.createNode(value, { aliasDuplicateObjects: false }) : value;
+
   const fences = fencesOf(doc, read);
   for (const edit of edits) {
     assertEditable(edit, fences, read);
@@ -751,7 +796,7 @@ export function applyInto(doc: Document, current: unknown, target: unknown, read
       // kind changed, which for a config is a map becoming something else --
       // and `store.ts` has already refused anything but a map, so what is left
       // is a map that was empty and is not
-      doc.contents = doc.createNode(edit.value);
+      doc.contents = doc.createNode(edit.value, { aliasDuplicateObjects: false });
       continue;
     }
     const at = nativePath(doc, edit.at);
@@ -760,6 +805,6 @@ export function applyInto(doc: Document, current: unknown, target: unknown, read
       doc.deleteIn(at);
       continue;
     }
-    doc.setIn(at, edit.value);
+    doc.setIn(at, nodeOf(edit.value));
   }
 }

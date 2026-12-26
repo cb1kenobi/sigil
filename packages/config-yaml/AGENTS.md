@@ -140,6 +140,10 @@ Almost all of the reading is the parser's. What the walk adds is the four shapes
   with neither the path nor a line in it, before the read was reached at all.
   Found by the first run of the tests.
 
+- **An alias to a merge key (SIG-1494).** `&m <<: *b` and `d: *m` read as
+  `d: Symbol(<<)`, the value `yaml` gives a merge key. Refused by line, as an
+  alias used as a key is. The anchor alone is only a label and is taken.
+
 Everything else `yaml` already reports and reports better: a multi-document
 stream is `MULTIPLE_DOCS`, a syntax error is what
 it is -- each with a line, which is why `doc.errors` is consulted rather than
@@ -275,6 +279,15 @@ reimplemented.
   it also reads. The surprise, a key that used to track `base` and now does not,
   is what a `set()` on that path asks for.
 
+- **A delete of a key that overrides a merged one is refused (SIG-1492).**
+  `c: {<<: *b, p: 2}` and a delete of `c.p` removed the own pair and the read
+  answered `b`'s `p`, so a save reported success over a path that still had a
+  value. It gets the message a merged-only key gets. A set stays allowed, and so
+  does a delete the merge gives nothing for. Merging is shallow, so only the map
+  holding the removed key is asked: below an own `n`, the merged `n` is already
+  shadowed. What a source gives is read with its own `toJS()`, so lists and
+  nested merges are `yaml`'s own answer.
+
 - **A fence is looked up by its segments, never by the dotted spelling
   (SIG-1457).** A key may hold a dot or be empty, so `a.b` is also the single key
   `"a.b"` and `""` is also the root. Sharing one entry, the later pair in the file
@@ -289,6 +302,20 @@ reimplemented.
   keeping it would mean moving the anchored node to the alias. That holds where
   the same edit removes every alias of it too, as `buried` already does for an
   anchor on a value: nothing counts the aliases that go.
+
+- **One object held twice is written as two plain copies (SIG-1493).** `yaml`
+  makes a node of a new value with `aliasDuplicateObjects` on, so the second
+  reference became an alias, and the next save refused to edit through it.
+  `applyInto()` makes each new collection's node itself with the option off.
+  That includes one it hands to `setIn()`, which otherwise stores the raw value
+  and `toString()` makes the node with the default. `setIn()`'s own path
+  building already turns it off. A leaf is still handed over raw, so the scalar
+  it is set onto keeps its quoting. Anchors and aliases the file holds are
+  nodes, which this does not reach.
+
+- **An alias under an edited section is called an alias (SIG-1494).** The
+  refusal for an edit that takes a whole section away said the node inside it
+  "carries an anchor another node aliases", with the alias's own line.
 
 - **Every edit is checked before any is applied**, which is `Show`'s own rule:
   build first and touch nothing until there is something to put there, because
