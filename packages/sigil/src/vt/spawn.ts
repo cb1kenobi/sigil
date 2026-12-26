@@ -18,6 +18,7 @@
  * ```
  */
 
+import { handOver } from '../signals/effect.js';
 import { raiseSignal, removeSignalListener } from '../util/held-signal.js';
 import { whichSync } from '../which.js';
 import type { Emulator } from './emulator.js';
@@ -174,6 +175,43 @@ export interface SpawnInEmulatorOptions {
    * `undefined` removes a variable.
    */
   env?: Record<string, string | undefined>;
+  /**
+   * Called with what an emulator listener threw while the child's output was being
+   * written to it. Without this the error is an uncaught exception.
+   */
+  onError?: (error: unknown) => void;
+}
+
+/**
+ * Writes what a child produced into an emulator, and takes what a listener threw.
+ *
+ * For whatever feeds an emulator from a pipe or a terminal, where there is no caller
+ * for `write()`'s throw to reach. The write has been applied in full by the time it
+ * throws. The error goes to `onError`, and one that `onError` throws is written to
+ * stderr with it and sets the exit code. Without `onError` it is thrown again from a
+ * microtask, so it is still an uncaught exception, and never through the stream that
+ * delivered the data: a throw out of a `data` listener stops Bun reading that pipe.
+ *
+ * @param emulator - Where the output goes.
+ * @param data - What the child wrote.
+ * @param onError - What to call with a listener's error.
+ */
+export function writeFromChild(
+  emulator: Emulator,
+  data: Uint8Array | string,
+  onError?: (error: unknown) => void
+): void {
+  try {
+    emulator.write(data);
+  } catch (error) {
+    if (onError === undefined) {
+      queueMicrotask(() => {
+        throw error;
+      });
+    } else {
+      handOver(onError, error, 'Error in emulator');
+    }
+  }
 }
 
 /** How a child ended. */
@@ -348,7 +386,7 @@ export function spawnInEmulator(
     const map = newlines();
     const decoder = new TextDecoder();
     stream?.on('data', (chunk: Uint8Array) => {
-      emulator.write(decoder.decode(map(chunk), { stream: true }));
+      writeFromChild(emulator, decoder.decode(map(chunk), { stream: true }), options.onError);
       overdue?.();
       reading?.();
     });
@@ -429,7 +467,7 @@ export function spawnInEmulator(
       timer.unref();
     };
     child.on('error', (error) => {
-      emulator.write(`${error.message}\r\n`);
+      writeFromChild(emulator, `${error.message}\r\n`, options.onError);
       ended = { code: null, signal: null };
     });
     child.once('exit', (code, signal) => {

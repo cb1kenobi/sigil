@@ -276,6 +276,8 @@ export class Emulator {
   #charsets: string[] = ['B', 'B', 'B', 'B'];
   #cols: number;
   #decoder: TextDecoder | undefined;
+  /** The first thing a listener threw during the call in progress, raised once it is done. */
+  #failed: { error: unknown } | undefined;
   #gl = 0;
   #lastPrinted = '';
   /** The table size that makes the next new link sweep first. */
@@ -446,6 +448,9 @@ export class Emulator {
   /**
    * Starts listening.
    *
+   * What a listener throws comes out of the call that emitted the event, once that
+   * call has done all of its work.
+   *
    * @param event - Which event.
    * @param listener - What to call.
    * @returns Stops listening.
@@ -465,8 +470,10 @@ export class Emulator {
    * Resets everything but what has scrolled off: what RIS does.
    */
   reset(): void {
+    const outer = this.#hold();
     this.#hardReset();
     this.#changed();
+    this.#release(outer);
   }
 
   #hardReset(): void {
@@ -523,6 +530,7 @@ export class Emulator {
       return;
     }
 
+    const outer = this.#hold();
     const bg = DEFAULT_COLOR;
     if (cols !== this.#cols) {
       this.#mainLines = this.#mainLines.map((line) => line.resized(cols, bg));
@@ -559,6 +567,7 @@ export class Emulator {
       }
     }
     this.#changed();
+    this.#release(outer);
   }
 
   /**
@@ -591,15 +600,19 @@ export class Emulator {
     if (text === '') {
       return;
     }
+    const outer = this.#hold();
     this.#parser.write(text);
     this.#changed();
+    this.#release(outer);
   }
 
   /** Drops the history, which is what `ESC [ 3 J` and a "clear scrollback" ask for. */
   clearScrollback(): void {
     if (this.#scrollback.length > 0) {
+      const outer = this.#hold();
       this.#scrollback = [];
       this.#changed();
+      this.#release(outer);
     }
   }
 
@@ -609,7 +622,32 @@ export class Emulator {
     // a copy, so a listener that stops listening while it is called does not
     // skip the one after it
     for (const listener of Array.from(this.#listeners[event])) {
-      (listener as (...a: EmulatorEvents[E]) => void)(...args);
+      // held, not thrown from here: the parser is part way through a write and the
+      // emulator part way through a sequence, and neither can be picked up again
+      try {
+        (listener as (...a: EmulatorEvents[E]) => void)(...args);
+      } catch (error) {
+        this.#failed ??= { error };
+      }
+    }
+  }
+
+  /**
+   * Starts a call that emits. A listener may call back in, so what the call around
+   * this one is holding is set aside for `#release()` to put back.
+   */
+  #hold(): { error: unknown } | undefined {
+    const outer = this.#failed;
+    this.#failed = undefined;
+    return outer;
+  }
+
+  /** Ends it: throws the first thing a listener threw during the call. */
+  #release(outer: { error: unknown } | undefined): void {
+    const failed = this.#failed;
+    this.#failed = outer;
+    if (failed !== undefined) {
+      throw failed.error;
     }
   }
 

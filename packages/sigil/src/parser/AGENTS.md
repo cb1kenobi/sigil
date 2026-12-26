@@ -1473,8 +1473,9 @@ stays 1.
   `transform` (it may return anything, uncoerced unless a string) are skipped, a
   choice equal to a non-string `default` or one of its members stands (`null` for
   "none"), and an `undefined` or `false` entry is passed over (a conditional
-  entry, or what a negated twin writes). Not covered: a config setting's
-  `choices`; a `type`, `choices`, `default` or `transform` a hook changes after
+  entry, or what a negated twin writes). A config setting is refused
+  by the same function where its schema is read (SIG-1511, in
+  [config](../config/AGENTS.md)), so it lives in `util/`. Not covered: a `type`, `choices`, `default` or `transform` a hook changes after
   the declaration is built; and a value of another type that a hook writes on
   `state.argv`, whose choice is refused although the hook could have produced it.
 - **A refused value is spelled the way a choice is (SIG-1497).** `Invalid value`
@@ -2450,8 +2451,10 @@ resolution.
   telling:** its placeholder has no `dir`, so its walked `commands` looked
   hand-declared and every shape, a map included, replaced them. `sigil build`
   writes `Symbol.for('@ttylabs/sigil.walkedCommands')` on such a placeholder. A
-  path an `index` module declares is still relative to a file a bundle does not
-  have, which is unchanged. **A directory holding only its `index` has no
+  path an `index` module declares is relative to a file a bundle does not have,
+  so `sigil build` and `sigil check` refuse a relative one (SIG-1488). Bundling
+  it would mean rewriting the module's export, since the runtime reads the path
+  off the module itself. **A directory holding only its `index` has no
   subcommands (SIG-1489):** the merge wrote `commands: {}`, so `passthrough` was
   refused from source and ran once built. `loadCommandDir()` sets `walked` only
   where the walk found a route, which is the build's condition for the marker. A
@@ -2459,8 +2462,8 @@ resolution.
   on what is on. `sigil build` and `sigil check` refuse a literal
   `passthrough: true` in the `index` of a directory with routes, in the runtime's
   words (`passthroughConflictMessage()`): a built app could only report it as a
-  crash. A computed one is left to the runtime, and only a walked directory is
-  asked: one named by a path under a key is built as its `index` module alone.
+  crash. A computed one is left to the runtime. A directory named by a path under
+  a key is walked too (SIG-1487), and is asked the same.
 - **Every other place siblings arrive was already ordered.** A directory is
   walked one route at a time in `resolveRoutes()`'s sorted order, both when the
   schema is built and in `loadCommandDir()`; a placeholder's registry is handed

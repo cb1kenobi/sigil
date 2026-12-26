@@ -18,7 +18,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const fixtures = resolve(dirname(fileURLToPath(import.meta.url)), 'fixtures');
@@ -200,6 +200,161 @@ describe('sigil build', () => {
     expect(help.stdout).toContain('migrate');
   }, 60_000);
 
+  it('should walk a directory a schema key names, so the built app has its subcommands', async () => {
+    // SIG-1487. The build resolved such a path to the directory's `index` and
+    // dropped every other route without a word, or failed where there was none
+    const app = join(fixtures, 'discover', 'keyed-directory');
+    await sigil('build', app, '--out', out);
+    expect(process.exitCode).toBeFalsy();
+
+    const node = (args: string[]) =>
+      spawnSync(process.execPath, args, { cwd: app, encoding: 'utf-8' });
+    const source = `const { main } = await import('@ttylabs/sigil');
+const { default: schema } = await import(${JSON.stringify(pathToFileURL(join(app, 'src', 'index.js')).href)});
+await main({ schema, argv: process.argv.slice(1) });`;
+
+    for (const [argv, said] of [
+      // with an `index`, and the walked route beside it
+      [['db'], 'ran db\n'],
+      [['db', 'up'], 'ran up\n'],
+      // no `index`, the key's alias, and what `commands.json` says
+      [['l', 'follow'], 'ran tail\n'],
+      // a nested command's map, and a directory beside a module of its name
+      [['tool', 'data', 'load'], 'ran load\n'],
+      // a package is still the one command its `exports` names
+      [['packaged'], 'ran packaged\n'],
+    ] as const) {
+      for (const result of [
+        node(['--input-type=module', '-e', source, '--', ...argv]),
+        node([join(out, 'keyed-directory.mjs'), ...argv]),
+      ]) {
+        expect(result.status, result.stderr).toBe(0);
+        expect(result.stdout).toBe(said);
+      }
+    }
+
+    const help = node([join(out, 'keyed-directory.mjs'), 'log', '--help']);
+    expect(help.stdout).toContain('Follow the log');
+    expect(node([join(out, 'keyed-directory.mjs'), 'packaged', 'internal']).status).not.toBe(0);
+  }, 60_000);
+
+  it('should refuse a directory a schema key names that the runtime refuses', async () => {
+    // SIG-1487. Nothing in it could be a command, and two routes claim one name
+    const app = linkedFixture(
+      join(fixtures, 'discover', 'keyed-directory'),
+      'sigil-build-keyed-refused-'
+    );
+    const commands = join(app, 'src', 'commands');
+    rmSync(join(commands, 'db'), { recursive: true });
+    mkdirSync(join(commands, 'db'));
+    writeFileSync(join(commands, 'log', 'tail.mjs'), 'export default { run() {} };\n');
+
+    const { err } = await sigil('build', app, '--out', out);
+
+    expect(err).toContain('holds nothing that could be a command');
+    expect(err).toContain('tail');
+    expect(err).toContain('2 errors');
+    expect(process.exitCode).toBe(1);
+  }, 60_000);
+
+  it('should refuse --bin beside a nested directory a schema key names', async () => {
+    // SIG-1487. It is walked, so a bundle of the app's own executable has no
+    // directory to walk, however deep the key is
+    const app = linkedFixture(
+      join(fixtures, 'discover', 'keyed-directory'),
+      'sigil-build-keyed-bin-'
+    );
+    writeFileSync(
+      join(app, 'src', 'index.js'),
+      `export default { name: 'keyed-directory', baseDir: import.meta.dirname, commands: { tool: { commands: { data: './commands/data' } } } };\n`
+    );
+
+    const { err } = await sigil('build', app, '--out', out, '--bin', 'src/index.js');
+
+    expect(err).toContain('Cannot combine --bin');
+    expect(process.exitCode).toBe(1);
+  }, 60_000);
+
+  it('should refuse a path an index module gives in commands, which a built app cannot follow', async () => {
+    // SIG-1488. The build and `sigil check` said nothing, and the built app failed
+    // on every subcommand of the directory, the walked ones included
+    const app = linkedFixture(
+      join(fixtures, 'discover', 'index-commands'),
+      'sigil-build-index-paths-'
+    );
+    const index = (name: string) => join(app, 'src', 'commands', name, 'index.js');
+    mkdirSync(join(app, 'src', 'more'));
+    writeFileSync(join(app, 'src', 'more', 'extra.js'), 'export default { run() {} };\n');
+    // a string, a list, and a map with a path, a `path` property and a nested one
+    writeFileSync(index('db'), "export default { commands: '../../more' };\n");
+    writeFileSync(index('log'), "export default {\n  commands: ['../../more'],\n};\n");
+    writeFileSync(
+      index('tail'),
+      `const map = {
+  a: '../../more',
+  b: { path: '../../more/extra.js' },
+  c: { commands: ['./migrate.js'] },
+  // the walked command replaced by a path for it, which a built app cannot import
+  migrate: './migrate.js',
+};
+export default { commands: { ...map } };\n`
+    );
+
+    for (const command of [
+      ['build', app, '--out', out],
+      ['check', app],
+    ]) {
+      process.exitCode = 0;
+      const { err } = await sigil(...command);
+      const db = join('src', 'commands', 'db', 'index.js');
+
+      expect(err).toContain(`${displayPath(db)}:1:`);
+      expect(err).toContain('gives "commands" the path "../../more"');
+      expect(err).toContain(`${displayPath(join('src', 'commands', 'log', 'index.js'))}:2:`);
+      expect(err).toContain('gives "path" the path "../../more/extra.js"');
+      expect(err).toContain('6 errors');
+      expect(process.exitCode).toBe(1);
+    }
+    expect(existsSync(join(out, 'index-commands.mjs'))).toBe(false);
+  }, 60_000);
+
+  it('should build what an index path is replaced by, and run it', async () => {
+    // SIG-1488. A `load` is what the refusal says to write, an absolute path is
+    // not judged, and nor is a key a later one replaces
+    const app = linkedFixture(
+      join(fixtures, 'discover', 'index-commands'),
+      'sigil-build-index-load-'
+    );
+    const commands = join(app, 'src', 'commands');
+    writeFileSync(
+      join(app, 'src', 'extra.js'),
+      "export default { run() { console.log('extra'); } };\n"
+    );
+    writeFileSync(
+      join(commands, 'db', 'index.js'),
+      "export default { commands: { extra: { load: () => import('../../extra.js') } } };\n"
+    );
+    writeFileSync(
+      join(commands, 'log', 'index.js'),
+      `const base = { extra: './nowhere.js' };
+export default { commands: { ...base, extra: ${JSON.stringify(join(app, 'src', 'extra.js'))} } };\n`
+    );
+
+    await sigil('build', app, '--out', out);
+    expect(process.exitCode).toBeFalsy();
+
+    for (const argv of [
+      ['db', 'extra'],
+      ['log', 'extra'],
+    ]) {
+      const result = spawnSync(process.execPath, [join(out, 'index-commands.mjs'), ...argv], {
+        encoding: 'utf-8',
+      });
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).toBe('extra\n');
+    }
+  }, 60_000);
+
   it("should refuse an index module's passthrough beside a route, as from source", async () => {
     // SIG-1489. The build said nothing, and the built app could only crash
     const app = linkedFixture(
@@ -229,6 +384,70 @@ describe('sigil build', () => {
 
       expect(process.exitCode, argv[0]).toBe(1);
       expect(err).toContain('Cannot combine "passthrough" with "commands" in the "pass" command');
+    }
+  }, 60_000);
+
+  it("should refuse the passthrough of a keyed directory's index beside a route, as from source", async () => {
+    // SIG-1489, over SIG-1487's keyed directory: it is walked, so the rule is the same
+    const app = linkedFixture(
+      join(fixtures, 'discover', 'keyed-directory'),
+      'sigil-build-keyed-passthrough-'
+    );
+    // an alias on the key, which no message names the command by
+    writeFileSync(
+      join(app, 'src', 'index.js'),
+      "export default { name: 'keyed-directory', baseDir: import.meta.dirname, commands: { 'db, d': './commands/db' } };\n"
+    );
+    writeFileSync(
+      join(app, 'src', 'commands', 'db', 'index.js'),
+      "export default { passthrough: true, run({ passthrough }) { console.log(passthrough.join(' ')); } };\n"
+    );
+    const entry = pathToFileURL(join(app, 'src', 'index.js')).href;
+    const source = `const { main } = await import('@ttylabs/sigil');
+const { default: schema } = await import(${JSON.stringify(entry)});
+await main({ schema, argv: process.argv.slice(1) });`;
+    const fromSource = () =>
+      spawnSync(process.execPath, ['--input-type=module', '-e', source, '--', 'db', '--x'], {
+        cwd: app,
+        encoding: 'utf-8',
+      });
+
+    const beside = fromSource();
+    expect(beside.status).not.toBe(0);
+    expect(beside.stderr).toContain(
+      'Cannot combine "passthrough" with "commands" in the "db" command'
+    );
+
+    for (const argv of [
+      ['check', app],
+      ['build', app, '--out', out],
+    ]) {
+      process.exitCode = undefined;
+      const { err } = await sigil(...argv);
+
+      expect(process.exitCode, argv[0]).toBe(1);
+      expect(err).toContain('Cannot combine "passthrough" with "commands" in the "db" command');
+    }
+
+    // alone in its directory, it claims the rest of argv in all of them
+    rmSync(join(app, 'src', 'commands', 'db', 'up.js'));
+    for (const argv of [
+      ['check', app],
+      ['build', app, '--out', out],
+    ]) {
+      process.exitCode = undefined;
+      const { err } = await sigil(...argv);
+
+      expect(process.exitCode, err).toBeFalsy();
+    }
+    for (const result of [
+      fromSource(),
+      spawnSync(process.execPath, [join(out, 'keyed-directory.mjs'), 'db', '--x'], {
+        encoding: 'utf-8',
+      }),
+    ]) {
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).toBe('--x\n');
     }
   }, 60_000);
 
@@ -1348,6 +1567,62 @@ describe('sigil build', () => {
     const listed = (text: string) => text.match(/^ {2}[^ -]\S*/gm);
     expect(listed(run('--help').stdout)).toStrictEqual(listed(source('--help').stdout));
   }, 60_000);
+
+  it.each([
+    [
+      'alias-order',
+      [
+        [['go'], 'apple'],
+        [['up'], 'eight'],
+        [['pair', 'over'], 'eight'],
+        [['nest', 'go'], 'apple'],
+        [['nest', 'up'], 'eight'],
+      ],
+      [[], ['nest']],
+    ],
+    // `tool` has an `index`, and loading it lists its routes again as an object's keys, so
+    // `7` is registered first there from source as well
+    [
+      'alias-order-routed',
+      [
+        [['go'], '7'],
+        [['nest', 'go'], '7'],
+        [['tool', 'go'], '+a'],
+      ],
+      [[], ['nest'], ['tool']],
+    ],
+  ] as const)(
+    'the built app of %s registered commands in another order than source, so a shared alias ran the other one (SIG-1517)',
+    async (fixture, aliases, levels) => {
+      const app = join(fixtures, 'discover', fixture);
+      const built = await sigil('build', app, '--out', out, '--no-sourcemap');
+
+      expect(built.err).not.toContain('error:');
+      expect(process.exitCode).toBeFalsy();
+
+      const spawn = (file: string, argv: string[]) => {
+        const { status, stderr, stdout } = spawnSync(process.execPath, [file, ...argv], {
+          cwd: tmpdir(),
+          encoding: 'utf-8',
+        });
+        return { status, stderr, stdout };
+      };
+      const run = (...argv: string[]) => spawn(join(out, `${fixture}.mjs`), argv);
+      const source = (...argv: string[]) => spawn(join(app, 'dev.ts'), argv);
+      const listed = (text: string) => text.match(/^ {2}[^ -]\S*/gm);
+
+      for (const [argv, winner] of aliases) {
+        const expected = source(...argv);
+        expect(expected.stdout, argv.join(' ')).toBe(`${winner} ran\n`);
+        expect(run(...argv), argv.join(' ')).toStrictEqual(expected);
+      }
+      for (const level of levels) {
+        const help = [...level, '--help'];
+        expect(listed(run(...help).stdout)).toStrictEqual(listed(source(...help).stdout));
+      }
+    },
+    60_000
+  );
 
   it("a placeholder's name, path and load were read from their first spelling, so the built app routed by a name and ran a module the app does not", async () => {
     // SIG-433, SIG-434. The runtime registers the last spelling of a key, and

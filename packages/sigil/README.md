@@ -2879,15 +2879,15 @@ vocabulary:
 }
 ```
 
-| property   | what it does                                                                                     |
-| ---------- | ------------------------------------------------------------------------------------------------ |
-| `type`     | one of `auto`, `bool`, `date`, `int`, `json`, `number`, `string`, `yesno`. `string` when omitted |
-| `choices`  | the values this setting accepts                                                                  |
-| `default`  | what `get()` answers when no layer and no variable did                                           |
-| `desc`     | a one-line description, for an app that lists its own settings                                   |
-| `env`      | environment variables that fill it, tried in order                                               |
-| `merge`    | `'replace'` (the default) or `'concat'`                                                          |
-| `multiple` | whether it holds a list                                                                          |
+| property   | what it does                                                                                         |
+| ---------- | ---------------------------------------------------------------------------------------------------- |
+| `type`     | one of `auto`, `bool`, `date`, `int`, `json`, `number`, `string`, `yesno`. `string` when omitted     |
+| `choices`  | the values it accepts, of its `type`; one the type cannot produce is refused when the schema is read |
+| `default`  | what `get()` answers when no layer and no variable did                                               |
+| `desc`     | a one-line description, for an app that lists its own settings                                       |
+| `env`      | environment variables that fill it, tried in order                                                   |
+| `merge`    | `'replace'` (the default) or `'concat'`                                                              |
+| `multiple` | whether it holds a list                                                                              |
 
 Both declarations mean the same thing by `int`, by `bool` and by a `choices`
 list, because both go through the same `transformValue()` and `assertChoices()`
@@ -12664,13 +12664,14 @@ import { createConfigSync, json, object } from '@ttylabs/sigil/config';
 ```
 
 It imports no parser module at all, which makes it usable from an app that does
-not use sigil's parser. The subpath is about 45 kB over fifteen modules — `paths`,
+not use sigil's parser. The subpath is about 50 kB over seventeen modules — `paths`,
 the type coercion, i18n, the debug logger, the environment-variable rule the
 parser shares, the directory creation the update cache shares, the atomic write
 the completion installer shares, the array-index rule the output formats share,
 the JSONC reader a routed directory's `commands.json` shares, the timer limit
 the input router shares, `errorMessage()`, `escapeControls()`, the blocking `sleepSync()` the renderer's exit path and the REPL history
-lock share, `CLIError`, and the module itself — which is a module
+lock share, `CLIError`, the check on a `choices` list and the coded error it
+raises, which the parser shares, and the module itself — which is a module
 rather than anything like `sigil/components`.
 
 ### `sigil/form`
@@ -13526,6 +13527,23 @@ vt.on('bell', ringBell);
 vt.on('change', repaint); // once per write, however much it changed
 ```
 
+A listener that throws does not leave the emulator half way through anything: the
+other listeners are called, the rest of the chunk is applied, and then `write()` (or
+`reset()`, `resize()` or `clearScrollback()`) throws what the first one threw. Anything
+thrown after it in the same call is dropped. Under `spawnInEmulator()` the caller of
+`write()` is the spawn, so the error goes to its `onError` option:
+
+```js
+const child = spawnInEmulator(vt, 'npm', ['test'], {
+  onError: (error) => log(error),
+});
+```
+
+Without `onError` it is an uncaught exception. Either way the child's output goes on being
+read and shown, and `exited` still resolves. An `onError` that throws is written to stderr,
+with what it was given, and sets the exit code. Code that feeds an emulator from a source of
+its own gets the same from `writeFromChild(vt, data, onError)`.
+
 **Bytes or text.** `write()` takes either. Bytes are decoded as UTF-8 with a
 decoder that keeps a character split across two reads, which is the way a pipe
 delivers one; a string is taken as it is. Wide characters take two columns, and a
@@ -13586,8 +13604,9 @@ instead the host hangs up every child it still holds when it exits or is sent `S
   event for the child in the terminal's own cells: `kind` (`'press'`, `'release'`, `'move'` or
   `'wheel'`), `x` and `y`, and the optional `button`, `wheel` direction and `ctrl`, `meta` and
   `shift` modifiers.
-- `SpawnInEmulatorOptions` is the fourth argument of `spawnInEmulator()`: `cwd`, `env`, and
-  `shell`, whether the command is a line for the platform's shell. It returns an `EmulatorChild`,
+- `SpawnInEmulatorOptions` is the fourth argument of `spawnInEmulator()`: `cwd`, `env`,
+  `shell`, whether the command is a line for the platform's shell, and `onError`, what to call
+  with what an emulator listener threw. It returns an `EmulatorChild`,
   `{ process, exited, kill(), resize(cols, rows), write(data) }`: the `kill()`, `resize()`,
   `write()` and `exited` that a pty gives too, plus the `process` itself. `exited` resolves with a `ChildExit`, `{ code, signal }`, one of which is `null`.
 
