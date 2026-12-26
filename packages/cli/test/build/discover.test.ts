@@ -235,6 +235,20 @@ describe("reading where an app's commands are", () => {
       );
     });
 
+    it('should keep one command of a name a list writes twice, as the runtime does', async () => {
+      // SIG-1532
+      const { commands } = await withSchema(
+        'export default { commands: [{ name: "a", desc: "first" }, { name: "b" }, { name: "a", desc: "last" }] };\n',
+        (dir) => readAppCommands(discoverApp(dir))
+      );
+      const list = commands?.kind === 'inline' ? commands.commands : [];
+
+      expect(list.map((c) => [c.name, c.desc])).toStrictEqual([
+        ['a', 'last'],
+        ['b', undefined],
+      ]);
+    });
+
     it('should follow a load() to the module beside it', () => {
       // the `.js` to `.ts` fallback is the convention this repo follows
       // itself: a TypeScript ES module imports its neighbour as `./build.js`
@@ -2347,7 +2361,7 @@ export default { baseDir: import.meta.dirname, commands: { stale: './commands/a.
         [
           'an accessor baseDir, which the runtime reads',
           `export default { get baseDir() { return import.meta.dirname; }, commands: './commands' };`,
-          undefined,
+          'cannot read the schema',
         ],
       ])('kept the answer for %s', async (_what, source, said) => {
         const { diagnostics } = await read(`${source}\n`);
@@ -2385,13 +2399,16 @@ export default { baseDir: import.meta.dirname, commands: { stale: './commands/a.
         ['a string', "'/srv/app'"],
         ['a call', 'process.cwd()'],
         ['a name', 'dir'],
-      ])('did not warn that a baseDir of %s sets none, which it may not', async (_what, value) => {
+      ])('did not warn that a baseDir of %s sets none, which it may not', async (what, value) => {
         // only a literal that is falsy is known to be none
         const { diagnostics } = await read(
           `const dir = '/srv/app';\nexport default { baseDir: ${value}, commands: './commands' };\n`
         );
 
-        expect(diagnostics).toEqual([]);
+        // one the build cannot read is said to be that (SIG-1531)
+        expect(messages(diagnostics)).toEqual(
+          what === 'a string' ? [] : [expect.stringContaining('cannot read the schema')]
+        );
       });
 
       it('said a spread may carry the baseDir after a baseDir of null, as it does after undefined', async () => {

@@ -124,7 +124,7 @@ a tool that really is run beside its extensions is right to use a relative path.
 ### A sigil extension with a literal path is bundled
 
 `sigil build` bundles one whose path is absolute or relative beside `baseDir:
-import.meta.dirname`, or whose [package name](#a-package-name) is found in `node_modules` from
+import.meta.dirname` (or a `join()` or `resolve()` from `node:path` of it and strings), or whose [package name](#a-package-name) is found in `node_modules` from
 that `baseDir`. The rest, and `--bin`, mount when the app runs. A bundled extension shares the
 app's runtime when it can: see [Sharing the host's runtime](#sharing-the-hosts-runtime).
 

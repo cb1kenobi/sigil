@@ -405,6 +405,130 @@ await main({ schema, argv: process.argv.slice(2) });\n`
     return printed;
   }
 
+  /** A command module that prints a word. */
+  const says = (word: string) =>
+    `export default { run() { console.log(${JSON.stringify(word)}); } };\n`;
+
+  it("should resolve the schema's command paths against its baseDir, over a file beside it", async () => {
+    // SIG-1531: the build resolved against the schema's own directory, so it failed
+    // on these, or baked the file beside the schema that the app does not run
+    const app = moduleApp('sigil-build-base-dir-', {
+      'index.ts': `import { join } from 'node:path';
+export default {
+  name: 'index-commands',
+  baseDir: join(import.meta.dirname, 'lib'),
+  commands: {
+    one: './one.js',
+    two: { path: 'two.js' },
+    tree: './tree',
+    lazy: { load: () => import('./lazy.js') },
+  },
+};\n`,
+      'lib/one.js': says('lib one'),
+      'one.js': says('beside one'),
+      'lib/two.js': says('lib two'),
+      'two.js': says('beside two'),
+      'lib/tree/leaf.js': says('lib leaf'),
+      'tree/leaf.js': says('beside leaf'),
+      'lazy.js': says('lazy'),
+    });
+
+    await bothRun(app, [
+      [['one'], 'lib one\n'],
+      [['two'], 'lib two\n'],
+      [['tree', 'leaf'], 'lib leaf\n'],
+      [['lazy'], 'lazy\n'],
+    ]);
+  }, 60_000);
+
+  it('should read a baseDir written with resolve() through the path namespace', async () => {
+    const app = moduleApp('sigil-build-base-dir-resolve-', {
+      'index.ts': `import * as path from 'node:path';
+export default {
+  name: 'index-commands',
+  baseDir: path.resolve(import.meta.dirname, 'lib'),
+  commands: './only',
+};\n`,
+      'lib/only/one.js': says('lib one'),
+      'only/one.js': says('beside one'),
+    });
+
+    await bothRun(app, [[['one'], 'lib one\n']]);
+  }, 60_000);
+
+  it('should say a baseDir it cannot read is one, for check and build', async () => {
+    const app = moduleApp('sigil-build-base-dir-unread-', {
+      'index.ts': `const here = () => import.meta.dirname;
+export default {
+  name: 'index-commands',
+  baseDir: here(),
+  commands: { one: './one.js' },
+};\n`,
+      'one.js': says('one'),
+    });
+
+    for (const command of ['check', 'build']) {
+      const { err } = await sigil(command, app, ...(command === 'build' ? ['--out', out] : []));
+      expect(err).toContain('cannot read the schema\'s "baseDir"');
+      expect(process.exitCode, err).toBeFalsy();
+    }
+  }, 60_000);
+
+  it('should build a list of command paths and objects as the runtime registers it', async () => {
+    // SIG-1532: refused as `"commands" is computed`
+    const app = moduleApp('sigil-build-command-list-', {
+      'index.ts': `export default {
+  name: 'index-commands',
+  baseDir: import.meta.dirname,
+  commands: [
+    './zed.js',
+    './dir',
+    { name: 'inline', desc: 'Written out', path: './elsewhere.js' },
+    './again/zed.js',
+    './pk',
+  ],
+};\n`,
+      'zed.js': says('first zed'),
+      'elsewhere.js': says('inline'),
+      'again/zed.js': says('last zed'),
+      'dir/bee.js': says('bee'),
+      'dir/ay.js': says('ay'),
+      'dir/index.js': says('never a command'),
+      'pk/package.json': '{ "name": "packed", "type": "module", "exports": "./main.js" }',
+      'pk/main.js': says('packed'),
+    });
+
+    const [source, built] = await bothRun(app, [
+      [['ay'], 'ay\n'],
+      [['bee'], 'bee\n'],
+      [['inline'], 'inline\n'],
+      [['zed'], 'last zed\n'],
+      [['packed'], 'packed\n'],
+      [['--help'], undefined],
+    ]);
+    expect(built).toBe(source);
+  }, 60_000);
+
+  it('should name the list entry it cannot read, rather than call the list computed', async () => {
+    const app = moduleApp('sigil-build-command-list-computed-', {
+      'index.ts': `const other = './one.js';
+export default {
+  name: 'index-commands',
+  baseDir: import.meta.dirname,
+  commands: ['./one.js', other],
+};\n`,
+      'one.js': says('one'),
+    });
+
+    for (const command of ['check', 'build']) {
+      const { err } = await sigil(command, app, ...(command === 'build' ? ['--out', out] : []));
+      expect(err).toContain('entry 2 of "commands" is computed');
+      expect(err).not.toContain('rather than a path, a list or an object literal');
+      expect(process.exitCode).toBe(1);
+      process.exitCode = 0;
+    }
+  }, 60_000);
+
   it('should refuse a relative path in any command module the build reads', async () => {
     // SIG-1512. Only an `index` module was judged, so the rest built cleanly and
     // the built app crashed on the command each names

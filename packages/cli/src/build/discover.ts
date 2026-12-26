@@ -74,6 +74,7 @@ import {
 } from './literals.ts';
 import { locate, parseModule, type ParsedModule } from './parse-module.ts';
 import { RUNTIME } from './runtime.ts';
+import { baseDirIn, setsNoBaseDir, writtenBaseDir } from './schema-extensions.ts';
 import { schemaModule } from './schema-module.ts';
 import {
   declaresValue,
@@ -81,6 +82,7 @@ import {
   refusePassthroughConflict,
   refuseRelativePaths,
   type ResolvedCommand,
+  resolveCommandTree,
   resolveDirectory,
 } from './tree.ts';
 import { CLIError, errorMessage } from '@ttylabs/sigil';
@@ -107,7 +109,7 @@ import {
 import { splitDiagnostic } from '@ttylabs/sigil/internal/toolchain';
 import { readFileSync, statSync } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join, parse, resolve } from 'node:path';
-import type { Expression, ObjectExpression, SpreadElement } from 'oxc-parser';
+import type { ArrayExpression, Expression, ObjectExpression, SpreadElement } from 'oxc-parser';
 
 /**
  * What an error says, as one line: the code and the sentence, less the lines a
@@ -673,6 +675,27 @@ export function readAppCommands(app: DiscoveredApp): {
     });
   }
   const schemaDir = dirname(file);
+  // the runtime resolves a path the schema declares against its `baseDir`, so
+  // that is what is read where the source states one (SIG-1531)
+  const stated = baseDirIn(parsed, schema, lacksResolver(parsed));
+  const base = stated ?? schemaDir;
+  // said only of a `baseDir` the schema spells, and not of one a later spread
+  // leaves in doubt where what is written is the directory tried anyway
+  const spelledBaseDir = plainOrAccessor(schema, 'baseDir', parsed);
+  const unreadable =
+    stated === undefined &&
+    spelledBaseDir !== undefined &&
+    !setsNoBaseDir(parsed, schema, lacksResolver(parsed)) &&
+    writtenBaseDir(parsed, spelledBaseDir) !== schemaDir;
+  const unreadableBaseDir = (): Diagnostic => ({
+    ...locate(parsed, declared.value.start),
+    message:
+      `the build cannot read the schema's "baseDir", so this resolves the relative paths of ` +
+      `"commands" against ${displayPath(schemaDir)}, which may not be where the app looks; ` +
+      `write it as \`import.meta.dirname\`, or a \`join()\` or \`resolve()\` from "node:path" ` +
+      `of it and strings`,
+    severity: 'warning',
+  });
 
   const asPath = literalString(declared.value);
   if (asPath !== undefined) {
@@ -735,13 +758,18 @@ export function readAppCommands(app: DiscoveredApp): {
               severity: 'warning',
             }
       );
+    } else if (!isAbsolute(asPath) && unreadable) {
+      diagnostics.push(unreadableBaseDir());
     }
 
     // the runtime takes a path to one file as one command named by the file
-    const target = resolve(schemaDir, asPath);
+    const target = resolve(base, asPath);
     const commands: AppCommands =
-      !isDirectory(target) && resolveSpecifier(schemaDir, target) !== undefined
-        ? { commands: readFileCommand(target, declared.value, parsed, diagnostics), kind: 'inline' }
+      !isDirectory(target) && resolveSpecifier(base, target) !== undefined
+        ? {
+            commands: readFileCommand(target, declared.value, base, parsed, diagnostics),
+            kind: 'inline',
+          }
         : { dir: target, kind: 'directory' };
 
     return {
@@ -752,23 +780,52 @@ export function readAppCommands(app: DiscoveredApp): {
     };
   }
 
+  const list = unwrapShallow(declared.value);
   const written = objectLiteral(declared.value);
-  if (!written) {
+  if (!written && list.type !== 'ArrayExpression') {
     diagnostics.push({
       ...locate(parsed, declared.value.start),
       message:
-        '"commands" is computed rather than a path or an object literal, so it cannot be read at build time; pass --commands to name a command directory',
+        '"commands" is computed rather than a path, a list or an object literal, so it cannot be read at build time; pass --commands to name a command directory',
       severity: 'error',
     });
     return { diagnostics, found: true, root: false };
   }
 
+  if (unreadable && hasRelativePaths(declared.value)) {
+    diagnostics.push(unreadableBaseDir());
+  }
+
+  const commands =
+    list.type === 'ArrayExpression'
+      ? readList(list, base, parsed, diagnostics)
+      : readInline(written!, base, parsed, diagnostics);
+
   return {
-    commands: { commands: readInline(written, schemaDir, parsed, diagnostics), kind: 'inline' },
+    commands: { commands, kind: 'inline' },
     diagnostics,
     found: true,
     root: false,
   };
+}
+
+/**
+ * The last spelling of a key in an object, through the spreads the build can
+ * resolve, as a value where it is one.
+ *
+ * @param object - The object.
+ * @param key - The key.
+ * @param parsed - The module.
+ * @returns The property, or `undefined` where nothing spells it.
+ */
+function plainOrAccessor(
+  object: ObjectExpression,
+  key: string,
+  parsed: ParsedModule
+): Property | undefined {
+  return flatten(object, sealedResolver(parsed)).findLast(
+    (member): member is Property => member.type !== 'SpreadElement' && propertyKey(member) === key
+  );
 }
 
 /**
@@ -777,6 +834,7 @@ export function readAppCommands(app: DiscoveredApp): {
  *
  * @param file - What the path resolves to.
  * @param value - The path, to point at.
+ * @param from - What it is relative to.
  * @param parsed - The schema's module.
  * @param diagnostics - Where to report.
  * @returns The command, or none where no command may have the file's name.
@@ -784,6 +842,7 @@ export function readAppCommands(app: DiscoveredApp): {
 function readFileCommand(
   file: string,
   value: Expression,
+  from: string,
   parsed: ParsedModule,
   diagnostics: Diagnostic[]
 ): ResolvedCommand[] {
@@ -801,7 +860,7 @@ function readFileCommand(
       stem ?? parse(file).name,
       `the file "${escapeControls(displayPath(file))}"`
     );
-    return [readCommand(name, value, dirname(parsed.file), parsed, diagnostics)];
+    return [readCommand(name, value, from, parsed, diagnostics)];
   } catch (err) {
     diagnostics.push({
       ...locate(parsed, value.start),
@@ -810,6 +869,178 @@ function readFileCommand(
     });
     return [];
   }
+}
+
+/**
+ * Reads a `commands` list into commands, as the runtime registers it: each
+ * path unnamed, so a package is one command under its own name, a directory is
+ * every route in it and a file is one command named by the file, and each
+ * object is a command under its `name`. A name written twice keeps the last,
+ * where the first one was (SIG-1532).
+ *
+ * @param list - The literal.
+ * @param from - What its paths are relative to.
+ * @param parsed - The module, for positions.
+ * @param diagnostics - Where to report.
+ * @returns The commands, in the order they are registered.
+ */
+function readList(
+  list: ArrayExpression,
+  from: string,
+  parsed: ParsedModule,
+  diagnostics: Diagnostic[]
+): ResolvedCommand[] {
+  const commands = new Map<string, ResolvedCommand>();
+  const add = (found: readonly ResolvedCommand[]) => {
+    for (const command of found) {
+      commands.set(commandName(command.name).name, command);
+    }
+  };
+
+  for (const [index, element] of list.elements.entries()) {
+    if (element === null) {
+      continue;
+    }
+
+    const entry = `entry ${index + 1} of "commands"`;
+    const left = (message: string) =>
+      diagnostics.push({
+        ...locate(parsed, element.start),
+        message: `${entry} ${message}, so a built app would not have it`,
+        severity: 'error',
+      });
+
+    if (element.type === 'SpreadElement') {
+      diagnostics.push({
+        ...locate(parsed, element.start),
+        message: '"commands" spreads another list, which may carry commands this cannot see',
+        severity: 'warning',
+      });
+      continue;
+    }
+
+    const value = unwrapShallow(element);
+    const asPath = literalString(value);
+    if (asPath !== undefined) {
+      add(readUnnamed(asPath, value, from, parsed, diagnostics));
+      continue;
+    }
+
+    const object = objectLiteral(value);
+    if (!object) {
+      left('is computed rather than a path or an object literal');
+      continue;
+    }
+
+    const named = lastPlain(object, 'name', sealedResolver(parsed));
+    const name = named && literalString(unwrapShallow(named.value));
+    if (!name) {
+      left('is a command with no "name" the build can read');
+      continue;
+    }
+
+    add([readCommand(name, value, from, parsed, diagnostics)]);
+  }
+
+  return [...commands.values()];
+}
+
+/**
+ * Reads a path a list holds, which names nothing.
+ *
+ * @param asPath - The path.
+ * @param value - Where it is written.
+ * @param from - What it is relative to.
+ * @param parsed - The module, for positions.
+ * @param diagnostics - Where to report.
+ * @returns The commands the runtime would register for it.
+ */
+function readUnnamed(
+  asPath: string,
+  value: Expression,
+  from: string,
+  parsed: ParsedModule,
+  diagnostics: Diagnostic[]
+): readonly ResolvedCommand[] {
+  const target = resolve(from, asPath);
+  if (!isDirectory(target)) {
+    return readFileCommand(target, value, from, parsed, diagnostics);
+  }
+
+  const pkg = keyedPackage(basename(target), target, { at: value, diagnostics, parsed });
+  if (pkg) {
+    return [pkg];
+  }
+
+  try {
+    const tree = resolveCommandTree(target);
+    diagnostics.push(...tree.diagnostics);
+    return tree.commands;
+  } catch (err) {
+    diagnostics.push({
+      file: routeErrorPath(err) ?? target,
+      message: (err as Error).message,
+      severity: 'error',
+    });
+    return [];
+  }
+}
+
+/**
+ * Whether a `commands` value writes a relative path, anywhere in it.
+ *
+ * @param value - The value.
+ * @returns Whether it does.
+ */
+function hasRelativePaths(value: Expression): boolean {
+  const node = unwrapShallow(value);
+  const asPath = literalString(node);
+  if (asPath !== undefined) {
+    return !isAbsolute(asPath);
+  }
+
+  if (node.type === 'ArrayExpression') {
+    return node.elements.some(
+      (element) => element !== null && element.type !== 'SpreadElement' && isRelativeEntry(element)
+    );
+  }
+
+  return (
+    objectLiteral(node)?.properties.some(
+      (property) =>
+        property.type !== 'SpreadElement' && isRelativeEntry(property.value as Expression)
+    ) ?? false
+  );
+}
+
+/**
+ * Whether one command of a `commands` value writes a relative path: the path it
+ * is, or the `path` and `commands` of its object. A `load` is an `import()` of
+ * the module it is written in, and is not one.
+ *
+ * @param value - The command.
+ * @returns Whether it does.
+ */
+function isRelativeEntry(value: Expression): boolean {
+  const node = unwrapShallow(value);
+  const object = objectLiteral(node);
+  if (!object) {
+    const asPath = literalString(node);
+    return asPath !== undefined && !isAbsolute(asPath);
+  }
+
+  return object.properties.some((property) => {
+    if (property.type === 'SpreadElement') {
+      return false;
+    }
+    const key = propertyKey(property);
+    const inner = property.value as Expression;
+    if (key === 'path') {
+      const asPath = literalString(inner);
+      return asPath !== undefined && !isAbsolute(asPath);
+    }
+    return key === 'commands' && hasRelativePaths(inner);
+  });
 }
 
 /**
@@ -1035,8 +1266,13 @@ function readCommand(
     }
   }
 
+  // a `load` is an `import()` of the module it is written in, whatever the
+  // schema's `baseDir` says
   const module =
-    pkg?.entryFile ?? (specifier ? resolveSpecifier(from, target ?? specifier) : undefined);
+    pkg?.entryFile ??
+    (specifier
+      ? resolveSpecifier(loaded ? dirname(parsed.file) : from, target ?? specifier)
+      : undefined);
   if (target !== undefined && module !== undefined && !pkg) {
     if (isFile(target)) {
       warnUnloadable(named, specifier!, module, 'object', { at: value, diagnostics, parsed });

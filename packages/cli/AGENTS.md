@@ -575,6 +575,22 @@ makes it testable with a fixture directory and no bundler at all.
   and is asked none of this. `--bin` takes a `commands` naming a file as it
   takes a key naming one, and follows neither.
 
+- **The schema's command paths resolve against its `baseDir`, and a list of
+  them is read (SIG-1531, SIG-1532).** The build resolved them against the
+  schema module's directory, so a `baseDir` of `lib` failed the build, or baked
+  a same-named file beside the schema that the app does not run. `baseDirIn()`
+  in `schema-extensions.ts` is the one reader, shared with `extensions`; it now
+  reads `join()` and `resolve()` from `node:path` over `import.meta.dirname` or an
+  absolute string and string literals, since that is how a subdirectory is
+  written. A `load` is an `import()` and stays relative to the module. A
+  `baseDir` the schema spells and the build cannot read is a warning where a
+  relative path is written, and the schema's directory is still tried; one that
+  is not spelled changes nothing. A `commands` list is read as the runtime
+  registers it (`readList()`): a path is unnamed, so a package is itself, a
+  directory is every route in it and a file is named by the file, an object is
+  its `name`, and a later name wins. An entry that cannot be read is an error
+  naming that entry, since the built app would lack it.
+
 - **A relative path in a command module's `commands` is refused (SIG-1488,
   SIG-1512).** From source it is relative to the module, and a built app has no
   file for it, so it crashed there while the build said nothing.
