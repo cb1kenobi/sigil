@@ -12229,6 +12229,9 @@ exported beside them as pure functions.
   and leaving every file but a rename to the agreeing split lost the names of two
   different binaries and of prefixes like `a/x/` and `b/y/` (round 3). The names
   are read once the header is, because those lines come after `diff --git`.
+  Choosing the split is linear in the line (SIG-1486): a space is judged from
+  what one pass over the line found, never by building its two halves, which
+  was quadratic on a line of many spaces.
   `diffView()` draws none of them, not even their names, so its output for
   any patch is what it was. This changes what `parsePatch()` returns for a patch
   of nothing but a binary file, from `[]` to one file, and it was taken knowingly:
