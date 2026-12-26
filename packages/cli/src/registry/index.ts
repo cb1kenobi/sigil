@@ -398,15 +398,18 @@ export interface Plan {
  * @param wanted - The entries asked for.
  * @param target - The absolute directory they land in.
  * @param root - The app root, for the paths that get printed.
+ * @param typed - Whether somebody named `target` with `--dir`, which lets a
+ *   file land there when it is outside the app.
  * @returns The plan.
- * @throws If a file would land outside both the app and `target`, through a
- *   link at it or below the target (SIG-1514).
+ * @throws If a link would take a file out of the app, and out of a `typed`
+ *   target too (SIG-1514).
  */
 export function planAdd(
   registry: Registry,
   wanted: readonly string[],
   target: string,
-  root: string
+  root: string,
+  typed = false
 ): Plan {
   const entries: string[] = [];
   const missing: string[] = [];
@@ -414,8 +417,9 @@ export function planAdd(
   const files: PlannedFile[] = [];
   const seen = new Set<string>();
   const app = landsAt(root);
-  // `--dir` may be outside the app, and whoever typed it chose it
-  const chosen = landsAt(target);
+  // `--dir` may be outside the app, and whoever typed it chose it. A directory
+  // worked out or read from `sigil.json` was not chosen by anybody running this
+  const chosen = typed ? landsAt(target) : undefined;
 
   /** Depth-first so that a dependency is written before what needed it. */
   const visit = (name: string, asked: boolean): void => {
@@ -459,10 +463,11 @@ export function planAdd(
       // `landsAt()` the folders, and asking here leaves nothing half written
       const lands = landsAt(realPathOf(to));
 
-      if (!isInside(app, lands) && !isInside(chosen, lands)) {
+      if (!isInside(app, lands) && (chosen === undefined || !isInside(chosen, lands))) {
+        const outside = chosen === undefined ? 'the app' : 'the app and the --dir directory';
         throw new CLIError(
-          `${escapeControls(shown)} is ${escapeControls(displayPath(lands))} on disk, which is outside the app and the components directory. ` +
-            `A link takes it there; remove the link and run sigil add again. Nothing was written.`
+          `${escapeControls(shown)} is ${escapeControls(displayPath(lands))} on disk, which is outside ${outside}. ` +
+            `A link takes it there; remove the link, or name the directory to write to with --dir. Nothing was written.`
         );
       }
 

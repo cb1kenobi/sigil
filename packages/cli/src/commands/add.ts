@@ -210,7 +210,8 @@ const add: AnyCommand = command({
       registry,
       parsed.map((p) => p.entry),
       config.target,
-      root
+      root,
+      config.typed
     );
 
     if (plan.missing.length > 0) {
@@ -286,11 +287,14 @@ const add: AnyCommand = command({
  *
  * @param root - The app root.
  * @param dir - What `--dir` said, if anything.
- * @returns The absolute target and the way to print it.
+ * @returns The absolute target, the way to print it, and whether it was typed.
  */
-function readTarget(root: string, dir: string | undefined): { shown: string; target: string } {
+function readTarget(
+  root: string,
+  dir: string | undefined
+): { shown: string; target: string; typed: boolean } {
   if (dir !== undefined) {
-    return { shown: dir, target: resolve(root, dir) };
+    return { shown: dir, target: resolve(root, dir), typed: true };
   }
 
   const config = readConfig(root);
@@ -298,6 +302,7 @@ function readTarget(root: string, dir: string | undefined): { shown: string; tar
   return {
     shown: config.declared ? config.components : `${config.components} (no ${CONFIG_FILE})`,
     target: join(root, config.components),
+    typed: false,
   };
 }
 

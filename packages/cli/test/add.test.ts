@@ -23,7 +23,7 @@ import {
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 
 /**
  * `sigil add`, over a throwaway app.
@@ -204,7 +204,7 @@ describe('planning an add', () => {
   it("should not read a sibling named with the app's name as a prefix as inside the app", () => {
     // SIG-1475: a string prefix made `<app>-other/spinner.ts` into `other/spinner.ts`
     const sibling = `${basename(root)}-other`;
-    const plan = planAdd(registry(), ['spinner'], join(dirname(root), sibling), root);
+    const plan = planAdd(registry(), ['spinner'], join(dirname(root), sibling), root, true);
     expect(plan.files.map((file) => file.shown)).toStrictEqual([`../${sibling}/spinner.ts`]);
   });
 
@@ -470,7 +470,13 @@ describe('a registry entry whose paths leave where they belong', () => {
     // `--dir ../outside` is the user naming the place, so it is taken -- and
     // what the registry may do is land inside it, not climb out of it too
     const outside = join(dirname(root), `${basename(root)}-outside`);
-    const plan = planAdd(hostile({ from: 'spinner.ts', to: 'pwn.ts' }), ['pwn'], outside, root);
+    const plan = planAdd(
+      hostile({ from: 'spinner.ts', to: 'pwn.ts' }),
+      ['pwn'],
+      outside,
+      root,
+      true
+    );
 
     expect(plan.files.map((file) => file.to)).toStrictEqual([join(outside, 'pwn.ts')]);
     expect(() =>
@@ -492,8 +498,8 @@ describe('a destination that a link takes elsewhere', () => {
     rmSync(outside, { force: true, recursive: true });
   });
 
-  /** A plan of one file, `to`, into `target`. */
-  function plan(to: string, target = join(root, 'components')) {
+  /** A plan of one file, `to`, into `components`, or into a `--dir`. */
+  function plan(to: string, dir?: string) {
     const one: Registry = {
       dir: join(sigil, 'registry'),
       manifest: {
@@ -511,10 +517,19 @@ describe('a destination that a link takes elsewhere', () => {
       },
       pkg: 'linked',
     };
-    return planAdd(one, ['one'], target, root);
+    return planAdd(one, ['one'], dir ?? join(root, 'components'), root, dir !== undefined);
   }
 
-  const refusal = /is .* on disk, which is outside the app and the components directory/;
+  const refusal = /is .* on disk, which is outside the app/;
+
+  it('should refuse a conventional components directory that is a link out (SIG-1514)', () => {
+    rmSync(join(root, 'components'), { recursive: true });
+    symlinkSync(outside, join(root, 'components'), 'junction');
+
+    expect(() => plan('x.ts')).toThrow(refusal);
+    // typed, the same directory is somebody's choice
+    expect(plan('x.ts', join(root, 'components')).files).toHaveLength(1);
+  });
 
   // a junction, which Windows makes without privileges
   it('should refuse a folder below the components directory that leads outside (SIG-1514)', () => {
@@ -749,6 +764,9 @@ describe('the command, end to end', () => {
       mkdirSync(components);
       // the second of two, so that a check made while writing would leave the first
       const link = join(components, 'badge.ts');
+
+      // only a failing run makes the victim, and it is outside what is removed
+      onTestFinished(() => rmSync(victim, { force: true }));
 
       for (const [to, message] of [
         [victim, 'on disk, which is outside the app'],

@@ -7576,14 +7576,17 @@ beside the app was created there with no `--force`, and `--force` wrote
 through a live one. `planAdd()` asks where each file would land --
 `realPathOf()` for a link at the file, dangling or a chain of them, then
 `landsAt()` for the folders, those below the components directory included --
-and refuses one outside both the app and the target directory. The target is in
-there for `--dir`, which may be outside the app; without it the target is
-inside already, so the rule is "inside the app". `--force` changes nothing: it
+and refuses one outside the app. A typed `--dir` may be outside the app, so a
+file may land inside it too; a directory worked out or read from `sigil.json`
+may not add to that, or a repository's linked `components` or `src`, which
+`readConfig()` only asks about where `sigil.json` names it, was written
+through. `--force` changes nothing: it
 says a file may be replaced, not where. A link that stays inside is written
 through, as before. It is asked while planning, so a refusal, or a link loop's
 `ELOOP`, leaves no file of the plan written. Not covered: a link made between
 the plan and the copy, which the question before writing leaves time for, and a
-hard link.
+hard link. A write that fails for its own reason can still leave the earlier
+files, a link to a folder that is not there among them.
 
 ### `sigil package`: a binary, and which runtime is inside it
 
