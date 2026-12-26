@@ -617,7 +617,8 @@ function commandParts(parsed: ParsedModule, run?: ObjectExpression): Set<ObjectE
       if (!names.has(value.name)) {
         names.add(value.name);
         const init = constInit(parsed, value.name);
-        if (init && !mayWriteTo(parsed, value.name)) {
+        // the map it is named in is not another use of it, whatever that is handed to
+        if (init && !mayWriteTo(parsed, value.name, undefined, false)) {
           pending.push(init);
         }
       }

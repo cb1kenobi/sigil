@@ -339,12 +339,15 @@ export function mentions(parsed: ParsedModule, name: string): number {
  * @param parsed - The module.
  * @param name - The name.
  * @param seen - The names already asked about, which other names lead back to.
+ * @param ownCommands - Whether being held under a `commands` key counts, which it
+ * does not for a reader that asks whether the name is only a command or a map of them.
  * @returns Whether it may.
  */
 export function mayWriteTo(
   parsed: ParsedModule,
   name: string,
-  seen: Set<string> = new Set()
+  seen: Set<string> = new Set(),
+  ownCommands = true
 ): boolean {
   seen.add(name);
   const is = (node: Node | null | undefined): boolean => {
@@ -416,7 +419,9 @@ export function mayWriteTo(
     }
     if (bare.type === 'ObjectExpression') {
       return bare.properties.some((member) =>
-        member.type === 'SpreadElement' ? handsOn(member) : shares(member.value)
+        member.type === 'SpreadElement'
+          ? handsOn(member)
+          : (ownCommands || propertyKey(member) !== 'commands') && shares(member.value)
       );
     }
     if (listed(bare)) {
@@ -466,7 +471,7 @@ export function mayWriteTo(
         found ||=
           id.type !== 'Identifier' ||
           constInit(parsed, id.name) !== node.init ||
-          (!seen.has(id.name) && mayWriteTo(parsed, id.name, seen));
+          (!seen.has(id.name) && mayWriteTo(parsed, id.name, seen, ownCommands));
       }
     } else if (node.type === 'NewExpression') {
       found ||= node.arguments.some(handsOn);
