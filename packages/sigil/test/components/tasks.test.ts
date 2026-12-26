@@ -1688,3 +1688,37 @@ describe('a task list or a task log started from an effect', () => {
     log.success();
   });
 });
+
+describe('tasks() and a delay no timer can wait (SIG-1480)', () => {
+  it.each([Infinity, 2 ** 31])(
+    'should draw its spinner at the frames own for %s',
+    async (every) => {
+      const intervals = vi.spyOn(globalThis, 'setInterval');
+      try {
+        const ui = screenSetup();
+
+        await tasks([{ task: () => undefined, title: 'one' }], {
+          ansi: ui.ansi,
+          frames: { frames: ['a', 'b'], interval: 90 },
+          interval: every,
+          terminal: ui.terminal,
+        });
+
+        expect(intervals.mock.calls.map((call) => call[1])).to.deep.equal([90]);
+      } finally {
+        intervals.mockRestore();
+      }
+    }
+  );
+
+  it('should refuse a retry delay past the limit, as it refuses every bad one', async () => {
+    const ui = screenSetup();
+
+    await expect(
+      tasks([{ retry: { delay: 2 ** 31, tries: 1 }, task: () => undefined, title: 'one' }], {
+        ansi: ui.ansi,
+        terminal: ui.terminal,
+      })
+    ).rejects.toThrow('Expected a retry delay in milliseconds');
+  });
+});

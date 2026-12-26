@@ -23,6 +23,7 @@ import type { Diagnostic } from './diagnostic.ts';
 import {
   fieldOf,
   flatten,
+  lastPlain,
   literalBoolean,
   literalString,
   literalType,
@@ -380,7 +381,7 @@ export function readSchemaUpdateCheck(entry: string): SchemaUpdateCheck | undefi
   let result: SchemaUpdateCheck | undefined;
 
   for (const schema of outermostDeclaring(parsed.program as never, 'updateCheck')) {
-    const property = plainProperty(schema, 'updateCheck');
+    const property = lastPlain(schema, 'updateCheck');
     if (!property) {
       continue;
     }

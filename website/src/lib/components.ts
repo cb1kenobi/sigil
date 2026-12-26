@@ -1078,6 +1078,7 @@ export const HELPERS: Readonly<Record<string, readonly string[]>> = {
     'resolveBarWidth',
     'rowWindow',
     'spinnerFrames',
+    'spinnerInterval',
     'tableCell',
     'tableCells',
     'tableValue',
