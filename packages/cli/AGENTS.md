@@ -471,18 +471,15 @@ makes it testable with a fixture directory and no bundler at all.
   `routedByPlaceholder()` is reached, and bakes those names (SIG-332, the entry
   below). Only the string value is exempt: `registerCommandPackage()` is reached through
   `commandAtPath()`, which a key's string value or an unnamed path goes through
-  and an object's `path` property does not -- that is imported as a file, a
-  directory there is refused (`Directory import ... is not supported`), and a
-  package is checked like any other module. A `load` is a function and is no more a
-  package than the object form. And a
+  and an object's `path` property does not -- the key names that one, a package
+  included, so its module is checked like any other. A `load` is a function and is
+  no more a package than the object form. And a
   **directory's `index` module** gets advice that names the _directory_
   (`RoutedBy.index`): pointing a key at `db/index.ts` is one command with none of
-  `db`'s subcommands, so `database migrate` would stop working. Its `default: true` is told there is
-  no spelling for it, rather than a `path`: only a string value walks a directory
-  and a string cannot carry `default`, while `{ db: { path: './db', default: true } }`
-  crashes from source on the directory import
-  (`NO_WAY_TO_DEFAULT_A_DIRECTORY`; a _walked_ directory's `index` is told to use
-  its parent's `commands.json`, which can say it -- see the entry below). What is **not
+  `db`'s subcommands, so `database migrate` would stop working. Its `default: true` is told
+  to declare `{ db: { default: true, path: './db' } }`, which walks the directory
+  too (SIG-1513; a _walked_ directory's `index` is told to use its parent's
+  `commands.json` -- see the entry below). What is **not
   checked at all**: a package a directory walk finds (`tree.ts` takes its
   description from the manifest and does not read the module), and the routes under
   a directory a schema points at by key (`dd: './commands/dd'`; the build reads
@@ -546,8 +543,25 @@ makes it testable with a fixture directory and no bundler at all.
   file of the same name, as the runtime takes the directory. A directory with
   nothing in it that could be a command is the runtime's refusal and an error
   here. `--bin` refuses a walked command at any depth, since it bundles the
-  schema as written. This is about a key's string value: a `path` property is
-  imported as a file.
+  schema as written.
+
+- **An object's `path` naming a directory is that directory, and one with no
+  extension is refused (SIG-1513).** From source it failed on the directory
+  import, while the build took the `index` alone and refused a directory with
+  none. Both now read it as a key's string value is read: walked, or a package's
+  entry, with the key and the object's own properties kept, as beside a `path`
+  to a file (`openDirectory()` in the runtime, asked at load). What the object
+  declares in `commands` sits beside what the walk finds, so a name or alias in
+  both and a `passthrough` beside routes are errors here. From source a name in
+  both and `passthrough` are refused too; a gated pair and two aliases alike are
+  refused by the build alone, which writes both into one tree.
+  Every other module in the directory is a route, so a helper beside an
+  `index` is renamed with a leading `_`, where a build used to take the
+  `index` alone. A file named
+  without its extension is not guessed by the runtime, so a key's string value
+  and a `path` that reach one only by adding it are refused with the file and
+  line. A `load` is an `import()` and is not asked. A package reached by
+  `path` shows no manifest `description`, in either.
 
 - **A relative path in a command module's `commands` is refused (SIG-1488,
   SIG-1512).** From source it is relative to the module, and a built app has no
