@@ -289,7 +289,7 @@ commands: { 'build, b': './build.js' } // fine: a name string
 
 Two commands, or two files for one command, claimed the same name.
 
-Registering a command that would leave a sibling with no spelling that reaches it is refused rather than letting the later one win. It is raised when an alias is a sibling's name, when a loaded module renames its command onto a sibling's name, when a routed directory holds two entries for one command (`config.js` beside `config/`, or a `.ts` beside a `.js`), and when it holds more than one `index` module.
+Registering a command that would leave a sibling with no spelling that reaches it is refused rather than letting the later one win. It is raised when an alias is a sibling's name, when a loaded module renames its command onto a sibling's name, when a routed directory holds two entries for one command (`config.js` beside `config/`, or a `.ts` beside a `.js`), when it holds more than one `index` module, and when an `index` module gives a path to a second file for a command the directory already has.
 
 **Fix.** Rename one of the two, remove the alias, or delete the stale file. The message names both.
 

@@ -450,6 +450,12 @@ export interface InternalCommandBase extends InternalBase {
    */
   dir?: string;
   /**
+   * Whether the placeholder's `commands` are what `sigil build` found walking the
+   * directory it is, so that the module's own are added to them as they are from
+   * source (SIG-1460). A built app has no `dir` to say it.
+   */
+  walked?: boolean;
+  /**
    * What this command's `format` declaration came to, which is what
    * `detectFormat()` reads to settle which formats the command that ran can
    * present: `true` for every format the schema provides, the names it listed,
