@@ -7,7 +7,9 @@ import { firstForbidden } from './wellformed.js';
 import { applyInto, writeShape, type XmlEl } from './write.js';
 import { CLIError } from '@ttylabs/sigil';
 import {
+  isStackOverflow,
   claim,
+  readTooDeeply,
   readText,
   readTextSync,
   type RenderText,
@@ -319,17 +321,23 @@ export function xml(path: string, opts: XmlStoreOptions = {}): WritableConfigSto
       return { value: {} };
     }
 
-    const { shape, xml: body } = shapeOf(raw);
-    const doc = parse(body);
-    const value = readDocument(doc.documentElement, read);
+    // the walks below recurse, so a deep enough file runs the stack out
+    try {
+      const { shape, xml: body } = shapeOf(raw);
+      const doc = parse(body);
+      const value = readDocument(doc.documentElement, read);
 
-    // asked by round-tripping the source against itself, **after** the shape is
-    // put back: a check on the raw serialize reports every CRLF document as
-    // lossy, which is a guard firing on correct code and is the contradiction a
-    // review round found between the residual table and the reapply
-    const losses = lossesOf(raw, reshape(serializer.serializeToString(doc as never), shape));
+      // asked by round-tripping the source against itself, **after** the shape
+      // is put back: a check on the raw serialize reports every CRLF document
+      // as lossy, which is a guard firing on correct code and is the
+      // contradiction a review round found between the residual table and the
+      // reapply
+      const losses = lossesOf(raw, reshape(serializer.serializeToString(doc as never), shape));
 
-    return losses ? { value, wouldLose: losses } : { value };
+      return losses ? { value, wouldLose: losses } : { value };
+    } catch (e: unknown) {
+      throw isStackOverflow(e) ? readTooDeeply(read.what) : e;
+    }
   };
 
   /** A document and the shape its bytes carry. */
