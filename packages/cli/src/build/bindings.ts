@@ -45,6 +45,7 @@ import { walk } from './walk.ts';
 import type {
   CallExpression,
   Expression,
+  MemberExpression,
   ObjectExpression,
   Node,
   VariableDeclarator,
@@ -846,17 +847,39 @@ function appValues(parsed: ParsedModule, name: string | undefined): Node[] {
   return values;
 }
 
+/** The name a member expression reads, where it is written out. */
+function memberName(node: MemberExpression): string | undefined {
+  if (!node.computed) {
+    return node.property.type === 'Identifier' ? node.property.name : undefined;
+  }
+  return literalString(node.property as Expression);
+}
+
+/** What a module binds to each name, and to each member of one written later. */
+interface Bound {
+  readonly names: ReadonlyMap<string, readonly Node[]>;
+  readonly members: ReadonlyMap<string, readonly Node[]>;
+  /** What `membersNamed()` has answered, which is what stops names that lead back. */
+  readonly answered: Map<Node, Map<string, Node[]>>;
+}
+
 /**
- * What a member of an expression may be: the value an object literal or a class
- * it comes to writes under the name. A method or a getter is its function, whose
- * returns are what is followed.
+ * What a member of an expression may be: what an object literal, an array or a
+ * class it comes to writes under the name, or a later write of it. A method or a
+ * getter is its function, whose returns are what is followed.
  */
-function membersNamed(
-  value: Node,
-  name: string,
-  bound: ReadonlyMap<string, readonly Node[]>
-): Node[] {
+function membersNamed(value: Node, name: string, bound: Bound): readonly Node[] {
+  let answers = bound.answered.get(value);
+  if (!answers) {
+    bound.answered.set(value, (answers = new Map()));
+  }
+  const known = answers.get(name);
+  if (known) {
+    return known;
+  }
   const found: Node[] = [];
+  answers.set(name, found);
+
   const seen = new Set<Node>();
   const pending: Node[] = [value];
   while (pending.length) {
@@ -866,12 +889,19 @@ function membersNamed(
     }
     seen.add(node);
     if (node.type === 'Identifier') {
-      pending.push(...(bound.get(node.name) ?? []));
+      pending.push(...(bound.names.get(node.name) ?? []));
+      found.push(...(bound.members.get(`${node.name}.${name}`) ?? []));
     } else if (node.type === 'NewExpression') {
       pending.push(node.callee);
     } else if (node.type === 'MemberExpression') {
-      if (!node.computed && node.property.type === 'Identifier') {
-        pending.push(...membersNamed(node.object, node.property.name, bound));
+      const read = memberName(node);
+      if (read !== undefined) {
+        pending.push(...membersNamed(node.object, read, bound));
+      }
+    } else if (node.type === 'ArrayExpression') {
+      const element = node.elements[Number(name)];
+      if (element) {
+        found.push(element);
       }
     } else if (node.type === 'ObjectExpression') {
       for (const member of node.properties) {
@@ -882,19 +912,59 @@ function membersNamed(
         }
       }
     } else if (node.type === 'ClassDeclaration' || node.type === 'ClassExpression') {
+      if (node.superClass) {
+        pending.push(node.superClass);
+      }
       for (const member of node.body.body) {
-        if (
-          (member.type === 'MethodDefinition' || member.type === 'PropertyDefinition') &&
-          member.key.type === 'Identifier' &&
-          member.key.name === name &&
-          member.value
-        ) {
+        if (member.type !== 'MethodDefinition' && member.type !== 'PropertyDefinition') {
+          continue;
+        }
+        if (member.type === 'MethodDefinition' && member.kind === 'constructor') {
+          walk(member.value, (inside) => {
+            if (
+              inside.type === 'AssignmentExpression' &&
+              inside.left.type === 'MemberExpression' &&
+              inside.left.object.type === 'ThisExpression' &&
+              memberName(inside.left) === name
+            ) {
+              found.push(inside.right);
+            }
+            return true;
+          });
+        } else if (member.key.type === 'Identifier' && member.key.name === name && member.value) {
           found.push(member.value);
         }
       }
     }
   }
   return found;
+}
+
+/** The `const` of `name` wherever it is, when the binding is the only one of its name. */
+function declaratorAnywhere(parsed: ParsedModule, name: string): VariableDeclarator | undefined {
+  if (bindingSites(parsed).get(name) !== 1) {
+    return undefined;
+  }
+  let found: VariableDeclarator | undefined;
+  walk(parsed.program, (node) => {
+    if (node.type === 'VariableDeclaration' && node.kind === 'const') {
+      found ??= node.declarations.find(
+        (each) => each.id.type === 'Identifier' && each.id.name === name
+      );
+    }
+    return !found;
+  });
+  return found;
+}
+
+function isFreeze(callee: Node): boolean {
+  return (
+    callee.type === 'MemberExpression' &&
+    callee.object.type === 'Identifier' &&
+    callee.object.name === 'Object' &&
+    callee.property.type === 'Identifier' &&
+    callee.property.name === 'freeze'
+  );
 }
 
 function isObjectAssign(callee: Node): boolean {
@@ -920,10 +990,47 @@ function leadsOnlyTo(
   others: ReadonlySet<ObjectExpression>
 ): boolean {
   // what each name is bound to: a declaration or an assignment anywhere
-  const bound = new Map<string, Node[]>();
+  const names = new Map<string, Node[]>();
+  const members = new Map<string, Node[]>();
+  const bound: Bound = { answered: new Map(), members, names };
+  const add = (into: Map<string, Node[]>, key: string, value: Node): void => {
+    const list = into.get(key);
+    if (list) {
+      list.push(value);
+    } else {
+      into.set(key, [value]);
+    }
+  };
+  // what a pattern takes a name from is a member of what it is matched against
+  const read = (object: Node, name: string): Node =>
+    ({
+      computed: false,
+      object,
+      property: { name, type: 'Identifier' },
+      type: 'MemberExpression',
+    }) as unknown as Node;
   const bind = (id: Node | null | undefined, value: Node | null | undefined): void => {
-    if (id?.type === 'Identifier' && value) {
-      bound.set(id.name, [...(bound.get(id.name) ?? []), value]);
+    if (!id || !value) {
+      return;
+    }
+    if (id.type === 'Identifier') {
+      add(names, id.name, value);
+    } else if (id.type === 'AssignmentPattern') {
+      bind(id.left, value);
+    } else if (id.type === 'ObjectPattern') {
+      for (const property of id.properties) {
+        const key = property.type === 'Property' ? propertyKey(property as never) : undefined;
+        if (property.type === 'Property' && key !== undefined) {
+          bind(property.value as Node, read(value, key));
+        }
+      }
+    } else if (id.type === 'ArrayPattern') {
+      id.elements.forEach((element, i) => bind(element as Node | null, read(value, String(i))));
+    } else if (id.type === 'MemberExpression' && id.object.type === 'Identifier') {
+      const name = memberName(id);
+      if (name !== undefined) {
+        add(members, `${id.object.name}.${name}`, value);
+      }
     }
   };
   walk(parsed.program, (node) => {
@@ -960,7 +1067,7 @@ function leadsOnlyTo(
 
     switch (node.type) {
       case 'Identifier':
-        pending.push(...(bound.get(node.name) ?? []));
+        pending.push(...(names.get(node.name) ?? []));
         break;
       case 'ObjectExpression':
         for (const member of node.properties) {
@@ -1006,12 +1113,14 @@ function leadsOnlyTo(
       case 'AssignmentExpression':
         pending.push(node.right);
         break;
-      case 'MemberExpression':
+      case 'MemberExpression': {
         pending.push(node.object);
-        if (!node.computed && node.property.type === 'Identifier') {
-          pending.push(...membersNamed(node.object, node.property.name, bound));
+        const name = memberName(node);
+        if (name !== undefined) {
+          pending.push(...membersNamed(node.object, name, bound));
         }
         break;
+      }
       case 'SpreadElement':
       case 'AwaitExpression':
         pending.push(node.argument);
@@ -1392,12 +1501,23 @@ export function heldCommand(
 ): { readonly bare: boolean; readonly value: Expression } {
   const names: string[] = [];
   let node = unwrapShallow(value);
+  if (isNothing(node)) {
+    return { bare: true, value };
+  }
   while (node.type === 'Identifier') {
     const declarator = constDeclarator(parsed, node.name);
     // one declared after it is used cannot be read there, which also ends a
     // literal that names itself
     if (!declarator?.init || declarator.end > node.start) {
-      return { bare: false, value };
+      // a `const` of a function, or one declared below the function that uses
+      // it, is not followed, though it may still visibly have none
+      const found = declaratorAnywhere(parsed, node.name)?.init;
+      const bare =
+        found !== undefined &&
+        found !== null &&
+        !mayWriteTo(parsed, node.name) &&
+        declaresNoCommands(parsed, found);
+      return { bare, value };
     }
     names.push(node.name);
     node = unwrapShallow(declarator.init);
@@ -1411,7 +1531,8 @@ export function heldCommand(
   if (
     names.length &&
     node.type === 'CallExpression' &&
-    calleeName(node.callee, importBindings(parsed, RUNTIME, 'command')) === undefined
+    calleeName(node.callee, importBindings(parsed, RUNTIME, 'command')) === undefined &&
+    !isFreeze(node.callee)
   ) {
     return { bare: false, value };
   }
