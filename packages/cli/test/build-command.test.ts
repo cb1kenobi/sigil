@@ -1085,6 +1085,66 @@ export default { commands };\n`,
     expect(process.exitCode).toBeFalsy();
   }, 60_000);
 
+  it('should not let a key a condition brings hide the one it may not replace (SIG-1529)', async () => {
+    // only the last value of a key was checked, so a branch that only sometimes
+    // applies hid a path the app still reads
+    const up = '{ up: { run() {} } }';
+    const app = moduleApp('sigil-build-command-conditional-keys-', {
+      'index.ts': tree,
+      'commands/ternary.js': `export default { commands: { ...(process.env.DEV ? { up: '../x.js' } : ${up}) } };\n`,
+      'commands/after.js': `export default { commands: { up: '../x.js', ...(process.env.DEV ? ${up} : {}) } };\n`,
+      'commands/anded.js': `export default { commands: { up: '../x.js', ...(process.env.DEV && ${up}) } };\n`,
+      'commands/fallback.js': `export default { commands: { up: '../x.js', ...(process.env.DEV ?? ${up}) } };\n`,
+      'commands/held.js': `const extra = process.env.DEV ? ${up} : {};
+export default { commands: { up: '../x.js', ...extra } };\n`,
+      'commands/nested.js': `export default {
+  commands: { up: '../x.js', ...(process.env.A ? { ...(process.env.B ? ${up} : {}) } : {}) },
+};\n`,
+      'commands/inside.js': `const more = { ...(process.env.DEV ? ${up} : {}) };
+export default { commands: { up: '../x.js', ...more } };\n`,
+      'commands/whole.js': `export default {
+  commands: process.env.A ? { up: '../x.js', ...(process.env.B ? ${up} : {}) } : {},
+};\n`,
+    });
+
+    const { err } = await sigil('check', app);
+    for (const file of [
+      'ternary',
+      'after',
+      'anded',
+      'fallback',
+      'held',
+      'nested',
+      'inside',
+      'whole',
+    ]) {
+      expect(err).toMatch(new RegExp(`${file}\\.js:\\d+:\\d+: error: .*which is relative`));
+    }
+  }, 60_000);
+
+  it('should let a key that is always there replace the one before it (SIG-1529)', async () => {
+    const up = '{ up: { run() {} } }';
+    const app = moduleApp('sigil-build-command-replaced-keys-', {
+      'index.ts': tree,
+      'commands/spread.js': `export default { commands: { up: '../x.js', up2: { run() {} }, ...${up} } };\n`,
+      'commands/later.js': `export default {
+  commands: { ...(process.env.DEV ? { up: '../x.js' } : {}), up: { run() {} } },
+};\n`,
+      'commands/const.js': `const more = ${up};
+export default { commands: { up: '../x.js', ...more } };\n`,
+      'commands/branch.js': `export default {
+  commands: process.env.DEV ? { up: '../x.js', ...${up} } : {},
+};\n`,
+      'commands/spreadlater.js': `export default {
+  commands: { ...(process.env.DEV ? { up: '../x.js' } : {}), ...${up} },
+};\n`,
+    });
+
+    const { err } = await sigil('check', app);
+    expect(err).not.toContain('error:');
+    expect(err).not.toContain('warning');
+  }, 60_000);
+
   it('should read each condition once, and no branch that is never taken (SIG-1529)', async () => {
     // two names in both branches doubled the reading at every level
     const chain = Array.from(
