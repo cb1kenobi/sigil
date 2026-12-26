@@ -105,6 +105,12 @@ export function gridSize(input: Shootable): { height: number; width: number } {
   if (width * height > MAX_CELLS || width > MAX_SIDE || height > MAX_SIDE) {
     throw new RangeError(`A grid of ${width}x${height} cells is too large to screenshot`);
   }
+  // PNG has no zero-sized image, and the two formats answer alike
+  if (width === 0 || height === 0) {
+    throw new RangeError(
+      `The canvas is empty: a grid of ${width}x${height} cells has nothing to draw`
+    );
+  }
   return { height, width };
 }
 
