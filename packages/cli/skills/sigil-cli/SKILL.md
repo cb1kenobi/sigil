@@ -221,6 +221,11 @@ These are the runtime's routing rules (its skill explains them); this is what
   `npm install @ttylabs/sigil@<version>` prints `Removing peerDependencies.@ttylabs/sigil in
   favor of dependencies.@ttylabs/sigil` and deletes the range `sigil new` wrote. The fix is
   the line it gives, `"peerDependencies": { "@ttylabs/sigil": "^<installed version>" }`.
+- **Error:** a relative path in a command module's `commands`, which a built
+  app has no file for. **Warning:** one the module computes, which the build
+  cannot read. Declare the command with a `load`, or make it a directory.
+- **Error:** `passthrough` beside `commands`, whether both are in one place or
+  one is in a command module and the other in the schema that names it.
 - A module whose name starts with `_` (`_util.ts`) is not a command, which is
   how to keep a helper inside `src/commands/`.
 

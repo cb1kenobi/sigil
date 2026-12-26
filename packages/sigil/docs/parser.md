@@ -706,6 +706,7 @@ A built app has no file for a command module either, so `sigil build` and
 `sigil check` refuse a relative path in one's `commands`. In an app you build,
 declare the command with a `load` that imports its module, or make the command a
 directory, with that module as its `index`, so that its subcommands are walked.
+A path the module computes cannot be read, so it is a warning.
 
 Only the placeholder sees the name string, so the aliases and help label parsed
 from it are carried onto the loaded command, and they are the only ones help
