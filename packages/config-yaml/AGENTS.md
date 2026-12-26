@@ -310,10 +310,10 @@ reimplemented.
   does a delete the merge gives nothing for. Merging is shallow, so only the map
   holding the removed key is asked: below an own `n`, the merged `n` is already
   shadowed. A source is a map, an alias to one or a list of those, followed
-  through its own merges, and only for the key an edit asks about. Listing every
+  through its own merges, and only for a map an edit asks about, once. Listing every
   source's keys with `toJS()` had a save of 2,000 merged anchors take 3.5 s
   against 0.15 s without it: `Alias.resolve()` searches the whole document, so
-  what an alias names comes from `aliasTargets()`, the one pass the reader
+  what an alias names comes from `aliasTargets()`, the function the reader
   takes it from too.
 
 - **A fence is looked up by its segments, never by the dotted spelling

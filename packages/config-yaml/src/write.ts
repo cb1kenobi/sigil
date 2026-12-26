@@ -178,14 +178,15 @@ interface Merge {
  * Looks up which merge key of a map gives a key. A merge key's value is a map,
  * an alias to one, or a sequence of those, each with whatever it merges itself.
  *
- * A key is looked for only when an edit asks, and each map's own keys are read
- * once. Listing what every merge gives would search the document for each alias
- * and list a chain of merges again for each of its links.
+ * A map's merges are listed only when an edit asks about it, and once. Listing
+ * every map's up front would read sources no edit needs, and `toJS()` or
+ * `Alias.resolve()` would search the document for each alias.
  *
  * @param doc - The parsed document.
- * @returns The lookup, which takes a map's merge keys and the key.
+ * @returns The lookup, which takes a map's merge keys and lists the keys they
+ * give, each with the line of the first that gives it.
  */
-function mergeLookup(doc: Document): (merges: Merge[], name: string) => number | undefined {
+function mergeLookup(doc: Document): (merges: Merge[]) => ReadonlyMap<string, number> {
   let targets: ReadonlyMap<unknown, Node> | undefined;
   const contents = new Map<YAMLMap, { own: Set<string>; merges: unknown[] }>();
 
@@ -217,12 +218,12 @@ function mergeLookup(doc: Document): (merges: Merge[], name: string) => number |
     }
   };
 
-  return (merges, name) => {
-    // a map searched for one merge key holds nothing for a later one either
+  return (merges) => {
+    const given = new Map<string, number>();
+    // a map read for one merge key gives a later one nothing new
     const seen = new Set<YAMLMap>();
 
     for (const { line, value } of merges) {
-      // a list rather than recursion, since a chain of merges can be long
       const maps: YAMLMap[] = [];
       push(maps, value);
       for (let map = maps.pop(); map; map = maps.pop()) {
@@ -231,8 +232,10 @@ function mergeLookup(doc: Document): (merges: Merge[], name: string) => number |
         }
         seen.add(map);
         const { own, merges: more } = contentsOf(map);
-        if (own.has(name)) {
-          return line;
+        for (const name of own) {
+          if (!given.has(name)) {
+            given.set(name, line);
+          }
         }
         for (const it of more) {
           push(maps, it);
@@ -240,7 +243,7 @@ function mergeLookup(doc: Document): (merges: Merge[], name: string) => number |
       }
     }
 
-    return undefined;
+    return given;
   };
 }
 
@@ -366,10 +369,11 @@ export function fencesOf(doc: Document, read: ReadShape): Fences {
       }
 
       if (merges.length) {
+        let given: ReadonlyMap<string, number> | undefined;
         merged.set(keyOf(at), {
           line: merges.at(-1)!.line,
           own,
-          givenOn: (name) => givenBy(merges, name),
+          givenOn: (name) => (given ??= givenBy(merges)).get(name),
         });
       }
 

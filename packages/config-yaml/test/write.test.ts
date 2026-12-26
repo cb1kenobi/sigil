@@ -1095,6 +1095,14 @@ describe('a save searched the document once for each merge (SIG-1492)', () => {
     expect(yaml(path).readSync().value).toMatchObject({ e: { q: 1 } });
   });
 
+  it('should name the merge key that gives the key, of two', () => {
+    const path = file('a: &a {q: 1}\nb: &b {p: 1}\nc:\n  <<: *a\n  <<: *b\n  p: 2\n');
+    const value = structuredClone(yaml(path).readSync().value) as Record<string, any>;
+    delete value.c.p;
+
+    expect(() => yaml(path).writeSync(value)).toThrow(/comes from the merge key on line 5/);
+  });
+
   it('should save a file of many merges without a search for each', () => {
     let body = 'a: 1\n';
     for (let i = 0; i < 50; i++) {
