@@ -1391,6 +1391,42 @@ makes it testable with a fixture directory and no bundler at all.
   two groups and the getter's build test, and emptying `writtenKeys()` fails
   all of the third.
 
+  **What a `commands` map holds is no schema, and an export says which of two is
+  (SIG-1537).** A const map spread into the schema, `const more = { x: { commands:
+  [...] } }`, spells no `commands` itself, so the walk went into it and claimed
+  `x`: two schemas, a warning, and an app built with no commands and exit 0.
+  `commandParts()` in `bindings.ts` follows every `commands` value through
+  literals, lists and the module's consts, and `schemasWith()` claims none of
+  what it reaches, for every key, so the catalog and `features` readers agree. A
+  literal the module exports or hands `main()` is never left out where the build
+  recognises the export, nor is one a default-exported call is handed, and a
+  name bound more than once is not followed. Where more than one is left,
+  `soleSchemaWith()` takes the literal behind the named export `findSchema()`
+  followed there, and otherwise the one among `exportedLiterals()` when that is
+  exactly one, the default where there is a default export. So what this file
+  says elsewhere of two literals holds only where an export does not choose, and
+  two exported literals are still two. Where it cannot choose, the command tree
+  is an **error** (it was a warning, which built an app with no commands); the catalogs still warn. The literal behind the export the app runs, through
+  names that name one another, is never left out, however a map names it. It is
+  chosen only where every name on the way is a `const` that `onlyRead()` finds
+  nothing but reads of: `onlySpread()`'s closed list of occurrences, widened by
+  exporting, `main()`, `console`, `JSON.stringify()`, `Object`'s `freeze`,
+  `hasOwn` and `keys` (`entries` and `values` hand out what it holds),
+  comparing, a member or destructured key other than `commands`, `features` and
+  `locales`, another `const` name held to the same, and an entry of a `commands`
+  map or list. Anything else is the error, since a list of the ways to write was
+  tried (`mayWriteTo()`) and missed `t = s`, `new Patch(s)`, `s` in an array and a
+  method writing `this`. An accessor or a method of `key` on a literal so chosen
+  is claimed, as on a default export. `commandParts()` follows only a `const`
+  that `mayWriteTo()` finds nothing writing to. Two writes are left as limits: a
+  getter or `toJSON` that rewrites the schema, and one through a spread copy's
+  nested map (`const t = { ...s }; delete t.commands.one`). So is one through a
+  `commands` map or list the const was put in (`box.commands.s.commands = x`).
+  And
+  where that literal visibly declares no `key` and two others do, the app
+  declares none rather than two. The catalog check keeps the files of the literals it
+  did not choose, for the clean guard.
+
   **Two schemas mean neither for the catalogs as for the commands, and a getter of
   `commands` is followed as far as the runtime reads it without guessing (SIG-737,
   SIG-738).** Follow-ups of the entry above, from its review.
@@ -1982,7 +2018,8 @@ makes it testable with a fixture directory and no bundler at all.
   command may hold `commands` of its own, so everything nested inside one is a
   subcommand the walk reaches anyway. More than one _outermost_ schema in a
   module is an ambiguity this cannot resolve, and choosing by source order would
-  be choosing by accident, so it says so and asks for `--commands`.
+  be choosing by accident, so it fails and asks for `--commands`
+  (SIG-1537: unless the module exports one of them).
 - **...and a schema with no `commands` but a `run` is a single-command app,
   which the build refused outright.** `no "commands" found in this module` is the
   right answer for an app that forgot them and the wrong one for an app that has

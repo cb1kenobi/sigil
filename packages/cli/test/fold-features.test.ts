@@ -678,7 +678,7 @@ export default {
       ],
       [
         'two schemas that declare features',
-        `const a = { features: { x: {} }, commands: {} };\nexport default { features: { y: {} }, commands: { a } };`,
+        `export const schema = { features: { x: {} } };\nexport default { features: { y: {} } };`,
         'found 2 schemas in this module that declare `features`',
         2,
         16,

@@ -43,7 +43,7 @@ import {
   replacerPhrase,
 } from './literals.ts';
 import { MODULE_RE, type ParsedModule, parseModule, position } from './parse-module.ts';
-import { schemaModule } from './schema-module.ts';
+import { findSchema } from './schema-module.ts';
 import { walk } from './walk.ts';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { type Catalog, templateKey } from '@ttylabs/sigil/i18n';
@@ -385,14 +385,15 @@ export interface AppCatalogs {
 export function readAppCatalogs(app: DiscoveredApp): AppCatalogs {
   // the module the schema is written in, which is the entry unless the entry
   // imports it: the loaders' specifiers are relative to it, and so are positions
-  const schemaFile = schemaModule(app.entry);
+  const followed = findSchema(app.entry);
+  const schemaFile = followed.file;
   const parsed = parseModule(schemaFile, readFileSync(schemaFile, 'utf-8'));
   const diagnostics: Diagnostic[] = [];
   const catalogs: FoundCatalog[] = [];
   const files: string[] = [];
   const file = displayPath(schemaFile);
 
-  const { schema, schemas } = soleSchemaWith(parsed, 'locales');
+  const { schema, schemas } = soleSchemaWith(parsed, 'locales', followed);
 
   if (!schemas.length) {
     return { catalogs, declared: false, diagnostics, files };
@@ -422,6 +423,13 @@ export function readAppCatalogs(app: DiscoveredApp): AppCatalogs {
     }
 
     return { catalogs, declared: true, diagnostics, files: [...new Set(files)] };
+  }
+
+  // the other literals' files are kept for the clean guard all the same, since
+  // the bundle holds their `import()`s as well
+  for (const other of schemas.filter((each) => each !== schema)) {
+    const unrun = lastPlain(other, 'locales', resolver);
+    files.push(...loaderFiles(unrun && objectLiteral(unrun.value), dirname(schemaFile)));
   }
 
   const own = lastPlain(schema, 'locales', resolver);

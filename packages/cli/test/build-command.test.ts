@@ -789,6 +789,297 @@ log(JSON.stringify(all));\n`
     120_000
   );
 
+  it.each([
+    ['written beside another', 'const more = { x: { commands: ["./two.js"] } };'],
+    [
+      'of a command named "commands"',
+      'const more = { x: { commands: { commands: { commands: ["./two.js"] } } } };',
+    ],
+  ])(
+    'should build a shared map %s, whose command has commands of its own',
+    async (_where, shared) => {
+      // SIG-1537: the command was taken for a second schema, and the app was built
+      // with no commands and exit 0
+      const app = moduleApp('sigil-build-command-shared-map-', {
+        'index.ts': `${shared}
+export default {
+  name: 'index-commands',
+  baseDir: import.meta.dirname,
+  commands: { one: './one.js', ...more },
+};\n`,
+        'one.js': says('one'),
+        'two.js': says('two'),
+      });
+
+      await bothRun(app, [
+        [['one'], 'one\n'],
+        [
+          shared.includes('commands: { commands') ? ['x', 'commands', 'two'] : ['x', 'two'],
+          'two\n',
+        ],
+      ]);
+      const { err } = await sigil('check', app);
+      expect(err).not.toContain('schemas in this module');
+      expect(process.exitCode).toBeFalsy();
+    },
+    60_000
+  );
+
+  it.each(['build', 'check'])(
+    'should fail a %s of two schemas it cannot choose between',
+    async (command) => {
+      const app = moduleApp('sigil-build-command-two-schemas-', {
+        'index.ts': `export const schema = { commands: { one: './one.js' } };
+export default { name: 'index-commands', baseDir: import.meta.dirname, commands: { one: './one.js' } };\n`,
+        'one.js': says('one'),
+      });
+
+      const { err } = await sigil(command, app, ...(command === 'build' ? ['--out', out] : []));
+
+      expect(err).toContain('error: found 2 schemas in this module');
+      expect(process.exitCode).toBe(1);
+      expect(existsSync(join(out, 'index-commands.mjs'))).toBe(false);
+    },
+    60_000
+  );
+
+  const app1537 = `name: 'index-commands', baseDir: import.meta.dirname`;
+
+  /** What the app does from source when it is run with `argv`. */
+  function fromSource(app: string, argv: string): string {
+    writeFileSync(
+      join(app, 'dev.js'),
+      `import { main } from '@ttylabs/sigil';
+import schema from './src/index.ts';
+await main({ schema, argv: process.argv.slice(2) });\n`
+    );
+    return spawnSync(process.execPath, ['dev.js', argv], { cwd: app, encoding: 'utf-8' }).stdout;
+  }
+
+  it.each([
+    [
+      'a let given another object',
+      `let s = { ${app1537}, commands: { one: './one.js' } };
+s = { ${app1537}, commands: { two: './two.js' } };
+export default s;`,
+    ],
+    [
+      'a let assigned under a condition',
+      `let s = { ${app1537}, commands: { one: './one.js' } };
+if (!process.env.SIGIL_TEST_NEVER) { s = { ${app1537}, commands: { two: './two.js' } }; }
+export default s;`,
+    ],
+    [
+      'a var assigned under a condition',
+      `var s = { ${app1537}, commands: { one: './one.js' } };
+if (!process.env.SIGIL_TEST_NEVER) s = { ${app1537}, commands: { two: './two.js' } };
+export default s;`,
+    ],
+    [
+      'a let spread into itself',
+      `let s = { ${app1537}, commands: { one: './one.js' } };
+s = { ...s, commands: { two: './two.js' } };
+export default s;`,
+    ],
+    [
+      'an exported let under the default name',
+      `export let app = { ${app1537}, commands: { one: './one.js' } };
+app = { ${app1537}, commands: { two: './two.js' } };
+export { app as default };`,
+    ],
+    [
+      'a const that Object.assign writes to',
+      `const s = { ${app1537}, commands: { one: './one.js' } };
+Object.assign(s, { commands: { two: './two.js' } });
+export default s;`,
+    ],
+  ])(
+    'should not choose the first object of %s (SIG-1537)',
+    async (_what, source) => {
+      const app = moduleApp('sigil-build-command-replaced-', {
+        'index.ts': `${source}\n`,
+        'one.js': says('one'),
+        'two.js': says('two'),
+      });
+
+      expect(fromSource(app, 'two')).toBe('two\n');
+      const { err } = await sigil('build', app, '--out', out);
+
+      expect(err).toContain('error: found 2 schemas in this module');
+      expect(existsSync(join(out, 'index-commands.mjs'))).toBe(false);
+    },
+    60_000
+  );
+
+  // a second literal with the key, so that the export has to choose between two
+  const menu = "const menu = { title: 'File', commands: [{ label: 'a' }] };";
+
+  it.each([
+    [
+      'exported as schema too',
+      `const s = { ${app1537}, commands: { one: './one.js' } };
+export default s;
+export const schema = s;`,
+    ],
+    [
+      'destructured',
+      `const s = { ${app1537}, commands: { one: './one.js' } };
+export default s;
+const { name } = s;`,
+    ],
+    [
+      'logged',
+      `const s = { ${app1537}, commands: { one: './one.js' } };
+export default s;
+if (process.env.SIGIL_TEST_NEVER) console.log(s, JSON.stringify(s), Object.keys(s.commands));`,
+    ],
+    [
+      'exported under its own name too',
+      `export const s = { ${app1537}, commands: { one: './one.js' } };
+export default s;`,
+    ],
+    [
+      'handed to main()',
+      `import { main } from '@ttylabs/sigil';
+const s = { ${app1537}, commands: { one: './one.js' } };
+export default s;
+if (process.env.SIGIL_TEST_NEVER) await main(s);`,
+    ],
+    [
+      'handed to main() as a property',
+      `import { main } from '@ttylabs/sigil';
+const s = { ${app1537}, commands: { one: './one.js' } };
+export default s;
+if (process.env.SIGIL_TEST_NEVER) await main({ schema: s });`,
+    ],
+    [
+      'named by another and handed to a call',
+      `const s = { ${app1537}, commands: { one: './one.js' } };
+const t = s;
+const define = (a) => a;
+export default define(t);`,
+    ],
+  ])(
+    'should still choose a const that is %s (SIG-1537)',
+    async (_what, source) => {
+      const app = moduleApp('sigil-build-command-read-const-', {
+        'index.ts': `${menu}\n${source}\n`,
+        'one.js': says('one'),
+      });
+
+      await bothRun(app, [[['one'], 'one\n']]);
+    },
+    60_000
+  );
+
+  it.each([
+    [
+      'given another name by assignment',
+      `const s = { ${app1537}, commands: { one: './one.js' } };
+export default s;
+let t;
+t = s;
+Object.assign(t, patch);`,
+    ],
+    [
+      'picked by a conditional',
+      `const s = { ${app1537}, commands: { one: './one.js' } };
+export default s;
+Object.assign(process.env.SIGIL_TEST_NEVER ? {} : s, patch);`,
+    ],
+    [
+      'put in a container',
+      `const s = { ${app1537}, commands: { one: './one.js' } };
+export default s;
+const box = { s };
+Object.assign(box.s, patch);`,
+    ],
+    [
+      'looped over',
+      `const s = { ${app1537}, commands: { one: './one.js' } };
+export default s;
+for (const each of [s]) Object.assign(each, patch);`,
+    ],
+    [
+      'handed to a constructor',
+      `class Patch { constructor(a) { Object.assign(a, patch); } }
+const s = { ${app1537}, commands: { one: './one.js' } };
+export default s;
+new Patch(s);`,
+    ],
+    [
+      'the this of a method it calls',
+      `const s = { ${app1537}, commands: { one: './one.js' }, use(o) { Object.assign(this, o); } };
+export default s;
+s.use(patch);`,
+    ],
+    [
+      'read for its map, which is then written',
+      `const s = { ${app1537}, commands: { one: './one.js' } };
+export default s;
+const map = s.commands;
+delete map.one;
+map.two = './two.js';`,
+    ],
+    [
+      'the this of a method called through a parenthesized optional chain',
+      `const s = { ${app1537}, commands: { one: './one.js' }, use() { Object.assign(this, patch); } };
+export default s;
+(s?.use)();`,
+    ],
+    [
+      'written through what Object.values hands out',
+      `const s = { ${app1537}, commands: { one: './one.js' } };
+export default s;
+for (const v of Object.values(s)) if (v?.one) Object.assign(v, patch.commands);`,
+    ],
+    [
+      'written through what Object.entries hands out',
+      `const s = { ${app1537}, commands: { one: './one.js' } };
+export default s;
+for (const [, v] of Object.entries(s)) if (v?.one) Object.assign(v, patch.commands);`,
+    ],
+  ])(
+    'should not choose a const that is %s (SIG-1537)',
+    async (_what, source) => {
+      const app = moduleApp('sigil-build-command-written-const-', {
+        'index.ts': `${menu}\nconst patch = { commands: { two: './two.js' } };\n${source}\n`,
+        'one.js': says('one'),
+        'two.js': says('two'),
+      });
+
+      expect(fromSource(app, 'two')).toBe('two\n');
+      const { err } = await sigil('build', app, '--out', out);
+
+      expect(err).toContain('schemas in this module; the exported schema is not taken');
+      expect(existsSync(join(out, 'index-commands.mjs'))).toBe(false);
+    },
+    60_000
+  );
+
+  it.each([
+    ['a getter', `get commands() { return { one: './one.js' }; }`],
+    ['a method', `commands() { return { one: './one.js' }; }`],
+  ])(
+    'should fail %s of commands on the named export the entry makes its default (SIG-1537)',
+    async (_what, member) => {
+      const app = moduleApp('sigil-build-command-named-getter-', {
+        'index.ts': `export { app as default } from './app.ts';\n`,
+        'app.ts': `export const h1 = { commands: { two: './two.js' } };
+export const h2 = { commands: { two: './two.js' } };
+export const app = { ${app1537}, ${member}, run() {} };\n`,
+        'one.js': says('one'),
+        'two.js': says('two'),
+      });
+
+      const { err } = await sigil('build', app, '--out', out);
+
+      expect(err).toContain('"commands" is an accessor or a method');
+      expect(existsSync(join(out, 'index-commands.mjs'))).toBe(false);
+    },
+    60_000
+  );
+
   it('should only warn of a list that writes a name twice with the earlier behind a feature', async () => {
     // SIG-1532: the later one wins whether the feature is on or off
     const app = moduleApp('sigil-build-command-list-gated-first-', {

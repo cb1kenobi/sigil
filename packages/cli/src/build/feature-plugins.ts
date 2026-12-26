@@ -33,6 +33,7 @@ import type { Diagnostic } from './diagnostic.ts';
 import { foldDeclarations, DECLARATIONS_RE } from './fold-declarations.ts';
 import { foldReads, READS_RE } from './fold-reads.ts';
 import { MODULE_RE } from './parse-module.ts';
+import type { FoundSchema } from './schema-module.ts';
 import { originalPosition } from './source-map.ts';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
 import type { Plugin } from 'rolldown';
@@ -48,6 +49,8 @@ export interface FeaturePluginsOptions {
   readonly own: (id: string) => boolean;
   /** The app's schema module, which is where the `features` block is deleted from. */
   readonly schema: string;
+  /** What `findSchema()` answered, which says which export of it is the schema. */
+  readonly followed?: FoundSchema;
   /** Each settled name and whether it is on. */
   readonly settled: ReadonlyMap<string, boolean>;
 }
@@ -114,7 +117,7 @@ function traced(context: unknown, found: readonly Diagnostic[]): Diagnostic[] {
  * @returns The plugins, and the way to ask what they found.
  */
 export function featurePlugins(options: FeaturePluginsOptions): FeaturePlugins {
-  const { own, schema, settled } = options;
+  const { followed, own, schema, settled } = options;
   const failures: Diagnostic[] = [];
   const removed = new Set<string>();
 
@@ -137,7 +140,7 @@ export function featurePlugins(options: FeaturePluginsOptions): FeaturePlugins {
             return null;
           }
 
-          const result = foldDeclarations(id, code, settled);
+          const result = foldDeclarations(id, code, settled, id === schema ? followed : undefined);
           if (!result) {
             return null;
           }
