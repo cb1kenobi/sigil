@@ -1676,14 +1676,16 @@ export default {
         expect(unbaked(diagnostics).sort()).toEqual(['options', 'run']);
       });
 
-      it('should report commands written to the const, which the build never reads from a write', async () => {
+      it('should fail on commands written to the const, which the build never reads from a write', async () => {
         const diagnostics = await read(
           placeholder(
             `const shared = { hidden: true };\nshared.commands = { sub: './commands/a.js' };`
           )
         );
 
-        expect(unbaked(diagnostics)).toEqual(['commands']);
+        expect(diagnostics.filter((d) => d.severity === 'error').map((d) => d.message)).toEqual([
+          'the "x" command takes "commands" from a spread the build cannot read, so a built app would not have its subcommands; write "commands" in the command, after the spread',
+        ]);
       });
 
       it('should say nothing more for a computed write, which may be any key, than for any spread it cannot read', async () => {
@@ -2741,13 +2743,14 @@ export default { baseDir: import.meta.dirname, commands: { stale: './commands/a.
       });
     });
 
-    it('read what a base spread inside a placeholder holds as a base, and warned of the commands it cannot read', async () => {
+    it('read what a base spread inside a placeholder holds as a base, and refused the commands it cannot read', async () => {
       // SIG-725, SIG-728. A schema module holding a `const` with `commands` in it
       // could not be built, so the refusal was asserted on the guard and not through
       // a read: the const is a part of the schema that spreads it, and what it
       // carries -- a shared `commands` -- is not a thing the build reads. It was
       // refused for a `name`, a `path` and a `load` it does not hold until SIG-731,
-      // and is a warning about the commands alone now
+      // and was a warning about the commands alone until SIG-1536: the source shows
+      // them, and the built app lacked them
       const source = `const base = { commands: { sub: './commands/a.js' } };
 export default {
   baseDir: import.meta.dirname,
@@ -2763,14 +2766,12 @@ export default {
         expect(list.map((each) => each.name)).toEqual(['x']);
         // the const holds no `name`, `path` or `load`, so nothing about the command
         // is unknown but what it carries beside them (SIG-731): it is read, and the
-        // `commands` the build cannot see are warned about, as for any spread
-        expect(errors).toEqual([]);
-        expect(at(list, 'x').module?.split(/[\\/]/).at(-1)).toBe('a.js');
-        expect(diagnostics.map((d) => d.message)).toEqual([
-          expect.stringContaining(
-            'the "x" command spreads another object, which may carry a "commands" this cannot see'
-          ),
+        // `commands` are the one error
+        expect(errors).toEqual([
+          'the "x" command takes "commands" from a spread the build cannot read, so a built app would not have its subcommands; write "commands" in the command, after the spread',
         ]);
+        expect(diagnostics).toHaveLength(1);
+        expect(at(list, 'x').module?.split(/[\\/]/).at(-1)).toBe('a.js');
         expect(at(list, 'x').commands).toEqual([]);
       });
     });

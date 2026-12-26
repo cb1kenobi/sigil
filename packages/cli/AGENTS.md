@@ -605,8 +605,13 @@ makes it testable with a fixture directory and no bundler at all.
   nested list is `readList()`'s, and any other nested `commands` that is not
   written `undefined` is an error (`readNested()`). A nested path to a
   directory is one of those: the runtime reads it and this pass does not. A
-  command **object** that spreads something unreadable is still only warned
-  about (SIG-726), since a mixin that carries no `commands` is the usual one,
+  command **object** that spreads a const the build gave up on, whose literal
+  holds `commands` or that is assigned one, is an error too unless `commands` is
+  written after the spread (`unreadCommands()`): the source shows what the built
+  app would lack. It was SIG-731's warning. The const is not read instead,
+  since it is given up on because a copy can change what it shares (SIG-725). A
+  spread that is opaque and only **may** carry them is still only warned about
+  (SIG-726, SIG-731), since a mixin that carries no `commands` is the usual one,
   and so is a computed key in a map.
 
 - **A relative path in a command module's `commands` is refused (SIG-1488,
@@ -1253,8 +1258,8 @@ makes it testable with a fixture directory and no bundler at all.
     "path"", and a const that holds a `name` array beside `path` is "its "name" or
     "path"". `commands-held` gained a `name` so that it stays the refusal it was
     written to drive through a build: a const holding only `commands` is no
-    carrier of the three, and builds with the warning for the `commands` it cannot
-    see, which is the divergence that is real.
+    carrier of the three, and built with the warning for the `commands` it cannot
+    see, which is the divergence that was real and is an error since SIG-1536.
     **What the refusal used to report and no longer can** (review): it was the
     only thing that said what else the const holds, since `warnUnbaked()` reads
     what `flatten()` resolves and a const `sealedObject()` gives up on is not

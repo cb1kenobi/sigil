@@ -1147,6 +1147,53 @@ function readInline(
 }
 
 /**
+ * The spread a command takes `commands` from that the build cannot read though
+ * the source shows it: a const of this module that `flatten()` gave up on, whose
+ * literal holds a `commands` or that is assigned one. One written after it wins,
+ * and a spread that only may carry one is not this (SIG-731).
+ *
+ * @param object - The command literal.
+ * @param parsed - The module.
+ * @returns The spread, or `undefined` where there is none.
+ */
+function unreadCommands(
+  object: ObjectExpression,
+  parsed: ParsedModule
+): ObjectExpression['properties'][number] | undefined {
+  const members = flatten(object, sealedResolver(parsed));
+  for (let index = members.length - 1; index >= 0; index--) {
+    const member = members[index]!;
+    if (member.type !== 'SpreadElement') {
+      if (propertyKey(member) === 'commands') {
+        return undefined;
+      }
+      continue;
+    }
+
+    const operand = unwrapShallow(member.argument);
+    if (operand.type !== 'Identifier') {
+      continue;
+    }
+    const literal = visibleLiteral(parsed, operand.name);
+    if (!literal) {
+      continue;
+    }
+    const held = flatten(literal).findLast(
+      (property): property is Property =>
+        property.type !== 'SpreadElement' && propertyKey(property) === 'commands'
+    );
+    if (
+      (held && !writtenUndefined(held.value as Expression)) ||
+      writtenKeys(parsed, operand.name)?.has('commands')
+    ) {
+      return member;
+    }
+  }
+
+  return undefined;
+}
+
+/**
  * Reads the subcommands a command of the schema declares: an object literal or a
  * list, read as the schema's own are. Anything else that declares something is
  * an error, since the built app would not have them (SIG-1536).
@@ -1283,19 +1330,31 @@ function readCommand(
   // read as the other keys are, through `flatten()`: a spread may carry the
   // subcommands, or replace the ones written, and a built app has the tree it
   // was given and nothing else (SIG-726)
-  const nested = readSpelled(object, 'commands', {
-    consequence: 'the built app will not have its subcommands',
-    diagnostics,
-    // a spelling a later spread may replace is baked all the same: a mixin that
-    // carries no `commands` is the usual one, and dropping subcommands the app
-    // has is the worse of the two ways to be wrong
-    keepReplaced: 'the built app has the subcommands as written',
-    // one that cannot be kept is lost, with everything under it
-    replacedSeverity: 'error',
-    name: commandName(named).name,
-    parsed,
-    severity: 'warning',
-  });
+  // a const the build gave up on whose `commands` the source shows is one the
+  // app has and a built app would not, so it fails the build rather than warns
+  const unread = unreadCommands(object, parsed);
+  if (unread) {
+    diagnostics.push({
+      ...locate(parsed, unread.start),
+      message: `the "${escapeControls(commandName(named).name)}" command takes "commands" from a spread the build cannot read, so a built app would not have its subcommands; write "commands" in the command, after the spread`,
+      severity: 'error',
+    });
+  }
+  const nested = unread
+    ? undefined
+    : readSpelled(object, 'commands', {
+        consequence: 'the built app will not have its subcommands',
+        diagnostics,
+        // a spelling a later spread may replace is baked all the same: a mixin that
+        // carries no `commands` is the usual one, and dropping subcommands the app
+        // has is the worse of the two ways to be wrong
+        keepReplaced: 'the built app has the subcommands as written',
+        // one that cannot be kept is lost, with everything under it
+        replacedSeverity: 'error',
+        name: commandName(named).name,
+        parsed,
+        severity: 'warning',
+      });
   const own = placeholderFacts(object, parsed, diagnostics, named);
   const routing = placeholderRouting(object, parsed, diagnostics, named);
   const passthrough = placeholderPassthrough(object, parsed, diagnostics, named);
@@ -2743,9 +2802,8 @@ const NAME_UNREADABLE =
  *
  * What is carried is exactly what `readCommand()` reads: `desc` and `hidden`
  * (the lift), `alias`, `default` and `name` (routing), `path` and `load` (the
- * module), and `passthrough` (whether it claims argv, SIG-1003). `commands` the
- * object itself spells is never said here: `readNested()` reads it or fails the
- * build (SIG-1536).
+ * module), and `passthrough` (whether it claims argv, SIG-1003). `commands` is
+ * never said here: `readCommand()` reads it or fails the build (SIG-1536).
  *
  * Properties only, of what the literal spells (`flatten()`). A spread or a
  * computed key that is not a literal can carry anything, and is reported here for nothing -- the reads above report it only for the `desc`,
@@ -2784,49 +2842,27 @@ function warnUnbaked(
     const literal =
       operand?.type === 'Identifier' ? visibleLiteral(parsed, operand.name) : undefined;
     if (!literal || operand?.type !== 'Identifier') {
-      return [
-        {
-          at: member.start,
-          key: keyOf(member),
-          own: true,
-          written: false,
-          value: valueOf(member),
-        },
-      ];
+      return [{ at: member.start, key: keyOf(member) }];
     }
 
     const spelled = flatten(literal).map((property) => ({
       at: member.start,
       key: keyOf(property),
-      value: valueOf(property),
-      written: false,
-      own: false,
     }));
     const held = new Set(spelled.map((each) => each.key));
     const written = [...(writtenKeys(parsed, operand.name) ?? [])]
       .filter((key) => !held.has(key))
-      .map((key) => ({ at: member.start, key, value: undefined, written: true, own: false }));
+      .map((key) => ({ at: member.start, key }));
     return [...spelled, ...written];
   });
 
-  for (const { at, key, value, written, own = false } of members) {
+  for (const { at, key } of members) {
     if (key === undefined || key === '__proto__' || refused.has(key)) {
       continue;
     }
 
-    // the object's own `commands` is `readNested()`'s. A const the build gave up
-    // on may hold one, which the spread is warned about where it is a literal or
-    // a list, and here where it is neither or was written to the const
-    if (key === 'commands') {
-      if (
-        own ||
-        (!written &&
-          value !== undefined &&
-          (objectLiteral(value) || unwrapShallow(value).type === 'ArrayExpression'))
-      ) {
-        continue;
-      }
-    } else if (BAKED.has(key)) {
+    // `commands` is never one of these: it is read or it fails the build
+    if (key === 'commands' || BAKED.has(key)) {
       continue;
     }
 
@@ -2841,17 +2877,6 @@ function warnUnbaked(
 /** The key a member of a literal declares, where it declares one statically. */
 function keyOf(member: ObjectExpression['properties'][number]): string | undefined {
   return member.type === 'SpreadElement' ? undefined : propertyKey(member);
-}
-
-/**
- * What a member of a literal holds, where it is a plain property: an accessor or a
- * method holds nothing the build reads, so `commands` as one is not the object
- * literal the build bakes.
- */
-function valueOf(member: ObjectExpression['properties'][number]): Expression | undefined {
-  return member.type !== 'SpreadElement' && member.kind === 'init' && !member.method
-    ? (member.value as Expression)
-    : undefined;
 }
 
 /**

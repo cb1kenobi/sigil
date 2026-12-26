@@ -4,7 +4,7 @@
 // refuses the placeholder that spreads it rather than guessing which name it
 // carries, as the app answers `x` from source. It holds a `name` for that: a const
 // that holds none of `name`, `path` and `load` is no carrier of them (SIG-731) and
-// the placeholder builds, with a warning for the `commands` alone.
+// what is refused is the `commands` alone (SIG-1536).
 const base = { name: 'x', commands: { sub: './commands/b.js' } };
 
 export default {

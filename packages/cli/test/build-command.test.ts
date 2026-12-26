@@ -754,20 +754,61 @@ export default {
     ]);
   }, 60_000);
 
-  it('should say once that a spread const holding a list of commands is not read', async () => {
-    const app = moduleApp('sigil-build-command-const-nested-list-', {
-      'index.ts': `const base = { commands: ['./two.js'] };
+  const heldRefused =
+    'error: the "db" command takes "commands" from a spread the build cannot read';
+
+  it.each([
+    ['a list', "const shared = { commands: ['./two.js'] };", "{ desc: 'db', ...shared }"],
+    ['a map', "const shared = { commands: { two: './two.js' } };", "{ desc: 'db', ...shared }"],
+    [
+      'one written before the spread',
+      "const shared = { commands: ['./two.js'] };",
+      "{ commands: ['./one.js'], ...shared }",
+    ],
+    [
+      'one assigned to the const',
+      "const shared = { hidden: false };\nshared.commands = ['./two.js'];",
+      "{ desc: 'db', ...shared }",
+    ],
+  ])(
+    'should refuse commands a spread const visibly holds and the build cannot read: %s',
+    async (_what, before, command) => {
+      // SIG-1536: a warning, so the build succeeded and `db two` was not built
+      const app = moduleApp('sigil-build-command-const-held-', {
+        'index.ts': `${before}\nexport default { name: 'index-commands', baseDir: import.meta.dirname, commands: { db: ${command} } };\n`,
+        'one.js': says('one'),
+        'two.js': says('two'),
+      });
+
+      await bothRefuse(app, [heldRefused]);
+    },
+    60_000
+  );
+
+  it('should build where commands written after the spread win over the const', async () => {
+    const app = moduleApp('sigil-build-command-const-overridden-', {
+      'index.ts': `const shared = { commands: ['./two.js'] };
 export default {
   name: 'index-commands',
   baseDir: import.meta.dirname,
-  commands: { x: { ...base } },
+  commands: { db: { ...shared, commands: ['./one.js'] } },
 };\n`,
+      'one.js': says('one'),
       'two.js': says('two'),
     });
 
-    const { err } = await sigil('check', app);
-    expect(err).toContain('which may carry a "commands" this cannot see');
-    expect(err).not.toContain('SIG-320');
+    await bothRun(app, [[['db', 'one'], 'one\n']]);
+  }, 60_000);
+
+  it('should refuse a spread const holding a name and commands for each', async () => {
+    // SIG-728: it can be written in a schema module now that it is not read as a
+    // second schema
+    const app = join(fixtures, 'discover', 'placeholder-single');
+    const { err } = await sigil('build', app, '--entry', 'src/commands-held.js', '--out', out);
+
+    expect(err).toContain('spreads another object, which may carry its "name"');
+    expect(err).toContain('the "x" command takes "commands" from a spread the build cannot read');
+    expect(process.exitCode).toBe(1);
   }, 60_000);
 
   it('should say of a nested list what it says of the list of the schema', async () => {
@@ -2816,9 +2857,6 @@ await main({ schema, argv: process.argv.slice(1) });`;
     // SIG-725: the array the const holds is written through a copy, by a name that
     // is not the const's, and the app answers to `x` for it
     ['alias-pushed', 'x', 'spreads another object, which may carry its "path";'],
-    // SIG-728: a const holding `commands` is refused the same way, and can be
-    // written in a schema module now that it is not read as a second schema
-    ['commands-held', 'x', 'spreads another object, which may carry its "name"'],
     ['both', undefined, 'Cannot combine "load" with "path" in the "x" command'],
   ])(
     'should refuse %s, which has that one thing wrong with it, and no other',
