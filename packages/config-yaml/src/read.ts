@@ -299,6 +299,7 @@ export function assertReadable(doc: Document, read: ReadShape): void {
   }
 
   let fault: string | undefined;
+  let merge: string | undefined;
   // the anchors `visit()` has passed, in document order, each with whether it
   // is on a merge key. An alias whose source is not in here yet points
   // **forward**: YAML requires an anchor to be defined before the alias that
@@ -383,7 +384,35 @@ export function assertReadable(doc: Document, read: ReadShape): void {
     }
   };
 
+  // a merge source `toJS()` would refuse with no line: `yaml` takes a mapping,
+  // a sequence of mappings, or an alias to either. An alias to nothing yet is
+  // left to `Alias` below, which says what is wrong with it
+  const unmergeable = (node: unknown): boolean => {
+    const source = isAlias(node) ? node.resolve(doc) : node;
+    return source !== undefined && !isMap(source);
+  };
+
   visit(doc, {
+    Pair(_key, pair) {
+      const key = pair.key;
+      if (fault !== undefined || !isScalar(key) || typeof key.value !== 'symbol') {
+        return;
+      }
+      const value = isAlias(pair.value) ? pair.value.resolve(doc) : pair.value;
+      const bad = isSeq(value)
+        ? value.items.find(unmergeable)
+        : unmergeable(pair.value)
+          ? pair.value
+          : undefined;
+      if (bad === undefined) {
+        return;
+      }
+      // a value left empty has no width, and may sit on the next line, so the
+      // key is pointed at for it
+      const [from, to] = (bad as Node | null)?.range ?? [0, 0];
+      const { line, col } = read.lines.linePos(from < to ? from : key.range![0]);
+      merge = __`Failed to parse ${read.what}: ${`Merge sources must be maps or map aliases at line ${line}, column ${col}:`}`;
+    },
     Alias(_key, node, path) {
       if (fault !== undefined) {
         return;
@@ -503,6 +532,11 @@ export function assertReadable(doc: Document, read: ReadShape): void {
     },
   });
 
+  // said as the parser says a syntax error, so it is a `CLIError` as those are
+  if (fault === undefined && merge !== undefined) {
+    throw new CLIError(merge);
+  }
+
   if (fault !== undefined) {
     throw new Error(fault);
   }
@@ -581,13 +615,12 @@ function unshare(value: unknown): unknown {
  * empty and `toJS()` raises `Unresolved alias`. `assertReadable()` refuses that
  * document first, so what is left reaching this catch is a shape neither it nor
  * `doc.errors` has met -- which this used to call a tripwire for a case nobody
- * has. **Two shapes a file can hold reach it**, and both are a user's file
- * rather than a hypothetical: a merge source that is not a map (`<<: 1`, an
- * empty `<<:`, `<<: [1, 2]`) throws `Merge sources must be maps or map
- * aliases`, and one anchor aliased past `toJS()`'s own `maxAliasCount` throws
- * `Excessive alias count indicates a resource exhaustion attack`. The wrap is
- * what puts the file on each of those; neither carries a line, which is the
- * honest limit of it.
+ * has. **One shape a file can hold reaches it**, and it is a user's file rather
+ * than a hypothetical: one anchor aliased past `toJS()`'s own `maxAliasCount`
+ * throws `Excessive alias count indicates a resource exhaustion attack`. The
+ * wrap is what puts the file on it, and it carries no line, which is the honest
+ * limit of it. A merge source that is not a map threw here too, until
+ * `assertReadable()` found it first and named its line (SIG-1521).
  *
  * And it is **unshared**, for the reason above.
  *

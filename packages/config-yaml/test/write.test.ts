@@ -1078,3 +1078,33 @@ describe('a toJSON that changed its answer between the check and the write (SIG-
     expect(read(path)).toBe('a: 0\n');
   });
 });
+
+describe('a !!str << key was a merge until the first save (SIG-1522)', () => {
+  it.each([
+    ['in a block map', 'a: 1\nc:\n  !!str <<: {p: 1}\n'],
+    ['in a flow map', 'a: 1\nc: {!!str <<: {p: 1}, q: 2}\n'],
+    ['with the non-specific tag', 'a: 1\nc:\n  ! <<: {p: 1}\n'],
+    ['holding a number, which no merge takes', 'a: 1\nc:\n  !!str <<: 3\n'],
+    ['as a value', 'a: 1\nc: !!str <<\n'],
+    ['beside a real merge', 'a: 1\nb: &b {p: 1}\nc:\n  <<: *b\n  !!str <<: 3\n'],
+  ])('should read and save as the string it says it is, %s', (_, source) => {
+    const path = file(source);
+    const value = structuredClone(yaml(path).readSync().value) as Record<string, unknown>;
+
+    expect(JSON.stringify(value.c)).toContain('<<');
+    expect(yaml(path).readSync().wouldLose).toBeUndefined();
+
+    value.a = 2;
+    yaml(path).writeSync(value);
+
+    expect(read(path)).toBe(source.replace('a: 1', 'a: 2'));
+    expect(yaml(path).readSync().value).toEqual(value);
+  });
+
+  it('should set a value under one and keep the key as written', () => {
+    const path = file('c:\n  !!str <<: {p: 1}\n');
+    yaml(path).writeSync({ c: { '<<': { p: 2 } } });
+
+    expect(read(path)).toBe('c:\n  !!str <<: {p: 2}\n');
+  });
+});

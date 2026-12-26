@@ -1,5 +1,8 @@
 import {
   Schema,
+  visit,
+  type Document,
+  type Scalar,
   type DocumentOptions,
   type ParseOptions,
   type ScalarTag,
@@ -74,6 +77,42 @@ const YAML_MERGE = new Schema({ merge: true, schema: 'core' }).tags.find(
 ) as ScalarTag;
 
 /**
+ * The scalars a file writes as a plain `<<` under a tag that makes it a string,
+ * `!!str` or `!`, which `markStringMerges()` found.
+ */
+const STRING_MERGES = new WeakSet<object>();
+
+/**
+ * Makes a `<<` the file tags as a string read as one (SIG-1522).
+ *
+ * `yaml` merges any **plain** scalar key spelled `<<`, whatever its tag, and
+ * then writes the key quoted, so it was a merge until the first save and an
+ * ordinary key after it. A node that is not plain is not merged, so each is
+ * marked quoted for the read, and remembered so that it is written as it was.
+ *
+ * @param doc - The parsed document, which is modified.
+ */
+export function markStringMerges(doc: Document): void {
+  visit(doc, {
+    Scalar(_key, node) {
+      if (
+        node.value === '<<' &&
+        node.type === 'PLAIN' &&
+        (node.tag === '!' || node.tag === 'tag:yaml.org,2002:str')
+      ) {
+        node.type = 'QUOTE_DOUBLE';
+        STRING_MERGES.add(node);
+      }
+    },
+  });
+}
+
+/** A tag's `stringify`, with a marked string written plain again. */
+function asWritten(stringify: NonNullable<ScalarTag['stringify']>): ScalarTag['stringify'] {
+  return (item: Scalar, ...rest) => (STRING_MERGES.has(item) ? '<<' : stringify(item, ...rest));
+}
+
+/**
  * The merge key, without `yaml`'s habit of writing every string `<<` as one.
  *
  * Its own `stringify` answers `<<` for any scalar holding that text, so a
@@ -116,6 +155,13 @@ export const PARSE_OPTIONS: DocumentOptions & ParseOptions & SchemaOptions = {
   // as it is spelled (SIG-1459)
   customTags: (tags) =>
     [...tags, MERGE].map((tag) => {
+      // the two that write a string `<<`: `!!str` picks the string tag, and
+      // `!` picks by the value, which is the merge tag
+      if (typeof tag === 'object' && !tag.collection && tag.stringify) {
+        if (tag.tag === 'tag:yaml.org,2002:str' || tag === MERGE) {
+          return { ...tag, stringify: asWritten(tag.stringify) };
+        }
+      }
       if (typeof tag !== 'object' || !('test' in tag) || !tag.test?.test('.nan')) {
         return tag;
       }

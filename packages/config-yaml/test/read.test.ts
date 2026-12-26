@@ -465,3 +465,29 @@ describe('an alias to a merge key was read as a Symbol (SIG-1494)', () => {
     expect(value).toMatchObject({ d: 2, e: 2 });
   });
 });
+
+describe('an invalid merge key was refused with no line (SIG-1521)', () => {
+  const at = (line: number, column: number) =>
+    `Merge sources must be maps or map aliases at line ${line}, column ${column}:`;
+
+  it.each([
+    ['a number', 'a: 1\nc:\n  <<: 1\n', 3, 7],
+    ['no value', 'c:\n  <<:\n', 2, 3],
+    ['no value, with a key after it', 'c:\n  <<:\n  d: 1\n', 2, 3],
+    ['a bare key in a flow map', 'c: {<<}\n', 1, 5],
+    ['an alias to a number', 'a: &a 1\nc:\n  <<: *a\n', 3, 7],
+    ['one bad entry in a list', 'b: &b {p: 1}\nc:\n  <<: [*b, 2, *b]\n', 3, 12],
+    ['one bad alias in a list', 'a: &a x\nc:\n  <<:\n    - {p: 1}\n    - *a\n', 5, 7],
+    ['a list in a list', 'c:\n  <<: [[]]\n', 2, 8],
+  ])('should name the line and column, for %s', (_, source, line, column) => {
+    const path = file(source);
+
+    expect(() => yaml(path).readSync()).toThrow(`Failed to parse ${path}: ${at(line, column)}`);
+  });
+
+  it('should leave an alias to an anchor that comes later to its own refusal', () => {
+    expect(() => yaml(file('c:\n  <<: *b\nb: &b {p: 1}\n')).readSync()).toThrow(
+      /the alias \*b comes before/
+    );
+  });
+});

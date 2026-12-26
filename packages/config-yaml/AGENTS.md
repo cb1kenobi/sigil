@@ -84,6 +84,20 @@ the diff and the three write refusals, `src/fidelity.ts` is `wouldLose`,
   a merge key (a symbol) and a plain `<<` that was a value are written as they
   were, and any other one is a string, which keeps its quotes, or is quoted where
   the save added it, key or value, one set over another plain scalar included.
+- **A `<<` tagged as a string is one (SIG-1522).** `yaml` merges any plain
+  scalar key holding `<<`, whatever its tag (`isMergeKey()` asks the value and
+  the style), and writes the same node quoted, so `!!str <<` was a merge until
+  the first save and an ordinary key after it. `markStringMerges()` sets such a
+  node's style to quoted right after the parse, which makes `toJS()` read it as
+  a string, and the string and merge tags write it plain again, so the bytes are
+  kept and no loss is reported. `! <<` is the same, since the non-specific tag
+  makes a scalar a string. What a file with one read as before has changed: the
+  value is under the key `<<` rather than merged.
+- **A merge source that is not a map is refused with its line (SIG-1521).**
+  `toJS()` threw for it with no position. `assertReadable()` asks the same
+  question first, of the value, each item of a sequence and what an alias names,
+  and says it as a syntax error is said. An alias to an anchor that comes later
+  is left to the alias refusal, and any other fault is reported before this one.
 
 - **"Unique" means "the same path segment", which is a collision `yaml` does not
   have.** It checks uniqueness by comparing scalar values with `===`, which is
