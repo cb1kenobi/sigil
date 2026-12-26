@@ -2,6 +2,7 @@ import { __ } from '../../i18n/index.js';
 import { CLIError } from '../../util/cli-error.js';
 import { escapeControls } from '../../util/escape-controls.js';
 import { isMissing, writeAtomic, writeAtomicSync } from '../atomic.js';
+import { isPlainObject } from '../dotted.js';
 import { overlay } from '../merge.js';
 import type { WriteOptions } from '../types.js';
 import { readFileSync } from 'node:fs';
@@ -200,11 +201,19 @@ export function readTextSync(source: string): string | undefined {
  * only one this process touched -- which is the defect `WriteOptions.paths`
  * is written for.
  *
+ * A `value` that is not a plain object is refused, with or without a claim: a
+ * config file's root is an object, so there is nothing else a store can write,
+ * and to `overlay()` a value with no keys is one that lacks every claimed one,
+ * which is a delete. A `toJSON` method is refused at the root for the same
+ * reason: JSON would write what it answers, which need not be an object and
+ * has none of the keys `overlay()` reads.
+ *
  * @param theirs - What the file holds, which is modified.
  * @param value - What the caller is writing.
  * @param paths - The caller's own paths, or nothing for all of them.
  * @param source - The file, for a message.
  * @returns The document to write.
+ * @throws If `value` is not a plain object.
  */
 export function claim(
   theirs: Record<string, unknown>,
@@ -212,6 +221,10 @@ export function claim(
   paths: readonly string[] | undefined,
   source: string
 ): unknown {
+  if (!isPlainObject(value) || typeof value.toJSON === 'function') {
+    throw new CLIError(__`${escapeControls(source)} must hold an object`);
+  }
+
   if (paths === undefined) {
     return value;
   }

@@ -166,6 +166,69 @@ describe('sigil build', () => {
     expect(help.stdout).not.toContain('secret');
   }, 60_000);
 
+  it("should keep the walked commands beside an index module's own, built as from source", async () => {
+    // SIG-1460. A built app has no directory to tell it that the placeholder's commands
+    // were walked, so the module's `commands`, whatever their shape, replaced them
+    await sigil('build', join(fixtures, 'discover', 'index-commands'), '--out', out);
+    expect(process.exitCode).toBeFalsy();
+
+    const run = (...argv: string[]) =>
+      spawnSync(process.execPath, [join(out, 'index-commands.mjs'), ...argv], {
+        encoding: 'utf-8',
+      });
+
+    for (const [argv, said] of [
+      [['db', 'migrate'], 'migrated db\n'],
+      [['db', 'status'], 'status\n'],
+      [['log', 'migrate'], 'migrated log\n'],
+      // an `index` listing its own sibling: the walked command has no file to compare
+      // once built, and took the whole of `tail` down
+      [['tail', 'migrate'], 'migrated tail\n'],
+      // a directory holding only an `index` with `passthrough` (SIG-1489)
+      [['pass', '--x', 'y'], '--x y\n'],
+    ] as const) {
+      const result = run(...argv);
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).toBe(said);
+    }
+
+    const help = run('tail', '--help');
+    expect(help.status, help.stderr).toBe(0);
+    expect(help.stdout).toContain('migrate');
+  }, 60_000);
+
+  it("should refuse an index module's passthrough beside a route, as from source", async () => {
+    // SIG-1489. The build said nothing, and the built app could only crash
+    const app = linkedFixture(
+      join(fixtures, 'discover', 'index-commands'),
+      'sigil-build-passthrough-'
+    );
+    // gated, so that nothing the app has on decides it
+    writeFileSync(
+      join(app, 'src', 'commands', 'pass', 'other.js'),
+      'export default { run() {} };\n'
+    );
+    writeFileSync(
+      join(app, 'src', 'commands', 'pass', 'commands.json'),
+      JSON.stringify({ other: { feature: 'beta' } })
+    );
+    writeFileSync(
+      join(app, 'src', 'index.ts'),
+      "export default { name: 'index-commands', baseDir: import.meta.dirname, features: { beta: {} }, commands: './commands' };\n"
+    );
+
+    for (const argv of [
+      ['check', app],
+      ['build', app, '--out', out],
+    ]) {
+      process.exitCode = undefined;
+      const { err } = await sigil(...argv);
+
+      expect(process.exitCode, argv[0]).toBe(1);
+      expect(err).toContain('Cannot combine "passthrough" with "commands" in the "pass" command');
+    }
+  }, 60_000);
+
   it('should refuse a route name the runtime refuses, and say which file', async () => {
     // a name a command name string would read is refused from source, so a build
     // that baked it would be an app that works bundled and fails the moment it is
@@ -1139,6 +1202,110 @@ describe('sigil build', () => {
     expect(source('own', '--verbose').stdout).toBe('own got ["--verbose"]\n');
     expect(source('plain', '--verbose').stdout).toBe('plain got true\n');
   }, 60_000);
+
+  describe('a key written twice was read by the wrong spelling, so the built app differed from the source (SIG-1473)', () => {
+    const app = join(fixtures, 'discover', 'written-twice');
+
+    /** Builds the app with \`newDeploy\` settled on, and runs it beside the source app. */
+    async function both() {
+      const built = await sigil(
+        'build',
+        app,
+        '--out',
+        out,
+        '--no-sourcemap',
+        '--features',
+        'newDeploy'
+      );
+
+      expect(built.err).not.toContain('error:');
+      expect(process.exitCode).toBeFalsy();
+
+      const spawn = (file: string, argv: string[], features: string) => {
+        const { status, stderr, stdout } = spawnSync(process.execPath, [file, ...argv], {
+          cwd: tmpdir(),
+          encoding: 'utf-8',
+          env: { ...process.env, TWICE_FEATURES: features },
+        });
+        return { status, stderr, stdout };
+      };
+
+      return {
+        built: (...argv: string[]) => spawn(join(out, 'written-twice.mjs'), argv, ''),
+        source: (...argv: string[]) => spawn(join(app, 'dev.ts'), argv, 'newDeploy'),
+      };
+    }
+
+    it("a command package's name", async () => {
+      const { built, source } = await both();
+
+      for (const argv of [['alpha'], ['beta'], ['--help']]) {
+        expect(built(...argv), argv.join(' ')).toStrictEqual(source(...argv));
+      }
+
+      expect(source('beta').stdout).toBe('the package ran\n');
+      expect(source('alpha').stderr).toContain('Unexpected argument "alpha"');
+    }, 60_000);
+
+    it('a command key in the schema', async () => {
+      const { built, source } = await both();
+
+      for (const argv of [['build'], ['compile'], ['other'], ['--help']]) {
+        expect(built(...argv), argv.join(' ')).toStrictEqual(source(...argv));
+      }
+
+      expect(source('compile').stdout).toBe('compile ran\n');
+      expect(source('build').stderr).toContain('Unexpected argument "build"');
+    }, 60_000);
+
+    it('a feature settled on, which uncovered the earlier one', async () => {
+      const { built, source } = await both();
+
+      for (const argv of [['ship', '--turbo', '--spread'], ['ship']]) {
+        expect(built(...argv), argv.join(' ')).toStrictEqual(source(...argv));
+      }
+
+      expect(source('ship', '--turbo', '--spread').stdout).toBe('{"turbo":true,"spread":true}\n');
+    }, 60_000);
+  });
+
+  describe('a computed key or a spread repeated the name of a command, so the built app ran another one (SIG-1491)', () => {
+    const app = join(fixtures, 'discover', 'computed-key');
+
+    it.each([
+      ['left to the runtime', []],
+      ['settled off', ['--features', '-beta']],
+    ])(
+      'the built app runs what the source runs, with the feature %s',
+      async (_, flags) => {
+        const built = await sigil('build', app, '--out', out, '--no-sourcemap', ...flags);
+
+        expect(built.err).not.toContain('error:');
+        expect(built.err).not.toContain('computed key');
+        expect(process.exitCode).toBeFalsy();
+
+        const spawn = (file: string, argv: string[]) => {
+          const { status, stderr, stdout } = spawnSync(process.execPath, [file, ...argv], {
+            cwd: tmpdir(),
+            encoding: 'utf-8',
+            env: { ...process.env, COMPUTED_FEATURES: '' },
+          });
+          return { status, stderr, stdout };
+        };
+        const run = (...argv: string[]) => spawn(join(out, 'computed-key.mjs'), argv);
+        const source = (...argv: string[]) => spawn(join(app, 'dev.ts'), argv);
+
+        for (const argv of [['build'], ['ship'], ['gated'], ['deploy'], ['literal'], ['--help']]) {
+          expect(run(...argv), argv.join(' ')).toStrictEqual(source(...argv));
+        }
+
+        expect(source('build').stdout).toBe('two ran\n');
+        expect(source('deploy').stdout).toBe('spread ran\n');
+        expect(source('gated').stderr).toContain('Unexpected argument "gated"');
+      },
+      60_000
+    );
+  });
 
   it("a placeholder's name, path and load were read from their first spelling, so the built app routed by a name and ran a module the app does not", async () => {
     // SIG-433, SIG-434. The runtime registers the last spelling of a key, and

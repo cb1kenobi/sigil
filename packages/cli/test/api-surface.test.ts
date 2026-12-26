@@ -139,7 +139,7 @@ const DROPPED_BY_EMITTER: Readonly<Record<string, readonly string[]>> = {};
  * of them is semver-major for both packages, so it has to stay exported. Each is
  * documented, the template helpers since SIG-1223.
  *
- * The two baked `Symbol.for()` keys are not exports and are not here.
+ * The three baked `Symbol.for()` keys are not exports and are not here.
  */
 const BUILD_PROTOCOL: Readonly<Record<string, readonly string[]>> = {
   '.': ['CLIError', 'errorHandler', 'main'],

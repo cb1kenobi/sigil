@@ -517,7 +517,7 @@ the entry it belongs to.
   (SIG-1054).** The page cannot see a hook and printed none while help counted a contributed
   section's options, so the two disagreed about the same line. The section is still printed -- it is
   the command's own words -- and what the line promises is decided by `usageTakesOptions()`,
-  in `help/command-slot.ts`, published to the toolchain by `@ttylabs/sigil/internal/toolchain` (SIG-1222) and called by both: own options always count, and what a command
+  in `help/command-slot.ts`, published to the toolchain by `@ttylabs/sigil/internal/toolchain` (SIG-1222) and called by both, and by the REPL footer's usage line (`command-line.ts`, SIG-1464, which printed `[options]` for the options above a passthrough command): own options always count, and what a command
   inherits or a hook contributes counts only for a command that does not claim the rest of argv.
   A passthrough command cannot declare options of its own (that is refused), so in practice the
   line carries none. Covered by `helping` in `test/parser/passthrough.test.ts`.

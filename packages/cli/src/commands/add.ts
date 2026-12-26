@@ -282,9 +282,9 @@ const add: AnyCommand = command({
  * this one writes files.
  *
  * A relative `--dir` is from the app's root and an absolute one is where it
- * says. A declared `components` is relative and inside the app: `readConfig()`
- * refuses an absolute one, and one that leaves the app. A conventional one that
- * is a link out is refused by `planAdd()`, which is why it is not `typed`.
+ * says. `components` is always relative and inside the app: `readConfig()`
+ * refuses an absolute one, and one that leaves the app, as it does a
+ * conventional directory that is a link out.
  *
  * @param root - The app root.
  * @param dir - What `--dir` said, if anything.
