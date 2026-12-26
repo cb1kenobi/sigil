@@ -3,6 +3,7 @@ import { editsFor } from '../src/write.js';
 import { absent, file, read } from './helpers.js';
 import { createConfigSync } from '@ttylabs/sigil/config';
 import { describe, expect, it } from 'vitest';
+import { Alias } from 'yaml';
 
 /**
  * The widest argument list `Array.prototype.push` is called with while `run` runs,
@@ -1076,6 +1077,49 @@ describe('a toJSON that changed its answer between the check and the write (SIG-
     yaml(path).writeSync({ a: { toJSON: (...args: unknown[]) => args.length } });
 
     expect(read(path)).toBe('a: 0\n');
+  });
+});
+
+describe('a save searched the document once for each merge (SIG-1492)', () => {
+  it('should take a reused anchor name as the last one before the alias', () => {
+    const body = 'a: &x {p: 1}\nc:\n  <<: *x\n  p: 2\nd: &x {q: 1}\ne:\n  <<: *x\n  p: 2\n';
+    const path = file(body);
+    const drop = (name: string) => {
+      const value = structuredClone(yaml(path).readSync().value) as Record<string, any>;
+      delete value[name].p;
+      yaml(path).writeSync(value);
+    };
+
+    expect(() => drop('c')).toThrow(/comes from the merge key on line 3/);
+    drop('e');
+    expect(yaml(path).readSync().value).toMatchObject({ e: { q: 1 } });
+  });
+
+  it('should save a file of many merges without a search for each', () => {
+    let body = 'a: 1\n';
+    for (let i = 0; i < 50; i++) {
+      body += `b${i}: &b${i} {p: ${i}}\nc${i}:\n  <<: *b${i}\n`;
+    }
+    const path = file(body);
+    const value = structuredClone(yaml(path).readSync().value) as Record<string, any>;
+    value.a = 2;
+    value.c49.p = 100;
+
+    const resolve = Alias.prototype.resolve;
+    let searches = 0;
+    Alias.prototype.resolve = function (...args: Parameters<typeof resolve>) {
+      // a search of the whole document, where there is no context to cache it
+      searches += args[1] === undefined ? 1 : 0;
+      return resolve.apply(this, args);
+    };
+    try {
+      yaml(path).writeSync(value);
+    } finally {
+      Alias.prototype.resolve = resolve;
+    }
+
+    expect(searches).toBe(0);
+    expect(yaml(path).readSync().value).toEqual(value);
   });
 });
 

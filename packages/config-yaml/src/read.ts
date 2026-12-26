@@ -237,6 +237,36 @@ function firstDuplicate(node: unknown): number | undefined {
 }
 
 /**
+ * The node each alias names, which is the last one before it in the document to
+ * carry that anchor. An alias with no anchor before it is left out.
+ *
+ * Built in one pass, since `Alias.resolve()` searches the whole document on
+ * every call.
+ *
+ * @param doc - The parsed document.
+ * @returns The targets.
+ */
+export function aliasTargets(doc: Document): ReadonlyMap<unknown, Node> {
+  const anchors = new Map<string, Node>();
+  const targets = new Map<unknown, Node>();
+
+  visit(doc, {
+    Node(_key, node) {
+      if (isAlias(node)) {
+        const target = anchors.get(node.source);
+        if (target !== undefined) {
+          targets.set(node, target);
+        }
+      } else if (typeof node.anchor === 'string') {
+        anchors.set(node.anchor, node);
+      }
+    },
+  });
+
+  return targets;
+}
+
+/**
  * Refuses a document that would read as something other than what it says.
  *
  * Walked **before** `toJS()` rather than after, which is not an ordering nicety
@@ -299,21 +329,12 @@ export function assertReadable(doc: Document, read: ReadShape): void {
   }
 
   let fault: string | undefined;
-  // the anchors `visit()` has passed, in document order, each with its node, the
-  // last of a name being the one an alias after it means. An alias whose source
-  // is not in here yet points
+  // an alias with no target points
   // **forward**: YAML requires an anchor to be defined before the alias that
   // refers to it, and `yaml` reports nothing about one. `doc.errors` is empty,
   // and `toJS()` and `toString()` each throw `Unresolved alias` with nothing a
   // reader can act on
-  const anchors = new Map<string, Node>();
-
-  const anchorOf = (node: Node): void => {
-    const name = (node as { anchor?: string }).anchor;
-    if (typeof name === 'string') {
-      anchors.set(name, node);
-    }
-  };
+  const targets = aliasTargets(doc);
 
   // an integer the source names and JS cannot hold is a **different integer**,
   // which is the one failure a caller cannot detect -- and is the framework's
@@ -383,10 +404,8 @@ export function assertReadable(doc: Document, read: ReadShape): void {
     }
   };
 
-  // checked after the walk, which is what learns what each alias names:
-  // `Alias.resolve()` searches the whole document on every call
+  // checked after the walk, so that the faults it finds are reported first
   const merges: Pair[] = [];
-  const targets = new Map<unknown, Node>();
 
   visit(doc, {
     Pair(_key, pair) {
@@ -399,7 +418,7 @@ export function assertReadable(doc: Document, read: ReadShape): void {
         return;
       }
       tagged(node);
-      const target = anchors.get(node.source);
+      const target = targets.get(node);
       if (target === undefined) {
         fault = __`${read.what}:${lineAt(node, read)}: the alias *${escapeControls(node.source)} comes before the anchor it refers to`;
         return;
@@ -411,7 +430,6 @@ export function assertReadable(doc: Document, read: ReadShape): void {
         fault = __`${read.what}:${lineAt(node, read)}: the alias *${escapeControls(node.source)} refers to a merge key, which is not a config value`;
         return;
       }
-      targets.set(node, target);
       // an alias whose own anchor is on one of its ancestors is a **cycle**, and
       // `toJS()` builds it: measured, `a: &x\n  b: *x` answers a value where
       // `v.a.b === v.a`. Core refuses a cycle on the way into a layer, so this
@@ -428,7 +446,6 @@ export function assertReadable(doc: Document, read: ReadShape): void {
         return;
       }
       tagged(node);
-      anchorOf(node);
       for (const pair of node.items) {
         const key = pair.key as Node | null;
         // a scalar key is a path segment, whatever its own type: `1: a` reads
@@ -505,13 +522,11 @@ export function assertReadable(doc: Document, read: ReadShape): void {
       if (fault === undefined) {
         tagged(node);
         counted(node);
-        anchorOf(node);
       }
     },
     Seq(_key, node) {
       if (fault === undefined) {
         tagged(node);
-        anchorOf(node);
       }
     },
   });
