@@ -40,6 +40,7 @@ import {
   onCleanup,
   timed,
   trackedRaw,
+  fitsTimer,
 } from '../renderer/index.js';
 import { State } from '../signals/index.js';
 import { type Terminal, terminal as defaultTerminal } from '../terminal/index.js';
@@ -199,6 +200,14 @@ function pick<T>(list: readonly T[], fraction: number): T {
  */
 function ms(value: number | undefined, fallback: number): number {
   return value !== undefined && Number.isFinite(value) && value >= 0 ? value : fallback;
+}
+
+/**
+ * `ms()` for a value that is handed to a timer, which has a longest wait of its
+ * own: a duration may be longer, since it is counted rather than slept.
+ */
+function delayMs(value: number | undefined, fallback: number): number {
+  return value !== undefined && fitsTimer(value) ? ms(value, fallback) : fallback;
 }
 
 /** One cell of the text: what it really is, and when it stops hiding. */
@@ -1081,8 +1090,8 @@ export function decryptReveal(state: DecryptState, opts: DecryptRevealOptions): 
   const random = opts.random ?? Math.random;
   const now = opts.now ?? Date.now;
   const jumble = ms(opts.jumble, JUMBLE);
-  const fast = ms(opts.interval, JUMBLE_TICK);
-  const slow = ms(opts.revealInterval, REVEAL_TICK);
+  const fast = delayMs(opts.interval, JUMBLE_TICK);
+  const slow = delayMs(opts.revealInterval, REVEAL_TICK);
   // where a timer finds a test terminal's hook when none was handed in: the
   // renderer this is called inside carries its terminal on its root owner (SIG-653)
   const owner = getOwner();

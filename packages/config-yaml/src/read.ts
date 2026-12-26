@@ -1,5 +1,5 @@
 import { CLIError } from '@ttylabs/sigil';
-import { isPlainObject } from '@ttylabs/sigil/config';
+import { isPlainObject, isStackOverflow } from '@ttylabs/sigil/config';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { __ } from '@ttylabs/sigil/i18n';
 import {
@@ -135,6 +135,11 @@ export interface ReadShape {
   what: string;
 }
 
+/** The refusal of a file the runtime's stack cannot walk (SIG-1520). */
+export function tooDeep(read: ReadShape): CLIError {
+  return new CLIError(__`Failed to read ${read.what}: it is nested too deeply`);
+}
+
 /** The line an offset is on, 1-based, or 0 where there is no offset to read. */
 function lineAt(node: Node, read: ReadShape): number {
   const at = node.range?.[0];
@@ -259,6 +264,12 @@ export function assertReadable(doc: Document, read: ReadShape): void {
   // the source is the config file's rather than ours (SIG-412)
   const first = doc.errors[0];
 
+  // `yaml` catches its own stack overflow while composing a collection, and
+  // reports it as this
+  if (first?.code === 'RESOURCE_EXHAUSTION') {
+    throw tooDeep(read);
+  }
+
   // a duplicate key is reported unless the parser's first error is earlier in
   // the file. For a document with a second fault that is not always the one
   // `yaml` would have listed first, which AGENTS.md records
@@ -288,17 +299,19 @@ export function assertReadable(doc: Document, read: ReadShape): void {
   }
 
   let fault: string | undefined;
-  // the anchors `visit()` has passed, which is document order -- so an alias
-  // whose source is not in here yet points **forward**. YAML requires an anchor
-  // to be defined before the alias that refers to it, and `yaml` reports
-  // nothing about one: `doc.errors` is empty, and `toJS()` and `toString()`
-  // each throw `Unresolved alias` with nothing a reader can act on
-  const anchors = new Set<string>();
+  // the anchors `visit()` has passed, in document order, each with whether it
+  // is on a merge key. An alias whose source is not in here yet points
+  // **forward**: YAML requires an anchor to be defined before the alias that
+  // refers to it, and `yaml` reports nothing about one. `doc.errors` is empty,
+  // and `toJS()` and `toString()` each throw `Unresolved alias` with nothing a
+  // reader can act on
+  const anchors = new Map<string, boolean>();
 
   const anchorOf = (node: Node): void => {
     const name = (node as { anchor?: string }).anchor;
     if (typeof name === 'string') {
-      anchors.add(name);
+      // a merge key is the one scalar whose value is a symbol
+      anchors.set(name, isScalar(node) && typeof node.value === 'symbol');
     }
   };
 
@@ -378,6 +391,12 @@ export function assertReadable(doc: Document, read: ReadShape): void {
       tagged(node);
       if (!anchors.has(node.source)) {
         fault = __`${read.what}:${lineAt(node, read)}: the alias *${escapeControls(node.source)} comes before the anchor it refers to`;
+        return;
+      }
+      // `toJS()` answers an alias to a merge key with `yaml`'s own
+      // `Symbol(<<)`, which is no config value
+      if (anchors.get(node.source)) {
+        fault = __`${read.what}:${lineAt(node, read)}: the alias *${escapeControls(node.source)} refers to a merge key, which is not a config value`;
         return;
       }
       // an alias whose own anchor is on one of its ancestors is a **cycle**, and
@@ -581,6 +600,9 @@ export function readDocument(doc: Document, read: ReadShape): unknown {
   try {
     return unshare(doc.toJS());
   } catch (e: unknown) {
+    if (isStackOverflow(e)) {
+      throw e;
+    }
     throw new CLIError(
       __`Failed to read ${read.what}: ${escapeControls((e as Error).message.split('\n')[0])}`
     );

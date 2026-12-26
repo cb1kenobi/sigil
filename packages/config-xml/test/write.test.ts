@@ -578,6 +578,103 @@ describe('writing', () => {
     });
   });
 
+  describe('a dotted name beside the nested multiple path', () => {
+    const schema: ConfigSchema = { 'a.b': { multiple: true } };
+
+    it('should not hold a dotted name to the nested multiple path', () => {
+      expect(
+        after(
+          `<config><a.b>1</a.b><a><b>2</b></a></config>`,
+          { 'a.b': '3', a: { b: ['4'] } },
+          schema
+        )
+      ).toBe(`<config><a.b>3</a.b><a><b>4</b></a></config>`);
+      expect(
+        after(`<config a.b="1"><a b="2"/></config>`, { 'a.b': '3', a: { b: ['4'] } }, schema)
+      ).toBe(`<config a.b="3"><a><b>4</b></a></config>`);
+    });
+  });
+
+  describe('a multiple setting inside a repeated element (SIG-1504)', () => {
+    const schema: ConfigSchema = { 'plugin.tags': { multiple: true } };
+    const two = `<config><a>1</a><plugin><tags>x</tags></plugin><plugin><tags>y</tags></plugin></config>`;
+
+    /** Writes a change over a document, and reads the file back with a new store. */
+    function save(
+      text: string,
+      change: (value: any) => void,
+      declared: ConfigSchema = schema
+    ): { text: string; value: unknown } {
+      const { path, store } = over(text, declared);
+      const value = structuredClone(store.readSync().value);
+      change(value);
+      store.writeSync(value);
+      return { text: read(path), value: xml(path, { schema: declared }).readSync().value };
+    }
+
+    it('should save a change to something else', () => {
+      const out = save(two, (value) => {
+        value.a = '2';
+      });
+      expect(out.text).toBe(two.replace('<a>1</a>', '<a>2</a>'));
+      expect(out.value).toEqual({ a: '2', plugin: [{ tags: ['x'] }, { tags: ['y'] }] });
+    });
+
+    it('should save a change to the nested list', () => {
+      const out = save(two, (value) => {
+        value.plugin[0].tags = ['z'];
+        value.plugin[1].tags = ['y', 'w'];
+      });
+      expect(out.text).toBe(
+        `<config><a>1</a><plugin><tags>z</tags></plugin><plugin><tags>y</tags><tags>w</tags></plugin></config>`
+      );
+      expect(out.value).toEqual({ a: '1', plugin: [{ tags: ['z'] }, { tags: ['y', 'w'] }] });
+    });
+
+    it('should save an empty nested list', () => {
+      const out = save(two, (value) => {
+        value.plugin[0].tags = [];
+      });
+      expect(out.text).toBe(two.replace('<tags>x</tags>', '<tags/>'));
+      expect(out.value).toEqual({ a: '1', plugin: [{ tags: [] }, { tags: ['y'] }] });
+    });
+
+    it('should save repeated elements nested two deep', () => {
+      const deep: ConfigSchema = { 'group.plugin.tags': { multiple: true } };
+      const text = `<config><group><plugin><tags>x</tags></plugin><plugin><tags>y</tags></plugin></group><group><plugin><tags>z</tags></plugin><plugin><tags/></plugin></group></config>`;
+      const out = save(
+        text,
+        (value) => {
+          value.group[1].plugin[0].tags = ['w'];
+        },
+        deep
+      );
+      expect(out.text).toBe(text.replace('>z<', '>w<'));
+      expect(out.value).toEqual({
+        group: [
+          { plugin: [{ tags: ['x'] }, { tags: ['y'] }] },
+          { plugin: [{ tags: ['w'] }, { tags: [] }] },
+        ],
+      });
+    });
+
+    it('should advise a path a schema can declare, and say where the value is', () => {
+      const { path, store } = over(two);
+      expect(() => store.writeSync({ a: '1', plugin: [{ tags: ['x'] }, { tags: ['y'] }] })).toThrow(
+        /declare "plugin\.tags" as multiple \(at "plugin\.0\.tags"\)/
+      );
+      expect(read(path)).toBe(two);
+    });
+
+    it('should refuse a scalar at the nested list', () => {
+      const { path, store } = over(two, schema);
+      expect(() => store.writeSync({ a: '1', plugin: [{ tags: 'x' }, { tags: ['y'] }] })).toThrow(
+        /"plugin\.tags" is declared multiple.*not a list \(at "plugin\.0\.tags"\)/
+      );
+      expect(read(path)).toBe(two);
+    });
+  });
+
   describe('the diff, which is two guards covering for each other', () => {
     // each one deleted alone changes no answer for a same-value write, and
     // both deleted together moves an inner comment -- which is how a survivor
@@ -672,5 +769,17 @@ describe('writing', () => {
       const out = after(`<config>\n  <a>x</a>\n</config>`, { a: { z: '1' } });
       expect(out).toBe(`<config>\n  <a>\n    <z>1</z>\n  </a>\n</config>`);
     });
+  });
+});
+
+describe('a non-object root with a claim (SIG-1462)', () => {
+  // it read as an object lacking the key, so the claimed key was deleted
+  it('should be refused and leave the file as it was', () => {
+    const source = '<config><a>1</a><b>2</b></config>';
+    const { path, store } = over(source);
+    for (const value of [[1, 2], null, 'x']) {
+      expect(() => store.writeSync(value, { paths: ['a'] })).toThrow(/must hold an object/);
+    }
+    expect(read(path)).toBe(source);
   });
 });

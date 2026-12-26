@@ -29,14 +29,15 @@
  * cascade cannot reach.
  */
 
-import { displayPath, isFile } from '../build/index.ts';
-import { readSigilConfig } from '../config.ts';
+import { displayPath, isFile, landsAt } from '../build/index.ts';
+import { configFile, readSigilConfig } from '../config.ts';
 import { CLIError, errorMessage } from '@ttylabs/sigil';
+import { realPathOf } from '@ttylabs/sigil/config';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { isInside } from '@ttylabs/sigil/paths';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 /**
  * Whether a value is a JSON object: not `null`, which `typeof` calls one, and
@@ -153,21 +154,38 @@ export function findAppRoot(cwd: string): string {
  *
  * @param root - The app root.
  * @returns The configured or conventional directory, and which it was.
+ * @throws If it is a link, or goes through one, that leads outside the app
+ *   (SIG-1505).
  */
 export function readConfig(root: string): AddConfig {
   // through `readSigilConfig()` rather than reading the file again: one file
   // with two readers is two ideas of what it may contain, and the second one
   // to grow a field is the one that silently ignores the other's
-  const { components } = readSigilConfig(root);
+  const { components: named } = readSigilConfig(root);
+  const declared = named !== undefined;
+  const components =
+    named ?? (isDirectory(join(root, 'src')) ? join('src', 'components') : 'components');
 
-  if (components !== undefined) {
-    return { components, declared: true };
+  // the reader has judged a declared path as written, and this asks where it
+  // leads, which is what `sigil.json`'s `build.out` is held to as well
+  // (SIG-1399). A conventional one is asked too: the link comes with the
+  // repository whether or not a file names it. Both ends are real paths, so an
+  // app reached through a link is inside itself
+  const app = landsAt(root);
+  const lands = landsAt(join(root, components));
+
+  if (relative(app, lands) !== '' && !isInside(app, lands)) {
+    const shown = escapeControls(declared ? components : displayPath(components));
+    const disk = escapeControls(displayPath(lands));
+    throw new CLIError(
+      (declared
+        ? `"components" in ${basename(configFile(root))} must name a directory inside the app, and "${shown}" is ${disk} on disk, which is outside it; `
+        : `The components directory "${shown}" is ${disk} on disk, which is outside the app; `) +
+        `to write there, pass --dir to sigil add.`
+    );
   }
 
-  return {
-    components: isDirectory(join(root, 'src')) ? join('src', 'components') : 'components',
-    declared: false,
-  };
+  return { components, declared };
 }
 
 /**
@@ -382,19 +400,30 @@ export interface Plan {
  * @param wanted - The entries asked for.
  * @param target - The absolute directory they land in.
  * @param root - The app root, for the paths that get printed.
+ * @param typed - Whether somebody named `target` with `--dir`, which lets a
+ *   file land there when it is outside the app.
  * @returns The plan.
+ * @throws If a link would take a file out of the app, and out of a `typed`
+ *   target too (SIG-1514).
  */
 export function planAdd(
   registry: Registry,
   wanted: readonly string[],
   target: string,
-  root: string
+  root: string,
+  typed = false
 ): Plan {
   const entries: string[] = [];
   const missing: string[] = [];
   const pulled: string[] = [];
   const files: PlannedFile[] = [];
   const seen = new Set<string>();
+  const app = landsAt(root);
+  // `--dir` may be outside the app, and whoever typed it chose it. A directory
+  // worked out or read from `sigil.json` was not chosen by anybody running this
+  const chosen = typed ? landsAt(target) : undefined;
+  const leaves = (lands: string): boolean =>
+    !isInside(app, lands) && (chosen === undefined || !isInside(chosen, lands));
 
   /** Depth-first so that a dependency is written before what needed it. */
   const visit = (name: string, asked: boolean): void => {
@@ -432,13 +461,35 @@ export function planAdd(
     for (const file of entry.files) {
       const from = confine(registry, name, 'from', file.from, registry.dir);
       const to = confine(registry, name, 'to', file.to, target);
-      files.push({
-        entry: name,
-        exists: existsSync(to),
-        from,
-        shown: displayPath(join(relativeTo(root, to))),
-        to,
-      });
+      const shown = displayPath(relative(root, to));
+      // `confine()` judged the path as written, and a copy follows a link at it,
+      // to a file that need not exist yet. `realPathOf()` follows that one and
+      // `landsAt()` the folders, and asking here leaves nothing half written
+      const lands = landsAt(realPathOf(to));
+
+      if (leaves(lands)) {
+        // the first step down to the file that is outside is the link. Only where
+        // that is the directory itself does `--dir` put the file where it was meant
+        let link = target;
+        for (const step of relative(target, to).split(sep)) {
+          if (leaves(landsAt(realPathOf(link)))) {
+            break;
+          }
+          link = join(link, step);
+        }
+        const named = escapeControls(displayPath(relative(root, link)));
+        const outside = chosen === undefined ? 'the app' : 'the app and the --dir directory';
+        const remedy =
+          link === target
+            ? `${named} leads there through a link; name it with --dir to write there, or remove the link`
+            : `${named} is a link that takes it there; remove it and run sigil add again`;
+        throw new CLIError(
+          `${escapeControls(shown)} is ${escapeControls(displayPath(lands))} on disk, which is outside ${outside}. ` +
+            `${remedy}. Nothing was written.`
+        );
+      }
+
+      files.push({ entry: name, exists: existsSync(to), from, shown, to });
     }
   };
 
@@ -504,12 +555,4 @@ function confine(
     `${escapeControls(registry.pkg)}'s "${escapeControls(name)}" has a file whose ${field} is ${escapeControls(JSON.stringify(path))}, which is not a path inside ${where}. ` +
       `That is a bug in the registry, and nothing was written.`
   );
-}
-
-/** A path relative to the app, kept readable when it escapes the root. */
-function relativeTo(root: string, path: string): string {
-  const rel = resolve(path).startsWith(resolve(root))
-    ? resolve(path).slice(resolve(root).length + 1)
-    : path;
-  return rel || path;
 }

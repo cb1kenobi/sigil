@@ -524,3 +524,18 @@ describe('createOutline()', () => {
     });
   });
 });
+
+describe('a size that is not finite (SIG-1479)', () => {
+  const items = ['one two three four five six seven eight'];
+  const TERM = { env: { COLUMNS: '20' } };
+
+  it.each([Infinity, NaN])('should take the terminal width for a width of %s', (width) => {
+    expect(lines(items, { ...TERM, width })).to.deep.equal(
+      lines(items, { ...TERM, width: undefined })
+    );
+  });
+
+  it.each([Infinity, NaN])('should not indent for an indent of %s', (indent) => {
+    expect(lines(items, { indent })).to.deep.equal(lines(items));
+  });
+});
