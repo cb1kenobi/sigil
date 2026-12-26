@@ -606,30 +606,43 @@ export function refuseRelativePaths(
     open.delete(declared);
   };
   // hands each value a condition or a fallback may come to to `each`, and says
-  // whether `node` is one
-  const branches = (node: Expression, each: (value: Expression) => void): boolean => {
-    if (node.type !== 'ConditionalExpression' && node.type !== 'LogicalExpression') {
+  // whether `value` is one
+  const branches = (value: Expression, each: (leaf: Expression) => void): boolean => {
+    const branching = (node: Expression) =>
+      node.type === 'ConditionalExpression' || node.type === 'LogicalExpression';
+    if (!branching(unwrapShallow(held(value, 'commands')))) {
       return false;
     }
-    // a `const` naming itself in a branch of its own is read once
-    if (!open.has(node)) {
-      open.add(node);
-      if (node.type === 'ConditionalExpression') {
-        each(node.consequent);
-        each(node.alternate);
-      } else {
-        // the left of `&&` is what decides, and brings nothing
-        if (node.operator !== '&&') {
-          each(node.left as Expression);
+    // each condition once, since a `const` may name itself, and one that names
+    // another in both branches doubles at every level
+    const visited = new Set<Expression>();
+    const visit = (leaf: Expression): void => {
+      const node = unwrapShallow(held(leaf, 'commands'));
+      if (!branching(node)) {
+        each(leaf);
+      } else if (!visited.has(node)) {
+        visited.add(node);
+        if (node.type === 'ConditionalExpression') {
+          visit(node.consequent);
+          visit(node.alternate);
+        } else if (node.type === 'LogicalExpression') {
+          // the left of `&&` is what decides, and brings nothing
+          if (node.operator !== '&&') {
+            visit(node.left as Expression);
+          }
+          // a literal object or list is never passed over by `||` or `??`
+          const left = unwrapShallow(held(node.left as Expression, 'commands'));
+          if (node.operator === '&&' || (left.type !== 'ArrayExpression' && !objectLiteral(left))) {
+            visit(node.right);
+          }
         }
-        each(node.right);
       }
-      open.delete(node);
-    }
+    };
+    visit(value);
     return true;
   };
   const entry = (value: Expression, listed: boolean) => {
-    if (branches(unwrapShallow(held(value, 'commands')), (each) => entry(each, listed))) {
+    if (branches(value, (leaf) => entry(leaf, listed))) {
       return;
     }
 
@@ -648,9 +661,11 @@ export function refuseRelativePaths(
   // what a spread or a whole `commands` brings, through a condition's branches:
   // each value it can be is handed to `read`, and anything it cannot read is said
   const spread = (value: Expression, read: (literal: Expression) => boolean): void => {
+    if (branches(value, (leaf) => spread(leaf, read))) {
+      return;
+    }
     const node = unwrapShallow(held(value, 'commands'));
     if (
-      !branches(node, (each) => spread(each, read)) &&
       !isUndefined(node) &&
       !['boolean', 'null'].includes(literalType(node) ?? '') &&
       !read(node)

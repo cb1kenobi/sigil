@@ -1587,6 +1587,25 @@ export default { commands };\n`,
     expect(process.exitCode).toBeFalsy();
   }, 60_000);
 
+  it('should read each condition once, and no branch that is never taken (SIG-1529)', async () => {
+    // two names in both branches doubled the reading at every level
+    const chain = Array.from(
+      { length: 40 },
+      (_, i) => `const a${i} = process.env.DEV ? a${i + 1} : a${i + 1};\n`
+    ).join('');
+    const app = moduleApp('sigil-build-command-condition-chain-', {
+      'index.ts': tree,
+      'commands/chained.js': `${chain}const a40 = { up: { run() {} } };
+export default { commands: a0 };\n`,
+      'commands/never.js':
+        "export default { commands: { up: { run() {} } || '../x.js', on: [] ?? '../x.js' } };\n",
+    });
+
+    const { err } = await sigil('check', app);
+    expect(err).not.toContain('warning');
+    expect(err).not.toContain('error:');
+  }, 20_000);
+
   it('should check a relative path in every branch of a condition (SIG-1529)', async () => {
     const x = "{ path: '../x.js' }";
     const app = moduleApp('sigil-build-command-condition-paths-', {
