@@ -1978,6 +1978,20 @@ was excused is counted" and "A wait that succeeded while the second watcher hear
   reason and a pass with two notes), which assert the fifth element is there for those two
   and absent for a plain skip, and by `platform-skips.test.ts` for the reader.
 
+**A website-only pull request skips the matrix, so each read of the site has a place
+(SIG-1482).** `scripts/ci-scope.mjs` skips the package jobs for a change under `website/` alone,
+and its hand-kept list was missing files that package tests read, so such a change could pass and
+then fail on `main`. A test that reads named files has them in `PACKAGE_READS`; a test that reads
+whatever is there (`git ls-files`, then every source, markdown file, tsconfig or test) runs in
+the `check` job instead, because listing `website/src` would run nine jobs for most website
+changes. `should know every test that can read the website` in `ci-scope.test.ts` is the
+tripwire: it writes down, per file of the package and example tests, the string literals that name `website` or run
+`git ls-files`, and a new one fails. It is not a proof. It does not see a walk from the
+repository root that does neither, a path built from a literal already written down, or what a
+program a test starts reads. The last is why the type-check hash test is in the `check` job by
+name: `tsc --listFilesOnly` compiles any `.ts` the website's tsconfig includes, and one outside
+the directories `website/turbo.json` hashes fails it.
+
 ### A Windows runner stalls once, about eleven minutes after it boots, and it is the Storage Service (SIG-1219)
 
 Windows CI jobs now and then ran a stretch of tests at a fraction of their
