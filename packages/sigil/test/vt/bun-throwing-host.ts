@@ -32,7 +32,8 @@ const child = spawnInEmulator(vt, execPath, ['-e', script]);
 const { code } = await child.exited;
 const result = {
   runtime: 'Bun' in globalThis ? 'bun' : 'node',
-  lines: vt.text().filter(Boolean),
+  // two pipes have no order between them
+  lines: vt.text().filter(Boolean).sort(),
   uncaught: uncaught > 0,
   code,
 };

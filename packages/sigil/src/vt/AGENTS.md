@@ -207,8 +207,8 @@ and `TextDecoder`, which is what the zero-dependency rule asks of it.
   (`handOver()`): a handler that throws is written to stderr with what it was given and sets
   the exit code. Without it the error stays an uncaught exception, as an unheard `error`
   event is in Node, but it is thrown from `queueMicrotask()` and not through the stream: a
-  throw out of a `data` listener left Bun 1.5.0 reading no more of that pipe, so a host with
-  an `uncaughtException` handler lost the rest of the child's output. `TerminalView` tells
+  throw out of a `data` listener left Bun 1.5.0 running on and reading no more of that pipe,
+  so the rest of the child's output was lost. `TerminalView` tells
   the child its size in a `finally`, since a `change` listener that throws from
   `resize()` otherwise left the child never told.
 - **The cursor is the terminal's own, and only while the view has the focus**
