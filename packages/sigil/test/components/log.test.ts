@@ -213,7 +213,7 @@ describe('a multi-line status line', () => {
   });
 
   it('should end each line with a carriage return on a screen and not in a file', () => {
-    // raw mode turns the terminal's own translation off, and a prompt's is on
+    // nothing here can see whether the terminal translates a bare line feed
     const screen = split();
     createLog({ colorLevel: 0, terminal: screen.terminal }).info('a\nb');
     expect(screen.raw.join('')).toBe(`${LOG_SYMBOLS.info} a\r\n  b\r\n`);
@@ -461,13 +461,37 @@ describe('the terminal under a status line', () => {
     expect(stdout.output).toBe('');
   });
 
+  it('should end each line with a carriage return on a screen, holder or not (SIG-1474)', () => {
+    const { raw, terminal } = split();
+    const lines: string[] = [];
+
+    terminal.writeStatus('a\nb\r\nc');
+    terminal.claimLive(undefined, (text) => lines.push(text));
+    terminal.writeStatus('d\ne');
+
+    expect(raw.join('')).toBe('a\r\nb\r\nc\r\n');
+    expect(lines).toEqual(['d\r\ne\r\n']);
+  });
+
+  it('should leave a file its bare line feeds, and the holder the line as given', () => {
+    const { raw, terminal } = split({ err: false });
+    const lines: string[] = [];
+
+    terminal.writeStatus('a\nb');
+    terminal.claimLive(undefined, (text) => lines.push(text));
+    terminal.writeStatus('c\nd');
+
+    expect(raw.join('')).toBe('a\nb\n');
+    expect(lines).toEqual(['c\nd']);
+  });
+
   it('should hand the line to whoever holds the region', () => {
     const { stderr, terminal } = split();
     const lines: string[] = [];
     const claim = terminal.claimLive(undefined, (text) => lines.push(text));
 
     terminal.writeStatus('x\n');
-    expect(lines).toEqual(['x\n']);
+    expect(lines).toEqual(['x\r\n']);
     expect(stderr.output).toBe('');
 
     claim.release();

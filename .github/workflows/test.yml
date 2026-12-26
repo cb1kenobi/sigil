@@ -19,9 +19,10 @@ permissions:
 
 jobs:
   # Whether this run needs the nine-job package matrix below. A pull request
-  # that changes only website files does not: no package imports the site, and
-  # `scripts/ci-scope.mjs` lists the few website files the package suite does
-  # read. A push to `main` always runs everything.
+  # that changes only website files does not: no package imports the site,
+  # `scripts/ci-scope.mjs` lists the few website files the package suite reads by
+  # name, and the `check` job runs the package tests that read all of the site.
+  # A push to `main` always runs everything.
   #
   # The PR is checked out as GitHub's merge commit, whose first parent is the
   # base branch, so `HEAD^1..HEAD` is exactly what the PR changes and a depth of
@@ -101,10 +102,10 @@ jobs:
       # build is named here rather than left to whatever `pnpm check` happened
       # to build on its way. An exact name, so a wrong one fails loudly.
       # Every tracked file, the website's included, checked for raw control
-      # characters and NUL bytes. It is the one package test a website-only PR
-      # can fail, which SIG-255 did on all nine jobs by adding fonts, and the
-      # matrix below does not run for such a PR. It reads committed bytes, so
-      # one run answers for every platform.
+      # characters and NUL bytes. A website-only PR can fail it, which SIG-255
+      # did on all nine jobs by adding fonts, and the matrix below does not run
+      # for such a PR. It reads committed bytes, so one run answers for every
+      # platform.
       - name: Source bytes
         run: pnpm exec vitest run packages/sigil/test/sources.test.ts
 
@@ -112,6 +113,25 @@ jobs:
       # `sigil --help` (`website/test/home-captures.test.ts`) and needs its `dist/`.
       - name: Website tests
         run: pnpm exec turbo run build --filter=@ttylabs/sigil --filter=@ttylabs/cli && pnpm --filter website test
+
+      # The other package tests that read whatever is under `website/`, which the
+      # matrix below does not run for a website-only PR (SIG-1482): its sources,
+      # markdown, `AGENTS.md` files, tsconfigs and tests, and in the last line the
+      # files its `type-check` compiles against the ones turbo hashes for it. The
+      # website files that a package test reads by name are listed in
+      # `scripts/ci-scope.mjs` instead. After the step above, for its build.
+      - name: Package tests that read the website
+        run: |
+          pnpm exec vitest run \
+            packages/cli/test/agents-index.test.ts \
+            packages/cli/test/copy-fixture.test.ts \
+            packages/cli/test/implicit-any.test.ts \
+            packages/cli/test/latch-across-await.test.ts \
+            packages/cli/test/mcp-setup.test.ts \
+            packages/cli/test/temp-manager.test.ts \
+            packages/sigil/test/executable.test.ts \
+            packages/sigil/test/markdown-links.test.ts
+          pnpm exec vitest run packages/cli/test/cli.test.ts -t 'should hash every file that a type-check task compiles'
 
   test:
     name: Test on node ${{ matrix.node }} and ${{ matrix.os }}

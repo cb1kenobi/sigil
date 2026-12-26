@@ -1447,6 +1447,23 @@ stays 1.
   there is right by accident. Config
   files are separate and unchanged: `createConfig()` throws its own plain
   `Invalid value` for a default outside its choices.
+- **`choices` is membership by value, not by identity (SIG-1463).** A `date` or
+  `json` value is a new object on every parse, so `includes()` refused every
+  `Date` and object choice while the JSON Schema `enum` listed it.
+  `outsideChoices()` asks `sameValue()`: a `Date` by its time, a plain object or
+  array by contents, a class instance by identity. A declaration that is not
+  `multiple` may hold an array choice, so the whole value is asked first; failing
+  that an array's members are matched by identity, which keeps `[1,2]` passing
+  for the choices `1` and `2` as it did and lets no array or object member through; `[]` has no members and passes, as
+  it did. A
+  `multiple` one is judged member by member. A choice is spelled by
+  `choiceToken()` (ISO for a date, JSON for `json`, a string one included, quotes
+  and all) in completion, the palette, the command reference and a prompt's
+  "pass ..." message -- help writes it as it writes any value -- and
+  `@ttylabs/sigil/coerce` publishes both for ejected components. **Not covered:** a
+  choice of another type than the declaration's, such as the string
+  `'2024-06-15'` on a `date` or `'1'` on an `int`, still matches nothing.
+  Refusing it when the schema is built was not done.
 - **A string a `transform` returns is still judged by the type.** The wrap is on
   the coercion, so `transform: () => 'bug'` on an `int` is `invalid-value`
   whatever wrote the string. Narrower than wrapping the transform call itself,
@@ -2379,6 +2396,29 @@ resolution.
   have no name-string aliases and register only over spellings the app has
   left free.
 
+- **An `index` module's `commands` add to the walked ones in every shape
+  (SIG-1460).** A map was merged and anything else (a path, a list, `[]`)
+  replaced the walk, so `db/migrate.js` was an unexpected argument. `withWalked()`
+  appends a list or a path to the walked commands, which go first and as the
+  commands they already are. A command the module names (a map key, or an inline
+  declaration in a list) replaces the walked one, as a key always did, and the walked
+  one, its aliases included, is never registered, unless the replacement is gated off
+  in a list. A path that brings a **different file** of a walked name throws
+  `SIGIL_COMMAND_NAME_TAKEN`, as two routes do; the walked file listed again is
+  skipped, so an index listing its siblings keeps running and keeps what
+  `commands.json` said. A replaced walked command is out of it, so what else claims
+  the name settles by order. **Which commands were walked is said, not inferred:**
+  `loadCommand()` writes them on the merge under `WALKED_SIBLINGS`, and
+  `addSiblings()` treats a declaration without it as it did before, built commands and
+  paths settling by order. The marker is not enumerable, so it describes that one merge
+  and a `subcommandLoaded` hook's `{ ...cmd, commands }` is one of those declarations. **A limit of a built app:** its walked command has a
+  `load` and no file, so any path for its name is skipped. A different file of that
+  name, which throws from source, is not noticed when built. **A built app needs
+  telling:** its placeholder has no `dir`, so its walked `commands` looked
+  hand-declared and every shape, a map included, replaced them. `sigil build`
+  writes `Symbol.for('@ttylabs/sigil.walkedCommands')` on such a placeholder. A
+  path an `index` module declares is still relative to a file a bundle does not
+  have, which is unchanged.
 - **Every other place siblings arrive was already ordered.** A directory is
   walked one route at a time in `resolveRoutes()`'s sorted order, both when the
   schema is built and in `loadCommandDir()`; a placeholder's registry is handed
@@ -3097,6 +3137,11 @@ and a built app that answers `deploy` in `build-command.test.ts`.
   (`-D"foo"` is `foo`), and quotes after more of a group are part of the value
   (`-Dfoo"bar"` is `foo"bar"`). That asymmetry is recorded in `docs/parser.md`
   and was left alone here.
+- **A command name is matched on the token as typed too** (SIG-1461), and so is
+  what `help` is handed. Only a command whose name starts with a dash could be
+  matched on the first half: `-Dfoo=bar` ran `-Dfoo`, a `:` path was walked
+  from the half, and `help -xy=z` asked about `-xy z`. `whole()` lives in
+  `whole.ts` so that `help.ts`, which `parse.ts` imports, reads it from there.
 - **A walk builds a new list and never splices `state.$`.** A splice shifts
   everything after it, and a walk spliced once per consumed value, once per
   gobbled positional and once per short option group, so it was quadratic in
@@ -3630,7 +3675,7 @@ purpose.
   the extra module is the 75 B entry, since the components now import
   `../util/coerce.js`.
 - **`transformValue()` and `daysInMonth()`, not the file.** The entry is
-  `src/util/coerce.ts`, a two-name re-export, and not `transform.ts` itself. That
+  `src/util/coerce.ts`, a re-export of a few names, and not `transform.ts` itself. That
   module also holds `DATA_TYPES`, `OPTION_DATA_TYPES`, `checkValue()` and
   `assertChoices()`, which are the parser's and a config schema's business, and
   publishing the file would make each of them a contract by the act of exporting

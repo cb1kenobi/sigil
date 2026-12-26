@@ -69,6 +69,7 @@ import {
   choices,
   hash,
   inlinedDirectories,
+  landsAt,
   installed,
   WORK_DIR,
   latest,
@@ -143,7 +144,7 @@ import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { canReadKeys } from '@ttylabs/sigil/input';
 import { ADDON_MANIFEST } from '@ttylabs/sigil/internal/addon';
 import { writeOut } from '@ttylabs/sigil/output';
-import { mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join, relative, sep } from 'node:path';
 
 /** One binary that was produced, as the summary and the table read it. */
@@ -808,7 +809,7 @@ function assertAddonsCarried(
   carried: ReadonlyMap<string, readonly Embed[]>,
   said: Notes
 ): void {
-  const inlined = inlinedDirectories(root, result.modules).map((dir) => realpathOf(dir));
+  const inlined = inlinedDirectories(root, result.modules);
   const notes: string[] = [];
   const answered = new Set(result.answered);
 
@@ -832,10 +833,12 @@ function assertAddonsCarried(
   });
 
   if (probing) {
-    const reached = new Set(result.addons.map((addon) => realpathOf(addon.file)));
+    const reached = new Set(result.addons.map((addon) => landsAt(addon.file)));
     const seen = new Set<string>();
     const unreached = [...carried.values()].flat().filter((one) => {
-      const fresh = !reached.has(one.file) && !seen.has(one.file);
+      // `file` may be a path through a link (SIG-1483), and the bundler may have spelled the one it
+      // reached another way, so both are asked where they land
+      const fresh = !reached.has(landsAt(one.file)) && !seen.has(one.file);
       seen.add(one.file);
       return (
         fresh &&
@@ -872,15 +875,6 @@ const PROBED =
  * from the binary (SIG-1258).
  */
 const PROBING = ['node-gyp-build-optional-packages', 'prebuild-install', '@mapbox/node-pre-gyp'];
-
-/** A path with its symlinks resolved, or as it was when it cannot be. */
-function realpathOf(path: string): string {
-  try {
-    return realpathSync(path);
-  } catch {
-    return path;
-  }
-}
 
 /**
  * What each target's compile is given to carry (SIG-1258): the assets a Node single executable
