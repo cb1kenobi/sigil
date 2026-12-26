@@ -1797,3 +1797,27 @@ function findClass(at: Element, name: string): Element | undefined {
   }
   return undefined;
 }
+
+describe('a debug overlay height that is not finite (SIG-1479)', () => {
+  it.each([Infinity, NaN])('should take the default for %s', (height) => {
+    const h = harness(40, 30);
+    const effects = createEffects();
+    const view = render(() => box({}, text('app')), {
+      backend: h.backend,
+      effects,
+      gatherStats: true,
+      terminal: h.terminal,
+    });
+    const overlay = enableDebugOverlay(view, { height, visible: true });
+    const plain = enableDebugOverlay(view);
+
+    try {
+      expect(overlay.element.props.height).to.equal(plain.element.props.height);
+      view.frame();
+    } finally {
+      plain.dispose();
+      overlay.dispose();
+      view.dispose();
+    }
+  });
+});

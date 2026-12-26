@@ -339,13 +339,16 @@ the entry it belongs to.
   kept and not followed, because a caller that named one is describing content
   rather than a screen.
 - **What a backend writes ends its lines with CRLF.** A bare `\n` reaches column
-  zero only because the line discipline translates it, and ONLCR is off in raw
-  mode -- which is where a full-screen app and every prompt live. Untranslated,
+  zero only because the line discipline translates it, and this cannot see whether
+  it does (see `crlf()` in `src/terminal/sequences.ts`, which the live
+  region and `writeStatus()` share). Untranslated,
   the second line of anything written starts under the end of the first. Found by
   the screen model rather than reasoned out: the model implements the strict
   reading, which is the one a terminal in raw mode gives. The plain-text path a
   pipe gets keeps a bare `\n`, because a carriage return in a log file is not a
-  line ending anybody asked for.
+  line ending anybody asked for. A line of text is asked of the stream it goes to,
+  stdout or stderr, and not of stdout alone (SIG-1501): a line held for the way out
+  and a `write()` after `stop()` alike.
 - **Leaving the alternate screen is `Terminal.restore()`'s, not a backend's.** A
   CLI that dies on the alternate buffer and never comes back has eaten the user's
   terminal, and `restore()` is what already runs on a signal, on `exit`, and on

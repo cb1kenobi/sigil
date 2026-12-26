@@ -1425,6 +1425,110 @@ await main({ schema, argv: process.argv.slice(1) });`;
     expect(source('plain', '--verbose').stdout).toBe('plain got true\n');
   }, 60_000);
 
+  describe('a key written twice was read by the wrong spelling, so the built app differed from the source (SIG-1473)', () => {
+    const app = join(fixtures, 'discover', 'written-twice');
+
+    /** Builds the app with \`newDeploy\` settled on, and runs it beside the source app. */
+    async function both() {
+      const built = await sigil(
+        'build',
+        app,
+        '--out',
+        out,
+        '--no-sourcemap',
+        '--features',
+        'newDeploy'
+      );
+
+      expect(built.err).not.toContain('error:');
+      expect(process.exitCode).toBeFalsy();
+
+      const spawn = (file: string, argv: string[], features: string) => {
+        const { status, stderr, stdout } = spawnSync(process.execPath, [file, ...argv], {
+          cwd: tmpdir(),
+          encoding: 'utf-8',
+          env: { ...process.env, TWICE_FEATURES: features },
+        });
+        return { status, stderr, stdout };
+      };
+
+      return {
+        built: (...argv: string[]) => spawn(join(out, 'written-twice.mjs'), argv, ''),
+        source: (...argv: string[]) => spawn(join(app, 'dev.ts'), argv, 'newDeploy'),
+      };
+    }
+
+    it("a command package's name", async () => {
+      const { built, source } = await both();
+
+      for (const argv of [['alpha'], ['beta'], ['--help']]) {
+        expect(built(...argv), argv.join(' ')).toStrictEqual(source(...argv));
+      }
+
+      expect(source('beta').stdout).toBe('the package ran\n');
+      expect(source('alpha').stderr).toContain('Unexpected argument "alpha"');
+    }, 60_000);
+
+    it('a command key in the schema', async () => {
+      const { built, source } = await both();
+
+      for (const argv of [['build'], ['compile'], ['other'], ['--help']]) {
+        expect(built(...argv), argv.join(' ')).toStrictEqual(source(...argv));
+      }
+
+      expect(source('compile').stdout).toBe('compile ran\n');
+      expect(source('build').stderr).toContain('Unexpected argument "build"');
+    }, 60_000);
+
+    it('a feature settled on, which uncovered the earlier one', async () => {
+      const { built, source } = await both();
+
+      for (const argv of [['ship', '--turbo', '--spread'], ['ship']]) {
+        expect(built(...argv), argv.join(' ')).toStrictEqual(source(...argv));
+      }
+
+      expect(source('ship', '--turbo', '--spread').stdout).toBe('{"turbo":true,"spread":true}\n');
+    }, 60_000);
+  });
+
+  describe('a computed key or a spread repeated the name of a command, so the built app ran another one (SIG-1491)', () => {
+    const app = join(fixtures, 'discover', 'computed-key');
+
+    it.each([
+      ['left to the runtime', []],
+      ['settled off', ['--features', '-beta']],
+    ])(
+      'the built app runs what the source runs, with the feature %s',
+      async (_, flags) => {
+        const built = await sigil('build', app, '--out', out, '--no-sourcemap', ...flags);
+
+        expect(built.err).not.toContain('error:');
+        expect(built.err).not.toContain('computed key');
+        expect(process.exitCode).toBeFalsy();
+
+        const spawn = (file: string, argv: string[]) => {
+          const { status, stderr, stdout } = spawnSync(process.execPath, [file, ...argv], {
+            cwd: tmpdir(),
+            encoding: 'utf-8',
+            env: { ...process.env, COMPUTED_FEATURES: '' },
+          });
+          return { status, stderr, stdout };
+        };
+        const run = (...argv: string[]) => spawn(join(out, 'computed-key.mjs'), argv);
+        const source = (...argv: string[]) => spawn(join(app, 'dev.ts'), argv);
+
+        for (const argv of [['build'], ['ship'], ['gated'], ['deploy'], ['literal'], ['--help']]) {
+          expect(run(...argv), argv.join(' ')).toStrictEqual(source(...argv));
+        }
+
+        expect(source('build').stdout).toBe('two ran\n');
+        expect(source('deploy').stdout).toBe('spread ran\n');
+        expect(source('gated').stderr).toContain('Unexpected argument "gated"');
+      },
+      60_000
+    );
+  });
+
   it("a placeholder's name, path and load were read from their first spelling, so the built app routed by a name and ran a module the app does not", async () => {
     // SIG-433, SIG-434. The runtime registers the last spelling of a key, and
     // the build read the first: `{ name: 'first', name: 'second' }` answered to
