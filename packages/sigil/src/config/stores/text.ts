@@ -4,7 +4,7 @@ import { escapeControls } from '../../util/escape-controls.js';
 import { isMissing, writeAtomic, writeAtomicSync } from '../atomic.js';
 import { isPlainObject } from '../dotted.js';
 import { overlay } from '../merge.js';
-import { isStackOverflow, NESTED_TOO_DEEPLY } from '../represent.js';
+import { isStackOverflow } from '../represent.js';
 import type { WriteOptions } from '../types.js';
 import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -264,7 +264,11 @@ function renderNamed(
     if (!isStackOverflow(e)) {
       throw e;
     }
-    throw new Error(`Cannot write ${escapeControls(source)}: ${NESTED_TOO_DEEPLY}`, { cause: e });
+    // either may be what ran out: a render walks what the file holds too
+    throw new Error(
+      `Cannot write ${escapeControls(source)}: the value, or what the file holds, is nested too deeply`,
+      { cause: e }
+    );
   }
 }
 

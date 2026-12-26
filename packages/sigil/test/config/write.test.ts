@@ -1889,6 +1889,20 @@ describe('a JSON store and a `toJSON`', () => {
     expect(readFileSync(path, 'utf-8')).toBe('{\n  "a": {\n    "p": 1\n  }\n}\n');
   });
 
+  it('should write a getter that answers a value with a toJSON (SIG-1523)', () => {
+    const value = Object.freeze({
+      get when(): Date {
+        return new Date(0);
+      },
+    });
+    const path = join(root, 'g.json');
+
+    expect(json(path).canRepresent?.(value, 'a')).toBe(true);
+    json(path).writeSync({ a: value });
+
+    expect(readFileSync(path, 'utf-8')).toBe(`${JSON.stringify({ a: value }, null, 2)}\n`);
+  });
+
   it('should write what JSON.stringify writes for the same value (SIG-1523)', () => {
     const shared = { toJSON: (key: string) => ({ key }) };
     const own = {
@@ -1935,7 +1949,7 @@ describe('a value nested too deeply to walk (SIG-1520)', () => {
     ['endless toJSON answers', endless],
   ])('should name the file and leave it as it was, for %s', async (_, make) => {
     const path = file('d.json', '{"a": 1}\n');
-    const refusal = `Cannot write ${path}: the value is nested too deeply`;
+    const refusal = `Cannot write ${path}: the value, or what the file holds, is nested too deeply`;
 
     expect(() => json(path).writeSync({ a: make() })).toThrow(refusal);
     await expect(json(path).write({ a: make() })).rejects.toThrow(refusal);

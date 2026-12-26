@@ -282,7 +282,13 @@ export function resolveToJson(value: unknown, path: string, opts: ResolveOptions
       const next = resolve(it, where === '' ? at : `${where}.${at}`, at, outer, true);
       if (!Object.is(next, it)) {
         copy ??= writable(value);
-        copy[at] = next;
+        // defined rather than assigned: a getter was copied as one
+        Object.defineProperty(copy, at, {
+          configurable: true,
+          enumerable: true,
+          value: next,
+          writable: true,
+        });
       }
     }
     // no `finally`: whatever throws ends the whole walk

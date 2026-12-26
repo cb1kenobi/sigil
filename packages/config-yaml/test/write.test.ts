@@ -1037,7 +1037,7 @@ describe('a value nested too deeply to walk (SIG-1520)', () => {
 
   it('should name the file and leave it as it was', async () => {
     const path = file('a: 1\n');
-    const refusal = `Cannot write ${path}: the value is nested too deeply`;
+    const refusal = `Cannot write ${path}: the value, or what the file holds, is nested too deeply`;
 
     expect(() => yaml(path).writeSync({ a: deep() })).toThrow(refusal);
     await expect(yaml(path).write({ a: deep() })).rejects.toThrow(refusal);
