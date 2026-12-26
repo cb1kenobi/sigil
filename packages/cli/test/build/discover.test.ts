@@ -1842,6 +1842,32 @@ export default {
       });
     });
 
+    it.each([
+      // [where the subcommand of the same name is, what it is written as, the module]
+      ['written', "commands: { db: { passthrough: true, args: ['<y>'], run() {} } }", undefined],
+      [
+        'in a module',
+        "commands: { db: './sub.js' }",
+        "export default { passthrough: true, args: ['<y>'] };",
+      ],
+    ])(
+      'should warn of args left out beside a refused subcommand of the same name %s (SIG-1530)',
+      async (_what, commands, module) => {
+        await withSchema(
+          `export default { baseDir: import.meta.dirname, commands: { db: { args: ['<x>'], path: './db.js', ${commands} } } };\n`,
+          (dir) => {
+            writeFileSync(join(dir, 'src', 'db.js'), 'export default { run() {} };\n');
+            writeFileSync(join(dir, 'src', 'sub.js'), `${module ?? ''}\n`);
+            const { diagnostics } = readAppCommands(discoverApp(dir));
+            const messages = diagnostics.map((d) => d.message).join('\n');
+
+            expect(messages).toContain('Cannot combine "passthrough" with "args" in the "db"');
+            expect(messages).toContain('the "db" command declares "args" in the schema');
+          }
+        );
+      }
+    );
+
     it('should warn about every property of a placeholder it does not bake', () => {
       const app = discoverApp(join(apps, 'unbaked'));
       const { diagnostics } = readAppCommands(app);

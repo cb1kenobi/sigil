@@ -1122,6 +1122,32 @@ export default { commands: { up: '../x.js', ...more } };\n`,
     }
   }, 60_000);
 
+  it('should check a key that not every branch brings, or that a branch gives a path (SIG-1529)', async () => {
+    const apps = {
+      anded: "up: '../x.js', ...(process.env.A && (process.env.B ? { up: {} } : { up: {} }))",
+      one: "up: '../x.js', ...(process.env.A ? { up: {} } : { two: {} })",
+      nothing: "up: '../x.js', ...(process.env.A ? { up: {} } : undefined)",
+      maybe:
+        "up: '../x.js', ...(process.env.A ? { up: {} } : { ...(process.env.B && { up: {} }) })",
+      first: "...(process.env.A ? { up: '../x.js' } : { up: {} })",
+      second: "...(process.env.A ? { up: {} } : { up: '../x.js' })",
+    };
+    const app = moduleApp('sigil-build-command-some-branches-', {
+      'index.ts': tree,
+      ...Object.fromEntries(
+        Object.entries(apps).map(([name, commands]) => [
+          `commands/${name}.js`,
+          `export default { commands: { ${commands} } };\n`,
+        ])
+      ),
+    });
+
+    const { err } = await sigil('check', app);
+    for (const name of Object.keys(apps)) {
+      expect(err).toMatch(new RegExp(`commands/${name}\\.js:\\d+:\\d+: error:`));
+    }
+  }, 60_000);
+
   it('should let a key that is always there replace the one before it (SIG-1529)', async () => {
     const up = '{ up: { run() {} } }';
     const app = moduleApp('sigil-build-command-replaced-keys-', {
@@ -1138,6 +1164,12 @@ export default { commands: { up: '../x.js', ...more } };\n`,
       'commands/spreadlater.js': `export default {
   commands: { ...(process.env.DEV ? { up: '../x.js' } : {}), ...${up} },
 };\n`,
+      'commands/both.js': `export default {
+  commands: { up: '../x.js', ...(process.env.DEV ? ${up} : { up: {}, two: {} }) },
+};\n`,
+      'commands/bothheld.js': `const one = ${up};
+const either = process.env.A ? one : process.env.B ? { up: {} } : { ...one };
+export default { commands: { up: '../x.js', ...either } };\n`,
     });
 
     const { err } = await sigil('check', app);

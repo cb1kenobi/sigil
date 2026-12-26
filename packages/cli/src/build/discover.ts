@@ -1474,19 +1474,14 @@ function readCommand(
     declares.add('args');
   }
   // one refused beside `passthrough` is not also one a built app leaves out
+  const refused = new Set<string>(contradicts ? declares : []);
   const settle = (command: ResolvedCommand) => {
-    const refused = new Set(
-      PASSTHROUGH_CONFLICTS.filter((key) => {
-        const message = passthroughConflictMessage(key, commandName(named).name);
-        return diagnostics.slice(mark).some((each) => each.message === message);
-      })
-    );
     const unbaked: Diagnostic[] = [];
     warnUnbaked(object, parsed, unbaked, named, refused);
     diagnostics.splice(mark, 0, ...unbaked);
     return command;
   };
-  const beside: Placeholder = contradicts ? {} : { declares, passthrough };
+  const beside: Placeholder = contradicts ? {} : { declares, passthrough, refused };
 
   // a `path` is relative whether or not it says `./`, and one naming a
   // directory is that directory, or its package's entry, as the runtime reads
@@ -1533,6 +1528,7 @@ function readCommand(
           diagnostics,
           parsed,
           passthrough,
+          refused,
           routing,
         })
       );
@@ -1714,10 +1710,11 @@ function besideDirectory(
     diagnostics: Diagnostic[];
     parsed: ParsedModule;
     passthrough: boolean | undefined;
+    refused: Set<string>;
     routing: ReturnType<typeof placeholderRouting>;
   }
 ): ResolvedCommand {
-  const { at, contradicts, diagnostics, parsed, passthrough, routing } = context;
+  const { at, contradicts, diagnostics, parsed, passthrough, refused, routing } = context;
   const { name } = commandName(walked.name);
 
   // one object literal cannot hold both and would keep the last. Asked whatever
@@ -1738,6 +1735,7 @@ function besideDirectory(
   }
 
   if (passthrough === true && walked.commands.length && !contradicts) {
+    refused.add('commands');
     diagnostics.push({
       ...locate(parsed, at.start),
       message: passthroughConflictMessage('commands', name),
