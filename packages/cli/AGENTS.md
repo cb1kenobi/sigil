@@ -1690,7 +1690,15 @@ makes it testable with a fixture directory and no bundler at all.
   every reader of a declaration's keys asks. Only `flatten()` used to rewrite it,
   so `{ build: './one.js', ['build']: './two.js' }` built an app that ran
   `one.js` where source runs `two.js`. Any other computed key is unread
-  (`unreadKey()`) and may be any name. A template literal value with no
+  (`unreadKey()`) and may be any name. **A numeric key is the string
+  JavaScript makes of it (SIG-1510)**: `1`, `1.0` and `[1]` are `'1'`, `0x10` is
+  `'16'`, `1e3` is `'1000'` and a bigint `1n` is `'1'`, so `{ '1': a, 1: b }`
+  built `a` where source runs `b`, and `{ 7: a }` was left out. `propertyKey()`
+  says so for every reader, so there is no second reading of a number. A command
+  under a numeric key that cannot be read is left out with warnings, as under a
+  computed key, since the build used to leave it out. The baked tree is keyed by
+  the command's name, so where the name is the key, integer keys register first
+  in both. A placeholder `name` over an integer-like key can still reorder them. A template literal value with no
   substitutions is read for the same reason: it is a string somebody wrote. A
   non-boolean `hidden` is refused rather than read as truthy, because the runtime
   throws on one rather than coercing it: reading `hidden: 1` as `true` would bake
@@ -5337,8 +5345,9 @@ other is refused with numbers.
   indistinguishable from no flag (the rule in the flag table of the guide), so
   it does not override a file that points outside and is refused, which is why
   the message suggests `--out ./dist`; and
-  `reference.out`, `reference.snapshot` and `components` are writes rather
-  than removals and are not held to it. Pinned in `test/out-inside-app.test.ts`.
+  `reference.out` and `reference.snapshot` are writes rather than removals and
+  are not held to it (`components` is, for its own reason, SIG-1505). Pinned in
+  `test/out-inside-app.test.ts`.
 
 - **`sigil build` empties its output directory, and refuses the one that would
   hurt.** A build that leaves the last one behind publishes the union of every
@@ -7615,6 +7624,24 @@ still from the app's root rather than the working directory. It is something
 the user typed, the reading SIG-251 and SIG-1399 already give a flag.
 `components` in `sigil.json` still may not be absolute, since a file is not
 somebody typing and it is read on every machine.
+
+**`components` may not leave the app, and `--dir` may (SIG-1505).** A
+repository's `"components": "../climbed"` made `sigil add spinner --yes` write
+beside the app, unasked. It is the split SIG-1399 makes for `out`: a value the
+file holds is held to the app, one somebody types is obeyed. A path that climbs
+out is refused by `readSigilConfig()`, where an absolute one is, so `build` and
+`package` refuse the file too, as they do an absolute one; `src/../ui` and the
+app itself are inside. Where a link leads is asked by `readConfig()` with
+`landsAt()`, which only `add` and `check` call: a build does not write there, so
+a linked directory must not fail one. The directory worked out where no
+`components` is written is asked the same, since a repository can commit
+`src/components` as the link: `add` refuses it, and `check` **warns**, because
+no value in a file is wrong and an app may share its components that way and
+never run `add`. A workspace that shares components with a
+sibling package, by path or by link, passes `--dir`. Not covered: a link below
+the components directory, or a destination file that is a link, is written
+through; the copy itself asks no real path. A dangling link at a destination
+file needs no `--force` either, since `existsSync()` reads it as no file there.
 
 ### `sigil package`: a binary, and which runtime is inside it
 

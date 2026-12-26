@@ -215,6 +215,21 @@ describe('refusing what it cannot mean', () => {
     expect(() => withConfig({ components: '/etc' })).toThrow(/must be relative to the app/);
   });
 
+  it('should refuse a components that climbs out of the app', () => {
+    // SIG-1505: `sigil add --yes` wrote into `../climbed` beside the app
+    for (const components of ['..', '../climbed', join('..', 'climbed'), 'src/../../climbed']) {
+      expect(() => withConfig({ components }), components).toThrow(
+        /"components" must name a directory inside the app.*pass --dir to sigil add/
+      );
+    }
+  });
+
+  it('should keep a components that stays inside, however it is spelled', () => {
+    for (const components of ['.', 'src/..', 'src/../ui', '..ui', 'src/..ui']) {
+      expect(withConfig({ components }).components, components).to.equal(components);
+    }
+  });
+
   it('should leave a locale it was not given undefined', () => {
     expect(withConfig({ build: {} }).locale).to.equal(undefined);
   });

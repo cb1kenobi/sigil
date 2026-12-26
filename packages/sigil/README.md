@@ -495,7 +495,7 @@ The format string carries the name, the aliases, and whether a value is taken:
 | `type`                            | `'string'` (default), `'bool'`, `'int'`, `'number'`, `'date'`, `'json'`, `'count'`, `'yesno'`, `'auto'`                       |
 | `default`                         | fills the destination when argv and `env` did not; strings are coerced to `type`                                              |
 | `env`                             | environment variable(s) to fall back to, before `default`                                                                     |
-| `choices`                         | allowed values; the format has to carry `<value>` or `[value]`, or it is refused                                              |
+| `choices`                         | allowed values, of the declared `type`; the format has to carry `<value>` or `[value]`, or it is refused                      |
 | `complete`                        | suggests values for completion, on an option whose format carries a hint; see [Values from live data](#values-from-live-data) |
 | `multiple`                        | repeated uses collect into an array                                                                                           |
 | `required`                        | written out, wins over what `<>`/`[]` implied                                                                                 |
@@ -13525,6 +13525,11 @@ vt.on('title', (title) => setTitle(title)); // control and format characters are
 vt.on('bell', ringBell);
 vt.on('change', repaint); // once per write, however much it changed
 ```
+
+A listener that throws does not leave the emulator half way through anything: the
+other listeners are called, the rest of the chunk is applied, and then `write()` (or
+`reset()`, `resize()` or `clearScrollback()`) throws what the first one threw. Anything
+thrown after it in the same call is dropped.
 
 **Bytes or text.** `write()` takes either. Bytes are decoded as UTF-8 with a
 decoder that keeps a character split across two reads, which is the way a pipe
