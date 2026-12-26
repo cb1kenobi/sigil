@@ -348,18 +348,19 @@ describe('sigil api', () => {
       expect(found('Component')).toMatchObject({ kind: 'type' });
     });
 
-    it('should read the same listing from the specifier an app writes, and from the root', () => {
+    it('should read the same listing from the specifier an app writes', () => {
       const bare = json(app, './renderer').body;
 
       expect(json(app, '@ttylabs/sigil/renderer').body.exports).toEqual(bare.exports);
       expect(json(app, './renderer/').body.exports).toEqual(bare.exports);
-      for (const root of ['.', '@ttylabs/sigil']) {
-        const { body, code } = json(app, root);
-        expect(code, root).toBe(0);
-        expect(body.subpath, root).toBe('.');
-        expect(body.import, root).toBe('@ttylabs/sigil');
-        expect(body.exports.some((one: { name: string }) => one.name === 'main')).toBe(true);
-      }
+    });
+
+    it.each(['.', '@ttylabs/sigil'])('should list the root for %s', (root) => {
+      const { body, code } = json(app, root);
+      expect(code).toBe(0);
+      expect(body.subpath).toBe('.');
+      expect(body.import).toBe('@ttylabs/sigil');
+      expect(body.exports.some((one: { name: string }) => one.name === 'main')).toBe(true);
     });
 
     it('should write one line a name in the text form', () => {
@@ -404,22 +405,28 @@ describe('sigil api', () => {
   });
 
   describe('a signature', () => {
-    it('should name the type the bundler renamed, where nothing else has the name', () => {
+    it('should be asked of a chunk that imports a type the bundler renamed', () => {
+      // what the tests below are about, so that a build that stops renaming it is seen here.
       // `Element$1` is the element chunk's `Element`, renamed in the runtime chunk because the
       // chunk's `namespace JSX` declares an `Element` of its own
       const entry = surface.entries(pkg).find((one) => one.subpath === './jsx-runtime')!;
       const chunk = surface.declaredOrigins(entry.declarations).get('jsx')!.split('#')[0]!;
       expect(readFileSync(chunk, 'utf-8')).toContain('import { t as Element$1 }');
-
-      for (const name of ['jsx', 'Children', 'JsxFactory', 'RefProps']) {
-        const signature = json(app, name).body.declarations[0].signature as string;
-        expect(signature, name).not.toContain('Element$1');
-        expect(signature, name).toContain('Element');
-      }
-      expect(json(app, 'jsx').body.declarations[0].signature).toContain(
-        'key?: number | string): Element;'
-      );
     });
+
+    // a test each, because each starts the toolchain and five in a row outran one limit on a
+    // busy runner (SIG-1456)
+    it.each(['jsx', 'Children', 'JsxFactory', 'RefProps'])(
+      'should name the type the bundler renamed, where nothing else has the name, in %s',
+      (name) => {
+        const signature = json(app, name).body.declarations[0].signature as string;
+        expect(signature).not.toContain('Element$1');
+        expect(signature).toContain('Element');
+        if (name === 'jsx') {
+          expect(signature).toContain('key?: number | string): Element;');
+        }
+      }
+    );
 
     it('should keep a suffix where the bare name is something else in the same file', () => {
       // `HostProps$1` and `HostProps` are two types in one chunk, and `type Element = Element$1`
