@@ -1,5 +1,5 @@
 import { lossesOf } from './fidelity.js';
-import { PARSE_OPTIONS } from './options.js';
+import { markStringMerges, PARSE_OPTIONS } from './options.js';
 import { assertReadable, rootOf, tooDeep, type ReadShape } from './read.js';
 import { under, yamlCanHoldPlain, yamlPlain } from './represent.js';
 import { candidates, reshape, shapeOf, type Shape } from './shape.js';
@@ -137,6 +137,8 @@ export function yaml(path: string, opts: YamlStoreOptions = {}): WritableConfigS
     const doc = parseDocument(body, { ...PARSE_OPTIONS, lineCounter: read.lines });
 
     assertReadable(doc, read);
+    // after it, which refuses a document too deep to walk before anything does
+    markStringMerges(doc);
 
     let best:
       | {
