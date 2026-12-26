@@ -1939,6 +1939,42 @@ export default { commands: at };\n`,
     expect(err).not.toContain('Maximum call stack');
   }, 60_000);
 
+  it('should judge what a const is destructured into by what is done to it (SIG-1529)', async () => {
+    const map = 'const commands = { up: { run() {} }, down: { run() {} } };\n';
+    const list = "const commands = [{ name: 'up', run() {} }];\n";
+    const reads = {
+      one: `${map}const { up } = commands;\nconsole.log(up);\n`,
+      first: `${list}const [first] = commands;\nconsole.log(first);\n`,
+      deep: `${map}const { up: { run }, down = {} } = commands;\nconsole.log(run, down);\n`,
+      rest: `${map}const { up, ...others } = commands;\nconsole.log(up, others);\n`,
+      none: `${map}const {} = commands;\n`,
+    };
+    const writes = {
+      member: `${map}const { up } = commands;\nup.path = '../x.js';\n`,
+      element: `${list}const [first] = commands;\nfirst.path = '../x.js';\n`,
+      defaulted: `${map}const { up = {} } = commands;\nup.path = '../x.js';\n`,
+      others: `${map}const { up, ...others } = commands;\nothers.down.path = '../x.js';\n`,
+      tail: `${list}const [...tail] = commands;\ntail[0].path = '../x.js';\n`,
+      again: `${map}const { up } = commands;\nconst alias = up;\nalias.path = '../x.js';\n`,
+      let: `${map}let { up } = commands;\nconsole.log(up);\n`,
+      shadow: `${map}const { up } = commands;\nexport const f = (up) => up;\n`,
+      inside: `${map}export const f = () => {\n  const { up } = commands;\n  up.path = '../x.js';\n};\n`,
+    };
+    const app = moduleApp('sigil-build-command-destructured-', {
+      'index.ts': tree,
+      ...Object.fromEntries(
+        Object.entries({ ...reads, ...writes }).map(([name, source]) => [
+          `commands/${name}.js`,
+          `${source}export default { commands };\n`,
+        ])
+      ),
+    });
+
+    const { err } = await sigil('check', app);
+    const warned = [...err.matchAll(/commands\/(\w+)\.js:\d+:\d+: warning: .*computes a path/g)];
+    expect(warned.map(([, name]) => name).sort()).toEqual(Object.keys(writes).sort());
+  }, 60_000);
+
   it('should warn where a member of a const is handed to what may write to it (SIG-1529)', async () => {
     const up = "const commands = { up: { desc: 'up', run() {} } };\n";
     const end = 'export default { commands };\n';
