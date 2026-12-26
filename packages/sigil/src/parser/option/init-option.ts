@@ -8,6 +8,7 @@ import { escapeControls } from '../../util/escape-controls.js';
 import { lockDerived } from '../../util/lock-derived.js';
 import { resolveDesc } from '../../util/resolve-desc.js';
 import { OPTION_DATA_TYPES } from '../../util/transform.js';
+import { assertProducibleChoices } from '../assert-producible.js';
 
 /**
  * "all"
@@ -329,6 +330,8 @@ export function initOptionSync(
   }
 
   const label = long[Symbol.iterator]().next().value || short[Symbol.iterator]().next().value;
+
+  assertProducibleChoices(opt, `option ${label}`);
 
   // the option is a plain object: `choices`, `default`, `multiple`,
   // `required`, `transform`, and `type` are read on every parse, so changing
