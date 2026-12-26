@@ -383,20 +383,45 @@ function isUnsafeIntegerGuess(text: string, num: number): boolean {
  * @param choices - The allowed values, if the definition declared any.
  * @param value - The resolved value.
  * @param label - The option, argument or setting named in the error message.
+ * @param type - The data type, which says how the refused value is spelled.
  * @param multiple - Whether the value is a list the declaration collected.
  */
 export function assertChoices(
   choices: readonly unknown[] | undefined,
   value: unknown,
   label: string,
+  type: string,
   multiple = false
 ): void {
   const [outside] = outsideChoices(choices, value, multiple);
   if (outside) {
-    throw new Error(
-      __`Invalid value "${escapeControls(outside.value)}" for ${escapeControls(label)}`
-    );
+    const shown = refusedToken(outside.value, value, type, multiple);
+    throw new Error(__`Invalid value "${shown}" for ${escapeControls(label)}`);
   }
+}
+
+/**
+ * How a refused value is printed: spelled by `choiceToken()`, so it reads the way
+ * the listed choices do, and escaped (SIG-1497). `String()` printed a `json`
+ * object as `[object Object]` and a `date` in the machine's local time.
+ *
+ * A `json` or `auto` value that is one list is named whole, not by the first
+ * member `outsideChoices()` found: the list is what was typed.
+ *
+ * @param refused - The member that is not a choice.
+ * @param value - The whole value it came from.
+ * @param type - The data type.
+ * @param multiple - Whether the value is a list the declaration collected.
+ * @returns The token, escaped.
+ */
+export function refusedToken(
+  refused: unknown,
+  value: unknown,
+  type: string,
+  multiple: boolean
+): string {
+  const whole = !multiple && (type === 'json' || type === 'auto');
+  return escapeControls(choiceToken(whole ? value : refused, type));
 }
 
 /**

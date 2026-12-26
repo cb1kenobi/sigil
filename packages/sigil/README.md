@@ -10142,8 +10142,9 @@ there for a component you write yourself too:
 - `finiteSize(size)`, from `@ttylabs/sigil/element`, is the size, or
   `undefined` for one that is not finite. A size option that is `Infinity` or
   `NaN` is read as not given by `rule()`, a progress bar's `barWidth`,
-  `outline()`, `calendar()`'s `indent`, a toast's `width` and the debug
-  overlay's `height`. `renderBar()` draws nothing for one.
+  `outline()`, `note()`, `tree()`, `table()`'s `gap` and `indent`,
+  `markdown()`'s and `diff()`'s `width`, `calendar()`'s `indent`, a toast's
+  `width` and the debug overlay's `height`. `renderBar()` draws nothing for one.
 - `MAX_TIMER_DELAY`, from `@ttylabs/sigil/renderer`, is the longest a timer can
   be asked to wait, 2^31 - 1 milliseconds: past it the platform fires at once.
   The toast refuses a timeout past it and the clock waits in pieces no longer
@@ -13579,7 +13580,7 @@ instead the host hangs up every child it still holds when it exits or is sent `S
   events the program asked to be told about -- `'none'`, `'x10'`, `'normal'`, `'button'` or
   `'any'` -- and `MouseEncoding` is how a report is written: `'x10'`, `'utf8'` or `'sgr'`.
 - `EmulatorEvents` is what `vt.on()` listens for, with what each is called: `bell`, `change`,
-  `reply(data)` and `title(title)`.
+  `reply(data)` and `title(title)`. `title` is also sent with `''` when a full reset clears a title.
 - `KeyModes` is the part of the modes `encodeKey()` reads, `appCursor` and an optional `keyboard`:
   `vt.modes` fits it, and so does a literal. `MouseReport` is what `encodeMouse()` takes, a pointer
   event for the child in the terminal's own cells: `kind` (`'press'`, `'release'`, `'move'` or
