@@ -611,3 +611,14 @@ describe('the quiet axis', () => {
     expect(picture(piped.root)).to.deep.equal(picture(live.root));
   });
 });
+
+describe('a width that is not finite (SIG-1479)', () => {
+  it.each([Infinity, NaN])('should draw %s at the default width', (width) => {
+    const plain = scene();
+    toastOn(plain, { width: undefined });
+    const s = scene();
+    toastOn(s, { width });
+
+    expect(picture(s.root)).to.deep.equal(picture(plain.root));
+  });
+});

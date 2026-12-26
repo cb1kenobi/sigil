@@ -247,3 +247,9 @@ describe('ruleView() roles', () => {
     ]);
   });
 });
+
+describe('a width that is not finite (SIG-1479)', () => {
+  it.each([Infinity, -Infinity, NaN])('should take the terminal width for %s', (width) => {
+    expect(stringWidth(line({ width, env: { COLUMNS: '17' } }))).to.equal(17);
+  });
+});

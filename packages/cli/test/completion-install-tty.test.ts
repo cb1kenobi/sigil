@@ -172,6 +172,17 @@ function run(
   });
 }
 
+/**
+ * The install a test starts from: both questions answered yes.
+ *
+ * What the child printed is the assertion's message. One of these exited 1 on a CI
+ * runner once, and the exit code alone could not say why (SIG-1456).
+ */
+async function install(): Promise<void> {
+  const ran = await run([], { keys: [CR, CR] });
+  expect(ran.code, `the install printed ${JSON.stringify(ran)}`).toBe(0);
+}
+
 /** The script the install should have written, for zsh. */
 function zshScript(): string {
   return join(box, 'data', 'completions', '_probecli');
@@ -292,7 +303,7 @@ describe('app completion on a terminal', () => {
     writeFileSync(rc, '# mine\nexport EDITOR=vim\n');
     const before = readFileSync(rc, 'utf8');
 
-    expect((await run([], { keys: [CR, CR] })).code).toBe(0);
+    await install();
     expect(existsSync(zshScript())).toBe(true);
     expect(readFileSync(rc, 'utf8')).not.toBe(before);
 
@@ -338,7 +349,7 @@ describe('what the round-1 review found', () => {
   }, 30_000);
 
   it('should print the rm rather than the install recipe for a no-TTY uninstall', async () => {
-    expect((await run([], { keys: [CR, CR] })).code).toBe(0);
+    await install();
 
     const ran = await run(['zsh', '--uninstall'], { tty: false });
 
@@ -386,7 +397,7 @@ describe('app completion with nobody to ask', () => {
 
 describe('what the sabotage pass found', () => {
   it('should ask, and write only the block, where only the block is outstanding', async () => {
-    expect((await run([], { keys: [CR, CR] })).code).toBe(0);
+    await install();
     const before = statSync(zshScript(), { bigint: true });
     const rc = join(box, 'home', '.zshrc');
 
@@ -462,7 +473,7 @@ describe('what the sabotage pass found', () => {
 
     // install properly first, so the block in the startup file is genuinely
     // ours rather than a fixture pretending to be
-    expect((await run([], { keys: [CR, CR] })).code).toBe(0);
+    await install();
     expect(readFileSync(rc, 'utf8')).toContain('added by sigil');
 
     // and then somebody overwrites the script
@@ -489,7 +500,7 @@ describe('what the sabotage pass found', () => {
     // With the block counting, it did: a reader uninstalling was asked
     // "Replace it?" about a removal, defaulting to no, so the block stayed
     // unless they typed y
-    expect((await run([], { keys: [CR, CR] })).code).toBe(0);
+    await install();
     writeFileSync(zshScript(), '# mine, hands off\n');
 
     const ran = await run(['zsh', '--uninstall'], { keys: [CR] });
@@ -506,7 +517,7 @@ describe('what the sabotage pass found', () => {
     // and only one of them loadable, with nothing said
     const rc = join(box, 'home', '.zshrc');
 
-    expect((await run([], { keys: [CR, CR] })).code).toBe(0);
+    await install();
     const first = readFileSync(rc, 'utf8');
     expect(first).toContain('# zsh completion for `probecli`, added by sigil.');
 

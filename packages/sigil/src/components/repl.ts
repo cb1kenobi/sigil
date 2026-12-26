@@ -66,6 +66,7 @@ import { captureConsole, createLogRing, type LogEntry } from './console-capture.
 import {
   boundary,
   deleteAfter,
+  deleteBefore,
   type Edit,
   editLine,
   insertAt,
@@ -332,6 +333,36 @@ function commonPrefix(texts: readonly string[]): string {
   return first.slice(0, shared).join('');
 }
 
+/**
+ * Where a history search's query first is in an entry. The one match both the search and
+ * its caret are read from, so the two cannot disagree (SIG-1465).
+ *
+ * Smart case: a query with no capital finds either, as `less` and `rg` do.
+ *
+ * @returns An offset into `entry` as it is written, or `-1`.
+ */
+function matchAt(entry: string, query: string): number {
+  if (query !== query.toLowerCase()) {
+    return entry.indexOf(query);
+  }
+  const lower = entry.toLowerCase();
+  const found = lower.indexOf(query);
+  if (found < 0 || lower.length === entry.length) {
+    return found;
+  }
+  // a character that is longer in lower case, such as U+0130: walk back to the entry's own offsets
+  let at = 0;
+  let passed = 0;
+  for (const char of entry) {
+    passed += char.toLowerCase().length;
+    if (passed > found) {
+      break;
+    }
+    at += char.length;
+  }
+  return at;
+}
+
 /** The columns a popup row's pointer takes, in front of its label. */
 const POINTER = 2;
 
@@ -561,7 +592,8 @@ export function createRepl(props: ReplProps): ReplController {
     if (search !== undefined) {
       const match = search.at >= 0 ? (history.entries[search.at] ?? '') : '';
       const flat = match.replaceAll('\n', ' ');
-      const at = flat.toLowerCase().indexOf(search.query.toLowerCase());
+      // in the entry and not in `flat`, where a space in the query can match a line break
+      const at = matchAt(match, search.query);
       return { at: at < 0 ? flat.length : at, text: flat };
     }
     return { at: cursor, text: value.get() };
@@ -961,14 +993,20 @@ export function createRepl(props: ReplProps): ReplController {
     ask(false);
   }
 
-  /** Replaces the whole buffer, held lines included, with an entry from the history. */
+  /**
+   * Replaces the whole buffer, held lines included, with an entry from the history.
+   *
+   * @param at - Where the caret goes, as an offset into `entry`. In a held row it goes to the
+   *   start of the line. Without it, the end.
+   */
   function load(entry: string, at?: number): void {
     const parts = entry.split('\n');
     held = parts.slice(0, -1);
     heldSignal.set(held);
     put({ cursor: (parts.at(-1) as string).length, value: parts.at(-1) as string });
     if (at !== undefined) {
-      cursor = Math.min(at, value.get().length);
+      const start = entry.length - (parts.at(-1) as string).length;
+      cursor = Math.max(0, Math.min(at - start, value.get().length));
       cursorSignal.set(cursor);
     }
     closeOffers();
@@ -1451,11 +1489,7 @@ export function createRepl(props: ReplProps): ReplController {
       return;
     }
     const entries = history.entries;
-    // smart case: a query with no capital finds either, as `less` and `rg` do
-    const exact = s.query !== s.query.toLowerCase();
-    const needle = exact ? s.query : s.query.toLowerCase();
-    const matches = (entry: string): boolean =>
-      (exact ? entry : entry.toLowerCase()).includes(needle);
+    const matches = (entry: string): boolean => matchAt(entry, s.query) >= 0;
     if (s.forward) {
       for (let i = Math.max(from, 0); i < entries.length; i++) {
         if (matches(entries[i] as string)) {
@@ -1528,7 +1562,7 @@ export function createRepl(props: ReplProps): ReplController {
       return 'taken';
     }
     if (k.name === 'backspace' && !k.ctrl && !k.meta) {
-      s.query = s.query.slice(0, -1);
+      s.query = deleteBefore(s.query, s.query.length).value;
       searchFrom(origin(s));
       return 'handled';
     }
