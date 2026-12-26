@@ -1418,7 +1418,12 @@ makes it testable with a fixture directory and no bundler at all.
   tried (`mayWriteTo()`) and missed `t = s`, `new Patch(s)`, `s` in an array and a
   method writing `this`. An accessor or a method of `key` on a literal so chosen
   is claimed, as on a default export. `commandParts()` follows only a `const`
-  that `mayWriteTo()` finds nothing writing to. Two writes are left as limits: a
+  that `mayWriteTo()` finds nothing writing to. Where one literal is left
+  only because others were counted as commands, and it is not the export's, it is
+  taken only where the export leads to it and to none of them (`leadsOnlyTo()`:
+  names, call arguments, returns and spreads, never a property). With no export,
+  what `main()` is handed is read in its place. Otherwise it is
+  an error, since what the app runs may be one that was counted. Two writes are left as limits: a
   getter or `toJSON` that rewrites the schema, and one through a spread copy's
   nested map (`const t = { ...s }; delete t.commands.one`). So is one through a
   `commands` map or list the const was put in (`box.commands.s.commands = x`).

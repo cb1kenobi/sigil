@@ -2801,6 +2801,76 @@ export default { ...base, commands: { fresh: './commands/a.js' } };\n`;
       });
     });
 
+    const app1537 = `const app = { commands: { one: './commands/a.js' } };
+export const suite = { commands: { app, wrong: './commands/a.js' } };`;
+
+    it.each([
+      // [how the app's export hands the schema on, what follows the two literals]
+      ['a call through a name', 'const cli = define(app, {});\nexport default cli;'],
+      [
+        'a chain of two names',
+        'const first = define(app, {});\nconst cli = first;\nexport default cli;',
+      ],
+      ['a named specifier', 'const cli = define(app, {});\nexport { cli as default };'],
+      ['nested calls', 'export default wrap(define(app, {}), 1);'],
+      ['a wrapped argument', 'export default define((app), {});'],
+      ['a spread inside an object', 'export default define({ ...app }, {});'],
+      ['a property of an object', 'export default define({ app });'],
+      ['a spread argument', 'export default define(...[app], {});'],
+      ['an argument beside the other literal', 'export default define({ ...app }, suite);'],
+      ['a call that leads nowhere', 'export default define();'],
+    ])(
+      'should not take the one literal left where the export is %s (SIG-1537)',
+      async (_w, end) => {
+        // the schema was counted as a command of the other literal, which was
+        // then the only candidate and built as the app
+        await withSchema(`${app1537}\n${end}\n`, (dir) => {
+          const { commands, diagnostics } = readAppCommands(discoverApp(dir));
+
+          expect(commands).toBeUndefined();
+          expect(diagnostics.map((d) => d.severity)).toContain('error');
+        });
+      }
+    );
+
+    it.each([
+      // [how the entry hands the schema to main(), the call]
+      ['a call', 'main({ schema: define({ ...app }, {}) });'],
+      ['a call that leads nowhere', 'main({ schema: define() });'],
+      ['a name for a call', 'const cli = define({ ...app }, {});\nmain(cli);'],
+    ])(
+      'should not take the one literal left where main() is handed %s (SIG-1537)',
+      async (_what, end) => {
+        const literals = app1537.replace('export ', '');
+        await withSchema(`import { main } from '@ttylabs/sigil';\n${literals}\n${end}\n`, (dir) => {
+          const { commands, diagnostics } = readAppCommands(discoverApp(dir));
+
+          expect(commands).toBeUndefined();
+          expect(diagnostics.map((d) => d.severity)).toContain('error');
+        });
+      }
+    );
+
+    it.each([
+      ['main() is handed', 'main({ schema: { commands: { x: sub } } });'],
+      ['main() is handed by name', 'const cli = { commands: { x: sub } };\nmain(cli);'],
+      [
+        'a factory returns',
+        'function make() { return { commands: { x: sub } }; }\nexport default make();',
+      ],
+      ['a call is handed', 'export default define({ commands: { x: sub } }, 1);'],
+      ['a name holds', 'const cli = define({ commands: { x: sub } }, 1);\nexport default cli;'],
+      ['the module assigns', 'let cli;\ncli = { commands: { x: sub } };\nexport default cli;'],
+    ])('should still take the one literal that %s (SIG-1537)', async (_what, end) => {
+      const sub = "const sub = { commands: { one: './commands/a.js' } };";
+      await withSchema(`import { main } from '@ttylabs/sigil';\n${sub}\n${end}\n`, (dir) => {
+        const { commands, diagnostics } = readAppCommands(discoverApp(dir));
+
+        expect(commands).toMatchObject({ commands: [{ name: 'x' }] });
+        expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+      });
+    });
+
     it.each([
       // [which of two literals the app runs cannot be told, the module]
       [
