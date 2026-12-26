@@ -7643,10 +7643,25 @@ a linked directory must not fail one. The directory worked out where no
 `src/components` as the link: `add` refuses it, and `check` **warns**, because
 no value in a file is wrong and an app may share its components that way and
 never run `add`. A workspace that shares components with a
-sibling package, by path or by link, passes `--dir`. Not covered: a link below
-the components directory, or a destination file that is a link, is written
-through; the copy itself asks no real path. A dangling link at a destination
-file needs no `--force` either, since `existsSync()` reads it as no file there.
+sibling package, by path or by link, passes `--dir`.
+
+**A file is not written through a link that leaves (SIG-1514).** A copy follows
+a link at its destination, so a dangling `components/spinner.ts` pointing
+beside the app was created there with no `--force`, and `--force` wrote
+through a live one. `planAdd()` asks where each file would land --
+`realPathOf()` for a link at the file, dangling or a chain of them, then
+`landsAt()` for the folders, those below the components directory included --
+and refuses one outside the app, naming the link. It suggests `--dir` only
+where the components directory itself leads out, since for a link below it the
+file would be refused again or land a folder too deep. A typed `--dir` may be outside the app, so a
+file may land inside it too; a directory worked out or read from `sigil.json`
+may not add to that. `--force` changes nothing: it
+says a file may be replaced, not where. A link that stays inside is written
+through, as before. It is asked while planning, so a refusal, or a link loop's
+`ELOOP`, leaves no file of the plan written. Not covered: a link made between
+the plan and the copy, which the question before writing leaves time for, and a
+hard link. A write that fails for its own reason can still leave the earlier
+files, a link to a folder that is not there among them.
 
 ### `sigil package`: a binary, and which runtime is inside it
 
