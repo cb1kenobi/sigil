@@ -1283,6 +1283,62 @@ describe('sigil build', () => {
     expect(listed(run('--help').stdout)).toStrictEqual(listed(source('--help').stdout));
   }, 60_000);
 
+  it.each([
+    [
+      'alias-order',
+      [
+        [['go'], 'apple'],
+        [['up'], 'eight'],
+        [['pair', 'over'], 'eight'],
+        [['nest', 'go'], 'apple'],
+        [['nest', 'up'], 'eight'],
+      ],
+      [[], ['nest']],
+    ],
+    // `tool` has an `index`, and loading it lists its routes again as an object's keys, so
+    // `7` is registered first there from source as well
+    [
+      'alias-order-routed',
+      [
+        [['go'], '7'],
+        [['nest', 'go'], '7'],
+        [['tool', 'go'], '+a'],
+      ],
+      [[], ['nest'], ['tool']],
+    ],
+  ] as const)(
+    'the built app of %s registered commands in another order than source, so a shared alias ran the other one (SIG-1517)',
+    async (fixture, aliases, levels) => {
+      const app = join(fixtures, 'discover', fixture);
+      const built = await sigil('build', app, '--out', out, '--no-sourcemap');
+
+      expect(built.err).not.toContain('error:');
+      expect(process.exitCode).toBeFalsy();
+
+      const spawn = (file: string, argv: string[]) => {
+        const { status, stderr, stdout } = spawnSync(process.execPath, [file, ...argv], {
+          cwd: tmpdir(),
+          encoding: 'utf-8',
+        });
+        return { status, stderr, stdout };
+      };
+      const run = (...argv: string[]) => spawn(join(out, `${fixture}.mjs`), argv);
+      const source = (...argv: string[]) => spawn(join(app, 'dev.ts'), argv);
+      const listed = (text: string) => text.match(/^ {2}[^ -]\S*/gm);
+
+      for (const [argv, winner] of aliases) {
+        const expected = source(...argv);
+        expect(expected.stdout, argv.join(' ')).toBe(`${winner} ran\n`);
+        expect(run(...argv), argv.join(' ')).toStrictEqual(expected);
+      }
+      for (const level of levels) {
+        const help = [...level, '--help'];
+        expect(listed(run(...help).stdout)).toStrictEqual(listed(source(...help).stdout));
+      }
+    },
+    60_000
+  );
+
   it("a placeholder's name, path and load were read from their first spelling, so the built app routed by a name and ran a module the app does not", async () => {
     // SIG-433, SIG-434. The runtime registers the last spelling of a key, and
     // the build read the first: `{ name: 'first', name: 'second' }` answered to

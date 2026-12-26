@@ -829,7 +829,10 @@ function readInline(
     written.set(name, { added, value: property.value as Expression });
   }
 
-  return [...written].flatMap(([name, { added, value }]) => {
+  // in the order the runtime registers them, which is the order JavaScript lists an
+  // object's keys and not the order they are written: integer keys first, ascending.
+  // It settles who keeps an alias two commands claim (SIG-1517)
+  return Object.entries(Object.fromEntries(written)).flatMap(([name, { added, value }]) => {
     if (!added) {
       return [readCommand(name, value, from, parsed, diagnostics)];
     }

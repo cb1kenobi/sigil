@@ -1671,9 +1671,14 @@ makes it testable with a fixture directory and no bundler at all.
   built `a` where source runs `b`, and `{ 7: a }` was left out. `propertyKey()`
   says so for every reader, so there is no second reading of a number. A command
   under a numeric key that cannot be read is left out with warnings, as under a
-  computed key, since the build used to leave it out. The baked tree is keyed by
-  the command's name, so where the name is the key, integer keys register first
-  in both. A placeholder `name` over an integer-like key can still reorder them. A template literal value with no
+  computed key, since the build used to leave it out. The build registers in the
+  order source does (SIG-1517): `readInline()` lists an inline map in the order
+  JavaScript lists its keys, integer keys first, and `printCommands()` prints an
+  array of declarations with a `name` each, instead of an object keyed by name,
+  only where that object would list them in another order -- a command named `7`
+  under the key `seven`, or a routed `7.js` after a `+a.js` -- or where two
+  commands of a level share a name, of which an object keeps one. Who keeps a
+  shared alias is that order. A template literal value with no
   substitutions is read for the same reason: it is a string somebody wrote. A
   non-boolean `hidden` is refused rather than read as truthy, because the runtime
   throws on one rather than coercing it: reading `hidden: 1` as `true` would bake
