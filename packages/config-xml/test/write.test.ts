@@ -674,3 +674,15 @@ describe('writing', () => {
     });
   });
 });
+
+describe('a non-object root with a claim (SIG-1462)', () => {
+  // it read as an object lacking the key, so the claimed key was deleted
+  it('should be refused and leave the file as it was', () => {
+    const source = '<config><a>1</a><b>2</b></config>';
+    const { path, store } = over(source);
+    for (const value of [[1, 2], null, 'x']) {
+      expect(() => store.writeSync(value, { paths: ['a'] })).toThrow(/must hold an object/);
+    }
+    expect(read(path)).toBe(source);
+  });
+});
