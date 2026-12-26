@@ -2871,7 +2871,7 @@ export const suite = { commands: { app, wrong: './commands/a.js' } };`;
     const held = [
       ['modules', "{ x: './commands/a.js' }"],
       ['a map written outside it', "{ ...{ x: './commands/a.js' } }"],
-      ['a const map', 'shared'],
+      ['a const map', '{ ...shared }'],
       ['a command with no commands', '{ x: { run() {} } }'],
       ['a command with commands', "{ x: { commands: { y: './commands/a.js' } } }"],
     ] as const;
