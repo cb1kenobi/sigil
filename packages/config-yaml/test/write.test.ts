@@ -855,3 +855,113 @@ describe('canRepresent over a file that no longer reads (SIG-1459)', () => {
     );
   });
 });
+
+describe('deleting a key that overrides a merged one brought the merged one back (SIG-1492)', () => {
+  const drop = (source: string, edit: (value: any) => void): { path: string; run: () => void } => {
+    const path = file(source);
+    const store = yaml(path);
+    const value = store.readSync().value as any;
+    edit(value);
+    return { path, run: () => store.writeSync(value) };
+  };
+
+  it('should refuse the delete, naming the path and the merge line', () => {
+    const source = 'b: &b {p: 1}\nc:\n  <<: *b\n  p: 2\n';
+    const { path, run } = drop(source, (value) => delete value.c.p);
+
+    expect(run).toThrow(`Cannot remove "c.p" from ${path}: it comes from the merge key on line 3`);
+    expect(read(path)).toBe(source);
+  });
+
+  it.each([
+    ['a list of merges', 'a: &a {q: 1}\nb: &b {p: 1}\nc:\n  <<: [*a, *b]\n  p: 2\n', 4],
+    ['a merge inside a merge', 'a: &a {p: 1}\nb: &b\n  <<: *a\nc:\n  <<: *b\n  p: 2\n', 5],
+    ['an inline source', 'c:\n  <<: {p: 1}\n  p: 2\n', 2],
+    [
+      'the first of two merge keys',
+      'a: &a {p: 1}\nb: &b {q: 1}\nc:\n  <<: *a\n  <<: *b\n  p: 2\n',
+      4,
+    ],
+  ])('should refuse it through %s', (_name, source, line) => {
+    const { path, run } = drop(source, (value) => delete value.c.p);
+
+    expect(run).toThrow(`it comes from the merge key on line ${line}`);
+    expect(read(path)).toBe(source);
+  });
+
+  it('should delete an own key the merge does not give', () => {
+    const { path, run } = drop('b: &b {p: 1}\nc:\n  <<: *b\n  q: 2\n', (value) => delete value.c.q);
+
+    run();
+    expect(read(path)).toBe('b: &b {p: 1}\nc:\n  <<: *b\n');
+  });
+
+  it('should delete below an own map that replaces a merged one', () => {
+    const source = 'b: &b\n  n: {x: 1}\nc:\n  <<: *b\n  n:\n    x: 2\n    y: 3\n';
+    const { path, run } = drop(source, (value) => delete value.c.n.x);
+
+    run();
+    expect((yaml(path).readSync().value as any).c.n).toEqual({ y: 3 });
+  });
+
+  it('should still set such a key', () => {
+    const { path, run } = drop('b: &b {p: 1}\nc:\n  <<: *b\n  p: 2\n', (value) => {
+      value.c.p = 3;
+    });
+
+    run();
+    expect(read(path)).toBe('b: &b {p: 1}\nc:\n  <<: *b\n  p: 3\n');
+  });
+});
+
+describe('one object held twice was saved as an anchor, which the next save refused (SIG-1493)', () => {
+  const shared = { p: 1 };
+  const answers = { toJSON: () => shared };
+
+  it.each([
+    ['two new keys of a new mapping', { a: 1, x: { l: shared, r: shared } }, ['x', 'r']],
+    ['a list', { a: 1, x: [shared, shared] }, ['x', 1]],
+    ['one object answered by two toJSON', { a: 1, x: { l: answers, r: answers } }, ['x', 'r']],
+  ])('should write plain copies for %s, and save again', (_name, value, at) => {
+    for (const path of [absent(), file('a: 0\n'), file('a: 0\nx: null\n'), file('')]) {
+      const store = yaml(path);
+      store.writeSync(value);
+      expect(read(path)).not.toMatch(/[&*]/);
+
+      const next = store.readSync().value as any;
+      next[at[0]!][at[1]!].p = 2;
+      store.writeSync(next);
+      expect((store.readSync().value as any)[at[0]!][at[1]!].p).toBe(2);
+    }
+  });
+
+  it('should write plain copies where the value goes into a list the file has', () => {
+    const path = file('x:\n  - 0\n');
+    yaml(path).writeSync({ x: [{ l: shared, r: shared }] });
+
+    expect(read(path)).toBe('x:\n  - l:\n      p: 1\n    r:\n      p: 1\n');
+  });
+
+  it('should leave the anchors and aliases the file has', () => {
+    const source = 'b: &b {p: 1}\nc: *b\n';
+    const path = file(source);
+    const store = yaml(path);
+    const value = store.readSync().value as any;
+    value.x = { l: shared, r: shared };
+    store.writeSync(value);
+
+    expect(read(path)).toBe(`${source}x:\n  l:\n    p: 1\n  r:\n    p: 1\n`);
+  });
+});
+
+describe('an alias inside a section was called an anchor (SIG-1494)', () => {
+  it('should say it is an alias, and give its line', () => {
+    const source = 'b: &b {p: 1}\ns:\n  c: *b\n';
+    const path = file(source);
+
+    expect(() => yaml(path).writeSync({ b: { p: 1 } })).toThrow(
+      `Cannot write "s" in ${path}: it holds "s.c", which is an alias, on line 3`
+    );
+    expect(read(path)).toBe(source);
+  });
+});
