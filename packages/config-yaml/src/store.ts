@@ -1,6 +1,6 @@
 import { lossesOf } from './fidelity.js';
 import { markStringMerges, PARSE_OPTIONS } from './options.js';
-import { assertReadable, rootOf, tooDeep, type ReadShape } from './read.js';
+import { assertReadable, rootOf, type ReadShape } from './read.js';
 import { under, yamlCanHoldPlain, yamlPlain } from './represent.js';
 import { candidates, reshape, shapeOf, type Shape } from './shape.js';
 import { applyInto } from './write.js';
@@ -8,6 +8,7 @@ import {
   answerWithinStack,
   claim,
   isStackOverflow,
+  readTooDeeply,
   readText,
   readTextSync,
   type RenderText,
@@ -200,7 +201,7 @@ export function yaml(path: string, opts: YamlStoreOptions = {}): WritableConfigS
 
       return losses ? { value, wouldLose: losses } : { value };
     } catch (e: unknown) {
-      throw isStackOverflow(e) ? tooDeep(read) : e;
+      throw isStackOverflow(e) ? readTooDeeply(read.what) : e;
     }
   };
 
