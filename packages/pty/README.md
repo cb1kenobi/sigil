@@ -54,7 +54,7 @@ resolves with `{ code, signal }` once everything the child wrote is on the scree
 
 An error that an emulator listener throws while the child's output is written goes to
 the `onError` option, and without one it is an uncaught exception, as with the pipes
-version.
+version. What a `child.pty.onData()` listener throws goes the same way.
 
 `runApp()` ends the app on Ctrl-C before the focused element sees the key, so a
 child in the view never gets it. Where the view is the app, pass `quit: false` and
@@ -74,6 +74,11 @@ pty.onData((data) => process.stdout.write(decoder.decode(data, { stream: true })
 pty.write('q');
 const { code, signal } = await pty.exited;
 ```
+
+A listener that throws does not stop the others, and is still called with the next chunk.
+What it threw goes to the `onError` option of `spawn()`, and without one it is an uncaught
+exception. An `onError` that throws is written to stderr, with what it was given, and sets
+the exit code.
 
 | Member               | What it does                                                                                                              |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------- |
