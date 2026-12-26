@@ -10244,6 +10244,29 @@ about what a valid app is would be the worse half of the feature.
   package manager install each machine's own addon -- or is packaged per
   target with `sigil package`.
 
+  **A linked folder in a package is followed (SIG-1483).** `nodeFilesIn()`, which
+  both `sigil build` and `sigil package` take a package's files from, walked only
+  what `isDirectory()` answers true for, which a symlink is not, so an addon under
+  a linked `prebuilds/<platform>-<arch>` was carried by neither and the built app
+  crashed where the source app loaded it. A link is followed even out of the
+  package, because the package's own loader follows it, and each file is named by
+  the path through the link, which is the path that loader asks for -- so a folder
+  linked inside the package is listed under both names. A `node_modules` is still
+  not walked, by the link's name or its target's, and a link to nothing is
+  skipped. A link to a folder the walk is inside, or to one that holds the
+  package, is a loop. That is asked of the way down and not of every folder seen,
+  so that two names for one folder both count; the limit is that several folders
+  linked to each other are walked once per order, and a link to a large tree is
+  walked whole. A listed package with no `.node` file anywhere was already warned
+  about, as a name no addon is reached from. The graph names a file by its real path, so whatever compares a carried file with a reached one follows the link first, the note counts by the name a file is written under, and a binary may list one file under two packages or paths, since each is what some loader asks for it by; the bytes are embedded once.
+
+  **Every path compared here is spelled by `landsAt()`.** `realpathSync` keeps a name as it was
+  asked for, a Windows short name (`RUNNER~1`) included, and the bundler may name the same file
+  another way, so `sigil package` reported an addon the bundle had reached as one it did not. CI
+  found it on Windows; macOS shows the same through a name asked for in another case, which is what
+  `should not call an addon unreached when the app is spelled another way than the disk has it`
+  does.
+
   **`sigil package` is unchanged, and does not read the list.** It carries
   every addon its dependencies hold for the one target it builds (SIG-1246, SIG-1258), and
   `build.addons` neither limits nor widens that. What a binary carries and how it loads it
