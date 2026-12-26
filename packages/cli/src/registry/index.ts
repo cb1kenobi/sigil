@@ -32,6 +32,7 @@
 import { displayPath, isFile, landsAt } from '../build/index.ts';
 import { configFile, readSigilConfig } from '../config.ts';
 import { CLIError, errorMessage } from '@ttylabs/sigil';
+import { realPathOf } from '@ttylabs/sigil/config';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { isInside } from '@ttylabs/sigil/paths';
 import { existsSync, readFileSync, statSync } from 'node:fs';
@@ -397,19 +398,28 @@ export interface Plan {
  * @param wanted - The entries asked for.
  * @param target - The absolute directory they land in.
  * @param root - The app root, for the paths that get printed.
+ * @param typed - Whether somebody named `target` with `--dir`, which lets a
+ *   file land there when it is outside the app.
  * @returns The plan.
+ * @throws If a link would take a file out of the app, and out of a `typed`
+ *   target too (SIG-1514).
  */
 export function planAdd(
   registry: Registry,
   wanted: readonly string[],
   target: string,
-  root: string
+  root: string,
+  typed = false
 ): Plan {
   const entries: string[] = [];
   const missing: string[] = [];
   const pulled: string[] = [];
   const files: PlannedFile[] = [];
   const seen = new Set<string>();
+  const app = landsAt(root);
+  // `--dir` may be outside the app, and whoever typed it chose it. A directory
+  // worked out or read from `sigil.json` was not chosen by anybody running this
+  const chosen = typed ? landsAt(target) : undefined;
 
   /** Depth-first so that a dependency is written before what needed it. */
   const visit = (name: string, asked: boolean): void => {
@@ -447,13 +457,24 @@ export function planAdd(
     for (const file of entry.files) {
       const from = confine(registry, name, 'from', file.from, registry.dir);
       const to = confine(registry, name, 'to', file.to, target);
-      files.push({
-        entry: name,
-        exists: existsSync(to),
-        from,
-        shown: displayPath(relative(root, to)),
-        to,
-      });
+      const shown = displayPath(relative(root, to));
+      // `confine()` judged the path as written, and a copy follows a link at it,
+      // to a file that need not exist yet. `realPathOf()` follows that one and
+      // `landsAt()` the folders, and asking here leaves nothing half written
+      const lands = landsAt(realPathOf(to));
+
+      if (!isInside(app, lands) && (chosen === undefined || !isInside(chosen, lands))) {
+        const [outside, remedy] =
+          chosen === undefined
+            ? ['the app', 'remove the link, or if a directory is the link, name it with --dir']
+            : ['the app and the --dir directory', 'remove the link and run sigil add again'];
+        throw new CLIError(
+          `${escapeControls(shown)} is ${escapeControls(displayPath(lands))} on disk, which is outside ${outside}. ` +
+            `A link takes it there; ${remedy}. Nothing was written.`
+        );
+      }
+
+      files.push({ entry: name, exists: existsSync(to), from, shown, to });
     }
   };
 
