@@ -3282,6 +3282,10 @@ inside `answerWithinStack()`, which answers that a value too deep to walk is
 nested too deeply, and `isStackOverflow()` says whether an error is that one.
 `rewrite()` and `rewriteSync()` already name the file where a render runs out
 of stack.
+A store that finds a file too deeply nested to read throws what
+`readTooDeeply()` answers, given the file's escaped path. `Config` refuses a
+layer its own walks cannot finish in the same words, naming the layer where the
+store has no file.
 
 `wouldLose` is what this store could not carry through a write. It is **absent**
 where nothing would be lost — the field is optional, so a store that edits spans
