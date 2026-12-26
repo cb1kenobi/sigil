@@ -1426,7 +1426,6 @@ export default {
   it.each([
     ['is a literal', `export default { ${app1539}, args: ['[who]'], ${root} };`],
     ['names a const', `const app = { ${app1539}, args: ['[who]'], ${root} };\nexport default app;`],
-    ['is the named export', `export const schema = { ${app1539}, args: ['[who]'], ${root} };`],
     [
       'is wrapped by command()',
       `import { command } from '@ttylabs/sigil';
@@ -1448,6 +1447,21 @@ export default command({ ${app1539}, args: ['[who]'], ${root} });`,
     },
     60_000
   );
+
+  it('should not take a helper for a schema that is the named export alone (SIG-1539)', async () => {
+    const app = moduleApp('sigil-build-command-helper-named-', {
+      'index.ts': `${helper}\nexport const schema = { ${app1539}, args: ['[who]'], ${root} };\n`,
+      'two.js': says('two'),
+    });
+
+    const { err } = await sigil('build', app, '--out', out);
+
+    expect(process.exitCode, err).toBeFalsy();
+    const built = spawnSync(process.execPath, [join(out, 'index-commands.mjs'), 'two'], {
+      encoding: 'utf-8',
+    });
+    expect(built.stdout).toBe('root 1\n');
+  }, 60_000);
 
   it.each([
     [
