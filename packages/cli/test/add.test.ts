@@ -23,7 +23,7 @@ import {
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 
 /**
  * `sigil add`, over a throwaway app.
@@ -204,7 +204,7 @@ describe('planning an add', () => {
   it("should not read a sibling named with the app's name as a prefix as inside the app", () => {
     // SIG-1475: a string prefix made `<app>-other/spinner.ts` into `other/spinner.ts`
     const sibling = `${basename(root)}-other`;
-    const plan = planAdd(registry(), ['spinner'], join(dirname(root), sibling), root);
+    const plan = planAdd(registry(), ['spinner'], join(dirname(root), sibling), root, true);
     expect(plan.files.map((file) => file.shown)).toStrictEqual([`../${sibling}/spinner.ts`]);
   });
 
@@ -470,12 +470,133 @@ describe('a registry entry whose paths leave where they belong', () => {
     // `--dir ../outside` is the user naming the place, so it is taken -- and
     // what the registry may do is land inside it, not climb out of it too
     const outside = join(dirname(root), `${basename(root)}-outside`);
-    const plan = planAdd(hostile({ from: 'spinner.ts', to: 'pwn.ts' }), ['pwn'], outside, root);
+    const plan = planAdd(
+      hostile({ from: 'spinner.ts', to: 'pwn.ts' }),
+      ['pwn'],
+      outside,
+      root,
+      true
+    );
 
     expect(plan.files.map((file) => file.to)).toStrictEqual([join(outside, 'pwn.ts')]);
     expect(() =>
       planAdd(hostile({ from: 'spinner.ts', to: join('..', 'x.ts') }), ['pwn'], outside, root)
     ).toThrow(/bug in the registry/);
+  });
+});
+
+describe('a destination that a link takes elsewhere', () => {
+  /** Where the links point: a directory beside the app. */
+  let outside: string;
+
+  beforeEach(() => {
+    outside = mkdtempSync(join(tmpdir(), 'sigil-add-outside-'));
+    mkdirSync(join(root, 'components'));
+  });
+
+  afterEach(() => {
+    rmSync(outside, { force: true, recursive: true });
+  });
+
+  /** A plan of one file, `to`, into `components`, or into a `--dir`. */
+  function plan(to: string, dir?: string) {
+    const one: Registry = {
+      dir: join(sigil, 'registry'),
+      manifest: {
+        entries: {
+          one: {
+            classes: [],
+            desc: 'one',
+            files: [{ from: 'spinner.ts', to }],
+            imports: [],
+            registryDeps: [],
+          },
+        },
+        name: 'linked',
+        version: '0.0.0',
+      },
+      pkg: 'linked',
+    };
+    return planAdd(one, ['one'], dir ?? join(root, 'components'), root, dir !== undefined);
+  }
+
+  const refusal = /is .* on disk, which is outside the app/;
+
+  it('should refuse a conventional components directory that is a link out (SIG-1514)', () => {
+    rmSync(join(root, 'components'), { recursive: true });
+    symlinkSync(outside, join(root, 'components'), 'junction');
+
+    expect(() => plan('x.ts')).toThrow(refusal);
+    expect(() => plan('x.ts')).toThrow('components leads there through a link; name it with --dir');
+    // typed, the same directory is somebody's choice
+    expect(plan('x.ts', join(root, 'components')).files).toHaveLength(1);
+  });
+
+  // a junction, which Windows makes without privileges
+  it('should refuse a folder below the components directory that leads outside (SIG-1514)', () => {
+    symlinkSync(outside, join(root, 'components', 'sub'), 'junction');
+
+    expect(() => plan(join('sub', 'x.ts'))).toThrow(refusal);
+    // `--dir` would refuse it again, or write it a folder too deep
+    for (const dir of [undefined, join(root, 'components')]) {
+      let message = '';
+      try {
+        plan(join('sub', 'deep', 'x.ts'), dir);
+      } catch (err) {
+        ({ message } = err as Error);
+      }
+      expect(message).toContain('components/sub is a link that takes it there; remove it');
+      expect(message).not.toContain('name it with --dir');
+    }
+  });
+
+  // a file symlink needs a privilege on Windows that a junction does not
+  describe.skipIf(process.platform === 'win32')('at the file itself', () => {
+    it('should refuse a dangling link out of the app (SIG-1514)', () => {
+      const victim = join(outside, 'victim.ts');
+      symlinkSync(victim, join(root, 'components', 'x.ts'));
+
+      expect(() => plan('x.ts')).toThrow(refusal);
+    });
+
+    it('should refuse a chain of relative dangling links that ends outside (SIG-1514)', () => {
+      const link = join(root, 'components', 'x.ts');
+      symlinkSync('next.ts', link);
+      symlinkSync(
+        relative(realpathSync(join(root, 'components')), join(realpathSync(outside), 'v.ts')),
+        join(root, 'components', 'next.ts')
+      );
+
+      expect(() => plan('x.ts')).toThrow(refusal);
+    });
+
+    it('should refuse a live link out of the app, which --force wrote through (SIG-1514)', () => {
+      writeFileSync(join(outside, 'live.ts'), 'mine\n');
+      symlinkSync(join(outside, 'live.ts'), join(root, 'components', 'x.ts'));
+
+      expect(() => plan('x.ts')).toThrow(refusal);
+    });
+
+    it('should take a link that stays inside the app, dangling or not', () => {
+      writeFileSync(join(root, 'live.ts'), 'mine\n');
+      symlinkSync(join(root, 'live.ts'), join(root, 'components', 'x.ts'));
+      symlinkSync(join(root, 'not-yet.ts'), join(root, 'components', 'y.ts'));
+
+      expect(plan('x.ts').files[0]?.exists).toBe(true);
+      expect(plan('y.ts').files[0]?.exists).toBe(false);
+    });
+
+    it('should hold a --dir outside the app to that directory and the app', () => {
+      const ui = join(outside, 'ui');
+      mkdirSync(ui);
+      symlinkSync(join(ui, 'real.ts'), join(ui, 'within.ts'));
+      symlinkSync(join(root, 'real.ts'), join(ui, 'home.ts'));
+      symlinkSync(join(outside, 'elsewhere.ts'), join(ui, 'away.ts'));
+
+      expect(plan('within.ts', ui).files).toHaveLength(1);
+      expect(plan('home.ts', ui).files).toHaveLength(1);
+      expect(() => plan('away.ts', ui)).toThrow(refusal);
+    });
   });
 });
 
@@ -669,6 +790,37 @@ describe('the command, end to end', () => {
     expect(run('add', 'spinner', '--yes').status).toBe(0);
     expect(existsSync(join(root, 'real', 'spinner.ts'))).toBe(true);
   });
+
+  // a file symlink needs a privilege on Windows that a junction does not
+  it.skipIf(process.platform === 'win32')(
+    'should write nothing when one destination is a link out of the app (SIG-1514)',
+    () => {
+      const victim = `${root}-victim.ts`;
+      const components = join(root, 'components');
+      mkdirSync(components);
+      // the second of two, so that a check made while writing would leave the first
+      const link = join(components, 'badge.ts');
+
+      // only a failing run makes the victim, and it is outside what is removed
+      onTestFinished(() => rmSync(victim, { force: true }));
+
+      for (const [to, message] of [
+        [victim, 'on disk, which is outside the app'],
+        // a loop fails the copy too, and has to do it before the first one
+        [link, 'ELOOP'],
+      ] as const) {
+        rmSync(link, { force: true });
+        symlinkSync(to, link);
+
+        const result = run('add', 'spinner', 'badge', '--force', '--yes');
+
+        expect(result.status, to).toBe(1);
+        expect(result.stderr).toContain(message);
+        expect(readdirSync(components)).toEqual(['badge.ts']);
+        expect(existsSync(victim)).toBe(false);
+      }
+    }
+  );
 
   it('should say where it decided to put things', () => {
     // a guess nobody can see is the kind that costs an afternoon, and this one
