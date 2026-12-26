@@ -1022,6 +1022,49 @@ describe('filesystem routing', () => {
     });
   });
 
+  describe("an index module's passthrough (SIG-1489)", () => {
+    /** `run/` holding a passthrough `index` and whatever is beside it. */
+    function app(beside: Record<string, string> = {}): string {
+      const dir = tempDir('sigil-index-passthrough-');
+      const files = {
+        'run/index.mjs': 'export default { passthrough: true, run() {} };\n',
+        ...beside,
+      };
+      for (const [name, text] of Object.entries(files)) {
+        mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+        writeFileSync(path.join(dir, name), text);
+      }
+      return dir;
+    }
+
+    it.each([
+      ['nothing', {}],
+      ['a file that is no route', { 'run/notes.txt': 'x' }],
+    ])('should claim the rest of argv with %s beside it', async (_what, beside) => {
+      const result = await parse({
+        argv: ['run', '--x', 'y'],
+        schema: { commands: app(beside) },
+      });
+      expect(result.passthrough).to.deep.equal(['--x', 'y']);
+    });
+
+    const other = 'export default { run() {} };\n';
+
+    it.each([
+      ['a command', { 'run/other.mjs': other }, undefined],
+      ['a directory', { 'run/other/more.mjs': other }, undefined],
+      [
+        'a command whose feature is off',
+        { 'run/other.mjs': other, 'run/commands.json': '{"other":{"feature":"beta"}}' },
+        { beta: {} },
+      ],
+    ])('should be refused beside %s', async (_what, beside, features) => {
+      await expect(
+        parse({ argv: ['run', 'x'], schema: { commands: app(beside), features } })
+      ).rejects.toThrow(/Cannot combine "passthrough" with "commands" in the "run" command/);
+    });
+  });
+
   describe('TypeScript', () => {
     const ts = path.join(__dirname, 'fixtures/routes-ts');
 
