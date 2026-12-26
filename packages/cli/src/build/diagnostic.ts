@@ -27,6 +27,11 @@ export interface Diagnostic {
   readonly message: string;
   /** Whether the build can carry on. */
   readonly severity: Severity;
+  /**
+   * Whether only `sigil check` says it, because an app that is only ever run
+   * built is right to do it and would be told at every build.
+   */
+  readonly checkOnly?: boolean;
 }
 
 /**
