@@ -51,7 +51,14 @@
  * did before this existed.
  */
 
-import { calleeName, importBindings, reachable, unwrap, type ImportBindings } from './bindings.ts';
+import {
+  calleeName,
+  constInit,
+  importBindings,
+  reachable,
+  unwrap,
+  type ImportBindings,
+} from './bindings.ts';
 import type { Diagnostic } from './diagnostic.ts';
 import { EXTENSIONS, isFile, RUNTIME, type DiscoveredApp } from './discover.ts';
 import { defaultObject } from './extract.ts';
@@ -317,14 +324,20 @@ export function mentions(parsed: ParsedModule, name: string): number {
 /**
  * Whether the module may write to what a name holds: a member of it is
  * assigned, updated, deleted or destructured into, it is added to as a list, it
- * is given another name, or it is handed to a function that is not one of
- * `Object`'s readers.
+ * is given another name that is not a `const` or that the module may write to in
+ * turn, or it is handed to a function that is not one of `Object`'s readers.
  *
  * @param parsed - The module.
  * @param name - The name.
+ * @param seen - The names already asked about, which other names lead back to.
  * @returns Whether it may.
  */
-export function mayWriteTo(parsed: ParsedModule, name: string): boolean {
+export function mayWriteTo(
+  parsed: ParsedModule,
+  name: string,
+  seen: Set<string> = new Set()
+): boolean {
+  seen.add(name);
   const is = (node: Node | null | undefined): boolean => {
     const bare = node ? unwrapShallow(node as Expression) : undefined;
     return bare?.type === 'Identifier' && bare.name === name;
@@ -354,7 +367,15 @@ export function mayWriteTo(parsed: ParsedModule, name: string): boolean {
     } else if (node.type === 'UnaryExpression' && node.operator === 'delete') {
       found ||= holds(node.argument);
     } else if (node.type === 'VariableDeclarator') {
-      found ||= is(node.init);
+      // another `const` of it is another name for it, so what is done to that one
+      // is what counts
+      if (is(node.init)) {
+        const { id } = node;
+        found ||=
+          id.type !== 'Identifier' ||
+          constInit(parsed, id.name) !== node.init ||
+          (!seen.has(id.name) && mayWriteTo(parsed, id.name, seen));
+      }
     } else if (node.type === 'CallExpression') {
       const { callee } = node;
       const [first] = node.arguments;

@@ -540,6 +540,23 @@ export function refuseRelativePaths(
     }
   };
 
+  // whether a value may be a map or a list, which can be given more than it was
+  // declared with
+  const mayHoldMore = (node: Expression): boolean => {
+    const bare = unwrapShallow(node);
+    if (bare.type === 'ConditionalExpression') {
+      return mayHoldMore(bare.consequent) || mayHoldMore(bare.alternate);
+    }
+    if (bare.type === 'LogicalExpression') {
+      return mayHoldMore(bare.left as Expression) || mayHoldMore(bare.right);
+    }
+    return (
+      bare.type === 'Identifier' ||
+      bare.type === 'ArrayExpression' ||
+      objectLiteral(bare) !== undefined
+    );
+  };
+
   // a value held in a `const` of the module is read as one written where it is
   // used (SIG-1529). One the module may also write to may hold more than it was
   // declared with, which is said
@@ -552,11 +569,16 @@ export function refuseRelativePaths(
     const inner = init && unwrapShallow(init);
     if (
       !inner ||
-      (inner.type !== 'ArrayExpression' && inner.type !== 'Identifier' && !objectLiteral(inner))
+      (inner.type !== 'ArrayExpression' &&
+        inner.type !== 'Identifier' &&
+        inner.type !== 'ConditionalExpression' &&
+        inner.type !== 'LogicalExpression' &&
+        !objectLiteral(inner))
     ) {
       return value;
     }
-    if (holds && mayWriteTo(parsed, node.name)) {
+    // a string cannot be written to, whatever it is handed to
+    if (holds && mayHoldMore(inner) && mayWriteTo(parsed, node.name)) {
       computed(node, 'commands');
     }
     return held(init, holds, seen.add(node.name));
@@ -583,7 +605,34 @@ export function refuseRelativePaths(
     commands(declared, false);
     open.delete(declared);
   };
+  // hands each value a condition or a fallback may come to to `each`, and says
+  // whether `node` is one
+  const branches = (node: Expression, each: (value: Expression) => void): boolean => {
+    if (node.type !== 'ConditionalExpression' && node.type !== 'LogicalExpression') {
+      return false;
+    }
+    // a `const` naming itself in a branch of its own is read once
+    if (!open.has(node)) {
+      open.add(node);
+      if (node.type === 'ConditionalExpression') {
+        each(node.consequent);
+        each(node.alternate);
+      } else {
+        // the left of `&&` is what decides, and brings nothing
+        if (node.operator !== '&&') {
+          each(node.left as Expression);
+        }
+        each(node.right);
+      }
+      open.delete(node);
+    }
+    return true;
+  };
   const entry = (value: Expression, listed: boolean) => {
+    if (branches(unwrapShallow(held(value, 'commands')), (each) => entry(each, listed))) {
+      return;
+    }
+
     const declared = objectLiteral(held(value, 'commands'));
     if (declared) {
       command(declared);
@@ -596,20 +645,12 @@ export function refuseRelativePaths(
     }
     refuse(value, 'commands');
   };
-  // what a spread brings, through a condition's branches: each literal it can
-  // be is handed to `read`, and anything it cannot be is said
+  // what a spread or a whole `commands` brings, through a condition's branches:
+  // each value it can be is handed to `read`, and anything it cannot read is said
   const spread = (value: Expression, read: (literal: Expression) => boolean): void => {
     const node = unwrapShallow(held(value, 'commands'));
-    if (node.type === 'ConditionalExpression') {
-      spread(node.consequent, read);
-      spread(node.alternate, read);
-    } else if (node.type === 'LogicalExpression') {
-      // the left of `&&` is what decides, and brings nothing
-      if (node.operator !== '&&') {
-        spread(node.left as Expression, read);
-      }
-      spread(node.right, read);
-    } else if (
+    if (
+      !branches(node, (each) => spread(each, read)) &&
       !isUndefined(node) &&
       !['boolean', 'null'].includes(literalType(node) ?? '') &&
       !read(node)
@@ -668,28 +709,29 @@ export function refuseRelativePaths(
       return;
     }
 
-    const value = held(property.value as Expression, 'commands');
-    const map = objectLiteral(value);
-    const node = unwrapShallow(value);
-    if (map) {
-      const last = new Map(members(map));
-      last.delete('__proto__');
-      for (const member of last.values()) {
-        entry(member, false);
+    // `false` is what `spread()` answers for a map or a list this cannot follow,
+    // which may hold any path
+    spread(property.value as Expression, (value) => {
+      const map = objectLiteral(value);
+      if (map) {
+        const last = new Map(members(map));
+        last.delete('__proto__');
+        for (const member of last.values()) {
+          entry(member, false);
+        }
+      } else if (value.type === 'ArrayExpression') {
+        list(value, listed);
+      } else if (
+        stringOf(value) !== undefined ||
+        literalType(value) !== undefined ||
+        computesPath(parsed, value, 'commands')
+      ) {
+        entry(value, listed);
+      } else {
+        return false;
       }
-    } else if (node.type === 'ArrayExpression') {
-      list(node, listed);
-    } else if (
-      stringOf(value) !== undefined ||
-      isUndefined(value) ||
-      literalType(value) !== undefined ||
-      computesPath(parsed, value, 'commands')
-    ) {
-      entry(value, listed);
-    } else {
-      // a map or a list this cannot follow may hold any path
-      computed(value, 'commands');
-    }
+      return true;
+    });
   };
 
   commands(object, true);
