@@ -1021,6 +1021,24 @@ const map = s.commands;
 delete map.one;
 map.two = './two.js';`,
     ],
+    [
+      'the this of a method called through a parenthesized optional chain',
+      `const s = { ${app1537}, commands: { one: './one.js' }, use() { Object.assign(this, patch); } };
+export default s;
+(s?.use)();`,
+    ],
+    [
+      'written through what Object.values hands out',
+      `const s = { ${app1537}, commands: { one: './one.js' } };
+export default s;
+for (const v of Object.values(s)) if (v?.one) Object.assign(v, patch.commands);`,
+    ],
+    [
+      'written through what Object.entries hands out',
+      `const s = { ${app1537}, commands: { one: './one.js' } };
+export default s;
+for (const [, v] of Object.entries(s)) if (v?.one) Object.assign(v, patch.commands);`,
+    ],
   ])(
     'should not choose a const that is %s (SIG-1537)',
     async (_what, source) => {
@@ -1033,7 +1051,7 @@ map.two = './two.js';`,
       expect(fromSource(app, 'two')).toBe('two\n');
       const { err } = await sigil('build', app, '--out', out);
 
-      expect(err).toContain('schemas in this module');
+      expect(err).toContain('schemas in this module; the exported schema is not taken');
       expect(existsSync(join(out, 'index-commands.mjs'))).toBe(false);
     },
     60_000

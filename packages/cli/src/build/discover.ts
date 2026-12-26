@@ -610,7 +610,7 @@ export function readAppCommands(app: DiscoveredApp): {
   const parsed = parseModule(file, readFileSync(file, 'utf-8'));
   const diagnostics: Diagnostic[] = [];
 
-  const { schema, schemas } = soleSchemaWith(parsed, 'commands', followed);
+  const { schema, schemas, unsettled } = soleSchemaWith(parsed, 'commands', followed);
 
   if (!schemas.length) {
     // a `run` with no `commands` beside it is a single-command app, where
@@ -639,7 +639,11 @@ export function readAppCommands(app: DiscoveredApp): {
     // between, and choosing by source order would be choosing by accident
     diagnostics.push({
       ...locate(parsed, schemas[1]!.start),
-      message: `found ${schemas.length} schemas in this module; export the app's schema as the default and no other, or pass --commands to say which command directory to check`,
+      message: `found ${schemas.length} schemas in this module; ${
+        unsettled
+          ? 'the exported schema is not taken, since the module may change it'
+          : "export the app's schema as the default and no other"
+      }, or pass --commands to say which command directory to check`,
       severity: 'error',
     });
     return { diagnostics, found: true, root: false };

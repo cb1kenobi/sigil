@@ -699,7 +699,7 @@ export function soleSchemaWith(
   parsed: ParsedModule,
   key: string,
   followed: { readonly ambiguous?: true; readonly export?: string } = {}
-): { schema: ObjectExpression | undefined; schemas: ObjectExpression[] } {
+): { schema: ObjectExpression | undefined; schemas: ObjectExpression[]; unsettled?: true } {
   // the export followed here, where one was, or the default export the built app
   // would read
   const name =
@@ -715,8 +715,11 @@ export function soleSchemaWith(
   }
 
   // an export that another object may have been put behind chooses nothing
-  if (followed.ambiguous || (literal && !settled)) {
+  if (followed.ambiguous) {
     return { schema: undefined, schemas };
+  }
+  if (literal && !settled) {
+    return { schema: undefined, schemas, unsettled: true };
   }
 
   // the app's own literal is known and visibly declares none, so the others are
@@ -737,7 +740,7 @@ export function soleSchemaWith(
       run = [];
     }
     if (name === undefined && run[0] && mayBeReplaced(parsed, run[0])) {
-      run = [];
+      return { schema: undefined, schemas, unsettled: true };
     }
   }
   return { schema: run.length === 1 ? run[0] : undefined, schemas };
@@ -873,8 +876,11 @@ function entries(value: Expression, allow: (value: Node) => void, allowed: Set<u
   }
 }
 
-/** The `Object` functions that write nothing they are handed. */
-const OBJECT_READERS = /^(entries|freeze|hasOwn|keys|values)$/;
+/**
+ * The `Object` functions that neither write what they are handed nor give out
+ * what it holds, which `entries()` and `values()` do.
+ */
+const OBJECT_READERS = /^(freeze|hasOwn|keys)$/;
 
 /** The keys under which a schema holds what the build reads out of it. */
 const CARRIED: ReadonlySet<string> = new Set(['commands', 'features', 'locales']);
@@ -974,13 +980,13 @@ function onlyRead(
         }
         break;
       case 'TaggedTemplateExpression':
-        unread.add(unwrapShallow(node.tag as Expression));
+        unread.add(calleeOf(node));
         break;
       case 'NewExpression':
-        unread.add(unwrapShallow(node.callee as Expression));
+        unread.add(calleeOf(node));
         break;
       case 'CallExpression': {
-        const callee = unwrapShallow(node.callee as Expression);
+        const callee = calleeOf(node);
         unread.add(callee);
         if (calleeName(node.callee, mains) !== undefined) {
           for (const argument of node.arguments) {
@@ -1154,6 +1160,20 @@ function exportedParts(
   }
 
   return parts;
+}
+
+/**
+ * What a call, `new` or tagged template calls, through a parenthesized optional
+ * chain too, which `unwrapShallow()` does not look through and which keeps
+ * `this`: `(mixin?.valueOf)()`.
+ */
+function calleeOf(node: Node): Expression {
+  const call = node as unknown as { callee?: Expression; tag?: Expression };
+  let callee = unwrapShallow((call.tag ?? call.callee)!);
+  while (callee.type === 'ChainExpression') {
+    callee = unwrapShallow(callee.expression as Expression);
+  }
+  return callee;
 }
 
 /** How many object spreads of `name` there are anywhere inside a node. */
@@ -1381,14 +1401,7 @@ function onlySpread(
       // a member that is *called* is handed the object as `this`: `mixin.valueOf()`
       // returns it and `mixin.set('commands', x)` writes it, so it is a use the build
       // cannot follow whatever the key is
-      // through a parenthesized optional chain too, which `unwrapShallow()` does not
-      // look through and which keeps `this`: `(mixin?.valueOf)()`
-      let callee = unwrapShallow(
-        (node.type === 'TaggedTemplateExpression' ? node.tag : node.callee) as Expression
-      );
-      while (callee.type === 'ChainExpression') {
-        callee = unwrapShallow(callee.expression as Expression);
-      }
+      const callee = calleeOf(node);
       if (callee.type === 'MemberExpression') {
         called.add(callee);
       }

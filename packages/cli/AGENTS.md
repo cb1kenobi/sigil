@@ -1410,14 +1410,19 @@ makes it testable with a fixture directory and no bundler at all.
   names that name one another, is never left out, however a map names it. It is
   chosen only where every name on the way is a `const` that `onlyRead()` finds
   nothing but reads of: `onlySpread()`'s closed list of occurrences, widened by
-  exporting, `main()`, `console`, `JSON.stringify()`, `Object`'s readers,
+  exporting, `main()`, `console`, `JSON.stringify()`, `Object`'s `freeze`,
+  `hasOwn` and `keys` (`entries` and `values` hand out what it holds),
   comparing, a member or destructured key other than `commands`, `features` and
   `locales`, another `const` name held to the same, and an entry of a `commands`
   map or list. Anything else is the error, since a list of the ways to write was
   tried (`mayWriteTo()`) and missed `t = s`, `new Patch(s)`, `s` in an array and a
   method writing `this`. An accessor or a method of `key` on a literal so chosen
   is claimed, as on a default export. `commandParts()` follows only a `const`
-  that `mayWriteTo()` finds nothing writing to. And
+  that `mayWriteTo()` finds nothing writing to. Two writes are left as limits: a
+  getter or `toJSON` that rewrites the schema, and one through a spread copy's
+  nested map (`const t = { ...s }; delete t.commands.one`). So is one through a
+  `commands` map or list the const was put in (`box.commands.s.commands = x`).
+  And
   where that literal visibly declares no `key` and two others do, the app
   declares none rather than two. The catalog check keeps the files of the literals it
   did not choose, for the clean guard.
