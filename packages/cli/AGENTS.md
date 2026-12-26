@@ -589,8 +589,9 @@ makes it testable with a fixture directory and no bundler at all.
   registers it (`readList()`): a path is unnamed, so a package is itself, a
   directory is every route in it and a file is named by the file, an object is
   its `name`, and a later name wins, with a warning, or an error where the
-  later one is behind a feature, since the runtime then keeps the earlier one
-  while it is off and a built tree holds one. An entry that cannot be read, a
+  last one is behind a feature, since the runtime then keeps an earlier one
+  while it is off and a built tree holds one. That is judged once the list is
+  read: a gated entry that an ungated one follows wins nowhere. An entry that cannot be read, a
   spread among them, is an error naming that entry, since the built app would
   lack it.
 
