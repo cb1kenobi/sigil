@@ -1458,6 +1458,31 @@ function constDeclarator(parsed: ParsedModule, name: string): VariableDeclarator
 }
 
 /**
+ * The names a module-scope `const` binds, however it destructures, when each is
+ * the only binding of its name.
+ *
+ * @param parsed - The module.
+ * @param declarator - The declaration.
+ * @returns The names, or `undefined` when it is no such `const`.
+ */
+export function constNames(
+  parsed: ParsedModule,
+  declarator: VariableDeclarator
+): string[] | undefined {
+  const isConst = parsed.program.body.some((node) => {
+    const declaration = node.type === 'ExportNamedDeclaration' ? node.declaration : node;
+    return (
+      declaration?.type === 'VariableDeclaration' &&
+      declaration.kind === 'const' &&
+      declaration.declarations.includes(declarator)
+    );
+  });
+  const names: string[] = [];
+  patternNames(declarator.id, names);
+  return isConst && names.every((name) => bindingSites(parsed).get(name) === 1) ? names : undefined;
+}
+
+/**
  * The declaration of a module-scope `const` holding an object literal, when the
  * binding is the only one of its name -- which is what both questions about a
  * spread base start from.
@@ -1710,9 +1735,9 @@ function patternNames(value: unknown, into: string[]): void {
       return;
     case 'ObjectPattern':
       for (const property of (node.properties as Record<string, unknown>[]) ?? []) {
-        patternNames(property.value, into);
+        // a rest element is one of the properties, with no `value`
+        patternNames(property.type === 'RestElement' ? property : property.value, into);
       }
-      patternNames(node.rest, into);
       return;
     case 'RestElement':
       patternNames(node.argument, into);
