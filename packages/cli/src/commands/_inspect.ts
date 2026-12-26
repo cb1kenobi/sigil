@@ -485,11 +485,19 @@ export function checkConfig(found: Inspection): Diagnostic[] {
       }
     }
 
-    // a `components` that a link takes out of the app, which `add` refuses
+    // a components directory that a link takes out of the app, which `add` refuses.
+    // One the file names is the file's to answer for. A conventional one is a fact
+    // about the app, which nothing but `add` reads, so an app that shares its
+    // components through a link is told and not failed
     try {
       readConfig(root);
     } catch (e: unknown) {
-      refused.push({ file: configFile(root), message: (e as Error).message, severity: 'error' });
+      const declared = config.components !== undefined;
+      refused.push({
+        file: declared ? configFile(root) : found.app.entry,
+        message: (e as Error).message,
+        severity: declared ? 'error' : 'warning',
+      });
     }
 
     return [...unsettled, ...refused, ...unusedCompileCache(root, config)];

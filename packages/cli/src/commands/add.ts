@@ -282,7 +282,8 @@ const add: AnyCommand = command({
  *
  * A relative `--dir` is from the app's root and an absolute one is where it
  * says. `components` is always relative and inside the app: `readConfig()`
- * refuses an absolute one, and one that leaves the app.
+ * refuses an absolute one, and one that leaves the app, as it does a
+ * conventional directory that is a link out.
  *
  * @param root - The app root.
  * @param dir - What `--dir` said, if anything.

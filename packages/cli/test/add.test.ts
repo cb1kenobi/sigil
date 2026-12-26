@@ -637,6 +637,30 @@ describe('the command, end to end', () => {
     }
   });
 
+  it.each(['components', 'src/components', 'src'])(
+    'should refuse a conventional %s that is a link out (SIG-1505)',
+    (linked) => {
+      // only a directory sigil.json named was asked where it leads
+      const outside = mkdtempSync(join(tmpdir(), 'sigil-add-linked-'));
+      mkdirSync(dirname(join(root, linked)), { recursive: true });
+      // a junction, which Windows makes without privileges
+      symlinkSync(outside, join(root, linked), 'junction');
+
+      try {
+        const result = run('add', 'spinner', '--yes');
+        expect(result.status).toBe(1);
+        expect(result.stderr).toContain('on disk, which is outside the app');
+        expect(result.stderr).not.toContain(CONFIG_FILE);
+        expect(readdirSync(outside)).toEqual([]);
+
+        const dir = linked === 'src' ? 'src/components' : linked;
+        expect(run('add', 'spinner', '--dir', dir, '--yes').status).toBe(0);
+      } finally {
+        rmSync(outside, { force: true, recursive: true });
+      }
+    }
+  );
+
   it('should write to a components link that stays inside the app', () => {
     mkdirSync(join(root, 'real'));
     symlinkSync(join(root, 'real'), join(root, 'linked'), 'junction');

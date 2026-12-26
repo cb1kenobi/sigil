@@ -7600,7 +7600,11 @@ out is refused by `readSigilConfig()`, where an absolute one is, so `build` and
 `package` refuse the file too, as they do an absolute one; `src/../ui` and the
 app itself are inside. Where a link leads is asked by `readConfig()` with
 `landsAt()`, which only `add` and `check` call: a build does not write there, so
-a linked directory must not fail one. A workspace that shares components with a
+a linked directory must not fail one. The directory worked out where no
+`components` is written is asked the same, since a repository can commit
+`src/components` as the link: `add` refuses it, and `check` **warns**, because
+no value in a file is wrong and an app may share its components that way and
+never run `add`. A workspace that shares components with a
 sibling package, by path or by link, passes `--dir`. Not covered: a link below
 the components directory, or a destination file that is a link, is written
 through; the copy itself asks no real path. A dangling link at a destination
