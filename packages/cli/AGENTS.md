@@ -1418,7 +1418,13 @@ makes it testable with a fixture directory and no bundler at all.
   tried (`mayWriteTo()`) and missed `t = s`, `new Patch(s)`, `s` in an array and a
   method writing `this`. An accessor or a method of `key` on a literal so chosen
   is claimed, as on a default export. `commandParts()` follows only a `const`
-  that `mayWriteTo()` finds nothing writing to. Two writes are left as limits: a
+  that `mayWriteTo()` finds nothing writing to. Where one literal is left
+  because another that declares the key, written outside it, was counted as a
+  command, and it is not the export's, it is
+  taken only where the export leads to it and to none of them (`leadsOnlyTo()`:
+  names, call arguments, returns and spreads, never a property). With no export,
+  what `main()` is handed is read in its place. Otherwise it is
+  an error, since what the app runs may be one that was counted. Two writes are left as limits: a
   getter or `toJSON` that rewrites the schema, and one through a spread copy's
   nested map (`const t = { ...s }; delete t.commands.one`). So is one through a
   `commands` map or list the const was put in (`box.commands.s.commands = x`).
@@ -1444,12 +1450,13 @@ makes it testable with a fixture directory and no bundler at all.
   Where `soleSchemaWith()` finds one literal with the key and it is not the
   export's: an export that is visibly an object with no such key, only read and
   behind no call but `command()`, means the app has none. Otherwise the other
-  literal is taken only where the export leads to it (`leadsTo()`): by holding
-  it, or through names that statements of the module relate to it, so a factory,
-  a `let` assigned later and `make(parts)` still build. Where it does not lead
-  there, it is an error. The literals left out are returned as `ignored`, whose
-  catalog loaders the clean guard keeps. An entry whose default export is not an
-  object, such as a function that calls `main()`, is followed the same way.
+  literal is taken only where the export leads to it (`leadsOnlyTo()`: names,
+  call arguments, what a function returns, spreads, and a member of an object or
+  class written in the module). A shared identifier is not a link, since a
+  global, an import or a type made a helper the app that way. Where it does not
+  lead there, it is an error, so an export that an imported function returns is
+  one. The literals left out are returned as `ignored`, whose catalog loaders
+  the clean guard keeps.
 
   **Two schemas mean neither for the catalogs as for the commands, and a getter of
   `commands` is followed as far as the runtime reads it without guessing (SIG-737,
