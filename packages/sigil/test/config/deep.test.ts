@@ -112,6 +112,12 @@ describe('a deeply nested layer threw a bare RangeError (SIG-1534)', () => {
     expect(() => createConfigSync({ layers })).toThrow(named(low));
   });
 
+  it('should leave the overflow as it was where there is no layer to name', () => {
+    vi.spyOn(Object, 'freeze').mockImplementationOnce(overflow);
+
+    expect(() => createConfigSync()).toThrow(RangeError);
+  });
+
   it('should name the file from a save that reads it again', async () => {
     const path = file('{"a": 1}');
     const config = createConfigSync({ layers: [{ name: 'u', store: json(path) }] });

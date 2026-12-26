@@ -1045,11 +1045,11 @@ export class Config {
       let before: unknown;
       const held = layer.value;
       try {
-        before = this.#before();
         doc = layer.declared.store.readSync();
         const next = valueOf(layer.declared, doc, this.#settings);
         changed = !sameValue(next, held);
         if (changed) {
+          before = this.#before();
           layer.value = next;
           this.#stale = true;
           // merged here, so that a value the merge cannot walk is a failed
@@ -1069,7 +1069,7 @@ export class Config {
         // already translated and already names the file, where a sentence of
         // ours would be a second one about one failure and would name the layer
         // instead, which is what the app called it rather than what the user
-        // can open
+        // can open. A stack overflow names nothing, so that one is renamed
         this.#onError(tooDeep(e, layer.declared));
         return;
       }
@@ -1095,6 +1095,9 @@ export class Config {
         this.#publish(before);
       } catch (e: unknown) {
         // the diff recurses too, and this is a timer's callback
+        if (!isStackOverflow(e)) {
+          throw e;
+        }
         this.#onError(tooDeep(e, layer.declared));
       }
     } finally {
@@ -1590,8 +1593,9 @@ export class Config {
       this.#merged = deepFreeze(mergeLayers(this.#sources(), this.#concat));
     } catch (e: unknown) {
       // the merge is one walk over every layer, so the one nested deepest is
-      // the one to name
-      throw tooDeep(e, deepest(this.#layers).declared);
+      // the one to name, where there is a layer at all
+      const layer = deepest(this.#layers);
+      throw layer ? tooDeep(e, layer.declared) : e;
     }
     this.#stale = false;
   }
@@ -1895,8 +1899,8 @@ function readLayer(layer: ConfigLayer): ConfigDocument {
  * The layer whose value is nested the deepest, measured without recursion. A
  * value in a layer has been copied, so it holds no cycle.
  */
-function deepest(layers: readonly Layer[]): Layer {
-  let found = layers[0] as Layer;
+function deepest(layers: readonly Layer[]): Layer | undefined {
+  let found = layers[0];
   let most = 0;
 
   for (const layer of layers) {
