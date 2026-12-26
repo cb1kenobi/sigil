@@ -22,9 +22,10 @@
  * and are not dropped either: a construct this does not know is shown to the
  * reader the way its author typed it, which is what the source looks like and
  * loses nothing. The one thing taken out is a
- * YAML front matter block at the very top, which is data for a site generator
- * rather than prose -- and read as CommonMark it would be a thematic break and a
- * setext heading made of its own keys.
+ * YAML front matter block at the very top -- one that opens with a key, so that
+ * prose between two rules is not mistaken for it -- which is data for a site
+ * generator rather than prose, and read as CommonMark it would be a thematic
+ * break and a setext heading made of its own keys.
  *
  * Where the subset is simplified, it is simplified the same way every time: a
  * link reference definition is one line; a tab is expanded to the next stop of
@@ -144,6 +145,8 @@ const RULE = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/;
 const QUOTE = /^ {0,3}> ?/;
 const ITEM = /^( {0,3})([*+-]|(\d{1,9})([.)]))(?=[ \t]|$)( *)(.*)$/;
 const SETEXT = /^ {0,3}(=+|-+)[ \t]*$/;
+/** A top level YAML mapping key, bare or quoted: what front matter opens with. */
+const YAML_KEY = /^(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^\s"'#]\S*?):(?:\s|$)/;
 /** Asked of a row with its trailing white space already taken off. */
 const DELIMITER_ROW = /^ {0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?$/;
 const FOOTNOTE = /^ {0,3}\[\^([^\s[\]]+)\]: *(.*)$/;
@@ -731,7 +734,9 @@ function detab(line: string): string {
 }
 
 /**
- * The lines with a front matter block taken off the top, where there is one.
+ * The lines with a front matter block taken off the top, where there is one: a
+ * `---`, a first line that is neither blank nor a comment and looks like a YAML
+ * key, and a closing `---` or `...`. Anything else is markdown.
  *
  * @param lines - The document's lines.
  * @returns What follows the block, or the lines as they were.
@@ -740,10 +745,17 @@ function withoutFrontMatter(lines: string[]): string[] {
   if (lines[0]?.trimEnd() !== '---') {
     return lines;
   }
+  let keyed = false;
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i].trimEnd();
     if (line === '---' || line === '...') {
-      return lines.slice(i + 1);
+      return keyed ? lines.slice(i + 1) : lines;
+    }
+    if (!keyed && line !== '' && !line.trimStart().startsWith('#')) {
+      if (!YAML_KEY.test(line)) {
+        return lines;
+      }
+      keyed = true;
     }
   }
   return lines;
@@ -828,6 +840,18 @@ function indentOf(line: string): number {
 }
 
 /**
+ * The fence a line opens, if it opens one. A backtick fence whose info string
+ * holds a backtick is not a fence: it is a line of inline code spans.
+ *
+ * @param line - The line.
+ * @returns The `FENCE` match, or `null`.
+ */
+function openingFence(line: string): RegExpExecArray | null {
+  const fence = whole(FENCE, line);
+  return fence && !(fence[2][0] === '`' && fence[3].includes('`')) ? fence : null;
+}
+
+/**
  * Whether a line starts a block that ends a paragraph above it.
  *
  * The same question a list item's lazy continuation and a quote's ask, so it is
@@ -842,7 +866,7 @@ function indentOf(line: string): number {
 function interrupts(line: string, next: string | undefined): boolean {
   if (
     atxHeading(line) !== undefined ||
-    whole(FENCE, line) ||
+    openingFence(line) ||
     RULE.test(line) ||
     QUOTE.test(line) ||
     whole(FOOTNOTE, line)
@@ -916,6 +940,14 @@ function escapedAt(text: string, i: number): boolean {
 }
 
 /**
+ * Whether a line would be a setext underline, at any indentation: taken as a lazy
+ * continuation, it is indented however its author left it.
+ */
+function isUnderline(line: string): boolean {
+  return SETEXT.test(line.trimStart());
+}
+
+/**
  * The blocks in a run of lines.
  *
  * Containers -- a quote, a list item -- gather their lines, take their own
@@ -934,13 +966,17 @@ function escapedAt(text: string, i: number): boolean {
  * @param shared - Where link and footnote definitions are collected.
  * @param depth - How many containers these lines are inside.
  * @param trace - Asked at the top of the document's own loop only, by `markdownParser()`.
+ * @param lazy - The lines, of `lines`, that a container took as lazy continuation
+ * and that would otherwise read as a setext underline. An underline cannot be a
+ * lazy line, so these are paragraph text.
  * @returns The blocks, and whether a blank line sat between two of them.
  */
 function blocks(
   lines: string[],
   shared: Collected,
   depth = 0,
-  trace?: Trace
+  trace?: Trace,
+  lazy?: ReadonlySet<number>
 ): { blocks: RawBlock[]; spaced: boolean } {
   const nests = depth < MAX_NESTING;
   const out: RawBlock[] = [];
@@ -993,8 +1029,8 @@ function blocks(
       continue;
     }
 
-    const fence = whole(FENCE, line);
-    if (fence && !(fence[2][0] === '`' && fence[3].includes('`'))) {
+    const fence = openingFence(line);
+    if (fence) {
       const [, indent, marks, info] = fence;
       const code: string[] = [];
       i++;
@@ -1034,6 +1070,7 @@ function blocks(
 
     if (nests && QUOTE.test(line)) {
       const inner: string[] = [];
+      let held: Set<number> | undefined;
       while (i < lines.length) {
         const current = lines[i];
         if (QUOTE.test(current)) {
@@ -1046,18 +1083,22 @@ function blocks(
           !isBlank(inner.at(-1)!) &&
           !interrupts(current, lines[i + 1])
         ) {
+          if (isUnderline(current)) {
+            (held ??= new Set()).add(inner.length);
+          }
           inner.push(current);
         } else {
           break;
         }
         i++;
       }
-      emit({ children: blocks(inner, collected, depth + 1).blocks, type: 'quote' });
+      const children = blocks(inner, collected, depth + 1, undefined, held).blocks;
+      emit({ children, type: 'quote' });
       continue;
     }
 
     if (nests && whole(ITEM, line)) {
-      const list = readList(lines, i, collected, depth + 1, trace?.list);
+      const list = readList(lines, i, collected, depth + 1, trace?.list, lazy);
       i = list.next;
       emit(list.block);
       trace?.listed(list.list);
@@ -1084,19 +1125,25 @@ function blocks(
     const note = whole(FOOTNOTE, line);
     if (note && nests) {
       const body: string[] = [note[2]];
+      let held: Set<number> | undefined;
       i++;
       while (i < lines.length) {
         const current = lines[i];
         if (isBlank(current)) {
           body.push('');
         } else if (indentOf(current) >= 4) {
+          if (lazy?.has(i)) {
+            (held ??= new Set()).add(body.length);
+          }
           body.push(current.slice(4));
         } else if (
           !isBlank(body.at(-1)!) &&
           !interrupts(current, lines[i + 1]) &&
-          !whole(ITEM, current) &&
-          !SETEXT.test(current)
+          !whole(ITEM, current)
         ) {
+          if (isUnderline(current)) {
+            (held ??= new Set()).add(body.length);
+          }
           body.push(current.trimStart());
         } else {
           break;
@@ -1108,7 +1155,7 @@ function blocks(
         i--;
       }
       const label = normalizeLabel(note[1]);
-      const parsed = blocks(body, collected, depth + 1).blocks;
+      const parsed = blocks(body, collected, depth + 1, undefined, held).blocks;
       if (!collected.notes.has(label)) {
         collected.notes.set(label, parsed);
       }
@@ -1141,7 +1188,7 @@ function blocks(
     i++;
     let heading: 1 | 2 | undefined;
     while (i < lines.length && !isBlank(lines[i])) {
-      const setext = SETEXT.exec(lines[i]);
+      const setext = lazy?.has(i) ? null : SETEXT.exec(lines[i]);
       if (setext) {
         heading = setext[1][0] === '=' ? 1 : 2;
         i++;
@@ -1194,6 +1241,7 @@ function alignOf(cell: string): MarkdownAlign {
  * @param collected - Where link and footnote definitions are collected.
  * @param depth - How many containers its items are inside, the list counted.
  * @param trace - Asked of the document's own lists only, by `markdownParser()`.
+ * @param lazy - The lines that are lazy underlines already, as `blocks()` takes them.
  * @returns The list, the line after it, and its items as they were read.
  */
 function readList(
@@ -1201,7 +1249,8 @@ function readList(
   start: number,
   collected: Collected,
   depth: number,
-  trace?: ListTrace
+  trace?: ListTrace,
+  lazy?: ReadonlySet<number>
 ): { block: RawBlock; list: ListRead; next: number } {
   const first = whole(ITEM, lines[start])!;
   const ordered = first[3] !== undefined;
@@ -1240,6 +1289,7 @@ function readList(
     const gap = rest === '' || spaces.length > 4 ? 1 : spaces.length;
     const column = indent.length + marker.length + gap;
     const body: string[] = [rest === '' ? '' : ' '.repeat(spaces.length - gap) + rest];
+    let held: Set<number> | undefined;
     i++;
 
     while (i < lines.length) {
@@ -1252,13 +1302,18 @@ function readList(
         }
         body.push('');
       } else if (indentOf(current) >= column) {
+        if (lazy?.has(i)) {
+          (held ??= new Set()).add(body.length);
+        }
         body.push(current.slice(column));
       } else if (
         !isBlank(body.at(-1)!) &&
         !interrupts(current, lines[i + 1]) &&
-        !whole(ITEM, current) &&
-        !SETEXT.test(current)
+        !whole(ITEM, current)
       ) {
+        if (isUnderline(current)) {
+          (held ??= new Set()).add(body.length);
+        }
         body.push(current.trimStart());
       } else {
         break;
@@ -1277,7 +1332,7 @@ function readList(
     i -= trailing;
 
     const own = trace?.lend() ?? collected;
-    const parsed = blocks(body, own, depth);
+    const parsed = blocks(body, own, depth, undefined, held);
     const lead = parsed.blocks[0];
     const task = lead?.type === 'paragraph' ? TASK.exec(lead.raw) : null;
     if (task && lead?.type === 'paragraph') {

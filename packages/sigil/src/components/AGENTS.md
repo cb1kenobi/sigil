@@ -14207,6 +14207,27 @@ is recorded in that directory's file.
   `sigil reference` writes at the top of every page it gives a file of its own, so
   the renderer the ticket names as a consumer would have drawn each of them with a
   heading reading `description: ...`. A `---` that never closes is markdown.
+- **A block is front matter only when it opens with a key (SIG-1484).** Without a
+  YAML parser, two rules with prose between them looked the same, and the prose
+  was dropped. The first line inside that is neither blank nor a comment (`#`)
+  must be `key:` followed by a space or the end of the line, at column 0, the key
+  holding no white space unless it is quoted. So a block with no such line --
+  empty, blank, or comments only -- is markdown: an empty one is two rules, and a
+  `#` line is a heading somebody wrote, so nothing is lost either way. The
+  errors are chosen to be that way round: front matter opening with a spaced bare
+  key (`last updated: x`) or a list is drawn, and prose whose first word ends in a
+  colon (`Note: x`) between two rules is still taken for front matter.
+- **A setext underline is never a lazy line, and a fence is one test (SIG-1485).**
+  `- foo`, `[^1]: foo` or `> foo` followed by `===` or `--` is a paragraph
+  `foo ===` in the container. A container hands its lines to `blocks()` with its
+  prefix off, where the lazy line looks like any underline, so the ones that would
+  read as one are recorded in a set of line indexes, passed down through nested
+  containers, and skipped by the paragraph's setext check. A `---` is still a
+  rule, which ends the container. As any lazy line does here, it stays in the
+  container even where no paragraph is open to continue (`- # a`, `===`), a
+  simplification this keeps. `openingFence()` is what both a fence and
+  `interrupts()` ask, so backticks whose info string holds a backtick end no
+  paragraph.
 - **Emphasis and links are CommonMark's own algorithm, because nothing else gets
   the edge cases right.** A recursive "find the closing `*`" is shorter and wrong
   in exactly the cases the ticket listed as edge cases: delimiter runs with their
