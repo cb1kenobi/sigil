@@ -3275,7 +3275,8 @@ For a store whose format follows `toJSON`, `resolveToJson(value, path, { json,
 maxDepth })` asks every one in a value once and answers with `{ value }`, to be
 checked and written, or `{ refusal }` for a cycle or a method that throws. The
 `ResolveOptions` say whose calls to make: `json: true` as `JSON.stringify`
-does, otherwise as `yaml` does, with no key. The value in a `Resolved` is the
+does, otherwise as `yaml` does, with no key. A stack overflow is thrown rather
+than answered, one out of a `toJSON` included. The value in a `Resolved` is the
 one handed over where nothing in it has a `toJSON`. A check that recurses goes
 inside `answerWithinStack()`, which answers that a value too deep to walk is
 nested too deeply, and `isStackOverflow()` says whether an error is that one.
