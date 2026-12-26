@@ -687,3 +687,16 @@ is the vocabulary and the probe, the framing that makes a reply recognisable is
     ignored stops while something is held, since node cannot read what it was started
     with. The installer's `SIGSTOP` has no timer behind it, as before: where it does not
     stop the process (PID 1 in a container) the manager's group stays stopped.
+
+- **`createLiveRegion()` and `writeStatus()` end a screen's lines with `\r\n`
+  (SIG-1474).** `crlf()` in `sequences.ts` is the one rule, shared with the canvas
+  backends. It is asked of the stream the line goes to, so a piped stderr under a
+  TTY stdout, or the other way round, keeps the bytes it had. `writeStatus()`
+  applies it before the claim's holder has the line, so `above` gets a finished
+  line on a screen and the caller's own string otherwise.
+  - **Node's raw mode is not where it shows.** Measured on macOS with node 26 and
+    bun 1.5: `setRawMode(true)` leaves `OPOST` and `ONLCR` on, the line discipline
+    adds the return, and ours goes out as a harmless `\r\r\n`. What staircases is
+    a terminal with the translation off (`stty -onlcr`, `stty raw`, a stream with
+    `isTTY` and no line discipline), and `testScreen()`, which reads a bare `\n`
+    the strict way. `process.stdout` on such a pty was drawn both ways to check.

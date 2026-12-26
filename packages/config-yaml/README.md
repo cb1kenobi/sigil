@@ -281,9 +281,11 @@ named and the message says only that.
 - **`undefined`**, which YAML writes as `null`. (Core drops a key holding either
   `null` or `undefined` before it reaches a store, so this is for a `write()` you
   made directly.)
-- **`NaN`**, which writes as `.nan` and reads back as `NaN` — a value
-  `checkValue()` refuses on a `number` setting, so writing one produces a config
-  the next run cannot load.
+- **`NaN`**, where the file does not already hold one at that place. It writes
+  as `.nan` and reads back as `NaN`, which `checkValue()` refuses on a `number`
+  setting. A `.nan` the file already holds is kept as it is spelled, and other
+  keys save around it. Moving it, say by removing an earlier item of its list,
+  writes it somewhere new and is refused too.
 - **A `bigint`**, for a different reason from JSON's: `JSON.stringify` _throws_
   for one, where YAML writes `10` happily and it reads back as the **number** 10.
   No data type reads a bigint back.
