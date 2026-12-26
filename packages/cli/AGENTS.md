@@ -6998,6 +6998,13 @@ glob is not removed. `--dir` and `--cwd` are taken
 at their word, inside another package included; only the offered places avoid
 that. `--pm` accepts `bun` and `yarn` only to name what a workspace uses.
 
+**The `cd` line is quoted wherever the project is (SIG-1476).** One that begins with a
+`-` is given a `./`, or `cd` reads it as an option. It was quoted
+only in a workspace, so a standalone project under `My Projects` printed a line
+a shell splits. A path that is one plain word is printed bare, as before. The
+other commands in the summary hold only fixed words and a validated command
+name, and `<name>` in the other syntax's command is a placeholder.
+
 **Three names.** The package name may be scoped. The directory and the bin are
 it without the scope, and `--bin` changes the bin, which is asked about only
 when it would be `cli`. The bin names everything a user types or a file is
@@ -7550,6 +7557,15 @@ Sabotaged both ways. The documentation: a rename of the `charWidth()` paragraph'
 unexporting: `codes` put back on `./ansi` fails the decided check, and `emit` put back on
 `./template` fails it and `the toolchain's names` in `dist.test.ts`, which is the guard that a
 moved name does not come back through a barrel.
+
+**The plan names a file by its path from the app, a `..` one included
+(SIG-1475).** `shown` is `relative(root, to)`, so `--dir ../other` lists
+`../other/spinner.ts` under `into ../other`. It was a `startsWith()` of the two
+strings, which read a sibling of the app named `app1-other` as inside `app1` and
+printed `other/spinner.ts`. With `relative()` there is no inside or outside to
+ask about, so no `isInside()` call either; another Windows drive comes back
+absolute. A target outside the app that did not share the prefix used to be
+listed by its absolute path.
 
 ### `sigil package`: a binary, and which runtime is inside it
 
@@ -11224,6 +11240,15 @@ reading them here.
 `should be a page the website can read` asserts the contract from the package
 that has tests, because a front matter the site cannot read is the failure mode a
 renderer alone would not catch.
+
+#### `SKILL.md` is escaped by the reference's own functions (SIG-1477)
+
+The skill's heading, table, descriptions and the program's name go through
+`code()`, `table()`, `cell()`, `paragraph()` and `text()` in `markdown.ts`. It
+had a `cell()` of its own that escaped only a bar, and put names between single
+backticks as they were, so a command named with a `|` added a column and one
+with a backtick ended its code span. The front matter is YAML, not markdown,
+and is a JSON string as before.
 
 #### The input schemas: a third artifact, for a machine that calls the app (SIG-717)
 
