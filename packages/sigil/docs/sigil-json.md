@@ -73,7 +73,7 @@ So `process.argv[1]` still names the file the user ran, through a symlink too, a
 
 Type: `string`. Default: `src/components` when the app has a `src/` directory, otherwise `components`. Read by: `sigil add`.
 
-Where `sigil add` copies an ejected component, relative to the app. An absolute path is an error, since the file is committed and every machine reads it. `sigil add` prints which directory it chose and whether `sigil.json` said so. `--dir` beats it for one run.
+Where `sigil add` copies an ejected component, relative to the app. An absolute path is an error, since the file is committed and every machine reads it. `sigil add` prints which directory it chose and whether `sigil.json` said so. `--dir` beats it for one run: a relative one is taken from the app's root, and an absolute one as given.
 
 ### `crashes`
 
