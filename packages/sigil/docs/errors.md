@@ -289,7 +289,7 @@ commands: { 'build, b': './build.js' } // fine: a name string
 
 Two commands, or two files for one command, claimed the same name.
 
-Registering a command that would leave a sibling with no spelling that reaches it is refused rather than letting the later one win. It is raised when an alias is a sibling's name, when a loaded module renames its command onto a sibling's name, when a routed directory holds two entries for one command (`config.js` beside `config/`, or a `.ts` beside a `.js`), and when it holds more than one `index` module.
+Registering a command that would leave a sibling with no spelling that reaches it is refused rather than letting the later one win. It is raised when an alias is a sibling's name, when a loaded module renames its command onto a sibling's name, when a routed directory holds two entries for one command (`config.js` beside `config/`, or a `.ts` beside a `.js`), when it holds more than one `index` module, and when an `index` module gives a path to a second file for a command the directory already has.
 
 **Fix.** Rename one of the two, remove the alias, or delete the stale file. The message names both.
 
@@ -301,9 +301,9 @@ commands: { ship: {}, other: { alias: 'ship' } }; // refused: nothing could reac
 
 A declaration combined properties that contradict each other.
 
-Each of these asks for two things with no right answer to pick between, so it is refused where the schema is built rather than resolved silently: a command with `path` and `run`, `load` and `run`, or `load` and `path`; a command with inline arguments in its name and an `args` list; `readOnly` and `destructive` together; a command with `passthrough` and `args`, `options`, `commands` or `format`; a `subcommandLoaded` replacement that names a `path` or `load`; an option that is a flag with a value type, a counter that takes a value or collects (`multiple`), or a hint ending in `...`.
+Each of these asks for two things with no right answer to pick between, so it is refused where the schema is built rather than resolved silently: a command with `path` and `run`, `load` and `run`, or `load` and `path`; a command with inline arguments in its name and an `args` list; `readOnly` and `destructive` together; a command with `passthrough` and `args`, `options`, `commands` or `format`; a `subcommandLoaded` replacement that names a `path` or `load`; an option that is a flag with a value type, a counter that takes a value or collects (`multiple`), or a hint ending in `...`; or a choice that the declared `type` can never produce (`choices: ['1']` on an `int`, where the value is the number `1`), unless the declaration has a `transform`, the type is `auto` or `json`, or a `default` that is not a string reaches it.
 
-**Fix.** Keep the one the message says you meant. An option never takes several values in one use: use `multiple` for repeated uses and a variadic argument for a list of loose values.
+**Fix.** Keep the one the message says you meant. For a choice, write it as the value the type produces (`choices: [1, 2]` on an `int`), or change the type. An option never takes several values in one use: use `multiple` for repeated uses and a variadic argument for a list of loose values.
 
 ```js
 { name: 'build', path: './build.js', run() {} } // refused: the module is the command

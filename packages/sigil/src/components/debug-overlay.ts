@@ -71,6 +71,7 @@
 import {
   box,
   type Element,
+  finiteSize,
   type ElementProps,
   scrollIntoView,
   text as textElement,
@@ -241,7 +242,7 @@ export function enableDebugOverlay(
 ): DebugOverlayHandle {
   const log = opts.log ?? createLogRing();
   const follow = opts.follow !== false;
-  const height = Math.max(MIN_HEIGHT, Math.floor(opts.height ?? HEIGHT));
+  const height = Math.max(MIN_HEIGHT, Math.floor(finiteSize(opts.height) ?? HEIGHT));
   const showStats = opts.stats !== false;
   let visible = opts.visible === true;
 

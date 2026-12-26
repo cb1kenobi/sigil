@@ -7,6 +7,7 @@ import { escapeControls } from '../../util/escape-controls.js';
 import { lockDerived } from '../../util/lock-derived.js';
 import { resolveDesc } from '../../util/resolve-desc.js';
 import { DATA_TYPES } from '../../util/transform.js';
+import { assertProducibleChoices } from '../assert-producible.js';
 
 // foo         optional
 // <foo>       required
@@ -114,6 +115,8 @@ export function initArg(it: string | Argument | InternalArgument, defer = false)
   arg.name = (m[1] || m[3] || m[5]).trim();
   arg.required ||= !!m[1];
   arg.type ||= 'string';
+
+  assertProducibleChoices(arg, `argument <${arg.name}>`);
 
   // the argument is a plain object: `required`, `type`, and the rest are read
   // on every parse, so changing one of those changes what the parser reads
