@@ -166,6 +166,35 @@ describe('sigil build', () => {
     expect(help.stdout).not.toContain('secret');
   }, 60_000);
 
+  it("should keep the walked commands beside an index module's own, built as from source", async () => {
+    // SIG-1460. A built app has no directory to tell it that the placeholder's commands
+    // were walked, so the module's `commands`, whatever their shape, replaced them
+    await sigil('build', join(fixtures, 'discover', 'index-commands'), '--out', out);
+    expect(process.exitCode).toBeFalsy();
+
+    const run = (...argv: string[]) =>
+      spawnSync(process.execPath, [join(out, 'index-commands.mjs'), ...argv], {
+        encoding: 'utf-8',
+      });
+
+    for (const [argv, said] of [
+      [['db', 'migrate'], 'migrated db\n'],
+      [['db', 'status'], 'status\n'],
+      [['log', 'migrate'], 'migrated log\n'],
+      // an `index` listing its own sibling: the walked command has no file to compare
+      // once built, and took the whole of `tail` down
+      [['tail', 'migrate'], 'migrated tail\n'],
+    ] as const) {
+      const result = run(...argv);
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).toBe(said);
+    }
+
+    const help = run('tail', '--help');
+    expect(help.status, help.stderr).toBe(0);
+    expect(help.stdout).toContain('migrate');
+  }, 60_000);
+
   it('should refuse a route name the runtime refuses, and say which file', async () => {
     // a name a command name string would read is refused from source, so a build
     // that baked it would be an app that works bundled and fails the moment it is

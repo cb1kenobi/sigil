@@ -20,7 +20,13 @@
  */
 
 import { strip } from '../ansi/index.js';
-import { box, type Element, renderToString, text as textNode } from '../element/index.js';
+import {
+  box,
+  type Element,
+  finiteSize,
+  renderToString,
+  text as textNode,
+} from '../element/index.js';
 import { guardOutput, isStreamGone, writeTo } from '../output.js';
 import { For } from '../renderer/index.js';
 import { State } from '../signals/index.js';
@@ -409,10 +415,10 @@ export function outlineView(
   opts: OutlineOptions = {}
 ): { element: Element; width: number } {
   const entries = outlineEntries(items);
-  const indent = Math.max(0, Math.floor(opts.indent ?? 0));
+  const indent = Math.max(0, Math.floor(finiteSize(opts.indent) ?? 0));
   const room = Math.max(
     MIN_WIDTH,
-    Math.floor(opts.width ?? terminalWidth({ env: opts.env })) - indent
+    Math.floor(finiteSize(opts.width) ?? terminalWidth({ env: opts.env })) - indent
   );
   const ascii = opts.ascii ?? !unicodeSupported(opts.env, opts.platform);
 
