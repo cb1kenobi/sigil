@@ -7567,6 +7567,14 @@ ask about, so no `isInside()` call either; another Windows drive comes back
 absolute. A target outside the app that did not share the prefix used to be
 listed by its absolute path.
 
+**An absolute `--dir` is used as given (SIG-1499).** `readTarget()` was
+`join(root, dir)`, which put `/tmp/target` at `<app>/tmp/target` under a
+heading naming `/tmp/target`; `resolve()` keeps it, and a relative one is
+still from the app's root rather than the working directory. It is something
+the user typed, the reading SIG-251 and SIG-1399 already give a flag.
+`components` in `sigil.json` still may not be absolute, since a file is not
+somebody typing and it is read on every machine.
+
 ### `sigil package`: a binary, and which runtime is inside it
 
 `sigil build` produces an app that still needs a runtime installed.

@@ -1,3 +1,4 @@
+import { displayPath } from '../src/build/diagnostic.js';
 import {
   CONFIG_FILE,
   DEFAULT_REGISTRY,
@@ -9,9 +10,17 @@ import {
   type Registry,
 } from '../src/registry/index.js';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -541,6 +550,48 @@ describe('the command, end to end', () => {
     // the plan is still on screen, since it is what --yes would write, and nothing was
     expect(result.stdout).toContain('spinner');
     expect(existsSync(join(root, 'components', 'spinner.ts'))).toBe(false);
+  });
+
+  it('should write to an absolute --dir itself, not to a copy of it inside the app', () => {
+    // `join()` put `/tmp/target` under the app while the heading named
+    // `/tmp/target`, and exited 0
+    const outside = realpathSync(mkdtempSync(join(tmpdir(), 'sigil-add-dir-')));
+
+    try {
+      const result = run('add', 'spinner', '--dir', outside, '--yes');
+      const file = join(outside, 'spinner.ts');
+      // the child's own root is the real path of the one made here
+      const listed = displayPath(relative(realpathSync(root), file));
+
+      expect(result.status).toBe(0);
+      expect(existsSync(file)).toBe(true);
+      expect(existsSync(join(root, outside))).toBe(false);
+      expect(result.stdout).toContain(`into ${outside}:`);
+      expect(result.stdout).toContain(listed);
+
+      const again = run('add', 'spinner', '--dir', outside, '--yes');
+      expect(again.status).toBe(1);
+      expect(again.stderr).toContain(`${listed} already exists`);
+
+      const forced = run('add', 'spinner', '--dir', outside, '--force', '--yes');
+      expect(forced.status).toBe(0);
+      expect(forced.stdout).toContain(`${listed}  (overwrites)`);
+    } finally {
+      rmSync(outside, { force: true, recursive: true });
+    }
+  });
+
+  it("should take a relative --dir from the app's root, wherever it is run", () => {
+    const sub = join(root, 'deep');
+    mkdirSync(sub);
+
+    const result = spawnSync(process.execPath, [cli, 'add', 'spinner', '--dir', 'ui', '--yes'], {
+      cwd: sub,
+      encoding: 'utf-8',
+    });
+
+    expect(result.status).toBe(0);
+    expect(existsSync(join(root, 'ui', 'spinner.ts'))).toBe(true);
   });
 
   it('should say where it decided to put things', () => {
