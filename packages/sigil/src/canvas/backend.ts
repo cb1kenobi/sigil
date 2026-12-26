@@ -37,7 +37,7 @@ import {
   type Terminal,
   terminal as defaultTerminal,
 } from '../terminal/index.js';
-import { crlf, cursorStyle, cursorTo } from '../terminal/sequences.js';
+import { crlf, crlfFor, cursorStyle, cursorTo } from '../terminal/sequences.js';
 import type { CursorPlacement, Painter } from './buffer.js';
 import { type Canvas, createCanvas } from './index.js';
 
@@ -702,7 +702,7 @@ export function createInlineCanvas(opts: InlineCanvasOptions = {}): CanvasBacken
       const line = text.endsWith('\n') ? text : `${text}\n`;
 
       if (!claim.active || !isLive()) {
-        emit(terminal, line, to);
+        emit(terminal, crlfFor(terminal, line, to), to);
         return;
       }
 
@@ -820,8 +820,7 @@ export function createFullscreenCanvas(opts: FullscreenCanvasOptions = {}): Canv
     // in the order they were held, each to the stream it asked for: a status
     // line on stderr must not turn up in the output a script is reading
     for (const { text, to } of held.splice(0)) {
-      const out = isLive() ? crlf(text) : text;
-      emit(terminal, out, to);
+      emit(terminal, crlfFor(terminal, text, to), to);
     }
   }
 
@@ -932,7 +931,7 @@ export function createFullscreenCanvas(opts: FullscreenCanvasOptions = {}): Canv
       const line = text.endsWith('\n') ? text : `${text}\n`;
 
       if (!claim.active || !isLive()) {
-        emit(terminal, line, to);
+        emit(terminal, crlfFor(terminal, line, to), to);
         return;
       }
 
