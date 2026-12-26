@@ -1,8 +1,8 @@
 /**
  * Printing a resolved tree as the schema literal a built app carries.
  *
- * What comes out is a `commands` object, nested as deep as the tree goes, with
- * a `load` where the unbundled tree had a directory to walk:
+ * What comes out is a `commands` object (or an array, see `printCommands()`),
+ * nested as deep as the tree goes, with a `load` where the unbundled tree had a directory to walk:
  *
  * ```js
  * export const commands = {
@@ -40,8 +40,9 @@
  *
  * ## It prints what the tree says and decides nothing
  *
- * No `name` is emitted, because the key a command is declared under names it
- * and a `name` beside it would be a second answer. Nothing is emitted for a
+ * No `name` is emitted in an object, because the key a command is declared under
+ * names it and a `name` beside it would be a second answer; an array has no key,
+ * so there each declaration carries one. Nothing is emitted for a
  * command the tree gave no module -- a namespace directory -- so it keeps the
  * runtime's behaviour of matching, listing, and having nothing to run. And a
  * `desc` or `hidden` the extractor could not read is simply absent, which
@@ -161,32 +162,33 @@ function translated(commands: readonly ResolvedCommand[]): boolean {
 }
 
 /**
- * Whether an object literal keyed by name would register a level in another order
- * than the tree holds it in, which is the order the source app registers it in.
+ * Whether an object literal keyed by name would register a level other than as the
+ * tree holds it, which is as the source app registers it.
  *
  * JavaScript lists integer keys first, ascending, whatever order they were written
  * in, and which command keeps a shared alias is the order. A routed `7.js` beside a
  * `+a.js` is moved, and so is a command named `7` under the key `seven` (SIG-1517).
  *
  * @param commands - The level.
- * @returns Whether it is moved.
+ * @returns Whether the object would move or lose one.
  */
 function reordered(commands: readonly ResolvedCommand[]): boolean {
-  // a set, so that two commands of one name are not by themselves a move
-  const names = [...new Set(commands.map((command) => command.name))];
+  const names = commands.map((command) => command.name);
+  const keys = Object.keys(Object.fromEntries(names.map((name) => [name, 0])));
 
-  return Object.keys(Object.fromEntries(names.map((name) => [name, 0]))).some(
-    (name, index) => name !== names[index]
-  );
+  // fewer keys than names is two commands of one name, of which an object keeps one:
+  // the runtime registers both, or the one whose feature is on
+  return keys.length !== names.length || keys.some((name, index) => name !== names[index]);
 }
 
 /**
  * Prints one level of commands: an object literal keyed by name, or an array of
- * declarations that each carry one, where the object would move them.
+ * declarations that each carry one, where the object would move or lose one.
  *
  * @param commands - The commands.
  * @param from - The directory specifiers are relative to.
  * @param depth - How far in, for the indentation.
+ * @param wrapped - The expression naming what is bundled into a module, by module.
  * @returns The literal.
  */
 function printCommands(

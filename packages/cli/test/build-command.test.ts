@@ -1289,6 +1289,7 @@ describe('sigil build', () => {
       [
         [['go'], 'apple'],
         [['up'], 'eight'],
+        [['pair', 'over'], 'eight'],
         [['nest', 'go'], 'apple'],
         [['nest', 'up'], 'eight'],
       ],

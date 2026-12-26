@@ -1676,8 +1676,9 @@ makes it testable with a fixture directory and no bundler at all.
   JavaScript lists its keys, integer keys first, and `printCommands()` prints an
   array of declarations with a `name` each, instead of an object keyed by name,
   only where that object would list them in another order -- a command named `7`
-  under the key `seven`, or a routed `7.js` after a `+a.js`. Who keeps a shared
-  alias is that order. A template literal value with no
+  under the key `seven`, or a routed `7.js` after a `+a.js` -- or where two
+  commands of a level share a name, of which an object keeps one. Who keeps a
+  shared alias is that order. A template literal value with no
   substitutions is read for the same reason: it is a string somebody wrote. A
   non-boolean `hidden` is refused rather than read as truthy, because the runtime
   throws on one rather than coercing it: reading `hidden: 1` as `true` would bake
