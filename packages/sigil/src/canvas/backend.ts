@@ -37,7 +37,7 @@ import {
   type Terminal,
   terminal as defaultTerminal,
 } from '../terminal/index.js';
-import { cursorStyle, cursorTo } from '../terminal/sequences.js';
+import { crlf, cursorStyle, cursorTo } from '../terminal/sequences.js';
 import type { CursorPlacement, Painter } from './buffer.js';
 import { type Canvas, createCanvas } from './index.js';
 
@@ -54,24 +54,6 @@ function emit(terminal: Terminal, chunk: string, to?: 'stderr'): void {
   } else {
     terminal.write(chunk);
   }
-}
-
-/**
- * Line endings a terminal will still be reading as line endings.
- *
- * A bare `\n` reaches column zero only because the line discipline is
- * translating it, and that translation -- ONLCR -- is off in raw mode, which is
- * where a full-screen app and every prompt live. Untranslated, the second line
- * of anything written starts under the end of the first. Written out here rather
- * than left to the terminal, because whether the terminal is doing it is not
- * something this can see.
- *
- * @param text - What the app asked to write.
- * @returns The same text, with every line ending a carriage return and a line
- * feed.
- */
-function crlf(text: string): string {
-  return text.replace(/\r?\n/g, '\r\n');
 }
 
 /** What a backend is asked to draw: the same callback `Canvas.paint()` takes. */

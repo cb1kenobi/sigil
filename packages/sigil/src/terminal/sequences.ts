@@ -199,3 +199,22 @@ export const PUSH_KEYBOARD_FLAGS: string = `${ESC}[>1u`;
 
 /** Pops the mode `PUSH_KEYBOARD_FLAGS` pushed. Whatever pushed it owes the terminal this one. */
 export const POP_KEYBOARD_FLAGS: string = `${ESC}[<u`;
+
+/**
+ * Line endings a terminal will still be reading as line endings.
+ *
+ * A bare `\n` reaches column zero only because something translates it -- a
+ * line discipline's ONLCR. `stty raw` turns that off, and a stream that is a
+ * terminal with no line discipline behind it (an ssh channel an app passes as
+ * its stdout) never had it. Untranslated, the second line of anything written
+ * starts under the end of the first. Written out here rather than left to the
+ * terminal, because whether the terminal is doing it is not something this can
+ * see.
+ *
+ * @param text - What the app asked to write, which may already hold some.
+ * @returns The same text, with every line ending a carriage return and a line
+ * feed.
+ */
+export function crlf(text: string): string {
+  return text.replace(/\r?\n/g, '\r\n');
+}

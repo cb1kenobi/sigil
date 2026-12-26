@@ -285,6 +285,28 @@ describe('screenshot()', () => {
     ).toThrow(/format/);
   });
 
+  it('should refuse an empty buffer as SVG and as PNG alike (SIG-1471)', () => {
+    for (const [width, height] of [
+      [0, 1],
+      [1, 0],
+      [0, 0],
+    ] as const) {
+      for (const format of ['svg', 'png'] as const) {
+        for (const padding of [0, 4]) {
+          expect(() =>
+            screenshot(new CellBuffer(width, height), { ...OPTS, format, padding })
+          ).toThrow(
+            new RangeError(
+              `The canvas is empty: a grid of ${width}x${height} cells has nothing to draw`
+            )
+          );
+        }
+      }
+      expect(() => renderSvg(new CellBuffer(width, height), OPTS)).toThrow(/canvas is empty/);
+      expect(() => rasterize(new CellBuffer(width, height), OPTS)).toThrow(/canvas is empty/);
+    }
+  });
+
   it('should take a testing Screen', () => {
     const screen = new Screen(10, 2);
     screen.write('$ sigil\r\nok');
