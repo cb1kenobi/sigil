@@ -352,3 +352,29 @@ describe('createSpinner() with a set', () => {
     expect(ui.log).toContain(`${OUTCOME_SYMBOLS.success} Done`);
   });
 });
+
+describe('an interval no timer can wait (SIG-1480)', () => {
+  function asked(opts: Parameters<typeof createSpinner>[0]): number[] {
+    const spy = vi.spyOn(globalThis, 'setInterval');
+    try {
+      const ui = screenSetup();
+      const spinner = createSpinner({ terminal: ui.terminal, ...opts }).start('working');
+      spinner.stop();
+      return spy.mock.calls.map((call) => call[1] as number);
+    } finally {
+      spy.mockRestore();
+    }
+  }
+
+  it.each([Infinity, 2 ** 31])('should take the frames own for %s', (interval) => {
+    expect(asked({ frames: ARC, interval })).to.deep.equal([ARC.interval]);
+  });
+
+  it.each([Infinity, 2 ** 31])('should take 80 for frames that say %s', (interval) => {
+    expect(asked({ frames: { ...ARC, interval } })).to.deep.equal([80]);
+  });
+
+  it('should keep the longest interval a timer can wait', () => {
+    expect(asked({ interval: 2 ** 31 - 1 })).to.deep.equal([2 ** 31 - 1]);
+  });
+});

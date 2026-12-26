@@ -11,6 +11,7 @@
  * ## What it does
  *
  * - A declaration whose `feature` is settled **on** loses the property, and is an ordinary one.
+ *   It keeps it where a spread or a computed key before it may hold another (SIG-1473).
  * - A declaration whose `feature` is settled **off** is deleted whole, inline `run` included, from
  *   whatever list it is an item of: an array of commands or arguments, a map of options or
  *   commands, the object a hook hands to `options.add()` or `commands.add()`. `command({ ... })`
@@ -41,14 +42,16 @@
  * reads it and leaves the module out.
  */
 
-import { sealedResolver, soleSchemaWith, spellingIn } from './bindings.ts';
+import { lacksResolver, sealedResolver, soleSchemaWith, spellingIn } from './bindings.ts';
 import type { Diagnostic } from './diagnostic.ts';
 import {
   flatten,
   lastPlain,
+  lastReplacing,
   literalString,
   objectLiteral,
   propertyKey,
+  spelledKey,
   unwrapShallow,
   type Property,
 } from './literals.ts';
@@ -278,52 +281,56 @@ export function foldDeclarations(
       return false;
     }
 
-    for (const member of direct) {
-      if (member.type === 'SpreadElement') {
-        continue;
-      }
+    // the last spelling is the one the object holds; an earlier one is dead (SIG-1473)
+    const member = direct.at(-1) as Property;
+    const plain = member.kind === 'init' && !member.method;
+    const name = plain ? literalString(member.value as Expression) : undefined;
+    const value = name === undefined ? undefined : settled.get(name);
 
-      const plain = member.kind === 'init' && !member.method;
-      const name = plain ? literalString(member.value as Expression) : undefined;
-      const value = name === undefined ? undefined : settled.get(name);
-
-      if (name === undefined) {
-        if (off.size) {
-          fail(
-            member.start,
-            plain
-              ? '`feature` is not a string literal, so the build cannot tell whether it names a feature that is settled off; write the name out'
-              : '`feature` is an accessor or a method, which the build cannot read, so it cannot tell whether it names a feature that is settled off; write the name out'
-          );
-        }
-        continue;
-      }
-
-      if (value === undefined) {
-        // nobody settled it: left to the runtime, as it was written
-        continue;
-      }
-
-      // a spread or a computed key after it may replace it with a name that is settled off, and
-      // what runs is then not what is written here, whichever way this one is settled
-      if (spelling.replaced && off.size) {
+    if (name === undefined) {
+      if (off.size) {
         fail(
           member.start,
-          `this \`feature\` may be replaced by a spread or a computed key after it, so the build cannot tell it is the one that runs, and ${value ? 'what replaces it may name a feature that is settled off' : `it names "${escapeControls(name)}", which is settled off`}`
+          plain
+            ? '`feature` is not a string literal, so the build cannot tell whether it names a feature that is settled off; write the name out'
+            : '`feature` is an accessor or a method, which the build cannot read, so it cannot tell whether it names a feature that is settled off; write the name out'
         );
-        return false;
       }
+      return true;
+    }
 
-      if (value) {
-        doom(object, member);
-        continue;
-      }
+    if (value === undefined) {
+      // nobody settled it: left to the runtime, as it was written
+      return true;
+    }
 
-      remove(object, name);
+    // a spread or a computed key after it may replace it with a name that is settled off, and
+    // what runs is then not what is written here, whichever way this one is settled
+    if (spelling.replaced && off.size) {
+      fail(
+        member.start,
+        `this \`feature\` may be replaced by a spread or a computed key after it, so the build cannot tell it is the one that runs, and ${value ? 'what replaces it may name a feature that is settled off' : `it names "${escapeControls(name)}", which is settled off`}`
+      );
       return false;
     }
 
-    return true;
+    if (value) {
+      // deleting a property must not uncover an earlier one: every spelling written here
+      // goes, and where a spread or a computed key before them may hold another, the
+      // property stays, since a name settled on answers `true` anyway
+      const under = object.properties
+        .slice(0, object.properties.indexOf(member))
+        .filter((each) => !direct.includes(each));
+      if (lastReplacing(under, 'feature', lacksResolver(parsed)) === -1) {
+        for (const each of direct) {
+          doom(object, each);
+        }
+      }
+      return true;
+    }
+
+    remove(object, name);
+    return false;
   }
 
   /** Deletes a declaration that names a feature settled off, or says why it cannot. */
@@ -372,7 +379,15 @@ export function foldDeclarations(
       // only a `commands` map's entry is deleted: a map the build cannot place may be an
       // `options` map, whose entry deleted would free a spelling the app refuses from source
       if (heldBy(parents.get(parent)!) === 'commands') {
-        doom(parents.get(parent) as ObjectExpression, parent);
+        // with every earlier entry of its key, which deleting this one alone would uncover
+        const map = parents.get(parent) as ObjectExpression;
+        const key = keyOf(parent as Property);
+        for (const entry of map.properties.slice(0, map.properties.indexOf(parent as Property))) {
+          if (key !== undefined && entry.type !== 'SpreadElement' && keyOf(entry) === key) {
+            doom(map, entry);
+          }
+        }
+        doom(map, parent);
         return;
       }
       fail(
@@ -649,7 +664,13 @@ export function foldDeclarations(
     }
   }
 
+  // an option closed inside a declaration that is deleted whole, which writing its closed form
+  // would put back into the gap (SIG-1473)
+  const gone = [...doomed.values()].flatMap((items) => [...items]);
   for (const edit of overwritten) {
+    if (gone.some((node) => node.start <= edit.start && edit.end <= node.end)) {
+      continue;
+    }
     edited.overwrite(edit.start, edit.end, edit.text);
   }
 
@@ -667,7 +688,7 @@ export function foldDeclarations(
 /** The key of a property, a computed one included where it is a string written out. */
 function keyOf(member: { computed: boolean; key: Node }): string | undefined {
   const key = member.key as Expression;
-  return member.computed ? literalString(key) : propertyKey(member as never);
+  return member.computed ? literalString(key) : spelledKey(member as never);
 }
 
 /** Failures in source order, which is the order an author fixes them in. */

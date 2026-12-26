@@ -191,6 +191,13 @@ describe('planning an add', () => {
     expect(plan.files[0]?.exists).toBe(false);
   });
 
+  it("should not read a sibling named with the app's name as a prefix as inside the app", () => {
+    // SIG-1475: a string prefix made `<app>-other/spinner.ts` into `other/spinner.ts`
+    const sibling = `${basename(root)}-other`;
+    const plan = planAdd(registry(), ['spinner'], join(dirname(root), sibling), root);
+    expect(plan.files.map((file) => file.shown)).toStrictEqual([`../${sibling}/spinner.ts`]);
+  });
+
   it('should report an entry the registry does not have', () => {
     const plan = planAdd(registry(), ['sparkline'], join(root, 'components'), root);
     expect(plan.missing).toStrictEqual(['sparkline']);

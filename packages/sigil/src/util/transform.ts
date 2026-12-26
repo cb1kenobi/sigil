@@ -1,6 +1,7 @@
 import { __ } from '../i18n/index.js';
 import type { DataType } from '../types.js';
 import { escapeControls } from './escape-controls.js';
+import { sameValue } from './same-value.js';
 
 /**
  * Every data type name, as the one list the three readers of it share.
@@ -373,23 +374,24 @@ function isUnsafeIntegerGuess(text: string, num: number): boolean {
  *
  * Here rather than in `parse.ts` because there are two readers now: an option
  * or argument declaring `choices`, and a config setting declaring one. Two
- * implementations would be two answers to "is this value allowed", and the
- * reason this one is worth sharing rather than copying is the oddity it
- * carries: membership is `includes()`, which compares a `Date` and an object by
- * **identity**, so a `choices` list of either is a declaration no value can
- * satisfy. That is true of a command line as well, and it is exactly the kind
- * of property that a second copy quietly disagrees about.
+ * implementations would be two answers to "is this value allowed".
+ *
+ * Membership is by value, `sameValue()`: a `date` or a `json` value is a new
+ * object on every read, so identity (`includes()`) refused every `Date` and
+ * object choice (SIG-1463).
  *
  * @param choices - The allowed values, if the definition declared any.
  * @param value - The resolved value.
  * @param label - The option, argument or setting named in the error message.
+ * @param multiple - Whether the value is a list the declaration collected.
  */
 export function assertChoices(
   choices: readonly unknown[] | undefined,
   value: unknown,
-  label: string
+  label: string,
+  multiple = false
 ): void {
-  const [outside] = outsideChoices(choices, value);
+  const [outside] = outsideChoices(choices, value, multiple);
   if (outside) {
     throw new Error(
       __`Invalid value "${escapeControls(outside.value)}" for ${escapeControls(label)}`
@@ -407,20 +409,63 @@ export function assertChoices(
  *
  * @param choices - The allowed values, if the definition declared any.
  * @param value - The resolved value, or each member of one that is a list.
+ * @param multiple - Whether the value is a list the declaration collected. One
+ * that is not may itself be an array choice, as a `json` value can be; failing
+ * that, the members of an array are matched by identity, which is what let
+ * `[1, 2]` through for the choices `1` and `2` and lets no array of arrays or
+ * objects through.
  * @returns Nothing when there are no choices or no value, else every member
- * that `choices` does not include.
+ * that is not one of `choices`.
  */
 export function outsideChoices(
   choices: readonly unknown[] | undefined,
-  value: unknown
+  value: unknown,
+  multiple = false
 ): { value: unknown }[] {
   if (!Array.isArray(choices) || value === undefined) {
     return [];
   }
 
+  const isChoice = (v: unknown): boolean => choices.some((choice) => sameValue(choice, v));
+  if (!multiple && isChoice(value)) {
+    return [];
+  }
+  const member = multiple ? isChoice : (v: unknown): boolean => choices.includes(v);
+
   return (Array.isArray(value) ? value : [value])
-    .filter((v) => !choices.includes(v))
+    .filter((v) => !member(v))
     .map((v) => ({ value: v }));
+}
+
+/**
+ * One declared choice as it has to be typed.
+ *
+ * A `yesno` coerces `yes` to `true`, so booleans there are reachable only by the
+ * words. A `Date` is its ISO string and a `json` choice its JSON text, which are
+ * what the parser reads back as the same value (SIG-1463). Everything else is
+ * `String()`, which is what the value was written as.
+ *
+ * @param choice - The declared value.
+ * @param type - The data type.
+ * @returns The token.
+ */
+export function choiceToken(choice: unknown, type: string): string {
+  if (typeof choice === 'boolean' && type === 'yesno') {
+    return choice ? 'yes' : 'no';
+  }
+  if (choice instanceof Date && !Number.isNaN(choice.getTime())) {
+    if (type === 'date' || type === 'auto') {
+      return choice.toISOString();
+    }
+  }
+  if (type === 'json' || (type === 'auto' && typeof choice === 'object')) {
+    try {
+      return JSON.stringify(choice) ?? String(choice);
+    } catch {
+      // a cycle or a `BigInt`, which no token could name anyway
+    }
+  }
+  return String(choice);
 }
 
 /**
