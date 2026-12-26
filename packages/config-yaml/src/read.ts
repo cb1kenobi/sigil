@@ -1,5 +1,5 @@
 import { CLIError } from '@ttylabs/sigil';
-import { isPlainObject } from '@ttylabs/sigil/config';
+import { isPlainObject, isStackOverflow } from '@ttylabs/sigil/config';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { __ } from '@ttylabs/sigil/i18n';
 import {
@@ -135,6 +135,11 @@ export interface ReadShape {
   what: string;
 }
 
+/** The refusal of a file the runtime's stack cannot walk (SIG-1520). */
+export function tooDeep(read: ReadShape): CLIError {
+  return new CLIError(__`Failed to read ${read.what}: it is nested too deeply`);
+}
+
 /** The line an offset is on, 1-based, or 0 where there is no offset to read. */
 function lineAt(node: Node, read: ReadShape): number {
   const at = node.range?.[0];
@@ -258,6 +263,12 @@ export function assertReadable(doc: Document, read: ReadShape): void {
   // escape sequence \<ESC>`, a block scalar header, an unresolved tag -- and
   // the source is the config file's rather than ours (SIG-412)
   const first = doc.errors[0];
+
+  // `yaml` catches its own stack overflow while composing a collection, and
+  // reports it as this
+  if (first?.code === 'RESOURCE_EXHAUSTION') {
+    throw tooDeep(read);
+  }
 
   // a duplicate key is reported unless the parser's first error is earlier in
   // the file. For a document with a second fault that is not always the one
@@ -589,6 +600,9 @@ export function readDocument(doc: Document, read: ReadShape): unknown {
   try {
     return unshare(doc.toJS());
   } catch (e: unknown) {
+    if (isStackOverflow(e)) {
+      throw e;
+    }
     throw new CLIError(
       __`Failed to read ${read.what}: ${escapeControls((e as Error).message.split('\n')[0])}`
     );

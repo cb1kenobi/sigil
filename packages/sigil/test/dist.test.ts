@@ -467,16 +467,20 @@ describe('what importing the package costs', () => {
     // five here and six there, so what is kept is the instruction and not the
     // count.
     //
+    // SIG-1519 took it from 50,227 B to 52,710 with `resolveToJson()`, which
+    // `json()` asks a `toJSON` through, and no new module.
+    //
     // A ceiling rather than a measurement, set over what it is, so that
     // ordinary growth never touches it and pulling the parser or the renderer
     // onto it does. The **measured** figure is here and in src/config/AGENTS.md
     // and nowhere else, for the reason the root entry's is: two comments
     // disagreeing about one measurement leave a later reader with no way to
-    // tell which was measured. The README carries a rounded "about 50 kB over
+    // tell which was measured. The README carries a rounded "about 53 kB over
     // seventeen modules" for an app author deciding whether to import it, which
     // is a different statement and names the same seventeen. SIG-1511 raised the
-    // ceiling from 48 KiB, which the entry had grown to within 528 B of
-    expect(bytes, `${[...graph].join(', ')}`).toBeLessThan(56 * 1024);
+    // ceiling from 48 KiB, which the entry had grown to within 528 B of, and
+    // SIG-1519 from 56
+    expect(bytes, `${[...graph].join(', ')}`).toBeLessThan(64 * 1024);
   });
 
   it('should keep the output subpath to node:fs, and let the root entry have it without the terminal', () => {
