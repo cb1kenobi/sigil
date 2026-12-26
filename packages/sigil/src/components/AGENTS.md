@@ -5499,7 +5499,7 @@ the half a list and a highlight need.
 
   Every value a **field** collects goes through it, **including a declared
   choice**, and for one commit
-  it did not: the choices branch spelled a choice with `tokenOf()` and offered it
+  it did not: the choices branch spelled a choice with a function of its own and offered it
   unchecked, so a `yesno` argument declaring `choices: [true, false]` was offered
   as `true` and `transformValue('true', 'yesno')` throws -- the palette agreeing
   to a value the parse then refused, which is the one divergence the whole design
@@ -5515,15 +5515,14 @@ the half a list and a highlight need.
   a universal claim about a function with four callers, falsified by reading the
   fourth.
 
-  Two things came out of that. `tokenOf()` is **type-aware** -- a `yesno` boolean
+  Two things came out of that. `choiceToken()` is **type-aware** -- a `yesno` boolean
   is `yes`/`no`, because that is the vocabulary the type takes -- and
   `offeredChoices()` leaves out a choice the check refuses rather than offering
   it. Hiding one is the smaller loss; where it hides them all, `select()` rejects
   by name, which is the right answer for a declaration with no value argv can
-  reach. A `date` or a `json` declaration with `choices` is exactly that, because
-  `assertChoices()` compares a `Date` and an object by **identity** -- which is
-  true of a command line too, and is one of the parser's oddities this inherits on
-  purpose rather than papers over.
+  reach, such as a string choice on an `int`. A `date` or a `json` choice is
+  reached by its ISO or JSON spelling, `choiceToken()`, and compared by value,
+  `sameValue()`, as the parser does (SIG-1463).
 
 - **A positional value the parser would read as an option is refused, and that is
   the parser's property surfaced rather than a rule this invents.**

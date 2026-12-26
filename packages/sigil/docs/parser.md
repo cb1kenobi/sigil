@@ -858,7 +858,7 @@ even when a later one is missing.
 
 | Property    | Type                     | Notes                                                            |
 | ----------- | ------------------------ | ---------------------------------------------------------------- |
-| `choices`   | `unknown[]`              | Allowed values; validated when present                           |
+| `choices`   | `unknown[]`              | Allowed values; a `Date` or a `json` one is compared by value    |
 | `complete`  | `function`               | Suggests values; never validates                                 |
 | `default`   | `unknown`                | Used when the argument is absent                                 |
 | `desc`      | `string \| () => string` | Description for help                                             |
@@ -1241,7 +1241,7 @@ declared, `-vXY=z` sets `-v` and leaves the positional `-XY=z`.
 | Property    | Type                     | Notes                                                                                          |
 | ----------- | ------------------------ | ---------------------------------------------------------------------------------------------- |
 | `alias`     | `string \| string[]`     | Extra short or long names                                                                      |
-| `choices`   | `unknown[]`              | Allowed values; the format needs a hint                                                        |
+| `choices`   | `unknown[]`              | Allowed values, a `Date` or `json` one by value; the format needs a hint                       |
 | `complete`  | `function`               | Suggests values; the format needs a hint                                                       |
 | `default`   | `unknown`                | Used when absent                                                                               |
 | `desc`      | `string \| () => string` | Description for help                                                                           |
@@ -1273,7 +1273,7 @@ declared, `-vXY=z` sets `-v` and leaves the positional `-XY=z`.
 | `auto`   | guesses bool, then date, then number, JSON      | varies    |
 
 The parser's coercion is published as `@ttylabs/sigil/coerce` (`transformValue()`,
-`envValue()`, `daysInMonth()`), for code that has to agree with it; see
+`envValue()`, `daysInMonth()`, `sameValue()`, `choiceToken()`), for code that has to agree with it; see
 [`sigil/coerce`](../README.md#sigilcoerce).
 
 `string` is the default. `auto` is opt-in because its guesses are lossy —
