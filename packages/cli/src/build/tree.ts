@@ -587,17 +587,11 @@ export function refuseRelativePaths(
   commands(object, true);
 }
 
-/** The calls that are taken to return a path rather than a command. */
-const PATH_CALLS: ReadonlySet<string> = new Set([
-  'concat',
-  'fileURLToPath',
-  'join',
-  'normalize',
-  'relative',
-  'replace',
-  'resolve',
-  'String',
-]);
+/** The functions of `node:path` that are taken to return a path. */
+const PATH_CALLS: ReadonlySet<string> = new Set(['join', 'normalize', 'relative', 'resolve']);
+
+/** The methods that return a path where they are called on a string or a list. */
+const STRING_CALLS: ReadonlySet<string> = new Set(['concat', 'join', 'replace']);
 
 /**
  * Whether a value the build could not read as a string is one that makes a
@@ -646,13 +640,24 @@ function computesPath(
     }
     case 'CallExpression': {
       const { callee } = value;
-      const called =
-        callee.type === 'Identifier'
-          ? callee.name
-          : callee.type === 'MemberExpression' && callee.property.type === 'Identifier'
-            ? callee.property.name
-            : '';
-      return key === 'path' || PATH_CALLS.has(called);
+      if (key === 'path') {
+        return true;
+      }
+      if (callee.type === 'Identifier') {
+        return PATH_CALLS.has(callee.name) || /^(fileURLToPath|String)$/.test(callee.name);
+      }
+      if (callee.type !== 'MemberExpression' || callee.property.type !== 'Identifier') {
+        return false;
+      }
+      // a method of these names may as well return a command, `reg.resolve()`
+      // and a list's `concat()` among them, so what it is called on decides
+      const { name } = callee.property;
+      const receiver = callee.object;
+      return (
+        (receiver.type === 'Identifier' && receiver.name === 'path' && PATH_CALLS.has(name)) ||
+        (STRING_CALLS.has(name) &&
+          (name === 'join' ? receiver.type === 'ArrayExpression' : computes(receiver)))
+      );
     }
     case 'MemberExpression':
       return (
@@ -662,6 +667,30 @@ function computesPath(
     default:
       return key === 'path';
   }
+}
+
+/**
+ * Whether a value is one the source shows is not `undefined`, which is what the
+ * runtime asks of a `commands` beside `passthrough`. An import or a call may be
+ * anything, so it is not.
+ *
+ * @param parsed - The module.
+ * @param node - The value.
+ * @param seen - The `const`s already followed.
+ * @returns Whether it is declared.
+ */
+export function declaresValue(
+  parsed: ParsedModule,
+  node: Expression,
+  seen: Set<string> = new Set()
+): boolean {
+  const value = unwrapShallow(node);
+  if (value.type === 'Identifier') {
+    const init = seen.has(value.name) ? undefined : constInit(parsed, value.name);
+    seen.add(value.name);
+    return init !== undefined && declaresValue(parsed, init, seen);
+  }
+  return objectLiteral(value) !== undefined || literalType(value) !== undefined;
 }
 
 /** What an object that names a module declares, which the module is merged over. */
@@ -708,7 +737,9 @@ export function refusePassthroughConflict(
   }
 
   const commands = spellingIn(parsed, object, 'commands');
-  const declared = commands.replaced ? undefined : commands.declared;
+  const spelled = commands.replaced ? undefined : commands.declared;
+  const declared =
+    spelled && declaresValue(parsed, spelled.value as Expression) ? spelled : undefined;
   const at = own === true && (declared || beside.commands) ? passthrough.declared : declared;
   if (at) {
     diagnostics.push({

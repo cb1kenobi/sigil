@@ -587,9 +587,11 @@ makes it testable with a fixture directory and no bundler at all.
   It crashed the built app with nothing said. Not an error, since it may be
   absolute and name a file that is there. `computesPath()` in `tree.ts` says
   what counts: any computed `path`; in `commands`, what is visibly a string (a
-  `+`, a template, `join()` and the like, `.pathname`, a `const` of one). An
-  imported name, another member access or another call may be a command and is
-  passed over. A path built from `import.meta` is warned of too: in a built app
+  `+`, a template, `node:path`'s `join()` and the like, `.pathname`, a `const`
+  of one). An imported name, another member access or another call may be a
+  command and is passed over, `reg.resolve()` and a list's `concat()` among
+  them. A computed string naming a walked module in an `index` is warned of
+  though the built app skips it. A path built from `import.meta` is warned of too: in a built app
   that is the chunk's directory, so it fails the same way. Nothing folds a
   constant concatenation, so there is no error for one. A `const` holding a
   list or a map of paths is not followed.
@@ -599,7 +601,8 @@ makes it testable with a fixture directory and no bundler at all.
   declares either, and refuses the pair; a built app could only report a crash.
   `refusePassthroughConflict()` in `tree.ts` follows that merge for every module
   the build reads, a `load`'s included, and a pair on the placeholder alone is
-  said of the placeholder. A value it cannot read says nothing. `args`,
+  said of the placeholder. A value it cannot read says nothing: a `commands`
+  counts only where `declaresValue()` sees it is not `undefined`. `args`,
   `options` and `format` beside `passthrough` are not asked.
 
 - **The build reads a routed directory's `commands.json` through the runtime's

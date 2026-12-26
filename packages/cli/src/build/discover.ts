@@ -76,6 +76,7 @@ import { locate, parseModule, type ParsedModule } from './parse-module.ts';
 import { RUNTIME } from './runtime.ts';
 import { schemaModule } from './schema-module.ts';
 import {
+  declaresValue,
   type Placeholder,
   refusePassthroughConflict,
   refuseRelativePaths,
@@ -923,7 +924,8 @@ function readCommand(
 
   // the runtime refuses the pair as the schema's own when the schema is built,
   // whatever the module says
-  const contradicts = passthrough === true && nested !== undefined;
+  const subcommands = nested !== undefined && declaresValue(parsed, nested.value);
+  const contradicts = passthrough === true && subcommands;
   if (contradicts) {
     diagnostics.push({
       ...locate(parsed, value.start),
@@ -931,7 +933,7 @@ function readCommand(
       severity: 'error',
     });
   }
-  const beside: Placeholder = contradicts ? {} : { commands: nested !== undefined, passthrough };
+  const beside: Placeholder = contradicts ? {} : { commands: subcommands, passthrough };
 
   // a `path` naming a directory is that directory, or its package's entry, as
   // the runtime reads it; a `load` is an `import()`, which is neither

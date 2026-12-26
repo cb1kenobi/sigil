@@ -496,7 +496,9 @@ export default { commands: { up } };\n`,
       // none of these is a path as far as the build can tell
       'commands/quiet.js': `import { made } from '../paths.js';
 const make = () => ({ run() {} });
-export default { commands: { a: made, b: make(), c: { run() {} }, d: undefined } };\n`,
+const reg = { resolve: make };
+export default { commands: { a: made, b: make(), c: { run() {} }, d: undefined, e: reg.resolve() } };\n`,
+      'commands/listed.js': 'const list = [];\nexport default { commands: list.concat([]) };\n',
     });
     writeFileSync(
       join(app, 'dev.js'),
@@ -614,7 +616,8 @@ await main({ schema, argv: process.argv.slice(2) });\n`
 };\n`,
       'off.js':
         "export default { passthrough: false, commands: { up: { run() { console.log('up'); } } } };\n",
-      'on.js': "export default { run() { console.log('on'); } };\n",
+      'on.js':
+        "const none = undefined;\nexport default { commands: none, run() { console.log('on'); } };\n",
     });
     writeFileSync(
       join(app, 'dev.js'),
