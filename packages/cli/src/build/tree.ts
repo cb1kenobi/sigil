@@ -723,8 +723,11 @@ export interface Placeholder {
  * can only report it as a crash.
  *
  * The runtime merges the module over the object that names it: the module's
- * `passthrough` and `commands` win where it declares them, and the object's
- * apply where it does not. A pair that is the object's own is the caller's to
+ * `passthrough` and `commands` win where they are not `undefined`, and the
+ * object's apply where they are. So where the module passes through and the
+ * object has `commands`, a `commands` of the module's that cannot be read
+ * changes nothing: `undefined` leaves the object's, and anything else is
+ * refused itself. A pair that is the object's own is the caller's to
  * report, since the runtime refuses it before any module is loaded.
  *
  * @param parsed - The module.

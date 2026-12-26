@@ -606,6 +606,57 @@ await main({ schema, argv: process.argv.slice(2) });\n`
     }
   }, 60_000);
 
+  it("should refuse a placeholder's commands beside a module's passthrough whatever the module's own commands are", async () => {
+    // A `commands` the build cannot read says nothing by itself, but here the
+    // runtime fails either way: `undefined` leaves the placeholder's commands
+    // and anything else is refused beside `passthrough`
+    const only = 'const only = (value) => (process.env.SIGIL_TEST_UP ? value : undefined);\n';
+    const modules = {
+      conditional: 'commands: process.env.SIGIL_TEST_UP ? { up: {} } : undefined',
+      called: 'commands: only({ up: {} })',
+      got: 'get commands() { return only({ up: {} }); }',
+      spread: '...{ commands: only({ up: {} }) }',
+    };
+    const names = Object.keys(modules);
+    const app = moduleApp('sigil-build-module-passthrough-unread-', {
+      'index.ts': `export default {
+  name: 'index-commands',
+  baseDir: import.meta.dirname,
+  commands: {
+${names.map((name) => `    ${name}: { commands: { up: {} }, load: () => import('./${name}.js') },`).join('\n')}
+  },
+};\n`,
+      ...Object.fromEntries(
+        Object.entries(modules).map(([name, written]) => [
+          `${name}.js`,
+          `${only}export default { passthrough: true, ${written}, run() {} };\n`,
+        ])
+      ),
+    });
+    writeFileSync(
+      join(app, 'dev.js'),
+      `import { main } from '@ttylabs/sigil';
+import schema from './src/index.ts';
+await main({ schema, argv: process.argv.slice(2) });\n`
+    );
+
+    const { err } = await sigil('build', app, '--out', out);
+    expect(process.exitCode).toBe(1);
+    for (const name of names) {
+      const refused = `Cannot combine "passthrough" with "commands" in the "${name}"`;
+      expect(err).toContain(refused);
+      for (const up of ['', '1']) {
+        const result = spawnSync(process.execPath, ['dev.js', name], {
+          cwd: app,
+          encoding: 'utf-8',
+          env: { ...process.env, SIGIL_TEST_UP: up },
+        });
+        expect(result.status, `${name}, "${up}"`).toBe(1);
+        expect(result.stderr).toContain(refused);
+      }
+    }
+  }, 60_000);
+
   it("should build a module whose own passthrough answers its placeholder's", async () => {
     // SIG-1516. The module's `passthrough` and `commands` win, so a pair that
     // only the object and an overridden value would make is none

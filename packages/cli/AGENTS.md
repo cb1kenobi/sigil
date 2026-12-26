@@ -602,8 +602,11 @@ makes it testable with a fixture directory and no bundler at all.
   `refusePassthroughConflict()` in `tree.ts` follows that merge for every module
   the build reads, a `load`'s included, and a pair on the placeholder alone is
   said of the placeholder. A value it cannot read says nothing: a `commands`
-  counts only where `declaresValue()` sees it is not `undefined`. `args`,
-  `options` and `format` beside `passthrough` are not asked.
+  counts only where `declaresValue()` sees it is not `undefined`. The
+  placeholder's `commands` still count beside one the module writes and the build
+  cannot read: `undefined` there leaves the placeholder's, and any other value is
+  refused itself, so the runtime fails whichever it is. `args`, `options` and
+  `format` beside `passthrough` are not asked.
 
 - **The build reads a routed directory's `commands.json` through the runtime's
   reader and bakes it.** SIG-324. `readRoutes()` reads the file out of the
