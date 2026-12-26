@@ -450,8 +450,10 @@ export function flatten(
     // `propertyKey()` leaves a computed one `undefined` only because it cannot
     // tell this from `[key]`, which this can
     const text = member.computed ? literalString(member.key as Expression) : undefined;
+    // ...but `['__proto__']` declares a key of that name where `__proto__` sets
+    // the prototype, so it is not said to be the plain one
     members.push(
-      text === undefined
+      text === undefined || text === '__proto__'
         ? member
         : ({
             ...member,

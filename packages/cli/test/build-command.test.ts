@@ -655,6 +655,21 @@ export default {
     ]);
   }, 60_000);
 
+  it("should say a computed `['__proto__']` key is not read, rather than pass over it", async () => {
+    const app = moduleApp('sigil-build-command-proto-key-', {
+      'index.ts': `export default {
+  name: 'index-commands',
+  baseDir: import.meta.dirname,
+  commands: { one: './one.js', ['__proto__']: './two.js' },
+};\n`,
+      'one.js': says('one'),
+      'two.js': says('two'),
+    });
+
+    const { err } = await sigil('check', app);
+    expect(err).toContain('a command is declared under a computed key');
+  }, 60_000);
+
   it('should build the lists of commands on commands of the schema, at any depth', async () => {
     // SIG-1536: dropped with a warning, so the built app had none of them
     const app = moduleApp('sigil-build-command-nested-list-', {
@@ -688,6 +703,22 @@ export default {
       [['grp', 'five'], 'five\n'],
       [['grp', 'six'], 'six\n'],
     ]);
+  }, 60_000);
+
+  it('should say once that a spread const holding a list of commands is not read', async () => {
+    const app = moduleApp('sigil-build-command-const-nested-list-', {
+      'index.ts': `const base = { commands: ['./two.js'] };
+export default {
+  name: 'index-commands',
+  baseDir: import.meta.dirname,
+  commands: { x: { ...base } },
+};\n`,
+      'two.js': says('two'),
+    });
+
+    const { err } = await sigil('check', app);
+    expect(err).toContain('which may carry a "commands" this cannot see');
+    expect(err).not.toContain('SIG-320');
   }, 60_000);
 
   it('should say of a nested list what it says of the list of the schema', async () => {

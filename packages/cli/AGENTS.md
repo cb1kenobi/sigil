@@ -1038,8 +1038,8 @@ makes it testable with a fixture directory and no bundler at all.
     differs from `alias`: a mixin that carries no `commands` is the usual one, and
     a built app without subcommands the app has is a worse way to be wrong than
     one with the ones it was written with, which is also what it did before --
-    but only for a value the build reads, an object literal: `commands: undefined`
-    beside a spread is the question of what the spread carries. It
+    but only for a value the build reads, an object literal or a list:
+    `commands: undefined` beside a spread is the question of what the spread carries. It
     is a warning because the divergence is a built app with different commands
     than the app, which `warnUnbaked()` already says for every other key it drops
     and which SIG-320 is for. It is newly said for a placeholder with a spread the
@@ -1172,7 +1172,7 @@ makes it testable with a fixture directory and no bundler at all.
     placeholder readers needed nothing: they read `spellingOf().declared`, which
     is the accessor, and each already refuses or warns about an accessor under
     its own key (`name`, `path` and `load` refused, `alias` and `default`
-    warned, a nested `commands` named by `warnUnbaked()`). `mayCarry()` is
+    warned, a nested `commands` refused by `readNested()`). `mayCarry()` is
     unchanged for the same reason -- an accessor is a spelling, not something
     that carries -- which also keeps `{ default: true, default() {} }` the
     refusal it was rather than a warning.
@@ -1446,8 +1446,8 @@ makes it testable with a fixture directory and no bundler at all.
   `hidden`, `alias`, `default`, `name`, the module and a nested `commands` written
   as an object literal or a list. So `run` (an inline handler with no module prints help and
   exits 0), `options`, `args`, `examples`, `format`, `hooks`, `help`,
-  custom data are
-  dropped, and a placeholder with `options: { '--force': { type: 'bool' } }` and
+  and custom
+  data are dropped, and a placeholder with `options: { '--force': { type: 'bool' } }` and
   `args: [{ name: 'target' }]` answers `remove --force x` as
   `{"force":true,"target":"x"}` from source and `{"force":"x"}` built. That is a
   bug, tracked as SIG-320, and not something the design wants. What this ticket

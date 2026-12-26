@@ -2806,10 +2806,15 @@ function warnUnbaked(
     }
 
     // the object's own `commands` is `readNested()`'s. A const the build gave up
-    // on may hold one, which the spread is warned about where it is a literal, and
-    // here where it is not or was written to the const
+    // on may hold one, which the spread is warned about where it is a literal or
+    // a list, and here where it is neither or was written to the const
     if (key === 'commands') {
-      if (own || (!written && value !== undefined && objectLiteral(value))) {
+      if (
+        own ||
+        (!written &&
+          value !== undefined &&
+          (objectLiteral(value) || unwrapShallow(value).type === 'ArrayExpression'))
+      ) {
         continue;
       }
     } else if (BAKED.has(key)) {
