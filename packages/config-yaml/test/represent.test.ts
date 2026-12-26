@@ -117,12 +117,13 @@ describe('what YAML can hold', () => {
       expect(yamlCanHold(undefined, 'a')).toMatch(/delete the key instead/);
     });
 
-    it('should refuse NaN, which writes as .nan and no load accepts', () => {
+    it('should refuse a NaN the file does not already hold', () => {
       // `.nan` round-trips as `NaN` and `checkValue(NaN, 'number')` **throws**,
       // so writing one produces a config the next run cannot load. Which is the
       // asymmetry with `Infinity` above and the reason each is measured rather
       // than grouped
-      expect(yamlCanHold(NaN, 'a')).toMatch(/no load accepts/);
+      expect(yamlCanHold(NaN, 'a')).toMatch(/only where the file already holds it/);
+      expect(yamlCanHold(NaN, 'a', NaN)).toBe(true);
     });
 
     it('should refuse a number YAML writes as an integer the read then refuses', () => {
