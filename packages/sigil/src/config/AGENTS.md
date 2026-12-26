@@ -402,12 +402,23 @@ without destroying it is SIG-154's.
   has to cover the list exactly, so a type added without a probe is the hole
   again.
 
-- **`assertChoices()` moved out of `parse.ts` for the same reason**, and the
-  oddity it carries is why it is worth sharing rather than copying: membership is
-  `includes()`, which compares a `Date` and an object by **identity**, so a
-  `choices` list of either is a declaration no value can satisfy. That is true of
-  a command line as well, and it is exactly the kind of property a second copy
-  quietly disagrees about.
+- **`assertChoices()` moved out of `parse.ts` for the same reason**: two
+  implementations of "is this value allowed" is how a second copy quietly
+  disagrees. Membership is by value since SIG-1463, `sameValue()`, the function
+  a reload already asks whether a value moved (now in `util/same-value.ts`); it
+  was `includes()`, which refused every `Date` and object choice.
+
+- **A choice the setting's type can never produce is refused where the schema is
+  read (SIG-1511).** `{ type: 'int', choices: ['1'] }` refused every value, so
+  `readSchema()` asks `assertProducibleChoices()`, the parser's own function and
+  code, which lives in `util/` so that config still imports no parser module. The
+  parser's rule holds as it is for a setting: a file or object layer hands over
+  typed values, and `checkValue()` accepts for each type only what that type
+  produces from a string. `auto` and `json` are not judged, a non-string
+  `default` still makes its choice reachable, and a setting has no `transform`,
+  so one written on it is not passed on to switch the check off. A `false` entry
+  is passed over as it is for an option, although no negated twin writes one here,
+  so `[false]` on an `int` is still accepted and then refuses every value.
 
 - **A scalar where a `multiple` setting was declared is refused rather than
   wrapped, and an environment value is wrapped.** Those are two answers to one
@@ -770,6 +781,14 @@ without destroying it is SIG-154's.
 - **A document whose root is not an object is refused where it was read.**
   Merging `42` or `[1, 2]` would make every key of every layer below it vanish, so
   it is refused rather than discovered as a missing setting later.
+  **And at the write, in `claim()`, which every file store renders through
+  (SIG-1462).** With `paths`, an array, a `null` or a string read as an object
+  lacking each claimed key, so the keys were deleted; without, `json()` wrote the
+  value and then refused to read its own file. Refused before the render returns,
+  so nothing is written. A class instance is not a root, which is what the XML
+  and YAML stores already said, and neither is an object with a `toJSON`
+  method: `jsonCanHold()` passes one unwalked, so `toJSON: () => [1, 2]` wrote a
+  file the next read refused.
 
 - **A file that is not there, and a file holding nothing but whitespace, both
   read as an empty document.** The first is the ordinary state of a config file --

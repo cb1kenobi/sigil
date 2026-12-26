@@ -74,9 +74,16 @@ the diff and the three write refusals, `src/fidelity.ts` is `wouldLose`,
   a `yaml` major that moved its default would not move what a user's file means,
   which is the one thing a store must not let a dependency decide.
 
-- **`merge: true` is the one thing that is deliberately not 1.2 core.** Without
+- **The merge key is the one thing that is deliberately not 1.2 core.** Without
   it a `<<` is a literal key spelled `<<` -- a file that reads **wrong** rather
   than one that errors, which is the worst of the three outcomes available.
+- **The merge key is this package's own tag, so that a string `<<` stays a
+  string (SIG-1502).** `yaml`'s merge tag writes every scalar holding `<<` as a
+  bare `<<`, so a save of anything turned a quoted `"<<"` key into a real merge,
+  and the next read gave different data. `options.ts` replaces its `stringify`:
+  a merge key (a symbol) and a plain `<<` that was a value are written as they
+  were, and any other one is a string, which keeps its quotes, or is quoted where
+  the save added it, key or value, one set over another plain scalar included.
 
 - **"Unique" means "the same path segment", which is a collision `yaml` does not
   have.** It checks uniqueness by comparing scalar values with `===`, which is
@@ -139,6 +146,10 @@ Almost all of the reading is the parser's. What the walk adds is the four shapes
   the unmodified document, so without this a forward alias threw out of _that_,
   with neither the path nor a line in it, before the read was reached at all.
   Found by the first run of the tests.
+
+- **An alias to a merge key (SIG-1494).** `&m <<: *b` and `d: *m` read as
+  `d: Symbol(<<)`, the value `yaml` gives a merge key. Refused by line, as an
+  alias used as a key is. The anchor alone is only a label and is taken.
 
 Everything else `yaml` already reports and reports better: a multi-document
 stream is `MULTIPLE_DOCS`, a syntax error is what
@@ -274,6 +285,44 @@ reimplemented.
   that path hold that value without editing an anchor every other map that merges
   it also reads. The surprise, a key that used to track `base` and now does not,
   is what a `set()` on that path asks for.
+
+- **A delete of a key that overrides a merged one is refused (SIG-1492).**
+  `c: {<<: *b, p: 2}` and a delete of `c.p` removed the own pair and the read
+  answered `b`'s `p`, so a save reported success over a path that still had a
+  value. It gets the message a merged-only key gets. A set stays allowed, and so
+  does a delete the merge gives nothing for. Merging is shallow, so only the map
+  holding the removed key is asked: below an own `n`, the merged `n` is already
+  shadowed. What a source gives is read with its own `toJS()`, so lists and
+  nested merges are `yaml`'s own answer.
+
+- **A fence is looked up by its segments, never by the dotted spelling
+  (SIG-1457).** A key may hold a dot or be empty, so `a.b` is also the single key
+  `"a.b"` and `""` is also the root. Sharing one entry, the later pair in the file
+  won: a `!!bool` tag on `"a.b"` hid the `!!int` on `a` then `b`, and the save
+  wrote a file the next read refused. The dotted spelling is for a message. The
+  XML and JSON stores record nothing by path, so neither has the same maps.
+
+- **An aliased anchor on or inside a merge key's value fences its map
+  (SIG-1458).** The merge pair has no path, so it is recorded on the map that
+  holds it, and only an edit of that map or an ancestor meets it: a set or an add
+  beside the merge leaves the anchor where it is. Refused rather than kept, since
+  keeping it would mean moving the anchored node to the alias. That holds where
+  the same edit removes every alias of it too, as `buried` already does for an
+  anchor on a value: nothing counts the aliases that go.
+
+- **One object held twice is written as two plain copies (SIG-1493).** `yaml`
+  makes a node of a new value with `aliasDuplicateObjects` on, so the second
+  reference became an alias, and the next save refused to edit through it.
+  `applyInto()` makes each new collection's node itself with the option off.
+  That includes one it hands to `setIn()`, which otherwise stores the raw value
+  and `toString()` makes the node with the default. `setIn()`'s own path
+  building already turns it off. A leaf is still handed over raw, so the scalar
+  it is set onto keeps its quoting. Anchors and aliases the file holds are
+  nodes, which this does not reach.
+
+- **An alias under an edited section is called an alias (SIG-1494).** The
+  refusal for an edit that takes a whole section away said the node inside it
+  "carries an anchor another node aliases", with the alias's own line.
 
 - **Every edit is checked before any is applied**, which is `Show`'s own rule:
   build first and touch nothing until there is something to put there, because
@@ -455,15 +504,15 @@ reimplemented.
   unreachable-by-path, and that is core's refusal rather than this one's.
 
 - **What it refuses is eight values, and only one of them is loud.** `undefined`
-  writes `null`; `NaN` writes `.nan` and reads back as `NaN`, which
-  `checkValue()` refuses on a `number` setting, so writing one produces a config
-  the next run cannot load; a `bigint` writes `10` and reads back the **number**
-  10, so no data type reads one back -- which is XML's reason rather than JSON's,
-  since `JSON.stringify` _throws_ for one where `String(10n)` is exact text; an
-  invalid `Date` writes `null`; a `Map`, a `Set` and a class instance each write
-  their own contents and read back as a plain mapping or a sequence; a hole in an
-  array writes `null`. A function and a symbol are the loud one, thrown out of
-  `toString()` as `Tag not resolved` with neither the path nor the file in it.
+  writes `null`; a new `NaN` writes `.nan` and reads back as `NaN`, which
+  `checkValue()` refuses on a `number` setting; a `bigint` writes `10` and reads
+  back the **number** 10, so no data type reads one back -- which is XML's
+  reason rather than JSON's, since `JSON.stringify` _throws_ for one where
+  `String(10n)` is exact text; an invalid `Date` writes `null`; a `Map`, a `Set`
+  and a class instance each write their own contents and read back as a plain
+  mapping or a sequence; a hole in an array writes `null`. A function and a
+  symbol are the loud one, thrown out of `toString()` as `Tag not resolved` with
+  neither the path nor the file in it.
 
 - **The invalid `Date` is checked before the `toJSON` pass, and it is one value
   where this store is narrower than core's.** `new Date(NaN).toJSON()` is `null`,
@@ -471,6 +520,15 @@ reimplemented.
   JSON store has the same hole and closing it there is a change to what every
   app's `set()` accepts, taken inside a sibling package's ticket -- so this store
   refuses one value its sibling allows and says so rather than quietly diverging.
+- **A cycle through `toJSON` is a cycle (SIG-1503).** The object is held as one
+  the walk is inside while its answer is walked, so an answer that leads back to
+  it is refused with its path, and it used to overflow the stack. A `toJSON` that
+  answers its own object is not one, since `yaml` calls it once. One that answers
+  a new object every time has no identity to catch, so more than 100 nested
+  answers are refused: from about 800, `yaml` overflowed writing or reading the
+  file back. Plain nesting that deep, an endless chain of getters included, has
+  no limit here and still overflows. The core JSON store does not walk a `toJSON` value at all, and
+  `JSON.stringify` throws `RangeError` for both.
 
 #### `.yml` and `.yaml` are one store, and the option exists to say so
 
@@ -626,6 +684,23 @@ picking one.
   only where its decimal _printing_ is all digits, so `1e21` is refused although
   `Number.isInteger(1e21)` is true, and `!!float` only where it is **not**,
   because JS cannot spell `2.0`.
+- **A `.nan` the file already holds is kept, and a new one is refused
+  (SIG-1459).** An undeclared `.nan` loads, and the check of the whole document
+  then failed every save of that file. Decided by Chris: keep it, rather than
+  refuse it at read and stop a file loading. The check walks the value beside
+  what the file holds, descending as `editsFor()` does, so a `NaN` passes only
+  where the diff leaves it alone (`Object.is(NaN, NaN)`, no edit) and the bytes
+  stay. One that moves, by an `unshift` or the removal of an earlier item, is a
+  write at a new place and is refused: the diff is by index. `canRepresent()`
+  reads the file for the same answer, and only when it was about to refuse,
+  since a list is only ever set whole and carries the `.nan` with it. `yaml`
+  writes every `NaN` as `.nan`, so `options.ts` gives the tag a `stringify` that
+  keeps a source spelled `.NaN` or `.NAN`; without it such a file was reported
+  as lossy and `Config` refused the save. `.inf` and `-.inf` never had the
+  defect. Their other spellings (`.Inf`, `+.inf`) are still normalized, and
+  reported as a loss, like any other number `yaml` re-spells. A tagged NaN that
+  is quoted or a block scalar is a loss too, as any such tagged number is.
+
 - **A `.nan` key is refused at read, which is where that defect's fix belongs.**
   `yaml` matches a pair by its key's own value and `NaN !== NaN`, so
   `setIn([NaN], v)` appends a second pair -- measured, an edit produced a

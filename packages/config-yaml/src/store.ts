@@ -1,13 +1,11 @@
 import { lossesOf } from './fidelity.js';
 import { PARSE_OPTIONS } from './options.js';
 import { assertReadable, rootOf, type ReadShape } from './read.js';
-import { yamlCanHold } from './represent.js';
+import { under, yamlCanHold } from './represent.js';
 import { candidates, reshape, shapeOf, type Shape } from './shape.js';
 import { applyInto } from './write.js';
-import { CLIError } from '@ttylabs/sigil';
 import {
   claim,
-  isPlainObject,
   readText,
   readTextSync,
   type RenderText,
@@ -18,7 +16,6 @@ import {
   type WriteOptions,
 } from '@ttylabs/sigil/config';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
-import { __ } from '@ttylabs/sigil/i18n';
 import { expand } from '@ttylabs/sigil/paths';
 import { Document, LineCounter, parseDocument, type ToStringOptions } from 'yaml';
 
@@ -231,13 +228,9 @@ export function yaml(path: string, opts: YamlStoreOptions = {}): WritableConfigS
     // the moment they were written -- and this one answers for the merged
     // document, or a part of `value` this write is not claiming would refuse a
     // write that never touches it
-    const ok = yamlCanHold(held, '');
+    const ok = yamlCanHold(held, '', current);
     if (ok !== true) {
       throw new Error(`Cannot write ${escapeControls(source)}: ${escapeControls(ok)}`);
-    }
-
-    if (!isPlainObject(held)) {
-      throw new CLIError(__`${escapeControls(source)} must hold an object`);
     }
 
     applyInto(doc, current, held, read);
@@ -247,7 +240,22 @@ export function yaml(path: string, opts: YamlStoreOptions = {}): WritableConfigS
 
   return {
     canRepresent(value: unknown, at: string): true | string {
-      return yamlCanHold(value, at);
+      const ok = yamlCanHold(value, at);
+      if (ok === true) {
+        return ok;
+      }
+      // a `NaN` the file already holds is handed back with the list or mapping
+      // around it, so the file is asked: read here and only here, on the way
+      // to a refusal
+      let file: unknown;
+      try {
+        file = document(readTextSync(source)).value;
+      } catch {
+        // a file that no longer reads holds nothing to keep, and the answer
+        // this owes is about the value
+        return ok;
+      }
+      return yamlCanHold(value, at, at === '' ? file : at.split('.').reduce(under, file));
     },
     format,
     async read(): Promise<ConfigDocument> {

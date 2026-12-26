@@ -727,6 +727,22 @@ makes it testable with a fixture directory and no bundler at all.
   it refuses over the same schema, and by its built-against-source twin in
   `test/build-command.test.ts` over `discover/placeholder-spellings`.
 
+  **The rest of the build reads the last spelling too (SIG-1473).** Six readers
+  did not, and each built with exit 0 an app that differed from its source. A
+  command package's `name` was read by `plainProperty()` and is `lastPlain()` now.
+  A key written twice in a `commands` literal was two commands; `readInline()`
+  keeps the last declaration where the first was listed, which is the object the
+  runtime has, and reads nothing of an earlier one. `foldDeclarations()` settles
+  only the last `feature`, and deletes every other one written in the same literal
+  with it, since deleting one uncovers the one before. Where a spread or a
+  computed key before them may hold another, a `feature` settled on stays in the
+  source: the name answers `true`, so it gates nothing. A command settled off is
+  deleted from its map with every earlier entry of its key, or the earlier one was
+  registered and ran. A schema's `updateCheck` and the `settings` handed to
+  `main()` are `lastPlain()` as well, so the check and the warning are about the
+  value that runs. A spread before a gated-off command in a map that itself holds
+  the key is still uncovered by the deletion, and is left.
+
   **A name and a module the build cannot read are refused, rather than guessed
   at.** SIG-433, SIG-434. The three keys that decide which command argv matches
   and which module a built app holds -- `name`, `path` and `load` -- are read by
@@ -747,7 +763,7 @@ makes it testable with a fixture directory and no bundler at all.
     './a.js', path: './b.js' }` bundles `b.js`, as the runtime runs it.
   - A spread of an object literal is what the literal holds, recursively --
     `...{ path: './a.js' }` is `path: './a.js'` -- and a computed key written as a
-    string, `['path']`, is `path`. `flatten()` in `literals.ts` makes that list
+    string, `['path']`, is `path`. `flatten()` in `literals.ts` makes the list of a spread's members
     and `placeholderSpelling()` reads it for **all seven** keys the baked tree
     takes off a placeholder, so `desc`, `hidden`, `alias` and `default` agree with
     these three, and `...{ alias: 'x' }` is baked where it used to warn.
@@ -1467,8 +1483,8 @@ makes it testable with a fixture directory and no bundler at all.
   `dev.*` runner -- the schema module is not searched (above), and neither are a bin
   under `bin/`, a non-entry `src/cli.ts` or a test -- one reached through a
   re-export or a wrapper function, a call whose **argument** is a variable
-  (`main(opts)`) or a spread (`main({ ...opts })`), a computed `settings` key
-  (`main({ ['settings']: ... })`), `main.call(...)`, and a top-level `main()` in the
+  (`main(opts)`) or a spread (`main({ ...opts })`), a `settings` under a computed
+  key that is not a string (`main({ [key]: ... })`), `main.call(...)`, and a top-level `main()` in the
   schema module. A `settings` whose _value_ is a variable or has a spread inside it
   (`settings: shared`, `settings: { ...shared }`) **is** reported, with the general
   message. Those
@@ -1692,15 +1708,44 @@ makes it testable with a fixture directory and no bundler at all.
   stops at a call with exactly _one_ argument that is an object literal: a wrapper
   doing anything more interesting than passing its argument through almost always
   takes something else too.
-- **A computed key is unreadable even when it holds a string.** `['desc']` and
-  `[key]` are the same syntax and only one of them is readable, and a pass that
-  reads the easy half of a construct it does not support is worse than one that
-  skips both -- because the half it skipped is silent. A template literal with no
-  substitutions _is_ read, since `` `build the app` `` is a string somebody wrote
-  and refusing it would make the two spellings of one thing disagree. A
+- **A computed key written as a string is that name (SIG-1491).** `['build']`,
+  and a template literal with no substitutions, is read by `propertyKey()`, which
+  every reader of a declaration's keys asks. Only `flatten()` used to rewrite it,
+  so `{ build: './one.js', ['build']: './two.js' }` built an app that ran
+  `one.js` where source runs `two.js`. Any other computed key is unread
+  (`unreadKey()`) and may be any name. **A numeric key is the string
+  JavaScript makes of it (SIG-1510)**: `1`, `1.0` and `[1]` are `'1'`, `0x10` is
+  `'16'`, `1e3` is `'1000'` and a bigint `1n` is `'1'`, so `{ '1': a, 1: b }`
+  built `a` where source runs `b`, and `{ 7: a }` was left out. `propertyKey()`
+  says so for every reader, so there is no second reading of a number. A command
+  under a numeric key that cannot be read is left out with warnings, as under a
+  computed key, since the build used to leave it out. The build registers in the
+  order source does (SIG-1517): `readInline()` lists an inline map in the order
+  JavaScript lists its keys, integer keys first, and `printCommands()` prints an
+  array of declarations with a `name` each, instead of an object keyed by name,
+  only where that object would list them in another order -- a command named `7`
+  under the key `seven`, or a routed `7.js` after a `+a.js` -- or where two
+  commands of a level share a name, of which an object keeps one. Who keeps a
+  shared alias is that order. A template literal value with no
+  substitutions is read for the same reason: it is a string somebody wrote. A
   non-boolean `hidden` is refused rather than read as truthy, because the runtime
   throws on one rather than coercing it: reading `hidden: 1` as `true` would bake
   a value the app it came from refuses to start with.
+
+  **A `commands` literal reads its spreads, so the last spelling wins.**
+  `readInline()` asks `flatten()` with the sealed resolver: a spread of a literal,
+  or of a `const` nothing else touches, is its commands. A spread it cannot read
+  may set any name declared before it, and the warning names them. That is not an
+  error, since the build worked before. A command a spread or a computed key
+  declares was left out of the built app until now, so one that cannot be read
+  still is, with its errors said as warnings: an error would fail an app that
+  builds, and a half-read placeholder would answer to names source does not. A
+  literal key earlier of the same name goes with it, being dead. A module that
+  reads but cannot be bundled does fail the build. A `const` spread into
+  `commands` that holds more than strings is read only where it is spread nowhere
+  else, since a second spread shares what it holds. A command's inline `run` is
+  still not carried (SIG-320).
+
 - **A package is described from its manifest rather than from its entry
   module.** That is the description the runtime uses, so taking the same one is
   what keeps the two walks agreeing. Reading its entry would mean reading
@@ -1914,7 +1959,7 @@ makes it testable with a fixture directory and no bundler at all.
 - **It is a presence test, and so it is `outermostDeclaring()` rather than
   `outermostWith()`.** Those two differ in one thing that matters here:
   `plainProperty()` answers with a **value**, so it leaves out a method, an
-  accessor and a computed key -- right for reading a `desc` or a `commands`
+  accessor and an unread computed key -- right for reading a `desc` or a `commands`
   path, and wrong for `run`, whose commonest spelling by a long way is the
   method `run({ argv }) { ... }` the scaffold itself writes. Getting that wrong
   is silent in the direction that hurts: the schema reads as declaring no `run`
@@ -5328,8 +5373,9 @@ other is refused with numbers.
   indistinguishable from no flag (the rule in the flag table of the guide), so
   it does not override a file that points outside and is refused, which is why
   the message suggests `--out ./dist`; and
-  `reference.out`, `reference.snapshot` and `components` are writes rather
-  than removals and are not held to it. Pinned in `test/out-inside-app.test.ts`.
+  `reference.out` and `reference.snapshot` are writes rather than removals and
+  are not held to it (`components` is, for its own reason, SIG-1505). Pinned in
+  `test/out-inside-app.test.ts`.
 
 - **`sigil build` empties its output directory, and refuses the one that would
   hurt.** A build that leaves the last one behind publishes the union of every
@@ -7030,6 +7076,13 @@ glob is not removed. `--dir` and `--cwd` are taken
 at their word, inside another package included; only the offered places avoid
 that. `--pm` accepts `bun` and `yarn` only to name what a workspace uses.
 
+**The `cd` line is quoted wherever the project is (SIG-1476).** One that begins with a
+`-` is given a `./`, or `cd` reads it as an option. It was quoted
+only in a workspace, so a standalone project under `My Projects` printed a line
+a shell splits. A path that is one plain word is printed bare, as before. The
+other commands in the summary hold only fixed words and a validated command
+name, and `<name>` in the other syntax's command is a placeholder.
+
 **Three names.** The package name may be scoped. The directory and the bin are
 it without the scope, and `--bin` changes the bin, which is asked about only
 when it would be `cli`. The bin names everything a user types or a file is
@@ -7582,6 +7635,41 @@ Sabotaged both ways. The documentation: a rename of the `charWidth()` paragraph'
 unexporting: `codes` put back on `./ansi` fails the decided check, and `emit` put back on
 `./template` fails it and `the toolchain's names` in `dist.test.ts`, which is the guard that a
 moved name does not come back through a barrel.
+
+**The plan names a file by its path from the app, a `..` one included
+(SIG-1475).** `shown` is `relative(root, to)`, so `--dir ../other` lists
+`../other/spinner.ts` under `into ../other`. It was a `startsWith()` of the two
+strings, which read a sibling of the app named `app1-other` as inside `app1` and
+printed `other/spinner.ts`. With `relative()` there is no inside or outside to
+ask about, so no `isInside()` call either; another Windows drive comes back
+absolute. A target outside the app that did not share the prefix used to be
+listed by its absolute path.
+
+**An absolute `--dir` is used as given (SIG-1499).** `readTarget()` was
+`join(root, dir)`, which put `/tmp/target` at `<app>/tmp/target` under a
+heading naming `/tmp/target`; `resolve()` keeps it, and a relative one is
+still from the app's root rather than the working directory. It is something
+the user typed, the reading SIG-251 and SIG-1399 already give a flag.
+`components` in `sigil.json` still may not be absolute, since a file is not
+somebody typing and it is read on every machine.
+
+**`components` may not leave the app, and `--dir` may (SIG-1505).** A
+repository's `"components": "../climbed"` made `sigil add spinner --yes` write
+beside the app, unasked. It is the split SIG-1399 makes for `out`: a value the
+file holds is held to the app, one somebody types is obeyed. A path that climbs
+out is refused by `readSigilConfig()`, where an absolute one is, so `build` and
+`package` refuse the file too, as they do an absolute one; `src/../ui` and the
+app itself are inside. Where a link leads is asked by `readConfig()` with
+`landsAt()`, which only `add` and `check` call: a build does not write there, so
+a linked directory must not fail one. The directory worked out where no
+`components` is written is asked the same, since a repository can commit
+`src/components` as the link: `add` refuses it, and `check` **warns**, because
+no value in a file is wrong and an app may share its components that way and
+never run `add`. A workspace that shares components with a
+sibling package, by path or by link, passes `--dir`. Not covered: a link below
+the components directory, or a destination file that is a link, is written
+through; the copy itself asks no real path. A dangling link at a destination
+file needs no `--force` either, since `existsSync()` reads it as no file there.
 
 ### `sigil package`: a binary, and which runtime is inside it
 
@@ -10276,6 +10364,29 @@ about what a valid app is would be the worse half of the feature.
   package manager install each machine's own addon -- or is packaged per
   target with `sigil package`.
 
+  **A linked folder in a package is followed (SIG-1483).** `nodeFilesIn()`, which
+  both `sigil build` and `sigil package` take a package's files from, walked only
+  what `isDirectory()` answers true for, which a symlink is not, so an addon under
+  a linked `prebuilds/<platform>-<arch>` was carried by neither and the built app
+  crashed where the source app loaded it. A link is followed even out of the
+  package, because the package's own loader follows it, and each file is named by
+  the path through the link, which is the path that loader asks for -- so a folder
+  linked inside the package is listed under both names. A `node_modules` is still
+  not walked, by the link's name or its target's, and a link to nothing is
+  skipped. A link to a folder the walk is inside, or to one that holds the
+  package, is a loop. That is asked of the way down and not of every folder seen,
+  so that two names for one folder both count; the limit is that several folders
+  linked to each other are walked once per order, and a link to a large tree is
+  walked whole. A listed package with no `.node` file anywhere was already warned
+  about, as a name no addon is reached from. The graph names a file by its real path, so whatever compares a carried file with a reached one follows the link first, the note counts by the name a file is written under, and a binary may list one file under two packages or paths, since each is what some loader asks for it by; the bytes are embedded once.
+
+  **Every path compared here is spelled by `landsAt()`.** `realpathSync` keeps a name as it was
+  asked for, a Windows short name (`RUNNER~1`) included, and the bundler may name the same file
+  another way, so `sigil package` reported an addon the bundle had reached as one it did not. CI
+  found it on Windows; macOS shows the same through a name asked for in another case, which is what
+  `should not call an addon unreached when the app is spelled another way than the disk has it`
+  does.
+
   **`sigil package` is unchanged, and does not read the list.** It carries
   every addon its dependencies hold for the one target it builds (SIG-1246, SIG-1258), and
   `build.addons` neither limits nor widens that. What a binary carries and how it loads it
@@ -11233,6 +11344,15 @@ reading them here.
 `should be a page the website can read` asserts the contract from the package
 that has tests, because a front matter the site cannot read is the failure mode a
 renderer alone would not catch.
+
+#### `SKILL.md` is escaped by the reference's own functions (SIG-1477)
+
+The skill's heading, table, descriptions and the program's name go through
+`code()`, `table()`, `cell()`, `paragraph()` and `text()` in `markdown.ts`. It
+had a `cell()` of its own that escaped only a bar, and put names between single
+backticks as they were, so a command named with a `|` added a column and one
+with a backtick ended its code span. The front matter is YAML, not markdown,
+and is a JSON string as before.
 
 #### The input schemas: a third artifact, for a machine that calls the app (SIG-717)
 
