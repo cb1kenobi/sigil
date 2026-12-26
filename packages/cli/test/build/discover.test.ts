@@ -98,6 +98,26 @@ describe('a spread after a command the build could not read said nothing of repl
     );
   });
 
+  it.each(['7', '7n', '[7]'])(
+    'should leave out, without failing the build, an unreadable command under the key %s (SIG-1510)',
+    async (key) => {
+      const source = [
+        "const name = () => './commands/a.js';",
+        `export default { baseDir: import.meta.dirname, commands: { ${key}: { path: name() } } };`,
+        '',
+      ].join('\n');
+
+      await withSchema(source, (dir) => {
+        const { commands, diagnostics } = readAppCommands(discoverApp(dir));
+        expect(commands).toMatchObject({ commands: [] });
+        expect(diagnostics.map((d) => d.severity)).not.toContain('error');
+        expect(diagnostics.at(-1)?.message).toBe(
+          'the "7" command cannot be read, so the built app leaves it out altogether'
+        );
+      });
+    }
+  );
+
   it('should not read a const spread into commands that something else spreads too', async () => {
     // a spread is a shallow copy, so writing the copy writes the command
     const source = [
@@ -691,9 +711,18 @@ export default {
           '!quiet': undefined,
         });
 
+        // a numeric key is a name a build does not carry either (SIG-1510)
+        const unbaked = (command: string, key: string) => [
+          'warning',
+          `the "${command}" command declares "${key}" in the schema, which \`sigil build\` does not carry into a built app (SIG-320); it applies when the app runs from source and not after a build`,
+        ];
         expect(diagnostics.map((d) => [d.severity, d.message])).toStrictEqual([
           ['error', runtime.nulled],
+          unbaked('keyed', '1'),
+          unbaked('keyed', '1'),
+          unbaked('second', '0'),
           ['error', runtime.zero],
+          unbaked('zero', '0'),
         ]);
         for (const name of ['array', 'string', 'keyed']) {
           expect(at(list, name).desc, name).toBe('Build the app');
