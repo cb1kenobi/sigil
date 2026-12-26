@@ -43,16 +43,24 @@
  * built `mycli --help` walks a literal and imports nothing.
  */
 
-import { spellingIn } from './bindings.ts';
+import { sealedResolver, spellingIn } from './bindings.ts';
 import type { Diagnostic } from './diagnostic.ts';
-import { factsOf, type CommandFacts, type RoutedBy } from './extract.ts';
-import { literalBoolean } from './literals.ts';
+import { defaultObject, factsOf, type CommandFacts, type RoutedBy } from './extract.ts';
+import {
+  flatten,
+  lastPlain,
+  literalBoolean,
+  literalString,
+  objectLiteral,
+  propertyKey,
+} from './literals.ts';
 import { locate, parseModule } from './parse-module.ts';
 import { CLIError } from '@ttylabs/sigil';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
 import {
   type DirectoryRoutes,
   MANIFEST_FILES,
+  parseName,
   passthroughConflictMessage,
   readPackage,
   readRoutes,
@@ -60,7 +68,8 @@ import {
   type RouteKind,
 } from '@ttylabs/sigil/internal/routes';
 import { readFileSync } from 'node:fs';
-import { basename } from 'node:path';
+import { basename, dirname, isAbsolute, resolve as resolvePath } from 'node:path';
+import type { Expression, ObjectExpression } from 'oxc-parser';
 
 /**
  * What a command came from: one of the three route kinds, or a schema that
@@ -345,39 +354,7 @@ function resolve(
   facts: boolean
 ): ResolvedCommand {
   if (route.kind === 'directory') {
-    // read once and used twice, for its routes and for its index: reading it
-    // again per half is the cost the runtime's own walk is careful to pay only
-    // once, in the comment that says both halves come from one `readdir`
-    const inside = readRoutes(route.path);
-    if (!inside) {
-      throw new CLIError(`Command directory not found: ${escapeControls(route.path)}`);
-    }
-
-    warnManifest(inside, diagnostics);
-
-    // the directory is described in its *parent's* file, under its own name --
-    // its own file describes what is inside it
-    return {
-      commands: inside.routes.map((child) =>
-        resolve(child, manifestName(inside), diagnostics, facts)
-      ),
-      ...described(
-        route,
-        inside.index
-          ? read(
-              inside.index,
-              walkedBy(route, file, true),
-              diagnostics,
-              facts,
-              route.desc !== undefined,
-              inside.routes.length > 0
-            )
-          : {}
-      ),
-      kind: route.kind,
-      module: inside.index,
-      name: route.name,
-    };
+    return resolveDirectory(route, () => walkedBy(route, file, true), diagnostics, facts);
   }
 
   // a package describes itself in its `package.json`, and that is the
@@ -411,6 +388,167 @@ function resolve(
 }
 
 /**
+ * Resolves a directory route into the one command it is: its routes are its
+ * subcommands and its `index` module, if it has one, is the command.
+ *
+ * Asked by the walk, and by a schema key whose string value is a directory
+ * (`commands: { db: './commands/db' }`, SIG-1487), which the runtime walks
+ * the same way.
+ *
+ * @param route - The directory.
+ * @param routedBy - How its `index` module is reached, asked with the module.
+ * @param diagnostics - Where to report.
+ * @param facts - Whether to read modules.
+ * @returns The command.
+ * @throws If it is not a directory, or two routes in it claim one name.
+ */
+export function resolveDirectory(
+  route: Route,
+  routedBy: (index: string) => RoutedBy | undefined,
+  diagnostics: Diagnostic[],
+  facts = true
+): ResolvedCommand {
+  // read once and used twice, for its routes and for its index: reading it
+  // again per half is the cost the runtime's own walk is careful to pay only
+  // once, in the comment that says both halves come from one `readdir`
+  const inside = readRoutes(route.path);
+  if (!inside) {
+    throw new CLIError(`Command directory not found: ${escapeControls(route.path)}`);
+  }
+
+  warnManifest(inside, diagnostics);
+  // a key's name string may carry aliases, and a message says the name, as the runtime does
+  const { name } = parseName(route.name);
+  if (facts && inside.index) {
+    refuseIndexPaths(inside, inside.index, name, diagnostics);
+  }
+
+  // the directory is described in its *parent's* file, under its own name --
+  // its own file describes what is inside it
+  return {
+    commands: inside.routes.map((child) =>
+      resolve(child, manifestName(inside), diagnostics, facts)
+    ),
+    ...described(
+      route,
+      inside.index
+        ? read(
+            inside.index,
+            routedBy(inside.index),
+            diagnostics,
+            facts,
+            route.desc !== undefined,
+            inside.routes.length > 0 ? name : undefined
+          )
+        : {}
+    ),
+    kind: route.kind,
+    module: inside.index,
+    name: route.name,
+  };
+}
+
+/**
+ * Refuses a relative path that a directory's `index` module gives in its
+ * `commands` (SIG-1488).
+ *
+ * From source it is relative to the module. A bundle has no such file, so the
+ * built app failed on the command it names, and on every subcommand of the
+ * directory where it is a path to a directory of them. One spelling does work
+ * built and is left alone: a string of the module's `commands`, alone or in a
+ * list, naming a module the walk already found, which the runtime skips
+ * (SIG-1460). Only what is written literally is judged.
+ *
+ * @param inside - What the walk found in the directory.
+ * @param file - The `index` module.
+ * @param name - The directory command, for the message.
+ * @param diagnostics - Where to report.
+ */
+function refuseIndexPaths(
+  inside: DirectoryRoutes,
+  file: string,
+  name: string,
+  diagnostics: Diagnostic[]
+): void {
+  const parsed = parseModule(file, readFileSync(file, 'utf-8'));
+  // what is wrong with the export itself is `read()`'s to say
+  const object = defaultObject(parsed, [])?.object;
+  if (!object) {
+    return;
+  }
+
+  const resolver = sealedResolver(parsed);
+  const walked = new Set(
+    inside.routes.filter((route) => route.kind === 'module').map((route) => route.path)
+  );
+  const refuse = (at: Expression, key: 'commands' | 'path') => {
+    const path = literalString(at);
+    if (path !== undefined && !isAbsolute(path)) {
+      diagnostics.push({
+        ...locate(parsed, at.start),
+        message: `the "${escapeControls(name)}" command's index module gives "${key}" the path "${escapeControls(path)}", which is relative to the module, so a built app has no file for it to name; declare the command there with a "load" that imports its module, or move the module into the directory so that it is walked, and remove the path`,
+        severity: 'error',
+      });
+    }
+  };
+
+  const command = (declared: ObjectExpression) => {
+    const path = lastPlain(declared, 'path', resolver);
+    if (path) {
+      refuse(path.value as Expression, 'path');
+    }
+    commands(declared, false);
+  };
+  const entry = (value: Expression, listed: boolean) => {
+    const declared = objectLiteral(value);
+    if (declared) {
+      command(declared);
+      return;
+    }
+
+    const path = literalString(value);
+    if (listed && path !== undefined && walked.has(resolvePath(dirname(file), path))) {
+      return;
+    }
+    refuse(value, 'commands');
+  };
+  // `listed` is whether a string here is one the walk's own commands stand beside
+  const commands = (declared: ObjectExpression, listed: boolean) => {
+    const property = lastPlain(declared, 'commands', resolver);
+    if (!property) {
+      return;
+    }
+
+    const value = property.value as Expression;
+    const map = objectLiteral(value);
+    if (map) {
+      // the last spelling of a key is the one the object holds
+      const held = new Map(
+        flatten(map, resolver).flatMap((member) =>
+          member.type === 'SpreadElement'
+            ? []
+            : [[propertyKey(member) ?? member, member.value as Expression] as const]
+        )
+      );
+      held.delete('__proto__');
+      for (const member of held.values()) {
+        entry(member, false);
+      }
+    } else if (value.type === 'ArrayExpression') {
+      for (const element of value.elements) {
+        if (element && element.type !== 'SpreadElement') {
+          entry(element, listed);
+        }
+      }
+    } else {
+      entry(value, listed);
+    }
+  };
+
+  commands(object, true);
+}
+
+/**
  * Reads one module for what it says about itself.
  *
  * @param file - The module.
@@ -424,18 +562,19 @@ function resolve(
  *   `desc` and `hidden` would have shown -- the rule `moduleFacts()` in
  *   `discover.ts` follows for a placeholder with a `desc`. What it declares
  *   that cannot route is said either way.
- * @param hasSubcommands - Whether the module is the `index` of a directory with
- *   routes beside it, which its `passthrough` contradicts (SIG-1489). Said as
- *   the runtime says it, since a built app can only report it as a crash.
+ * @param withRoutes - The command's name, where the module is the `index` of a
+ *   directory with routes beside it, which its `passthrough` contradicts
+ *   (SIG-1489). Said as the runtime says it, since a built app can only report
+ *   it as a crash.
  * @returns Its facts, or nothing when reading is off.
  */
 function read(
   file: string,
-  routedBy: RoutedBy,
+  routedBy: RoutedBy | undefined,
   diagnostics: Diagnostic[],
   facts: boolean,
   entryDescribed: boolean,
-  hasSubcommands = false
+  withRoutes?: string
 ): CommandFacts {
   if (!facts) {
     return {};
@@ -452,12 +591,12 @@ function read(
   }
   diagnostics.push(...extracted.routing);
 
-  if (hasSubcommands && extracted.object) {
+  if (withRoutes !== undefined && extracted.object) {
     const { declared, replaced } = spellingIn(parsed, extracted.object, 'passthrough', true);
     if (declared && !replaced && literalBoolean(declared.value) === true) {
       diagnostics.push({
         ...locate(parsed, declared.start),
-        message: passthroughConflictMessage('commands', routedBy.manifest?.key ?? routedBy.name),
+        message: passthroughConflictMessage('commands', withRoutes),
         severity: 'error',
       });
     }

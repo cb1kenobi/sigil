@@ -1,10 +1,11 @@
-import { diagnostic } from '../util/diagnostic.js';
-import { escapeControls } from '../util/escape-controls.js';
-import { sameValue } from '../util/same-value.js';
-import { choiceToken } from '../util/transform.js';
+import { diagnostic } from './diagnostic.js';
+import { escapeControls } from './escape-controls.js';
+import { sameValue } from './same-value.js';
+import { choiceToken } from './transform.js';
 
 /**
- * Refuses a declaration with a choice its `type` can never produce (SIG-1498).
+ * Refuses a declaration with a choice its `type` can never produce (SIG-1498): an
+ * option, an argument or a config setting (SIG-1511).
  * `{ type: 'int', choices: ['1'] }` was accepted and then refused every value,
  * the `1` it lists included, since the value is a number and the choice a string.
  *
@@ -15,7 +16,7 @@ import { choiceToken } from '../util/transform.js';
  * `false` are never judged: a conditional entry (`cond && 'x'`) leaves either,
  * and `false` is what a negated twin writes.
  *
- * @param decl - The option or argument, with its `type` settled.
+ * @param decl - The declaration. A `type` left out is `string`.
  * @param label - What the message calls it, such as `option --n`.
  * @throws `SIGIL_CONTRADICTORY_DECLARATION` naming the first such choice.
  */

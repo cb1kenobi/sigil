@@ -535,6 +535,31 @@ makes it testable with a fixture directory and no bundler at all.
   `test/build-command.test.ts`, which runs both and compares, and by the
   `package-names` fixture for the refusals.
 
+- **A directory a schema key points at is walked, as a routed one is
+  (SIG-1487).** The runtime walks it (`commandAtPath()`), and the build resolved
+  the string to the directory's `index` module alone, dropping every other route
+  with no warning, or failed where there was none. `keyedDirectory()` in
+  `discover.ts` calls `resolveDirectory()`, the directory branch of the walk in
+  `tree.ts`, so the route reader, `commands.json` and the walked-commands marker
+  are the ones a routed directory command gets, and the key names it. It is asked
+  after the package question, so a package is still one command, and before a
+  file of the same name, as the runtime takes the directory. A directory with
+  nothing in it that could be a command is the runtime's refusal and an error
+  here. `--bin` refuses a walked command at any depth, since it bundles the
+  schema as written. This is about a key's string value: a `path` property is
+  imported as a file.
+
+- **A relative path in an `index` module's `commands` is refused (SIG-1488).**
+  From source it is relative to the module, and a built app has no file for it,
+  so it crashed there while the build said nothing. `refuseIndexPaths()` in
+  `tree.ts` reports the file and line, for a string, a list entry, a map value, an inline command's `path` and a nested
+  command's `commands`. A string or list entry of the module's own `commands`
+  naming a module the walk found is left alone, since a built app skips it
+  (SIG-1460). Left alone too are an absolute path, and what is computed, which
+  is not read. A module's `baseDir` excuses nothing: a walked `index` does not
+  read it from source. Bundling was the other choice and needs the export
+  rewritten at run time.
+
 - **The build reads a routed directory's `commands.json` through the runtime's
   reader and bakes it.** SIG-324. `readRoutes()` reads the file out of the
   listing it already has and applies each entry to its route, so `tree.ts`
@@ -1671,9 +1696,14 @@ makes it testable with a fixture directory and no bundler at all.
   built `a` where source runs `b`, and `{ 7: a }` was left out. `propertyKey()`
   says so for every reader, so there is no second reading of a number. A command
   under a numeric key that cannot be read is left out with warnings, as under a
-  computed key, since the build used to leave it out. The baked tree is keyed by
-  the command's name, so where the name is the key, integer keys register first
-  in both. A placeholder `name` over an integer-like key can still reorder them. A template literal value with no
+  computed key, since the build used to leave it out. The build registers in the
+  order source does (SIG-1517): `readInline()` lists an inline map in the order
+  JavaScript lists its keys, integer keys first, and `printCommands()` prints an
+  array of declarations with a `name` each, instead of an object keyed by name,
+  only where that object would list them in another order -- a command named `7`
+  under the key `seven`, or a routed `7.js` after a `+a.js` -- or where two
+  commands of a level share a name, of which an object keeps one. Who keeps a
+  shared alias is that order. A template literal value with no
   substitutions is read for the same reason: it is a string somebody wrote. A
   non-boolean `hidden` is refused rather than read as truthy, because the runtime
   throws on one rather than coercing it: reading `hidden: 1` as `true` would bake
