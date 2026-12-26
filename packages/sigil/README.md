@@ -3271,6 +3271,18 @@ _Cannot represent this value_ is `canRepresent()`, and it is synchronous because
 it rather than discovered by a `save()` in an exit handler. TOML and `null` is
 the case it exists for.
 
+For a store whose format follows `toJSON`, `resolveToJson(value, path, { json,
+maxDepth })` asks every one in a value once and answers with `{ value }`, to be
+checked and written, or `{ refusal }` for a cycle or a method that throws. The
+`ResolveOptions` say whose calls to make: `json: true` as `JSON.stringify`
+does, otherwise as `yaml` does, with no key. A stack overflow is thrown rather
+than answered, one out of a `toJSON` included. The value in a `Resolved` is the
+one handed over where nothing in it has a `toJSON`. A check that recurses goes
+inside `answerWithinStack()`, which answers that a value too deep to walk is
+nested too deeply, and `isStackOverflow()` says whether an error is that one.
+`rewrite()` and `rewriteSync()` already name the file where a render runs out
+of stack.
+
 `wouldLose` is what this store could not carry through a write. It is **absent**
 where nothing would be lost — the field is optional, so a store that edits spans
 omits it even over a comment-rich file rather than answering `[]` — and populated
@@ -12643,7 +12655,7 @@ import { createConfigSync, json, object } from '@ttylabs/sigil/config';
 ```
 
 It imports no parser module at all, which makes it usable from an app that does
-not use sigil's parser. The subpath is about 45 kB over fifteen modules — `paths`,
+not use sigil's parser. The subpath is about 49 kB over fifteen modules — `paths`,
 the type coercion, i18n, the debug logger, the environment-variable rule the
 parser shares, the directory creation the update cache shares, the atomic write
 the completion installer shares, the array-index rule the output formats share,

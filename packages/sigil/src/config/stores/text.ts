@@ -4,6 +4,7 @@ import { escapeControls } from '../../util/escape-controls.js';
 import { isMissing, writeAtomic, writeAtomicSync } from '../atomic.js';
 import { isPlainObject } from '../dotted.js';
 import { overlay } from '../merge.js';
+import { isStackOverflow } from '../represent.js';
 import type { WriteOptions } from '../types.js';
 import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -246,6 +247,32 @@ export type RenderText = (
 ) => string;
 
 /**
+ * A store's render, with a stack overflow named (SIG-1520). Every walk of a
+ * value recurses, so the depth that fails is the runtime's rather than a limit
+ * of ours, and it fails here, before the file is touched.
+ */
+function renderNamed(
+  source: string,
+  render: RenderText,
+  now: string | undefined,
+  value: unknown,
+  paths: readonly string[] | undefined
+): string {
+  try {
+    return render(now, value, paths);
+  } catch (e: unknown) {
+    if (!isStackOverflow(e)) {
+      throw e;
+    }
+    // either may be what ran out: a render walks what the file holds too
+    throw new Error(
+      `Cannot write ${escapeControls(source)}: the value, or what the file holds, is nested too deeply`,
+      { cause: e }
+    );
+  }
+}
+
+/**
  * Writes a store's file, reading what is there first.
  *
  * The current bytes are read here rather than kept from the last `read()`. A
@@ -278,7 +305,7 @@ export async function rewrite(
   opts?: WriteOptions
 ): Promise<void> {
   const now = await readText(source);
-  const next = render(now, value, opts?.paths);
+  const next = renderNamed(source, render, now, value, opts?.paths);
 
   if (next !== now) {
     await writeAtomic(source, next);
@@ -300,7 +327,7 @@ export function rewriteSync(
   opts?: WriteOptions
 ): void {
   const now = readTextSync(source);
-  const next = render(now, value, opts?.paths);
+  const next = renderNamed(source, render, now, value, opts?.paths);
 
   if (next !== now) {
     writeAtomicSync(source, next);

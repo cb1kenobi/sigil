@@ -1858,3 +1858,111 @@ describe('a non-object root handed to a store (SIG-1462)', () => {
     expect(existsSync(path)).to.equal(false);
   });
 });
+
+describe('a JSON store and a `toJSON`', () => {
+  const cycle = (): object => {
+    const value: { toJSON?: () => unknown } = {};
+    value.toJSON = () => ({ again: value });
+    return value;
+  };
+
+  it('should refuse one that leads back to its own object, which overflowed (SIG-1519)', () => {
+    const path = file('c.json', '{"a": 1}\n');
+    const refusal = 'a value that refers back to itself (at "a.again")';
+
+    expect(json(path).canRepresent?.(cycle(), 'a')).toBe(refusal);
+    expect(() => json(path).writeSync({ a: cycle() })).toThrow(refusal);
+    expect(readFileSync(path, 'utf-8')).toBe('{"a": 1}\n');
+  });
+
+  it.each([
+    ['a new file', undefined],
+    ['a file holding an object there', '{\n  "a": {\n    "p": 0\n  }\n}\n'],
+  ])('should ask it once and write that answer, into %s (SIG-1523)', (_, source) => {
+    const path = source === undefined ? join(root, 'n.json') : file('o.json', source);
+    let asked = 0;
+    const value = { toJSON: () => (asked++ ? Symbol('later') : { p: 1 }) };
+
+    json(path).writeSync({ a: value });
+
+    expect(asked).toBe(1);
+    expect(readFileSync(path, 'utf-8')).toBe('{\n  "a": {\n    "p": 1\n  }\n}\n');
+  });
+
+  it('should write a getter that answers a value with a toJSON (SIG-1523)', () => {
+    const value = Object.freeze({
+      get when(): Date {
+        return new Date(0);
+      },
+    });
+    const path = join(root, 'g.json');
+
+    expect(json(path).canRepresent?.(value, 'a')).toBe(true);
+    json(path).writeSync({ a: value });
+
+    expect(readFileSync(path, 'utf-8')).toBe(`${JSON.stringify({ a: value }, null, 2)}\n`);
+  });
+
+  it('should write what JSON.stringify writes for the same value (SIG-1523)', () => {
+    const shared = { toJSON: (key: string) => ({ key }) };
+    const own = {
+      toJSON(): object {
+        return this;
+      },
+      p: 1,
+    };
+    const value = {
+      date: new Date('2026-01-01T00:00:00Z'),
+      invalid: new Date(Number.NaN),
+      list: [shared, shared, { toJSON: () => undefined }],
+      nan: { toJSON: () => Number.NaN },
+      nested: { toJSON: () => ({ toJSON: () => 'not asked', d: new Date(0), u: undefined }) },
+      answeredDate: { toJSON: () => new Date(0) },
+      own,
+      frozen: Object.freeze({ inner: Object.freeze({ toJSON: () => -0 }) }),
+      shared,
+    };
+    const path = join(root, 's.json');
+
+    json(path).writeSync(value);
+
+    expect(readFileSync(path, 'utf-8')).toBe(`${JSON.stringify(value, null, 2)}\n`);
+    // and the caller's value is not the one that was rewritten
+    expect(value.list[0]).toBe(shared);
+  });
+});
+
+describe('a value nested too deeply to walk (SIG-1520)', () => {
+  // far past any stack, so that the machine's does not decide the test. Never
+  // compared or printed, which would overflow in the test itself
+  const deep = (): object => {
+    let value: object = { p: 1 };
+    for (let i = 0; i < 100_000; i++) {
+      value = { a: value };
+    }
+    return value;
+  };
+  const endless = (): object => ({ toJSON: () => ({ again: endless() }) });
+
+  it.each([
+    ['a value', deep],
+    ['endless toJSON answers', endless],
+    // the stack can run out inside a `toJSON` with no answer around it, and
+    // that was reported as the method throwing
+    [
+      'a stack overflow in the first toJSON',
+      () => {
+        const dive = (): number => dive() + 1;
+        return { toJSON: dive };
+      },
+    ],
+  ])('should name the file and leave it as it was, for %s', async (_, make) => {
+    const path = file('d.json', '{"a": 1}\n');
+    const refusal = `Cannot write ${path}: the value, or what the file holds, is nested too deeply`;
+
+    expect(() => json(path).writeSync({ a: make() })).toThrow(refusal);
+    await expect(json(path).write({ a: make() })).rejects.toThrow(refusal);
+    expect(json(path).canRepresent?.(make(), 'a')).toBe('the value is nested too deeply');
+    expect(readFileSync(path, 'utf-8')).toBe('{"a": 1}\n');
+  });
+});
