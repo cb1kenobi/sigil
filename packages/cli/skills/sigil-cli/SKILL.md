@@ -224,7 +224,7 @@ These are the runtime's routing rules (its skill explains them); this is what
 - **Error:** a relative path in a command module's `commands`, which a built
   app has no file for. **Warning:** one the module computes, which the build
   cannot read. Declare the command with a `load`, or make it a directory.
-- **Error:** `passthrough` beside `commands`, whether both are in one place or
+- **Error:** `passthrough` beside `args`, `options`, `commands` or `format`, whether both are in one place or
   one is in a command module and the other in the schema that names it.
 - **Error:** a declared path that names a file only with an extension added or
   swapped, such as `./data.js` for `data.ts`. `check` alone also **warns** of a

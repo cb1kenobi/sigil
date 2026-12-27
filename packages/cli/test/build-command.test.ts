@@ -959,6 +959,447 @@ export default { commands: { up } };\n`
     expect(result.stdout).toBe('up\n');
   }, 60_000);
 
+  it('should read a map or a list of commands held in a const as the inline one (SIG-1529)', async () => {
+    // the built app crashed and the build said nothing
+    const app = moduleApp('sigil-build-const-commands-', {
+      'index.ts': `export default {
+  name: 'index-commands',
+  baseDir: import.meta.dirname,
+  commands: { tree: './commands' },
+};\n`,
+      'more/up.js': 'export default { run() {} };\n',
+      'commands/map.js': 'const m = { up: "../more/up.js" };\nexport default { commands: m };\n',
+      'commands/list.js': 'const l = ["../more/up.js"];\nexport default { commands: [...l] };\n',
+      'commands/entry.js':
+        'const up = { path: "../more/up.js" };\nexport default { commands: { up } };\n',
+      'commands/changed.js':
+        'const commands = {};\ncommands.up = "../more/up.js";\nexport default { commands };\n',
+      'commands/imported.js':
+        "import made from '../made.js';\nexport default { commands: made };\n",
+      'made.js': 'export default { a: { run() {} } };\n',
+      'commands/spread.js': "import l from '../made.js';\nexport default { commands: [...l] };\n",
+      'commands/mapped.js': "import m from '../made.js';\nexport default { commands: { ...m } };\n",
+      // read, and not written to: nothing to say
+      'commands/read.js': `const commands = { a: { run() {} } };
+export default { commands, run() { console.log(Object.keys(commands), commands, commands.a); } };\n`,
+    });
+
+    for (const command of [
+      ['check', app],
+      ['build', app, '--out', out],
+    ]) {
+      const { err } = await sigil(...command);
+      for (const file of ['map.js', 'list.js', 'entry.js']) {
+        expect(err).toMatch(
+          new RegExp(`${file.replace('.', '\\.')}:1:\\d+: error: .*the path "../more/up.js"`)
+        );
+      }
+      for (const file of ['changed.js', 'imported.js', 'spread.js', 'mapped.js']) {
+        expect(err).toMatch(
+          new RegExp(`${file.replace('.', '\\.')}:\\d+:\\d+: warning: .*computes a path`)
+        );
+      }
+      expect(err.match(/computes a path/g)).toHaveLength(4);
+      expect(err).not.toContain(displayPath(join('commands', 'read.js')));
+      expect(process.exitCode).toBe(1);
+      process.exitCode = 0;
+    }
+  }, 60_000);
+
+  it('should follow a const commands through writes, branches and cycles (SIG-1529)', async () => {
+    const app = moduleApp('sigil-build-const-writes-', {
+      'index.ts': `export default {
+  name: 'index-commands',
+  baseDir: import.meta.dirname,
+  commands: { tree: './commands' },
+};\n`,
+      'made.js': 'export default () => {};\n',
+      // may be written to, so may hold a path
+      'commands/passed.js':
+        "import register from '../made.js';\nconst commands = {};\nregister(commands);\nexport default { commands };\n",
+      'commands/aliased.js':
+        "const commands = {};\nconst other = commands;\nother.up = '../x.js';\nexport default { commands };\n",
+      'commands/entered.js':
+        "const up = { run() {} };\nup.path = '../x.js';\nexport default { commands: { up } };\n",
+      'commands/into.js':
+        "const commands = {};\n[commands.up] = ['../x.js'];\nexport default { commands };\n",
+      'commands/assigned.js':
+        "const commands = { a: {} };\nObject.assign(commands.a, { path: '../x.js' });\nexport default { commands };\n",
+      // holds no path, and says nothing
+      'commands/branched.js': `const dev = process.env.DEV;
+export default {
+  commands: { a: { run() {} }, ...(dev ? { b: { run() {} } } : {}), ...(dev && { c: { run() {} } }) },
+};\n`,
+      // a cycle ends, and a const used twice is said once
+      'commands/cycled.js':
+        'const a = [...b];\nconst b = [...a];\nconst m = { ...m };\nexport default { commands: { x: { commands: a }, y: { commands: m } } };\n',
+      'commands/twice.js':
+        "const up = { path: '../x.js' };\nexport default { commands: { a: up, b: up } };\n",
+    });
+
+    const { err } = await sigil('check', app);
+    for (const file of ['passed', 'aliased', 'entered', 'into', 'assigned']) {
+      expect(err).toMatch(new RegExp(`${file}\\.js:\\d+:\\d+: warning: .*computes a path`));
+    }
+    expect(err).not.toContain(displayPath(join('commands', 'branched.js')));
+    expect(err).not.toContain('Maximum call stack');
+    expect(err.match(/twice\.js:\d+:\d+: error:/g)).toHaveLength(1);
+  }, 60_000);
+
+  const tree = `export default {
+  name: 'index-commands',
+  baseDir: import.meta.dirname,
+  commands: { tree: './commands' },
+};\n`;
+
+  it('should say nothing of a condition or an alias that holds no path (SIG-1529)', async () => {
+    // a whole `commands` written as a condition, and a `const` given another
+    // name, were each warned of as a computed path
+    const app = moduleApp('sigil-build-command-conditions-', {
+      'index.ts': tree,
+      'commands/whole.js': `const dev = process.env.SIGIL_TEST_NEVER;
+export default { commands: dev ? { a: { run() {} } } : { b: { run() { console.log('b'); } } } };\n`,
+      'commands/nested.js': `const dev = process.env.SIGIL_TEST_NEVER;
+export default {
+  commands: dev ? (dev ? {} : []) : undefined ?? (false || { b: { run() { console.log('b'); } } }),
+};\n`,
+      'commands/held.js': `const dev = process.env.SIGIL_TEST_NEVER;
+const commands = dev ? {} : { b: { run() { console.log('b'); } } };
+export default { commands };\n`,
+      'commands/entered.js': `const dev = process.env.SIGIL_TEST_NEVER;
+const b = { run() { console.log('b'); } };
+export default { commands: { b: dev ? { run() {} } : b } };\n`,
+      'commands/aliased.js': `const base = { b: { run() { console.log('b'); } } };
+const other = base;
+const commands = other;
+export const all = commands;
+export default { commands };\n`,
+    });
+
+    await bothRun(
+      app,
+      ['whole', 'nested', 'held', 'entered', 'aliased'].map((name) => [['tree', name, 'b'], 'b\n'])
+    );
+    const { err } = await sigil('check', app);
+    expect(err).not.toContain('warning');
+    expect(process.exitCode).toBeFalsy();
+  }, 60_000);
+
+  it('should not let a key a condition brings hide the one it may not replace (SIG-1529)', async () => {
+    // only the last value of a key was checked, so a branch that only sometimes
+    // applies hid a path the app still reads
+    const up = '{ up: { run() {} } }';
+    const app = moduleApp('sigil-build-command-conditional-keys-', {
+      'index.ts': tree,
+      'commands/ternary.js': `export default { commands: { ...(process.env.DEV ? { up: '../x.js' } : ${up}) } };\n`,
+      'commands/after.js': `export default { commands: { up: '../x.js', ...(process.env.DEV ? ${up} : {}) } };\n`,
+      'commands/anded.js': `export default { commands: { up: '../x.js', ...(process.env.DEV && ${up}) } };\n`,
+      'commands/fallback.js': `export default { commands: { up: '../x.js', ...(process.env.DEV ?? ${up}) } };\n`,
+      'commands/held.js': `const extra = process.env.DEV ? ${up} : {};
+export default { commands: { up: '../x.js', ...extra } };\n`,
+      'commands/nested.js': `export default {
+  commands: { up: '../x.js', ...(process.env.A ? { ...(process.env.B ? ${up} : {}) } : {}) },
+};\n`,
+      'commands/inside.js': `const more = { ...(process.env.DEV ? ${up} : {}) };
+export default { commands: { up: '../x.js', ...more } };\n`,
+      'commands/whole.js': `export default {
+  commands: process.env.A ? { up: '../x.js', ...(process.env.B ? ${up} : {}) } : {},
+};\n`,
+    });
+
+    const { err } = await sigil('check', app);
+    for (const file of [
+      'ternary',
+      'after',
+      'anded',
+      'fallback',
+      'held',
+      'nested',
+      'inside',
+      'whole',
+    ]) {
+      expect(err).toMatch(new RegExp(`${file}\\.js:\\d+:\\d+: error: .*which is relative`));
+    }
+  }, 60_000);
+
+  it('should check a key that not every branch brings, or that a branch gives a path (SIG-1529)', async () => {
+    const apps = {
+      anded: "up: '../x.js', ...(process.env.A && (process.env.B ? { up: {} } : { up: {} }))",
+      one: "up: '../x.js', ...(process.env.A ? { up: {} } : { two: {} })",
+      nothing: "up: '../x.js', ...(process.env.A ? { up: {} } : undefined)",
+      maybe:
+        "up: '../x.js', ...(process.env.A ? { up: {} } : { ...(process.env.B && { up: {} }) })",
+      first: "...(process.env.A ? { up: '../x.js' } : { up: {} })",
+      second: "...(process.env.A ? { up: {} } : { up: '../x.js' })",
+    };
+    const app = moduleApp('sigil-build-command-some-branches-', {
+      'index.ts': tree,
+      ...Object.fromEntries(
+        Object.entries(apps).map(([name, commands]) => [
+          `commands/${name}.js`,
+          `export default { commands: { ${commands} } };\n`,
+        ])
+      ),
+    });
+
+    const { err } = await sigil('check', app);
+    for (const name of Object.keys(apps)) {
+      expect(err).toMatch(new RegExp(`commands/${name}\\.js:\\d+:\\d+: error:`));
+    }
+  }, 60_000);
+
+  it('should let a key that is always there replace the one before it (SIG-1529)', async () => {
+    const up = '{ up: { run() {} } }';
+    const app = moduleApp('sigil-build-command-replaced-keys-', {
+      'index.ts': tree,
+      'commands/spread.js': `export default { commands: { up: '../x.js', up2: { run() {} }, ...${up} } };\n`,
+      'commands/later.js': `export default {
+  commands: { ...(process.env.DEV ? { up: '../x.js' } : {}), up: { run() {} } },
+};\n`,
+      'commands/const.js': `const more = ${up};
+export default { commands: { up: '../x.js', ...more } };\n`,
+      'commands/branch.js': `export default {
+  commands: process.env.DEV ? { up: '../x.js', ...${up} } : {},
+};\n`,
+      'commands/spreadlater.js': `export default {
+  commands: { ...(process.env.DEV ? { up: '../x.js' } : {}), ...${up} },
+};\n`,
+      'commands/both.js': `export default {
+  commands: { up: '../x.js', ...(process.env.DEV ? ${up} : { up: {}, two: {} }) },
+};\n`,
+      'commands/bothheld.js': `const one = ${up};
+const either = process.env.A ? one : process.env.B ? { up: {} } : { ...one };
+export default { commands: { up: '../x.js', ...either } };\n`,
+    });
+
+    const { err } = await sigil('check', app);
+    expect(err).not.toContain('error:');
+    expect(err).not.toContain('warning');
+  }, 60_000);
+
+  it('should read each condition once, and no branch that is never taken (SIG-1529)', async () => {
+    // two names in both branches doubled the reading at every level
+    const chain = Array.from(
+      { length: 40 },
+      (_, i) => `const a${i} = process.env.DEV ? a${i + 1} : a${i + 1};\n`
+    ).join('');
+    const app = moduleApp('sigil-build-command-condition-chain-', {
+      'index.ts': tree,
+      'commands/chained.js': `${chain}const a40 = { up: { run() {} } };
+export default { commands: a0 };\n`,
+      'commands/never.js':
+        "export default { commands: { up: { run() {} } || '../x.js', on: [] ?? '../x.js' } };\n",
+    });
+
+    const { err } = await sigil('check', app);
+    expect(err).not.toContain('warning');
+    expect(err).not.toContain('error:');
+  }, 20_000);
+
+  it('should check a relative path in every branch of a condition (SIG-1529)', async () => {
+    const x = "{ path: '../x.js' }";
+    const app = moduleApp('sigil-build-command-condition-paths-', {
+      'index.ts': tree,
+      'x.js': says('x'),
+      'commands/map.js': `export default { commands: process.env.DEV ? {} : { a: ${x} } };\n`,
+      'commands/list.js': "export default { commands: null ?? ['../x.js'] };\n",
+      'commands/deep.js': `export default { commands: process.env.A ? (false || { a: ${x} }) : {} };\n`,
+      'commands/held.js': `const commands = process.env.DEV ? { a: ${x} } : {};
+export default { commands };\n`,
+      'commands/inmap.js': `export default { commands: { a: process.env.DEV ? { run() {} } : ${x} } };\n`,
+      'commands/inlist.js':
+        "export default { commands: [process.env.DEV ? './a.js' : '../x.js'] };\n",
+      'commands/strings.js': `const at = process.env.DEV ? './dev' : './prod';
+export default { commands: at };\n`,
+    });
+
+    const { err } = await sigil('check', app);
+    for (const file of ['map', 'list', 'deep', 'held', 'inmap', 'inlist', 'strings']) {
+      expect(err).toMatch(new RegExp(`${file}\\.js:\\d+:\\d+: error: .*which is relative`));
+    }
+    expect(err).not.toContain('computes a path');
+  }, 60_000);
+
+  it('should still warn where another name of a const may write to it (SIG-1529)', async () => {
+    const app = moduleApp('sigil-build-command-alias-writes-', {
+      'index.ts': tree,
+      'commands/member.js':
+        "const base = {};\nconst commands = base;\ncommands.up = '../x.js';\nexport default { commands };\n",
+      'commands/chain.js':
+        "const base = {};\nconst a = base;\nconst b = a;\nb.up = '../x.js';\nexport default { commands: base };\n",
+      'commands/let.js':
+        'const base = {};\nlet commands = base;\nexport default { commands: base };\n',
+      'commands/passed.js':
+        'const base = {};\nconst other = base;\nObject.assign(other, {});\nexport default { commands: base };\n',
+      'commands/shadowed.js':
+        'const base = {};\nconst other = base;\nexport const f = (other) => other;\nexport default { commands: base };\n',
+      // names that lead back to themselves throw from source, and are only read once
+      'commands/cycle.js':
+        'const a = b;\nconst b = a;\nconst c = process.env.DEV ? c : {};\nexport default { commands: { x: { commands: a }, y: { commands: c } } };\n',
+    });
+
+    const { err } = await sigil('check', app);
+    for (const file of ['member', 'chain', 'let', 'passed', 'shadowed']) {
+      expect(err).toMatch(new RegExp(`${file}\\.js:\\d+:\\d+: warning: .*computes a path`));
+    }
+    expect(err).not.toContain('Maximum call stack');
+  }, 60_000);
+
+  it('should warn once of one write, however many names lead to what it writes to (SIG-1529)', async () => {
+    const app = moduleApp('sigil-build-command-one-write-', {
+      'index.ts': tree,
+      'commands/alias.js':
+        "const base = {};\nconst commands = base;\ncommands.up = '../x.js';\nexport default { commands };\n",
+      'commands/chain.js':
+        "const base = {};\nconst a = base;\nconst b = a;\nb.up = '../x.js';\nexport default { commands: b };\n",
+      'commands/either.js':
+        "const base = {};\nconst commands = process.env.DEV ? base : {};\ncommands.up = '../x.js';\nexport default { commands };\n",
+      // written to under the name it leads to, and not its own
+      'commands/under.js':
+        "const base = {};\nconst commands = base;\nbase.up = '../x.js';\nexport default { commands };\n",
+    });
+
+    const { err } = await sigil('check', app);
+    const warned = [
+      ...err.matchAll(/commands\/(\w+)\.js:(\d+):\d+: warning: .*computes a path/g),
+    ].map(([, name, line]) => `${name}:${line}`);
+    expect(warned.sort()).toEqual(['alias:4', 'chain:5', 'either:4', 'under:2']);
+  }, 60_000);
+
+  it('should judge what a const is destructured into by what is done to it (SIG-1529)', async () => {
+    const map = 'const commands = { up: { run() {} }, down: { run() {} } };\n';
+    const list = "const commands = [{ name: 'up', run() {} }];\n";
+    const reads = {
+      one: `${map}const { up } = commands;\nconsole.log(up);\n`,
+      first: `${list}const [first] = commands;\nconsole.log(first);\n`,
+      deep: `${map}const { up: { run }, down = {} } = commands;\nconsole.log(run, down);\n`,
+      rest: `${map}const { up, ...others } = commands;\nconsole.log(up, others);\n`,
+      none: `${map}const {} = commands;\n`,
+    };
+    const writes = {
+      member: `${map}const { up } = commands;\nup.path = '../x.js';\n`,
+      element: `${list}const [first] = commands;\nfirst.path = '../x.js';\n`,
+      defaulted: `${map}const { up = {} } = commands;\nup.path = '../x.js';\n`,
+      others: `${map}const { up, ...others } = commands;\nothers.down.path = '../x.js';\n`,
+      tail: `${list}const [...tail] = commands;\ntail[0].path = '../x.js';\n`,
+      again: `${map}const { up } = commands;\nconst alias = up;\nalias.path = '../x.js';\n`,
+      let: `${map}let { up } = commands;\nconsole.log(up);\n`,
+      shadow: `${map}const { up } = commands;\nexport const f = (up) => up;\n`,
+      inside: `${map}export const f = () => {\n  const { up } = commands;\n  up.path = '../x.js';\n};\n`,
+    };
+    const app = moduleApp('sigil-build-command-destructured-', {
+      'index.ts': tree,
+      ...Object.fromEntries(
+        Object.entries({ ...reads, ...writes }).map(([name, source]) => [
+          `commands/${name}.js`,
+          `${source}export default { commands };\n`,
+        ])
+      ),
+    });
+
+    const { err } = await sigil('check', app);
+    const warned = [...err.matchAll(/commands\/(\w+)\.js:\d+:\d+: warning: .*computes a path/g)];
+    expect(warned.map(([, name]) => name).sort()).toEqual(Object.keys(writes).sort());
+  }, 60_000);
+
+  it('should warn where a member of a const is handed to what may write to it (SIG-1529)', async () => {
+    const up = "const commands = { up: { desc: 'up', run() {} } };\n";
+    const end = 'export default { commands };\n';
+    const register = "import register from '../made.js';\n";
+    const app = moduleApp('sigil-build-command-member-writes-', {
+      'index.ts': tree,
+      'made.js': "export default (command) => {\n  command.path = '../x.js';\n};\n",
+      'commands/handed.js': `${register}${up}register(commands.up);\n${end}`,
+      'commands/keyed.js': `${register}${up}register(commands['up']);\n${end}`,
+      'commands/named.js': `${up}const up = commands.up;\nup.path = '../x.js';\n${end}`,
+      'commands/loose.js': `${up}let up = commands.up;\nup.path = '../x.js';\n${end}`,
+      // a member only read, and one that is a string or a function
+      'commands/read.js': `${up}const up = commands.up;
+console.log(up.desc, commands.up.desc, Object.keys(commands.up));
+${end}`,
+      'commands/counted.js':
+        "const commands = [{ name: 'b', run() {} }];\nconsole.log(commands.length);\nexport default { commands };\n",
+    });
+
+    const { err } = await sigil('check', app);
+    for (const file of ['handed', 'keyed', 'named', 'loose']) {
+      expect(err).toMatch(new RegExp(`${file}\\.js:\\d+:\\d+: warning: .*computes a path`));
+    }
+    for (const file of ['read', 'counted']) {
+      expect(err).not.toContain(`${file}.js`);
+    }
+  }, 60_000);
+
+  it('should warn where a loop or a callback may write to the members of a const (SIG-1529)', async () => {
+    const map = 'const commands = { up: {}, down: {} };\n';
+    const list = "const commands = [{ name: 'up' }, { name: 'down' }];\n";
+    const end = 'export default { commands };\n';
+    const writes = {
+      entries: `${map}for (const [k, c] of Object.entries(commands)) c.path = \`./\${k}.js\`;\n`,
+      values: `${map}for (const c of Object.values(commands)) c.path = '../x.js';\n`,
+      list: `${list}for (const c of commands) c.path = '../x.js';\n`,
+      picked: `${map}for (const c of [commands.up, commands.down]) c.path = '../x.js';\n`,
+      each: `${list}commands.forEach((c) => { c.path = '../x.js'; });\n`,
+      eachvalue: `${map}Object.values(commands).forEach((c) => { c.path = '../x.js'; });\n`,
+      indexed: `${map}Object.values(commands)[0].path = '../x.js';\n`,
+      found: `${list}commands.find((c) => c.name === 'up').path = '../x.js';\n`,
+      kept: `${map}const all = Object.values(commands);\nall[0].path = '../x.js';\n`,
+      either: `${map}const c = process.env.UP ? commands.up : commands.down;\nc.path = '../x.js';\n`,
+      keys: `${map}for (const k in commands) commands[k].path = '../x.js';\n`,
+      spread: `import register from '../made.js';\n${list}register(...commands);\n`,
+      wrapped: `import register from '../made.js';\n${map}register({ commands });\n`,
+      nested: `import register from '../made.js';\n${map}register({ a: [{ ...commands }] });\n`,
+      copied: `${map}const copy = { ...commands };\ncopy.up.path = '../x.js';\n`,
+      boxed: `${map}const box = { c: commands };\nbox.c.up.path = '../x.js';\n`,
+      assigned: `${map}let alias;\nalias = commands;\nalias.up = '../x.js';\n`,
+      shared: `${map}globalThis.sigilTestCommands = commands;\n`,
+      made: `${map}class Patch { constructor(c) { c.up.path = '../x.js'; } }\nnew Patch(commands);\n`,
+    };
+    const reads = {
+      names: `${map}for (const k in commands) console.log(k);\nfor (const k of Object.keys(commands)) console.log(k);\n`,
+      shown: `${map}console.log(Object.entries(commands), Object.values(commands).length);\n`,
+      asked: `${list}console.log(commands.includes(1), commands.indexOf(2), commands.length);\n`,
+      ran: `const commands = { up: { run() {} } };\nexport const go = () => commands.up.run();\n`,
+    };
+    // each with an export of its own
+    const wholes = {
+      identity: `import { command } from '@ttylabs/sigil';\n${map}export default command({ commands });\n`,
+      schema: `import { command } from '@ttylabs/sigil';\n${map}const schema = { desc: 'x', commands };\nexport default command(schema);\n`,
+      other: `import { main } from '@ttylabs/sigil';\n${map}export const go = () => main({ schema: { commands } });\n${end}`,
+    };
+    const app = moduleApp('sigil-build-command-loops-', {
+      'index.ts': tree,
+      'made.js': "export default (command) => {\n  command.path = '../x.js';\n};\n",
+      ...Object.fromEntries(
+        Object.entries({ ...writes, ...reads }).map(([name, text]) => [
+          `commands/${name}.js`,
+          `${text}${end}`,
+        ])
+      ),
+      ...Object.fromEntries(
+        Object.entries(wholes).map(([name, text]) => [`commands/${name}.js`, text])
+      ),
+    });
+
+    const { err } = await sigil('check', app);
+    const warned = [...err.matchAll(/(\w+)\.js:\d+:\d+: warning: .*computes a path/g)];
+    expect(warned.map((match) => match[1]).toSorted()).toEqual(Object.keys(writes).toSorted());
+  }, 60_000);
+
+  it('should not read what is on the left of && as commands (SIG-1529)', async () => {
+    // a written const there was warned of as a computed path
+    const app = moduleApp('sigil-build-command-and-', {
+      'index.ts': tree,
+      'commands/flagged.js': `const flags = {};
+flags.dev = true;
+export default { commands: { ...(flags && { b: { run() { console.log('b'); } } }) } };\n`,
+    });
+
+    await bothRun(app, [[['tree', 'flagged', 'b'], 'b\n']]);
+    const { err } = await sigil('check', app);
+    expect(err).not.toContain('warning');
+  }, 60_000);
+
   it('should warn of a computed path in a command module, which a built app may not follow', async () => {
     // SIG-1515. The build said nothing, and the built app crashed on the command
     const app = moduleApp('sigil-build-computed-paths-', {
@@ -1006,12 +1447,14 @@ await main({ schema, argv: process.argv.slice(2) });\n`
         ['templated.js', 3, 'commands'],
         ['joined.js', 3, 'commands'],
         ['pathed.js', 2, 'path'],
+        // a list the build cannot follow may hold one (SIG-1529)
+        ['listed.js', 2, 'commands'],
       ] as const) {
         expect(err).toContain(`${displayPath(join('src', 'commands', file))}:${line}:`);
         expect(err).toContain(`computes a path in "${key}"`);
       }
-      expect(err.match(/computes a path/g)).toHaveLength(4);
-      expect(err).toContain('4 warnings');
+      expect(err.match(/computes a path/g)).toHaveLength(5);
+      expect(err).toContain('5 warnings');
       expect(process.exitCode).toBeFalsy();
     }
 
@@ -1139,6 +1582,79 @@ await main({ schema, argv: process.argv.slice(2) });\n`
         expect(result.status, `${name}, "${up}"`).toBe(1);
         expect(result.stderr).toContain(refused);
       }
+    }
+  }, 60_000);
+
+  it('should refuse passthrough beside anything the runtime refuses it beside, across the object and its module', async () => {
+    // SIG-1530. The build warned that `args` were left out, built, and the built
+    // app ran what the app refuses from source
+    const passes = 'export default { passthrough: true, run() {} };\n';
+    const app = moduleApp('sigil-build-passthrough-keys-', {
+      'index.ts': `export default {
+  name: 'index-commands',
+  baseDir: import.meta.dirname,
+  commands: {
+    args: { path: './passes.js', args: ['<x>'] },
+    opts: { path: './passes.js', options: { '-y': 'y' } },
+    fmt: { path: './passes.js', format: ['json'] },
+    'named <x>': './passes.js',
+    spelled: { name: 'spelled <x>', path: './passes.js' },
+    'dir <x>': './dir',
+    own: { passthrough: true, path: './takes.js' },
+    both: { passthrough: true, args: ['<x>'], path: './plain.js' },
+    inline: { passthrough: true, name: 'inline <x>', path: './plain.js' },
+  },
+};\n`,
+      'passes.js': passes,
+      'dir/index.js': passes,
+      'plain.js': 'export default { run() {} };\n',
+      'takes.js': "export default { args: ['<y>'], options: { '-y': 'y' }, run() {} };\n",
+    });
+    writeFileSync(
+      join(app, 'dev.js'),
+      `import { main } from '@ttylabs/sigil';
+import schema from './src/index.ts';
+// one command at a time, since a pair on the object alone refuses the whole schema
+const [name] = process.argv.slice(2);
+await main({ schema: { ...schema, commands: { [name]: schema.commands[name] } }, argv: [name.split(' ')[0]] });\n`
+    );
+
+    const refused = [
+      ['args', 'args'],
+      ['opts', 'options'],
+      ['fmt', 'format'],
+      ['named', 'args'],
+      ['spelled', 'args'],
+      ['own', 'args'],
+      ['own', 'options'],
+      ['both', 'args'],
+      ['dir', 'args'],
+    ] as const;
+    for (const command of [
+      ['check', app],
+      ['build', app, '--out', out],
+    ]) {
+      process.exitCode = 0;
+      const { err } = await sigil(...command);
+      for (const [name, key] of refused) {
+        expect(err).toContain(`Cannot combine "passthrough" with "${key}" in the "${name}"`);
+      }
+      expect(err).toContain('Cannot combine "passthrough" with inline arguments in the "inline"');
+      // an error for it is all that is said of it
+      expect(err).not.toContain('SIG-320');
+      expect(err).toContain('10 errors');
+      expect(process.exitCode).toBe(1);
+    }
+
+    // and from source the same words
+    for (const name of ['args', 'opts', 'fmt', 'named', 'spelled']) {
+      const result = spawnSync(
+        process.execPath,
+        ['dev.js', name === 'named' ? 'named <x>' : name],
+        { cwd: app, encoding: 'utf-8' }
+      );
+      expect(result.status).toBe(1);
+      expect(result.stderr).toMatch(new RegExp(`"(args|options|format)" in the "${name}" command`));
     }
   }, 60_000);
 

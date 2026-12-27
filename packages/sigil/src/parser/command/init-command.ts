@@ -26,7 +26,9 @@ import { CommandRegistry } from './command-registry.js';
 import {
   defaultTypeMessage,
   hiddenTypeMessage,
+  PASSTHROUGH_CONFLICTS,
   passthroughConflictMessage,
+  passthroughInlineMessage,
   passthroughTypeMessage,
   ANNOTATIONS,
   annotationConflictMessage,
@@ -228,7 +230,7 @@ export async function initCommand(
   // beside `run` is, and asked of what a lazily loaded module merged into its
   // placeholder came to, so a module that adds one is refused when it loads
   if (decl.passthrough === true) {
-    for (const key of ['args', 'options', 'commands', 'format'] as const) {
+    for (const key of PASSTHROUGH_CONFLICTS) {
       if (decl[key] !== undefined) {
         throw diagnostic(
           Error,
@@ -322,7 +324,7 @@ export async function initCommand(
       throw diagnostic(
         Error,
         'SIGIL_CONTRADICTORY_DECLARATION',
-        `Cannot combine "passthrough" with inline arguments in the "${escapeControls(decl.name)}" command: a passthrough command is handed the rest of argv untouched, so nothing in it is read as an argument`
+        passthroughInlineMessage(decl.name)
       );
     }
   }

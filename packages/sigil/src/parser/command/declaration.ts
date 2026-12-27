@@ -175,6 +175,19 @@ const UNREAD_AS = {
   options: 'an option',
 } as const;
 
+/** The keys `passthrough` is refused beside, in the order they are asked. */
+export const PASSTHROUGH_CONFLICTS = ['args', 'options', 'commands', 'format'] as const;
+
+/**
+ * What `passthrough` beside arguments written into the name is refused with.
+ *
+ * @param name - The name string as declared.
+ * @returns The message.
+ */
+export function passthroughInlineMessage(name: string): string {
+  return `Cannot combine "passthrough" with inline arguments in the "${escapeControls(name)}" command: a passthrough command is handed the rest of argv untouched, so nothing in it is read as an argument`;
+}
+
 /**
  * What `passthrough` beside something the parser would have to read is refused with. Shared
  * with `sigil build`, which says it of a routed directory's `index` module (SIG-1489).

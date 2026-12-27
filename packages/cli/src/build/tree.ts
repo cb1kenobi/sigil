@@ -57,6 +57,7 @@ import {
   propertyKey,
   unwrapShallow,
 } from './literals.ts';
+import { mayWriteTo } from './main-settings.ts';
 import { locate, parseModule, type ParsedModule } from './parse-module.ts';
 import { CLIError } from '@ttylabs/sigil';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
@@ -64,6 +65,7 @@ import {
   type DirectoryRoutes,
   MANIFEST_FILES,
   parseName,
+  PASSTHROUGH_CONFLICTS,
   passthroughConflictMessage,
   readPackage,
   readRoutes,
@@ -83,6 +85,13 @@ import type { Expression, ObjectExpression } from 'oxc-parser';
  * and only an entry's own schema produces the fourth.
  */
 export type CommandKind = RouteKind | 'inline';
+
+/** What one key of a command map may hold. */
+interface Member {
+  /** Whether the key is there whatever the conditions come to. */
+  readonly certain: boolean;
+  readonly values: ReadonlySet<Expression>;
+}
 
 /** One command in a resolved tree. */
 export interface ResolvedCommand {
@@ -455,8 +464,12 @@ export function resolveDirectory(
               // a `passthrough` beside routes is said by the caller, of the
               // object that declares it
               beside: {
-                commands: inside.routes.length > 0 || beside.commands,
+                declares: new Set([
+                  ...(beside.declares ?? []),
+                  ...(inside.routes.length ? (['commands'] as const) : []),
+                ]),
                 passthrough: inside.routes.length ? undefined : beside.passthrough,
+                refused: beside.refused,
               },
             }
           )
@@ -478,9 +491,10 @@ export function resolveDirectory(
  * One spelling does work built and is left alone: a string of an `index`
  * module's `commands`, alone or in a list, naming a module the walk already
  * found, which the runtime skips (SIG-1460). Only what is written literally is
- * judged an error, a `const` string of the same module included. A path the
- * module computes is not read, and is a warning (SIG-1515): it works built only
- * where it is absolute and the file is there.
+ * judged an error, what a `const` of the same module holds included, a string, a
+ * map or a list (SIG-1529). A path the module computes, and a `commands` or a
+ * spread into one that cannot be followed, is not read, and is a warning
+ * (SIG-1515): it works built only where it is absolute and the file is there.
  *
  * Asked of every module the runtime reads from a file. One a `load` imports is
  * not one: from source a path in it is read from the working directory, as in a
@@ -502,6 +516,13 @@ export function refuseRelativePaths(
   module: { readonly walked?: ReadonlySet<string>; readonly isPackage?: boolean } = {}
 ): void {
   const { walked, isPackage } = module;
+  const said = new Set<Expression>();
+  const say = (at: Expression, message: string, severity: Diagnostic['severity']) => {
+    if (!said.has(at)) {
+      said.add(at);
+      diagnostics.push({ ...locate(parsed, at.start), message, severity });
+    }
+  };
   const resolver = sealedResolver(parsed);
   const stringOf = (value: Expression) => {
     const node = unwrapShallow(value);
@@ -510,11 +531,7 @@ export function refuseRelativePaths(
   const refuse = (at: Expression, key: 'commands' | 'path') => {
     const path = stringOf(at);
     if (path === undefined && computesPath(parsed, at, key)) {
-      diagnostics.push({
-        ...locate(parsed, at.start),
-        message: `the "${escapeControls(name)}" command's ${walked ? 'index module' : 'module'} computes a path in "${key}", which the build cannot read; from source a relative one is relative to the module, and a built app has no file there, so the command works built only if the path is absolute and the file is where the app runs; declare the command with a "load" that imports its module to be sure`,
-        severity: 'warning',
-      });
+      computed(at, key);
     }
     if (path !== undefined && !isAbsolute(path)) {
       // a package is never walked, so only a `load` can stand in for its path
@@ -523,23 +540,150 @@ export function refuseRelativePaths(
         : walked
           ? ', or move the module into the directory so that it is walked'
           : ', or make the command a directory with this module as its index and the other module beside it, so that it is walked';
-      diagnostics.push({
-        ...locate(parsed, at.start),
-        message: `the "${escapeControls(name)}" command's ${walked ? 'index module' : 'module'} gives "${key}" the path "${escapeControls(path)}", which is relative to the module, so a built app has no file for it to name; declare the command there with a "load" that imports its module${move}, and remove the path`,
-        severity: 'error',
-      });
+      say(
+        at,
+        `the "${escapeControls(name)}" command's ${walked ? 'index module' : 'module'} gives "${key}" the path "${escapeControls(path)}", which is relative to the module, so a built app has no file for it to name; declare the command there with a "load" that imports its module${move}, and remove the path`,
+        'error'
+      );
     }
   };
 
+  // whether a value may be a map or a list, which can be given more than it was
+  // declared with
+  const mayHoldMore = (node: Expression): boolean => {
+    const bare = unwrapShallow(node);
+    if (bare.type === 'ConditionalExpression') {
+      return mayHoldMore(bare.consequent) || mayHoldMore(bare.alternate);
+    }
+    if (bare.type === 'LogicalExpression') {
+      return mayHoldMore(bare.left as Expression) || mayHoldMore(bare.right);
+    }
+    return (
+      bare.type === 'Identifier' ||
+      bare.type === 'ArrayExpression' ||
+      objectLiteral(bare) !== undefined
+    );
+  };
+
+  // the names a value that was said to be written to is another name for, each of
+  // which the same write may reach, so that it is said once and where it is used
+  const covered = new Set<string>();
+  const cover = (node: Expression): void => {
+    const bare = unwrapShallow(node);
+    if (bare.type === 'ConditionalExpression') {
+      cover(bare.consequent);
+      cover(bare.alternate);
+    } else if (bare.type === 'LogicalExpression') {
+      cover(bare.left as Expression);
+      cover(bare.right);
+    } else if (bare.type === 'Identifier' && !covered.has(bare.name)) {
+      covered.add(bare.name);
+      const init = constInit(parsed, bare.name);
+      if (init) {
+        cover(init);
+      }
+    }
+  };
+
+  // a value held in a `const` of the module is read as one written where it is
+  // used (SIG-1529). One the module may also write to may hold more than it was
+  // declared with, which is said
+  const held = (value: Expression, holds?: 'commands', seen = new Set<string>()): Expression => {
+    const node = unwrapShallow(value);
+    if (node.type !== 'Identifier' || seen.has(node.name)) {
+      return value;
+    }
+    const init = constInit(parsed, node.name);
+    const inner = init && unwrapShallow(init);
+    if (
+      !inner ||
+      (inner.type !== 'ArrayExpression' &&
+        inner.type !== 'Identifier' &&
+        inner.type !== 'ConditionalExpression' &&
+        inner.type !== 'LogicalExpression' &&
+        !objectLiteral(inner))
+    ) {
+      return value;
+    }
+    // a string cannot be written to, whatever it is handed to
+    if (holds && !covered.has(node.name) && mayHoldMore(inner) && mayWriteTo(parsed, node.name)) {
+      computed(node, 'commands');
+      cover(inner);
+    }
+    return held(init, holds, seen.add(node.name));
+  };
+  const computed = (at: Expression, key: 'commands' | 'path') => {
+    say(
+      at,
+      `the "${escapeControls(name)}" command's ${walked ? 'index module' : 'module'} computes a path in "${key}", which the build cannot read; from source a relative one is relative to the module, and a built app has no file there, so the command works built only if the path is absolute and the file is where the app runs; declare the command with a "load" that imports its module to be sure`,
+      'warning'
+    );
+  };
+
+  // the commands, maps and lists being read, so that one that holds itself ends
+  const open = new Set<object>();
   const command = (declared: ObjectExpression) => {
+    if (open.has(declared)) {
+      return;
+    }
+    open.add(declared);
     const path = lastPlain(declared, 'path', resolver);
     if (path) {
       refuse(path.value as Expression, 'path');
     }
     commands(declared, false);
+    open.delete(declared);
+  };
+  // hands each value a condition or a fallback may come to to `each`, and says
+  // whether `value` is one: `some` where it may also come to what is not handed
+  // over, the left of `&&`, and `every` where it may not
+  const branches = (
+    value: Expression,
+    each: (leaf: Expression) => void
+  ): 'every' | 'some' | undefined => {
+    const branching = (node: Expression) =>
+      node.type === 'ConditionalExpression' || node.type === 'LogicalExpression';
+    if (!branching(unwrapShallow(held(value, 'commands')))) {
+      return undefined;
+    }
+    let all = true;
+    // each condition once, since a `const` may name itself, and one that names
+    // another in both branches doubles at every level
+    const visited = new Set<Expression>();
+    const visit = (leaf: Expression): void => {
+      const node = unwrapShallow(held(leaf, 'commands'));
+      if (!branching(node)) {
+        each(leaf);
+      } else if (!visited.has(node)) {
+        visited.add(node);
+        if (node.type === 'ConditionalExpression') {
+          visit(node.consequent);
+          visit(node.alternate);
+        } else if (node.type === 'LogicalExpression') {
+          // the left of `&&` is what decides, and brings nothing, so it is not read
+          if (node.operator === '&&') {
+            all = false;
+            visit(node.right);
+            return;
+          }
+          visit(node.left as Expression);
+          // a literal object or list is never passed over by `||` or `??`
+          const left = unwrapShallow(held(node.left as Expression, 'commands'));
+          if (left.type !== 'ArrayExpression' && !objectLiteral(left)) {
+            visit(node.right);
+          }
+        }
+      }
+    };
+    visit(value);
+    return all ? 'every' : 'some';
   };
   const entry = (value: Expression, listed: boolean) => {
-    const declared = objectLiteral(value);
+    if (branches(value, (leaf) => entry(leaf, listed))) {
+      return;
+    }
+
+    const declared = objectLiteral(held(value, 'commands'));
     if (declared) {
       command(declared);
       return;
@@ -551,6 +695,88 @@ export function refuseRelativePaths(
     }
     refuse(value, 'commands');
   };
+  // what a spread or a whole `commands` brings, through a condition's branches:
+  // each value it can be is handed to `read`, and anything it cannot read is
+  // said. Says whether one of them is certain to be brought, whichever it is
+  const spread = (value: Expression, read: (literal: Expression) => boolean): boolean => {
+    let certain = true;
+    const picked = branches(value, (leaf) => {
+      certain = spread(leaf, read) && certain;
+    });
+    if (picked) {
+      return certain && picked === 'every';
+    }
+    const node = unwrapShallow(held(value, 'commands'));
+    if (isUndefined(node) || ['boolean', 'null'].includes(literalType(node) ?? '')) {
+      return false;
+    }
+    const known = read(node);
+    if (!known) {
+      computed(value, 'commands');
+    }
+    return known;
+  };
+  const list = (node: Extract<Expression, { type: 'ArrayExpression' }>, listed: boolean): void => {
+    if (open.has(node)) {
+      return;
+    }
+    open.add(node);
+    for (const element of node.elements) {
+      if (element?.type === 'SpreadElement') {
+        spread(element.argument, (literal) => {
+          if (literal.type !== 'ArrayExpression') {
+            return false;
+          }
+          list(literal, listed);
+          return true;
+        });
+      } else if (element) {
+        entry(element, listed);
+      }
+    }
+    open.delete(node);
+  };
+  // the values each key of a map may come to hold, a spread's among them. The
+  // last one that is certain to be there is the only one, while one a condition
+  // may or may not bring stands beside what it would replace. One every branch
+  // brings is certain, though which value it has is not
+  const members = (map: ObjectExpression): Map<string | object, Member> => {
+    const found = new Map<string | object, Member>();
+    if (open.has(map)) {
+      return found;
+    }
+    open.add(map);
+    const add = (key: string | object, values: Iterable<Expression>, certain: boolean) => {
+      const before = certain ? undefined : found.get(key);
+      found.set(key, {
+        certain: certain || (before?.certain ?? false),
+        values: new Set([...(before?.values ?? []), ...values]),
+      });
+    };
+    for (const member of flatten(map, resolver)) {
+      if (member.type !== 'SpreadElement') {
+        add(propertyKey(member) ?? member, [member.value as Expression], true);
+        continue;
+      }
+      const maps: Map<string | object, Member>[] = [];
+      const brought = spread(member.argument, (literal) => {
+        const inner = objectLiteral(literal);
+        if (inner) {
+          maps.push(members(inner));
+        }
+        return inner !== undefined;
+      });
+      for (const key of new Set(maps.flatMap((inner) => [...inner.keys()]))) {
+        add(
+          key,
+          maps.flatMap((inner) => [...(inner.get(key)?.values ?? [])]),
+          brought && maps.every((inner) => inner.get(key)?.certain)
+        );
+      }
+    }
+    open.delete(map);
+    return found;
+  };
   // `listed` is whether a string here is one the walk's own commands stand beside
   const commands = (declared: ObjectExpression, listed: boolean) => {
     const property = lastPlain(declared, 'commands', resolver);
@@ -558,30 +784,31 @@ export function refuseRelativePaths(
       return;
     }
 
-    const value = property.value as Expression;
-    const map = objectLiteral(value);
-    if (map) {
-      // the last spelling of a key is the one the object holds
-      const held = new Map(
-        flatten(map, resolver).flatMap((member) =>
-          member.type === 'SpreadElement'
-            ? []
-            : [[propertyKey(member) ?? member, member.value as Expression] as const]
-        )
-      );
-      held.delete('__proto__');
-      for (const member of held.values()) {
-        entry(member, false);
-      }
-    } else if (value.type === 'ArrayExpression') {
-      for (const element of value.elements) {
-        if (element && element.type !== 'SpreadElement') {
-          entry(element, listed);
+    // `false` is what `spread()` answers for a map or a list this cannot follow,
+    // which may hold any path
+    spread(property.value as Expression, (value) => {
+      const map = objectLiteral(value);
+      if (map) {
+        const found = members(map);
+        found.delete('__proto__');
+        for (const { values } of found.values()) {
+          for (const each of values) {
+            entry(each, false);
+          }
         }
+      } else if (value.type === 'ArrayExpression') {
+        list(value, listed);
+      } else if (
+        stringOf(value) !== undefined ||
+        literalType(value) !== undefined ||
+        computesPath(parsed, value, 'commands')
+      ) {
+        entry(value, listed);
+      } else {
+        return false;
       }
-    } else {
-      entry(value, listed);
-    }
+      return true;
+    });
   };
 
   commands(object, true);
@@ -711,24 +938,26 @@ export function declaresValue(
 
 /** What an object that names a module declares, which the module is merged over. */
 export interface Placeholder {
-  /** Whether there are subcommands beside the module's own. */
-  readonly commands?: boolean;
+  /** What it has that `passthrough` is refused beside, its subcommands among them. */
+  readonly declares?: ReadonlySet<(typeof PASSTHROUGH_CONFLICTS)[number]>;
   /** Its `passthrough`, which applies where the module declares none. */
   readonly passthrough?: boolean;
+  /** Where each key that is refused is recorded, for what else is said of it. */
+  readonly refused?: Set<string>;
 }
 
 /**
- * Refuses `passthrough` beside `commands` where one of them is a command
- * module's (SIG-1489, SIG-1516). Said as the runtime says it, since a built app
+ * Refuses `passthrough` beside `args`, `options`, `commands` or `format`
+ * where one of the two is a command module's (SIG-1489, SIG-1516, SIG-1530). Said as the runtime says it, since a built app
  * can only report it as a crash.
  *
  * The runtime merges the module over the object that names it: the module's
- * `passthrough` and `commands` win where they are not `undefined`, and the
- * object's apply where they are. So where the module passes through and the
- * object has `commands`, a `commands` of the module's that cannot be read
- * changes nothing: `undefined` leaves the object's, and anything else is
- * refused itself. A pair that is the object's own is the caller's to
- * report, since the runtime refuses it before any module is loaded.
+ * own keys win where they are not `undefined`, and the object's apply where
+ * they are. So where the module passes through and the object has one of these
+ * keys, one of the module's that cannot be read changes nothing: `undefined`
+ * leaves the object's, and anything else is refused itself. A pair that is the
+ * object's own is the caller's to report, since the runtime refuses it before
+ * any module is loaded.
  *
  * @param parsed - The module.
  * @param object - Its default-exported command.
@@ -755,20 +984,24 @@ export function refusePassthroughConflict(
     return;
   }
 
-  const commands = spellingIn(parsed, object, 'commands');
-  const spelled = commands.replaced ? undefined : commands.declared;
-  // a getter's value is whatever it returns, which may be `undefined`
-  const declared =
-    spelled?.kind === 'init' && declaresValue(parsed, spelled.value as Expression)
-      ? spelled
-      : undefined;
-  const at = own === true && (declared || beside.commands) ? passthrough.declared : declared;
-  if (at) {
-    diagnostics.push({
-      ...locate(parsed, at.start),
-      message: passthroughConflictMessage('commands', name),
-      severity: 'error',
-    });
+  for (const key of PASSTHROUGH_CONFLICTS) {
+    const spelling = spellingIn(parsed, object, key);
+    const spelled = spelling.replaced ? undefined : spelling.declared;
+    // a getter's value is whatever it returns, which may be `undefined`
+    const declared =
+      spelled?.kind === 'init' && declaresValue(parsed, spelled.value as Expression)
+        ? spelled
+        : undefined;
+    const at =
+      own === true && (declared || beside.declares?.has(key)) ? passthrough.declared : declared;
+    if (at) {
+      beside.refused?.add(key);
+      diagnostics.push({
+        ...locate(parsed, at.start),
+        message: passthroughConflictMessage(key, name),
+        severity: 'error',
+      });
+    }
   }
 }
 

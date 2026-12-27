@@ -48,7 +48,9 @@ export {
   hiddenTypeMessage,
   type ParsedName,
   parseName,
+  PASSTHROUGH_CONFLICTS,
   passthroughConflictMessage,
+  passthroughInlineMessage,
   passthroughTypeMessage,
 } from './declaration.js';
 import { diagnostic } from '../../util/diagnostic.js';
