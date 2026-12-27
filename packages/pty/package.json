@@ -1,6 +1,6 @@
 {
   "name": "@ttylabs/pty",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "description": "A pseudo-terminal for sigil's terminal element, under Node and Bun",
   "keywords": [],
   "homepage": "https://github.com/cb1kenobi/sigil",

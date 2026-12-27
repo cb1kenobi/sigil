@@ -1,6 +1,6 @@
 {
   "name": "@ttylabs/mcp",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "description": "A sigil app's commands as MCP tools, served over stdio",
   "keywords": [],
   "homepage": "https://github.com/cb1kenobi/sigil",

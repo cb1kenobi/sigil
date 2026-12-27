@@ -1,6 +1,6 @@
 {
   "name": "@ttylabs/config-xml",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "description": "An XML config store for sigil",
   "keywords": [],
   "homepage": "https://github.com/cb1kenobi/sigil",
