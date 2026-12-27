@@ -2348,6 +2348,10 @@ limit was GitHub's six hours.
   It is pinned by a write to a FIFO nobody reads, which is a `sh` that really does not
   exit and makes the call hang without the limit (a sabotage that removes the limit
   does not fail the test, it never returns, which is the point of the next bullet).
+  The shell runs `exec cat`, because the signal reaches only the process
+  `spawnSync()` started: macOS's `sh` forked for a bare `cat > "$1"`, so each run of
+  that test left the child blocked on the FIFO for ever, and 228 of them had collected
+  on one machine (SIG-1540). The test asks `ps` that nothing naming its FIFO is left.
   The other synchronous spawns in the suite are left as they were: about 160 call
   sites, nearly all of them over a child that exits, and `copyExecutable()` still waits
   for a copy with no limit unless a caller gives one (SIG-1149). Bounding each is

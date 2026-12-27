@@ -128,6 +128,19 @@ describe('writeExecutable()', () => {
       new RegExp(`Could not write .*fifo: sh did not finish in 300 ms`)
     );
     expect(Date.now() - began).toBeLessThan(10_000);
+
+    // killing a `sh` that had forked left its child blocked on the pipe for ever, one
+    // more on every run of this test (SIG-1540)
+    const listed = spawnSync('ps', ['-A', '-ww', '-o', 'pid=,args='], { encoding: 'utf-8' });
+    expect(listed.status).toBe(0);
+    expect(listed.stdout).toContain('ps -A -ww');
+    const left = listed.stdout.split('\n').filter((line) => line.includes(fifo));
+
+    for (const line of left) {
+      process.kill(Number.parseInt(line, 10), 'SIGKILL');
+    }
+
+    expect(left).toEqual([]);
   });
 
   it('should say which file it could not write when the stub outlasts the shell', () => {

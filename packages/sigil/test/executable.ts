@@ -30,7 +30,7 @@ const WRITE_TIMEOUT = 20_000;
  * the name, and a rename keeps the inode. Nor can the tests coordinate their
  * forks with one another, since the forks are in code under test and in other
  * files. What does work is never having the descriptor here at all: the bytes
- * go through `/bin/sh -c 'cat > "$1"'`, so the only process that opens the file
+ * go through `/bin/sh -c 'exec cat > "$1"'`, so the only process that opens the file
  * for writing is that child's, and it has exited -- and with it every writer
  * the file will ever have -- before this returns. The mode is applied
  * afterwards with `chmod`, which opens nothing, and is exact rather than
@@ -62,7 +62,10 @@ export function writeExecutable(
     return;
   }
 
-  const wrote = spawnSync('/bin/sh', ['-c', 'cat > "$1"', 'sh', path], {
+  // `exec`, so that the process opening the file is the one the timeout kills. Without it macOS's
+  // `sh` forks and the child opens the file: `SIGKILL` ends the `sh` alone, and the child stays
+  // blocked in `open()` for ever (SIG-1540)
+  const wrote = spawnSync('/bin/sh', ['-c', 'exec cat > "$1"', 'sh', path], {
     encoding: 'utf-8',
     input: contents,
     killSignal: 'SIGKILL',

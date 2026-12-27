@@ -12096,7 +12096,7 @@ executable a test in this package writes for something to run -- a fake `bun`, a
   inode. Nor can the forks be coordinated: they are in code under test and in
   other test files. Retrying on `ETXTBSY` would have to go where the exec is,
   which is `bunVersion()` and `compileWithBun()` -- shipped code, retrying for
-  the sake of a test runner. So the bytes go through `/bin/sh -c 'cat > "$1"'`
+  the sake of a test runner. So the bytes go through `/bin/sh -c 'exec cat > "$1"'`
   and the mode is set with `chmod`, which opens nothing. This process never
   holds a writer, and the child that did has exited before the call returns.
   Every POSIX platform takes that path, so a local run on a Mac exercises what
