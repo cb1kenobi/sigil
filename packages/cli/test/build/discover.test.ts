@@ -46,7 +46,7 @@ async function withSchema<T>(
 }
 
 describe('a spread after a command the build could not read said nothing of replacing it (SIG-1491)', () => {
-  it('should say the spread may replace what is declared before it', async () => {
+  it('should fail each spread that may carry commands it cannot read', async () => {
     const source = [
       "const more = () => ({ build: './commands/a.js' });",
       'export default {',
@@ -58,25 +58,22 @@ describe('a spread after a command the build could not read said nothing of repl
 
     await withSchema(source, (dir) => {
       const { diagnostics } = readAppCommands(discoverApp(dir));
-      const unseen = '"commands" spreads another object, which may carry commands this cannot see';
+      const unseen =
+        '"commands" spreads another object the build cannot read, so a built app would not have it';
       expect(diagnostics.map((d) => [d.severity, d.message])).toStrictEqual([
-        ['warning', unseen],
-        [
-          'warning',
-          `${unseen}, and may replace what is declared before it ("build"), so the built app can run something different from the source`,
-        ],
+        ['error', unseen],
+        ['error', unseen],
       ]);
     });
   });
 
+  // what a spread declares is in the app, so what fails it fails the build (SIG-1535)
   it.each([
-    ['a spread carries', '...{ late: { path: name() } }'],
-    ['a computed key declares', "['late']: { path: name() }"],
-    ['a computed key gives a computed value', "['late']: name()"],
-    ['a spread gives a computed value', '...{ late: name() }'],
-    ['a spread of a missing module carries', "...{ late: './commands/gone.js' }"],
-    ['a spread of a module that does not parse carries', "...{ late: './commands/a.js' }"],
-  ])('should leave out, without failing the build, a command %s', async (what, entry) => {
+    ['carries', '...{ late: { path: name() } }'],
+    ['gives a computed value', '...{ late: name() }'],
+    ['of a missing module carries', "...{ late: './commands/gone.js' }"],
+    ['of a module that does not parse carries', "...{ late: './commands/a.js' }"],
+  ])('should fail a command a spread %s', async (what, entry) => {
     const source = [
       "const name = () => './commands/a.js';",
       `export default { baseDir: import.meta.dirname, commands: { ${entry} } };`,
@@ -87,15 +84,32 @@ describe('a spread after a command the build could not read said nothing of repl
     await withSchema(
       source,
       (dir) => {
-        const { commands, diagnostics } = readAppCommands(discoverApp(dir));
-        expect(commands).toMatchObject({ commands: [] });
-        expect(diagnostics.map((d) => d.severity)).not.toContain('error');
-        expect(diagnostics.at(-1)?.message).toBe(
-          'the "late" command cannot be read, so the built app leaves it out altogether'
-        );
+        const { diagnostics } = readAppCommands(discoverApp(dir));
+        expect(diagnostics.map((d) => d.severity)).toContain('error');
+        expect(diagnostics.map((d) => d.message).join()).not.toContain('leaves it out');
       },
       module
     );
+  });
+
+  it.each([
+    ['a computed key declares', "['late']: { path: name() }"],
+    ['a computed key gives a computed value', "['late']: name()"],
+  ])('should leave out, without failing the build, a command %s', async (_what, entry) => {
+    const source = [
+      "const name = () => './commands/a.js';",
+      `export default { baseDir: import.meta.dirname, commands: { ${entry} } };`,
+      '',
+    ].join('\n');
+
+    await withSchema(source, (dir) => {
+      const { commands, diagnostics } = readAppCommands(discoverApp(dir));
+      expect(commands).toMatchObject({ commands: [] });
+      expect(diagnostics.map((d) => d.severity)).not.toContain('error');
+      expect(diagnostics.at(-1)?.message).toBe(
+        'the "late" command cannot be read, so the built app leaves it out altogether'
+      );
+    });
   });
 
   it.each(['7', '7n', '[7]'])(
@@ -132,7 +146,7 @@ describe('a spread after a command the build could not read said nothing of repl
       const { commands, diagnostics } = readAppCommands(discoverApp(dir));
       expect(commands).toMatchObject({ commands: [] });
       expect(diagnostics.map((d) => d.message)).toStrictEqual([
-        '"commands" spreads another object, which may carry commands this cannot see',
+        '"commands" spreads "more", which holds commands and is spread more than once, so the build does not read it and a built app would not have them; spread it once, or write the commands in each place',
       ]);
     });
   });
@@ -1733,9 +1747,9 @@ export default {
           const list = commands?.kind === 'inline' ? commands.commands : [];
 
           expect(diagnostics.map((d) => d.message)).toEqual([
-            'the "x" command declares "commands" in the schema, which `sigil build` does not carry into a built app (SIG-320); it applies when the app runs from source and not after a build, so write it as an object literal of commands, which is the one form the build reads',
+            'the "x" command\'s "commands" is not a list or an object literal, so the build cannot read it and a built app would not have its subcommands; write it as one, or make the command a directory',
           ]);
-          expect(diagnostics[0]!.severity).toBe('warning');
+          expect(diagnostics[0]!.severity).toBe('error');
           expect(at(list, 'x').commands).toEqual([]);
         });
       }
@@ -1815,14 +1829,16 @@ export default {
         expect(unbaked(diagnostics).sort()).toEqual(['options', 'run']);
       });
 
-      it('should report commands written to the const, which the build never reads from a write', async () => {
+      it('should fail on commands written to the const, which the build never reads from a write', async () => {
         const diagnostics = await read(
           placeholder(
             `const shared = { hidden: true };\nshared.commands = { sub: './commands/a.js' };`
           )
         );
 
-        expect(unbaked(diagnostics)).toEqual(['commands']);
+        expect(diagnostics.filter((d) => d.severity === 'error').map((d) => d.message)).toEqual([
+          'the "x" command takes "commands" from a spread the build cannot read, so a built app would not have its subcommands; write "commands" in the command, after the spread',
+        ]);
       });
 
       it('should say nothing more for a computed write, which may be any key, than for any spread it cannot read', async () => {
@@ -1883,8 +1899,6 @@ export default {
       const messages = diagnostics.map((d) => d.message);
       expect(messages.find((m) => m.includes('"run"'))).toContain("command's module");
       expect(messages.find((m) => m.includes('"options"'))).toContain("command's module");
-      expect(messages.find((m) => m.includes('"commands"'))).not.toContain('module');
-      expect(messages.find((m) => m.includes('"commands"'))).toContain('object literal');
 
       // `quiet` declares only what is baked, and `remove` has a `load` of its
       // own that is not mentioned either
@@ -1896,7 +1910,6 @@ export default {
         'remove.hooks',
         'remove.options',
         'tagged.tag',
-        'nested.commands',
         // a nested placeholder is read like any other
         'drop.run',
       ]);
@@ -2909,13 +2922,14 @@ export default { baseDir: import.meta.dirname, commands: { stale: './commands/a.
       });
     });
 
-    it('read what a base spread inside a placeholder holds as a base, and warned of the commands it cannot read', async () => {
+    it('read what a base spread inside a placeholder holds as a base, and refused the commands it cannot read', async () => {
       // SIG-725, SIG-728. A schema module holding a `const` with `commands` in it
       // could not be built, so the refusal was asserted on the guard and not through
       // a read: the const is a part of the schema that spreads it, and what it
       // carries -- a shared `commands` -- is not a thing the build reads. It was
       // refused for a `name`, a `path` and a `load` it does not hold until SIG-731,
-      // and is a warning about the commands alone now
+      // and was a warning about the commands alone until SIG-1536: the source shows
+      // them, and the built app lacked them
       const source = `const base = { commands: { sub: './commands/a.js' } };
 export default {
   baseDir: import.meta.dirname,
@@ -2931,17 +2945,37 @@ export default {
         expect(list.map((each) => each.name)).toEqual(['x']);
         // the const holds no `name`, `path` or `load`, so nothing about the command
         // is unknown but what it carries beside them (SIG-731): it is read, and the
-        // `commands` the build cannot see are warned about, as for any spread
-        expect(errors).toEqual([]);
-        expect(at(list, 'x').module?.split(/[\\/]/).at(-1)).toBe('a.js');
-        expect(diagnostics.map((d) => d.message)).toEqual([
-          expect.stringContaining(
-            'the "x" command spreads another object, which may carry a "commands" this cannot see'
-          ),
+        // `commands` are the one error
+        expect(errors).toEqual([
+          'the "x" command takes "commands" from a spread the build cannot read, so a built app would not have its subcommands; write "commands" in the command, after the spread',
         ]);
+        expect(diagnostics).toHaveLength(1);
+        expect(at(list, 'x').module?.split(/[\\/]/).at(-1)).toBe('a.js');
         expect(at(list, 'x').commands).toEqual([]);
       });
     });
+
+    it.each([
+      // [what the spreads are, how the command spreads them, whether it fails]
+      ['cleared by a later spread', '...withSubs, ...noSubs', false],
+      ['cleared before the spread that brings them', '...noSubs, ...withSubs', true],
+    ])(
+      'should read a held commands of undefined as the last word on it: %s (SIG-1535)',
+      async (_what, spreads, fails) => {
+        // the `alias` is an array, which is what has the build give up on the const
+        const source = `const withSubs = { commands: ['./commands/a.js'] };
+const noSubs = { commands: undefined, alias: ['n'] };
+export default {
+  baseDir: import.meta.dirname,
+  commands: { x: { ${spreads}, path: './commands/a.js' } },
+};\n`;
+
+        await withSchema(source, (dir) => {
+          const { diagnostics } = readAppCommands(discoverApp(dir));
+          expect(diagnostics.filter((d) => d.severity === 'error')).toHaveLength(fails ? 1 : 0);
+        });
+      }
+    );
 
     it.each([
       // [what is wrong with it, the const]
