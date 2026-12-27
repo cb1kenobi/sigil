@@ -37,7 +37,9 @@ import {
   type Lacks,
   type Property,
 } from './literals.ts';
+import { mayWriteTo } from './main-settings.ts';
 import { type ParsedModule } from './parse-module.ts';
+import { RUNTIME } from './runtime.ts';
 import { exportedLiterals } from './schema-module.ts';
 import { walk } from './walk.ts';
 import type {
@@ -508,21 +510,37 @@ function lacksKey(parsed: ParsedModule, name: string, key: string): boolean {
  * spell the key and cannot be seen to carry it, which leaves `base` the only
  * schema there is.
  *
+ * Nor is anything a `commands` map or list holds, however it gets there: that is a
+ * command, or a map of them (`commandParts()`, SIG-1537).
+ *
  * One rule for the two readers that ask, since two answers to "which object is
  * the schema" is the defect this is for.
  *
  * @param parsed - The module.
  * @param key - The property to look for.
+ * @param run - The literal behind the export the app runs, where it can be told.
+ * @param settled - Whether that is what the export holds, so that an accessor of
+ * `key` on it is the schema's.
  * @returns The schemas, in source order.
  */
-export function schemasWith(parsed: ParsedModule, key: string): ObjectExpression[] {
+export function schemasWith(
+  parsed: ParsedModule,
+  key: string,
+  run?: ObjectExpression,
+  settled = false
+): ObjectExpression[] {
   const resolve = sealedResolver(parsed);
   const exported = exportedParts(parsed, key, resolve);
+  if (run && settled) {
+    exported.add(run);
+  }
+  const held = commandParts(parsed, run);
   const found = outermostWhere(
     parsed.program,
     (object) =>
-      lastPlain(object, key, resolve) !== undefined ||
-      (exported.has(object) && spellsAccessor(object, key))
+      !held.has(object) &&
+      (lastPlain(object, key, resolve) !== undefined ||
+        (exported.has(object) && spellsAccessor(object, key)))
   );
 
   return found.filter((object) => {
@@ -550,26 +568,688 @@ export function schemasWith(parsed: ParsedModule, key: string): ObjectExpression
 }
 
 /**
- * The schema `schemasWith()` finds when it finds exactly one, and none when it
- * finds more (SIG-737).
+ * The object literals of a module that are part of a `commands` map or list: the
+ * map or list itself and every entry in it, at any depth, whether it is written in
+ * the schema or held by a `const` that is spread or named there (SIG-1537). None
+ * of them is a schema, however many `commands` of its own an entry has.
  *
- * Two literals that each declare `key` are two answers to "which object does the
- * app run", and the module cannot say which without being run. Reading the first
- * by source order is choosing by accident, so neither reader reads either: the
- * command tree warns and asks for `--commands`, and the catalog check warns and
- * checks nothing. One rule for the two readers, since `readAppCommands()` had it
- * and `readAppCatalogs()` took `schemas[0]`.
+ * A literal the module exports, or hands `main()`, is never one, and nor is the
+ * one behind the export the app runs: it is the schema.
+ *
+ * @param parsed - The module.
+ * @param run - The literal behind the export the app runs, where it can be told.
+ * @returns The literals.
+ */
+function commandParts(parsed: ParsedModule, run?: ObjectExpression): Set<ObjectExpression> {
+  const held = new Set<ObjectExpression>();
+  const names = new Set<string>();
+  const pending: Expression[] = [];
+
+  walk(parsed.program, (node) => {
+    if (node.type === 'ObjectExpression') {
+      for (const member of node.properties) {
+        if (member.type === 'Property' && propertyKey(member) === 'commands') {
+          pending.push(member.value as Expression);
+        }
+      }
+    }
+    return true;
+  });
+
+  const exported = new Set(exportedLiterals(parsed));
+  if (run) {
+    exported.add(run);
+  }
+  // what a call in the default export is handed may be what the app runs,
+  // though nothing says which argument is
+  const value = exportedAs(parsed, 'default');
+  const call = value && unwrapShallow(value);
+  for (const argument of call?.type === 'CallExpression' ? call.arguments : []) {
+    if (argument.type === 'Identifier') {
+      names.add(argument.name);
+    }
+  }
+
+  for (const node of pending) {
+    const value = unwrapShallow(node);
+    if (value.type === 'Identifier') {
+      // each name once, which is what stops consts that name each other
+      if (!names.has(value.name)) {
+        names.add(value.name);
+        const init = constInit(parsed, value.name);
+        // the map it is named in is not another use of it, whatever that is handed to
+        if (init && !mayWriteTo(parsed, value.name, undefined, false)) {
+          pending.push(init);
+        }
+      }
+      continue;
+    }
+
+    if (value.type === 'ArrayExpression') {
+      for (const element of value.elements) {
+        if (element) {
+          pending.push(element.type === 'SpreadElement' ? element.argument : element);
+        }
+      }
+      continue;
+    }
+
+    const object = literalOf(node, true);
+    if (object && !exported.has(object) && !held.has(object)) {
+      held.add(object);
+      // a map's entries. A command's own keys are walked too and lead nowhere a
+      // schema could be that its `commands` above did not
+      for (const member of object.properties) {
+        pending.push(
+          member.type === 'SpreadElement' ? member.argument : (member.value as Expression)
+        );
+      }
+    }
+  }
+
+  return held;
+}
+
+/**
+ * The commands and command maps of a module that spell `key`, which are no schema
+ * but are in the bundle all the same.
  *
  * @param parsed - The module.
  * @param key - The property to look for.
+ * @returns The literals.
+ */
+export function commandsWith(parsed: ParsedModule, key: string): ObjectExpression[] {
+  const resolve = sealedResolver(parsed);
+  return [...commandParts(parsed)].filter((object) => lastPlain(object, key, resolve));
+}
+
+/**
+ * What the module-scope declaration of `name` is initialized with, where it is
+ * the only binding of that name: a parameter or a local of the same name may be
+ * what a map names, and there is no scope tree here to say.
+ */
+function initOf(parsed: ParsedModule, name: string): Expression | undefined {
+  if (bindingSites(parsed).get(name) !== 1) {
+    return undefined;
+  }
+
+  for (const node of parsed.program.body) {
+    const declaration = node.type === 'ExportNamedDeclaration' ? node.declaration : node;
+    if (declaration?.type === 'VariableDeclaration') {
+      for (const declarator of declaration.declarations) {
+        if (declarator.id.type === 'Identifier' && declarator.id.name === name) {
+          return declarator.init ?? undefined;
+        }
+      }
+    }
+  }
+}
+
+/**
+ * The schema of a module: the one `schemasWith()` finds when it finds exactly
+ * one, and where it finds more, the one the app runs when that can be told
+ * (SIG-737, SIG-1537). Otherwise none.
+ *
+ * Where `findSchema()` followed a named export here, the app runs the literal
+ * behind that export and no other. Otherwise it is the one among
+ * `exportedLiterals()` when that is exactly one, and, in a module with a default
+ * export, only when it is the default: two exported literals are not chosen
+ * between.
+ *
+ * Two literals that each declare `key` with nothing to choose between them are
+ * two answers to "which object does the app run", and reading the first by source
+ * order is choosing by accident, so no reader reads either. One rule for the
+ * readers that ask, since `readAppCommands()` had it and `readAppCatalogs()`
+ * took `schemas[0]`.
+ *
+ * @param parsed - The module.
+ * @param key - The property to look for.
+ * @param followed - What `findSchema()` answered, where this is the module it
+ * sent the reader to.
  * @returns The schema, where there is one, and every candidate, in source order.
+ * Literals left out because the app's own visibly declares no `key` are in
+ * `ignored`: the module still holds what they name.
  */
 export function soleSchemaWith(
   parsed: ParsedModule,
-  key: string
-): { schema: ObjectExpression | undefined; schemas: ObjectExpression[] } {
-  const schemas = schemasWith(parsed, key);
-  return { schema: schemas.length === 1 ? schemas[0] : undefined, schemas };
+  key: string,
+  followed: { readonly ambiguous?: true; readonly export?: string } = {}
+): {
+  schema: ObjectExpression | undefined;
+  schemas: ObjectExpression[];
+  ignored?: ObjectExpression[];
+  undecided?: true;
+  unsettled?: true;
+} {
+  // the export followed here, where one was, or the default export the built app
+  // would read
+  const name =
+    followed.export ?? (exportedAs(parsed, 'default') === undefined ? undefined : 'default');
+  const { literal, opaque, settled } =
+    followed.ambiguous || name === undefined
+      ? { literal: undefined, opaque: false, settled: false }
+      : exportedLiteral(parsed, name);
+
+  const schemas = schemasWith(parsed, key, literal, settled);
+  const [only] = schemas;
+  if (schemas.length < 2) {
+    // one literal is left because another that declares `key` was counted as a
+    // command. Where the export is not known to be the one left, that other may
+    // be what the app runs. A command map, a command without `key` and one
+    // written inside the literal left are none
+    const dropped =
+      only && only !== literal
+        ? [...commandParts(parsed, literal)].filter(
+            (object) =>
+              (object.start < only.start || object.end > only.end) &&
+              (lastPlain(object, key, sealedResolver(parsed)) !== undefined ||
+                spellsAccessor(object, key))
+          )
+        : [];
+    if (dropped.length && !leadsOnlyTo(parsed, appValues(parsed, name), only!, new Set(dropped))) {
+      return { schema: undefined, schemas, undecided: true };
+    }
+    return { schema: only, schemas };
+  }
+
+  // an export that another object may have been put behind chooses nothing
+  if (followed.ambiguous) {
+    return { schema: undefined, schemas };
+  }
+  if (literal && !settled) {
+    return { schema: undefined, schemas, unsettled: true };
+  }
+
+  // the app's own literal is known and visibly declares none, so the others are
+  // not its schema, however many there are
+  if (literal && !opaque && !schemas.includes(literal) && declaresNone(parsed, literal, key)) {
+    return { schema: undefined, schemas: [], ignored: schemas };
+  }
+
+  let run: ObjectExpression[];
+  if (name !== undefined && name !== 'default') {
+    run = schemas.filter((schema) => schema === literal);
+  } else {
+    run = schemas.filter(
+      (schema) => schema === literal || exportedLiterals(parsed).includes(schema)
+    );
+    // another literal exported beside an export nothing can read is not the app's
+    if (name === 'default' && run[0] !== literal) {
+      run = [];
+    }
+    if (name === undefined && run[0] && mayBeReplaced(parsed, run[0])) {
+      return { schema: undefined, schemas, unsettled: true };
+    }
+  }
+  return { schema: run.length === 1 ? run[0] : undefined, schemas };
+}
+
+/**
+ * What the app runs: the export under a name, or, where the module has none, what
+ * it hands `main()`.
+ */
+function appValues(parsed: ParsedModule, name: string | undefined): Node[] {
+  if (name !== undefined) {
+    // a function, a class or a binding with no initializer has no value to follow
+    const value = exportedAs(parsed, name);
+    return value ? [value] : [];
+  }
+
+  const mains = importBindings(parsed, RUNTIME, 'main');
+  const values: Node[] = [];
+  walk(parsed.program, (node) => {
+    if (node.type === 'CallExpression' && calleeName(node.callee, mains) !== undefined) {
+      const [first] = node.arguments;
+      if (first) {
+        const bare = unwrapShallow(first as Expression);
+        const schema =
+          bare.type === 'ObjectExpression'
+            ? bare.properties.find(
+                (member) => member.type === 'Property' && propertyKey(member) === 'schema'
+              )
+            : undefined;
+        values.push(schema?.type === 'Property' ? schema.value : first);
+      }
+    }
+    return true;
+  });
+  return values;
+}
+
+/**
+ * Whether what the app runs leads to one literal and to none of those
+ * counted as commands: through names, the arguments of calls, what a function
+ * returns and what an object spreads. A property of an object is not followed,
+ * since what an object holds is not what it is.
+ */
+function leadsOnlyTo(
+  parsed: ParsedModule,
+  roots: readonly Node[],
+  target: ObjectExpression,
+  others: ReadonlySet<ObjectExpression>
+): boolean {
+  // what each name is bound to: a declaration or an assignment anywhere
+  const bound = new Map<string, Node[]>();
+  const bind = (id: Node | null | undefined, value: Node | null | undefined): void => {
+    if (id?.type === 'Identifier' && value) {
+      bound.set(id.name, [...(bound.get(id.name) ?? []), value]);
+    }
+  };
+  walk(parsed.program, (node) => {
+    if (node.type === 'VariableDeclarator') {
+      bind(node.id, node.init);
+    } else if (node.type === 'AssignmentExpression') {
+      bind(node.left, node.right);
+    } else if (node.type === 'FunctionDeclaration') {
+      bind(node.id, node);
+    }
+    return true;
+  });
+
+  const seen = new Set<Node>();
+  const pending: Node[] = [...roots];
+  let found = false;
+  while (pending.length) {
+    const node = pending.pop()!;
+    if (seen.has(node)) {
+      continue;
+    }
+    seen.add(node);
+    if (node === target) {
+      found = true;
+    } else if (node.type === 'ObjectExpression' && others.has(node)) {
+      return false;
+    }
+
+    switch (node.type) {
+      case 'Identifier':
+        pending.push(...(bound.get(node.name) ?? []));
+        break;
+      case 'ObjectExpression':
+        for (const member of node.properties) {
+          if (member.type === 'SpreadElement') {
+            pending.push(member.argument);
+          }
+        }
+        break;
+      case 'ArrayExpression':
+        for (const element of node.elements) {
+          if (element) {
+            pending.push(element);
+          }
+        }
+        break;
+      case 'CallExpression':
+      case 'NewExpression':
+        pending.push(node.callee, ...node.arguments);
+        break;
+      case 'ArrowFunctionExpression':
+      case 'FunctionExpression':
+      case 'FunctionDeclaration':
+        if (node.body && node.body.type !== 'BlockStatement') {
+          pending.push(node.body);
+        } else if (node.body) {
+          walk(node.body, (inside) => {
+            if (inside.type === 'ReturnStatement' && inside.argument) {
+              pending.push(inside.argument);
+            }
+            return !/Function/.test(inside.type);
+          });
+        }
+        break;
+      case 'ConditionalExpression':
+        pending.push(node.consequent, node.alternate);
+        break;
+      case 'LogicalExpression':
+        pending.push(node.left, node.right);
+        break;
+      case 'SequenceExpression':
+        pending.push(node.expressions.at(-1)!);
+        break;
+      case 'AssignmentExpression':
+        pending.push(node.right);
+        break;
+      case 'MemberExpression':
+        pending.push(node.object);
+        break;
+      case 'SpreadElement':
+      case 'AwaitExpression':
+        pending.push(node.argument);
+        break;
+      case 'ParenthesizedExpression':
+      case 'ChainExpression':
+      case 'TSAsExpression':
+      case 'TSSatisfiesExpression':
+      case 'TSNonNullExpression':
+      case 'TSTypeAssertion':
+      case 'TSInstantiationExpression':
+        pending.push(node.expression);
+        break;
+    }
+  }
+
+  return found;
+}
+
+/**
+ * What a module exports under a name: the expression of `export default`, the
+ * value of `export const name`, or the local a specifier exports as it.
+ */
+function exportedAs(parsed: ParsedModule, name: string): Expression | undefined {
+  for (const node of parsed.program.body) {
+    if (name === 'default' && node.type === 'ExportDefaultDeclaration') {
+      return node.declaration as Expression;
+    }
+    if (node.type !== 'ExportNamedDeclaration') {
+      continue;
+    }
+    if (node.declaration?.type === 'VariableDeclaration') {
+      const found = node.declaration.declarations.find(
+        (each) => each.id.type === 'Identifier' && each.id.name === name
+      );
+      if (found?.init) {
+        return found.init;
+      }
+    }
+    const specifier = node.source
+      ? undefined
+      : node.specifiers.find(
+          (each) =>
+            ((each.exported as { name?: string }).name ??
+              (each.exported as { value?: string }).value) === name
+        );
+    if (specifier) {
+      return specifier.local as unknown as Expression;
+    }
+  }
+}
+
+/** Whether nothing in a literal, spread or computed, may carry `key`. */
+function declaresNone(parsed: ParsedModule, literal: ObjectExpression, key: string): boolean {
+  const lacks = lacksResolver(parsed);
+  return !flatten(literal, sealedResolver(parsed)).some((member) => mayCarry(member, key, lacks));
+}
+
+/**
+ * The object literal behind an export, through names that name one another and
+ * one-argument calls over them.
+ *
+ * It is `settled` where every name on the way is a `const` that is only read
+ * (`onlyRead()`), so the literal is what the module exports. Where it is not, the
+ * literal is only the one the names were first given.
+ */
+function exportedLiteral(
+  parsed: ParsedModule,
+  name: string
+): { literal: ObjectExpression | undefined; opaque: boolean; settled: boolean } {
+  const names = new Set<string>();
+  // whether a call that may make another object stands between
+  const identity = importBindings(parsed, RUNTIME, 'command');
+  let opaque = false;
+  // the arguments of the one-argument calls on the way
+  const handed = new Set<unknown>();
+  // `export let app = {…}` answers with the literal, and is a binding all the same
+  for (const node of parsed.program.body) {
+    if (
+      node.type === 'ExportNamedDeclaration' &&
+      node.declaration?.type === 'VariableDeclaration' &&
+      node.declaration.declarations.some(
+        (each) => each.id.type === 'Identifier' && each.id.name === name
+      )
+    ) {
+      names.add(name);
+    }
+  }
+
+  let value = exportedAs(parsed, name);
+  let literal: ObjectExpression | undefined;
+  while (value) {
+    literal = literalOf(value, true);
+
+    // every one-argument call `literalOf()` looks through
+    for (let called = unwrapShallow(value); called.type === 'CallExpression';) {
+      if (called.arguments.length !== 1) {
+        break;
+      }
+      opaque ||= calleeName(called.callee, identity) === undefined;
+      called = unwrapShallow(called.arguments[0] as Expression);
+    }
+
+    let inner = unwrapShallow(value);
+    if (inner.type === 'CallExpression' && inner.arguments.length === 1) {
+      inner = unwrapShallow(inner.arguments[0] as Expression);
+      handed.add(inner);
+    }
+    if (literal || inner.type !== 'Identifier' || names.has(inner.name)) {
+      break;
+    }
+    names.add(inner.name);
+    value = initOf(parsed, inner.name);
+  }
+
+  const settled = [...names].every((each) => onlyRead(parsed, each, handed));
+  return { literal, opaque, settled };
+}
+
+/**
+ * Whether a literal is held by a name that is not only read.
+ */
+function mayBeReplaced(parsed: ParsedModule, literal: ObjectExpression): boolean {
+  return parsed.program.body.some((node) => {
+    const declaration = node.type === 'ExportNamedDeclaration' ? node.declaration : node;
+    return (
+      declaration?.type === 'VariableDeclaration' &&
+      declaration.declarations.some(
+        (each) =>
+          each.id.type === 'Identifier' &&
+          each.init &&
+          literalOf(each.init as Expression, true) === literal &&
+          !onlyRead(parsed, each.id.name, new Set())
+      )
+    );
+  });
+}
+
+/** Allows what a `commands` map or list names as an entry of it, at any depth. */
+function entries(value: Expression, allow: (value: Node) => void, allowed: Set<unknown>): void {
+  const bare = unwrapShallow(value);
+  if (bare.type === 'ArrayExpression') {
+    for (const element of bare.elements) {
+      if (element && element.type !== 'SpreadElement') {
+        entries(element as Expression, allow, allowed);
+      }
+    }
+  } else if (bare.type === 'ObjectExpression') {
+    for (const property of bare.properties) {
+      if (property.type === 'Property') {
+        if (property.shorthand) {
+          allowed.add(property.key);
+        }
+        entries(property.value as Expression, allow, allowed);
+      }
+    }
+  } else {
+    allow(bare);
+  }
+}
+
+/**
+ * The `Object` functions that neither write what they are handed nor give out
+ * what it holds, which `entries()` and `values()` do.
+ */
+const OBJECT_READERS = /^(freeze|hasOwn|keys)$/;
+
+/** The keys under which a schema holds what the build reads out of it. */
+const CARRIED: ReadonlySet<string> = new Set(['commands', 'features', 'locales']);
+
+/**
+ * Whether a name is a `const` that every occurrence of only reads, so that what
+ * it was declared as is what it holds (SIG-1537).
+ *
+ * `onlySpread()` with the reads a schema is ordinarily put to as well: exporting
+ * it, naming it an entry of a `commands` map or list, handing it to `main()`, `console`, `JSON.stringify()` or a reader of
+ * `Object`, comparing it, taking a member or a destructured key that is not one
+ * the build reads, and giving it another `const` name, which is held to the same.
+ * Any other occurrence may write to it.
+ *
+ * @param parsed - The module.
+ * @param name - The binding.
+ * @param handed - Occurrences the caller follows itself.
+ * @param seen - The names already asked about, which other names lead back to.
+ * @returns Whether it is.
+ */
+function onlyRead(
+  parsed: ParsedModule,
+  name: string,
+  handed: ReadonlySet<unknown>,
+  seen = new Set<string>()
+): boolean {
+  if (seen.has(name)) {
+    return true;
+  }
+  seen.add(name);
+
+  const declarator = constDeclarator(parsed, name);
+  if (!declarator) {
+    return false;
+  }
+
+  const mains = importBindings(parsed, RUNTIME, 'main');
+  const aliases: string[] = [];
+  const unread = new Set<unknown>();
+
+  const only = onlySpread(parsed, name, declarator, undefined, undefined, (node, allowed) => {
+    const allow = (value: Node | null | undefined): void => {
+      const bare = value ? unwrapShallow(value as Expression) : undefined;
+      if (bare?.type === 'Identifier' && bare.name === name) {
+        allowed.add(bare);
+      }
+    };
+    for (const each of handed) {
+      allowed.add(each);
+    }
+
+    switch (node.type) {
+      case 'ExportDefaultDeclaration':
+        allow(node.declaration as Expression);
+        break;
+      case 'ExportNamedDeclaration':
+        if (!node.source) {
+          for (const specifier of node.specifiers) {
+            allowed.add(specifier.local);
+            allowed.add(specifier.exported);
+          }
+        }
+        break;
+      case 'TSTypeQuery':
+        allowed.add(node.exprName);
+        break;
+      case 'UnaryExpression':
+        if (node.operator === 'delete') {
+          unread.add(node.argument);
+        } else {
+          allow(node.argument);
+        }
+        break;
+      case 'BinaryExpression':
+        allow(node.left as Expression);
+        allow(node.right);
+        break;
+      case 'AssignmentExpression':
+      case 'ForInStatement':
+      case 'ForOfStatement':
+        writeTargets(node.left, unread);
+        break;
+      case 'UpdateExpression':
+        unread.add(node.argument);
+        break;
+      case 'ObjectExpression':
+        for (const property of node.properties) {
+          if (property.type !== 'Property') {
+            continue;
+          }
+          if (!property.computed && !property.shorthand) {
+            allowed.add(property.key);
+          }
+          if (propertyKey(property) === 'commands') {
+            entries(property.value as Expression, allow, allowed);
+          }
+        }
+        break;
+      case 'TaggedTemplateExpression':
+        unread.add(calleeOf(node));
+        break;
+      case 'NewExpression':
+        unread.add(calleeOf(node));
+        break;
+      case 'CallExpression': {
+        const callee = calleeOf(node);
+        unread.add(callee);
+        if (calleeName(node.callee, mains) !== undefined) {
+          for (const argument of node.arguments) {
+            allow(argument as Expression);
+            const bare = unwrapShallow(argument as Expression);
+            for (const property of bare.type === 'ObjectExpression' ? bare.properties : []) {
+              if (property.type === 'Property') {
+                allow(property.key as Expression);
+                allow(property.value as Expression);
+              }
+            }
+          }
+        } else if (
+          callee.type === 'MemberExpression' &&
+          callee.object.type === 'Identifier' &&
+          callee.property.type === 'Identifier' &&
+          (callee.object.name === 'console' ||
+            (callee.object.name === 'JSON' && callee.property.name === 'stringify') ||
+            (callee.object.name === 'Object' && OBJECT_READERS.test(callee.property.name)))
+        ) {
+          for (const argument of node.arguments) {
+            let bare = unwrapShallow(argument as Expression);
+            while (bare.type === 'MemberExpression') {
+              bare = unwrapShallow(bare.object as Expression);
+            }
+            allow(bare);
+          }
+        }
+        break;
+      }
+      case 'MemberExpression': {
+        if (!node.computed) {
+          allowed.add(node.property);
+        }
+        const key = staticKey(node);
+        if (key !== undefined && !CARRIED.has(key) && key !== '__proto__' && !unread.has(node)) {
+          allow(node.object as Expression);
+        }
+        break;
+      }
+      case 'VariableDeclarator': {
+        const { id, init } = node;
+        if (id.type === 'Identifier') {
+          const bare = init ? unwrapShallow(init as Expression) : undefined;
+          if (bare?.type === 'Identifier' && bare.name === name) {
+            aliases.push(id.name);
+            allowed.add(bare);
+          }
+        } else if (
+          id.type === 'ObjectPattern' &&
+          id.properties.every(
+            (each) =>
+              each.type === 'Property' &&
+              !each.computed &&
+              each.key.type === 'Identifier' &&
+              !CARRIED.has(each.key.name)
+          )
+        ) {
+          allow(init as Expression);
+        }
+        break;
+      }
+    }
+  });
+
+  return only && aliases.every((each) => onlyRead(parsed, each, handed, seen));
 }
 
 /**
@@ -679,6 +1359,20 @@ function exportedParts(
   return parts;
 }
 
+/**
+ * What a call, `new` or tagged template calls, through a parenthesized optional
+ * chain too, which `unwrapShallow()` does not look through and which keeps
+ * `this`: `(mixin?.valueOf)()`.
+ */
+function calleeOf(node: Node): Expression {
+  const call = node as unknown as { callee?: Expression; tag?: Expression };
+  let callee = unwrapShallow((call.tag ?? call.callee)!);
+  while (callee.type === 'ChainExpression') {
+    callee = unwrapShallow(callee.expression as Expression);
+  }
+  return callee;
+}
+
 /** How many object spreads of `name` there are anywhere inside a node. */
 export function spreadsOf(inside: Node, name: string): number {
   let count = 0;
@@ -759,11 +1453,16 @@ export function constString(parsed: ParsedModule, name: string): string | undefi
  * @returns The initializer, or `undefined` when the module has no such `const`.
  */
 export function constInit(parsed: ParsedModule, name: string): Expression | undefined {
+  return constDeclarator(parsed, name)?.init ?? undefined;
+}
+
+/** The module-scope `const` of `name`, when the binding is the only one of its name. */
+function constDeclarator(parsed: ParsedModule, name: string): VariableDeclarator | undefined {
   if (bindingSites(parsed).get(name) !== 1) {
     return undefined;
   }
 
-  const declarator = parsed.program.body
+  return parsed.program.body
     .flatMap((node) => {
       const declaration = node.type === 'ExportNamedDeclaration' ? node.declaration : node;
       return declaration?.type === 'VariableDeclaration' && declaration.kind === 'const'
@@ -771,7 +1470,6 @@ export function constInit(parsed: ParsedModule, name: string): Expression | unde
         : [];
     })
     .find((each) => each.id.type === 'Identifier' && each.id.name === name);
-  return declarator?.init ?? undefined;
 }
 
 /**
@@ -870,14 +1568,17 @@ function sealedObjectOf(parsed: ParsedModule, name: string): ObjectExpression | 
  *   update or a `for ... of`, or inside a destructuring one -- for the caller that
  *   wants to know which keys the const was given (SIG-736). One scan, so what
  *   counts as a use cannot differ between the two questions.
- * @returns Whether every use of it is a spread.
+ * @param reads - Allows the occurrences a caller knows only read, as each node
+ *   that may hold one is reached (SIG-1537).
+ * @returns Whether every use of it is a spread, or one of those.
  */
 function onlySpread(
   parsed: ParsedModule,
   name: string,
   declarator: VariableDeclarator,
   except?: string,
-  written?: Set<string>
+  written?: Set<string>,
+  reads?: (node: Node, allowed: Set<unknown>) => void
 ): boolean {
   // every occurrence of the name but its declaration and an object spread's
   // operand is a use that might write -- or might hand the object to something
@@ -889,6 +1590,8 @@ function onlySpread(
   const targets = new Set<unknown>();
   let used = false;
   walk(parsed.program, (node) => {
+    // before the parts of the node are visited
+    reads?.(node, allowed);
     if (node.type === 'WithStatement') {
       used = true;
     } else if (written && ASSIGNING.has(node.type)) {
@@ -919,14 +1622,7 @@ function onlySpread(
       // a member that is *called* is handed the object as `this`: `mixin.valueOf()`
       // returns it and `mixin.set('commands', x)` writes it, so it is a use the build
       // cannot follow whatever the key is
-      // through a parenthesized optional chain too, which `unwrapShallow()` does not
-      // look through and which keeps `this`: `(mixin?.valueOf)()`
-      let callee = unwrapShallow(
-        (node.type === 'TaggedTemplateExpression' ? node.tag : node.callee) as Expression
-      );
-      while (callee.type === 'ChainExpression') {
-        callee = unwrapShallow(callee.expression as Expression);
-      }
+      const callee = calleeOf(node);
       if (callee.type === 'MemberExpression') {
         called.add(callee);
       }

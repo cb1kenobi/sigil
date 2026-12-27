@@ -428,19 +428,42 @@ describe('reading an app`s catalogs', () => {
       ]);
     });
 
-    it('should keep counting a base the build cannot show is only spread as a schema, and check neither (SIG-737)', async () => {
+    it('should check the default export where an exported base is a second literal (SIG-1537)', async () => {
       // SIG-728. An exported base may be changed by whoever imports it, so it is not
-      // a part of the schema and is a second schema. The first of the two literals was
-      // read until SIG-737, which was checking by source order
+      // a part of the schema; the default export says which of the two the app runs
       const read = await withSchema(
         `export const base = { locales: { ${loader('de')} } };\nexport default { ...base, locales: { ${loader('fr')} } };\n`
       );
 
-      expect(read.catalogs).toEqual([]);
-      expect(read.diagnostics.map((d) => d.message)).toEqual([
-        expect.stringContaining('found 2 schemas in this module that declare "locales"'),
-      ]);
+      expect(read.catalogs.map((catalog) => catalog.locale)).toEqual(['fr']);
+      expect(read.diagnostics).toEqual([]);
     });
+
+    it.each([
+      ['a const holds', 'commands: { x: sub }', ['fr']],
+      [
+        'a const holds, beside a schema with its own',
+        `locales: { ${loader('de')} }, commands: { x: sub }`,
+        ['de', 'fr'],
+      ],
+      ['a list holds', 'commands: [sub]', ['fr']],
+      ['is written in the map', `commands: { x: { locales: { ${loader('fr')} } } }`, ['fr']],
+    ])(
+      'should keep the files of a command %s, which is no schema (SIG-1537)',
+      async (_what, members, files) => {
+        // the bundle imports them, so the clean guard must not empty their directory
+        const sub = `const sub = { name: 'x', locales: { ${loader('fr')} }, commands: {} };\n`;
+        const read = await withSchema(
+          `${members.includes('sub') ? sub : ''}export default { ${members} };\n`
+        );
+
+        expect(read.files.map((file) => basename(file)).sort()).toEqual(
+          files.map((l) => `${l}.json`)
+        );
+        expect(read.catalogs.map((c) => c.locale)).toEqual(files.filter((l) => l !== 'fr'));
+        expect(read.diagnostics).toEqual([]);
+      }
+    );
   });
 
   it('should answer nothing for an app that declares no locales', async () => {

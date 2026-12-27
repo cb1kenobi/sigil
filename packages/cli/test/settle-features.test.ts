@@ -437,7 +437,7 @@ describe('readDeclaredFeatures', () => {
     ],
     [
       'two schemas that declare them',
-      'const a = { name: "a", features: { x: {} } }; export default { name: "b", features: { y: {} }, commands: { a } };',
+      'export const schema = { name: "a", features: { x: {} } }; export default { name: "b", features: { y: {} } };',
       'schemas in this module',
     ],
   ])('should refuse to guess from %s', (_label, source, message) => {
@@ -445,5 +445,13 @@ describe('readDeclaredFeatures', () => {
 
     expect(read).toMatchObject({ unreadable: true });
     expect('diagnostic' in read && read.diagnostic.message).toContain(message);
+  });
+
+  it('should not count a command a map holds as a second schema (SIG-1537)', () => {
+    const read = declared(
+      'const a = { features: { x: {} } }; export default wrap({ name: "b", features: { y: {} }, commands: { a } }, 1);'
+    );
+
+    expect(read).toEqual({ names: ['y'] });
   });
 });

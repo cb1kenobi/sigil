@@ -36,7 +36,7 @@
  * An app's `commands` is either a path -- the filesystem router, which
  * `resolveCommandTree()` already walks -- or an object written out. Both are
  * read off source -- the entry's, or the module the entry imports its schema
- * from (`schemaModule()`) -- because running it would run the app.
+ * from (`findSchema()`) -- because running it would run the app.
  */
 
 import {
@@ -77,7 +77,7 @@ import {
 import { locate, parseModule, type ParsedModule } from './parse-module.ts';
 import { RUNTIME } from './runtime.ts';
 import { baseDirIn, setsNoBaseDir, writtenBaseDir } from './schema-extensions.ts';
-import { schemaModule } from './schema-module.ts';
+import { findSchema } from './schema-module.ts';
 import {
   declaresValue,
   type Placeholder,
@@ -606,11 +606,12 @@ export function readAppCommands(app: DiscoveredApp): {
   // the module the schema is written in, which is the entry unless the entry
   // imports it -- and what its paths, its positions and its `baseDir` are
   // relative to either way
-  const file = schemaModule(app.entry);
+  const followed = findSchema(app.entry);
+  const { file } = followed;
   const parsed = parseModule(file, readFileSync(file, 'utf-8'));
   const diagnostics: Diagnostic[] = [];
 
-  const { schema, schemas } = soleSchemaWith(parsed, 'commands');
+  const { schema, schemas, undecided, unsettled } = soleSchemaWith(parsed, 'commands', followed);
 
   if (!schemas.length) {
     // a `run` with no `commands` beside it is a single-command app, where
@@ -638,9 +639,15 @@ export function readAppCommands(app: DiscoveredApp): {
     // more than one schema in one module is a thing this cannot choose
     // between, and choosing by source order would be choosing by accident
     diagnostics.push({
-      ...locate(parsed, schemas[1]!.start),
-      message: `found ${schemas.length} schemas in this module; pass --commands to say which command directory to check`,
-      severity: 'warning',
+      ...locate(parsed, schemas.at(-1)!.start),
+      message: undecided
+        ? "cannot tell whether this object is the app's schema, since the export the app runs does not lead to it; export the schema as the default, or pass --commands to say which command directory to check"
+        : `found ${schemas.length} schemas in this module; ${
+            unsettled
+              ? 'the exported schema is not taken, since the module may change it'
+              : "export the app's schema as the default and no other"
+          }, or pass --commands to say which command directory to check`,
+      severity: 'error',
     });
     return { diagnostics, found: true, root: false };
   }
@@ -2027,7 +2034,8 @@ export type DeclaredFeatures =
  * @returns The names, or why they could not be read, with where.
  */
 export function readDeclaredFeatures(app: DiscoveredApp): DeclaredFeatures {
-  const file = schemaModule(app.entry);
+  const followed = findSchema(app.entry);
+  const { file } = followed;
   const parsed = parseModule(file, readFileSync(file, 'utf-8'));
   const resolver = sealedResolver(parsed);
   const lacks = lacksResolver(parsed);
@@ -2040,13 +2048,13 @@ export function readDeclaredFeatures(app: DiscoveredApp): DeclaredFeatures {
     unreadable: true,
   });
 
-  const { schema, schemas } = soleSchemaWith(parsed, 'features');
+  const { schema, schemas } = soleSchemaWith(parsed, 'features', followed);
 
   if (!schemas.length) {
     // no literal declares one, so the app has none -- unless the schema carries it from somewhere
     // the build cannot see, which is a spread of an import or a computed key in the schema's own
     // literal
-    const root = soleSchemaWith(parsed, 'commands').schema;
+    const root = soleSchemaWith(parsed, 'commands', followed).schema;
     const carried = root
       ? flatten(root, resolver).find(
           (member) =>
@@ -2065,8 +2073,8 @@ export function readDeclaredFeatures(app: DiscoveredApp): DeclaredFeatures {
 
   if (!schema) {
     return unreadable(
-      `found ${schemas.length} schemas in this module that declare \`features\`, and the build cannot say which the app runs, so a settled name cannot be checked against them`,
-      schemas[1]!.start
+      `found ${schemas.length === 1 ? 'a schema' : `${schemas.length} schemas`} in this module that declare${schemas.length === 1 ? 's' : ''} \`features\`, and the build cannot say which the app runs, so a settled name cannot be checked against them`,
+      schemas.at(-1)!.start
     );
   }
 
