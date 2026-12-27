@@ -452,8 +452,9 @@ describe('reading an app`s catalogs', () => {
       'should keep the files of a command %s, which is no schema (SIG-1537)',
       async (_what, members, files) => {
         // the bundle imports them, so the clean guard must not empty their directory
+        const sub = `const sub = { name: 'x', locales: { ${loader('fr')} }, commands: {} };\n`;
         const read = await withSchema(
-          `const sub = { name: 'x', locales: { ${loader('fr')} }, commands: {} };\nexport default { ${members} };\n`
+          `${members.includes('sub') ? sub : ''}export default { ${members} };\n`
         );
 
         expect(read.files.map((file) => basename(file)).sort()).toEqual(
