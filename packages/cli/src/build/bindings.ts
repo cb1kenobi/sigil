@@ -891,7 +891,10 @@ function memberName(node: MemberExpression): string | undefined {
   if (!node.computed) {
     return node.property.type === 'Identifier' ? node.property.name : undefined;
   }
-  return literalString(node.property as Expression);
+  const key = unwrapShallow(node.property as Expression);
+  return key.type === 'Literal' && typeof key.value === 'number'
+    ? String(key.value)
+    : literalString(key);
 }
 
 /** What a module binds to each name, and to each member of one written later. */
@@ -979,6 +982,52 @@ function membersNamed(value: Node, name: string, bound: Bound): readonly Node[] 
   return found;
 }
 
+/**
+ * What reading a member of an expression leads to beside what `membersNamed()`
+ * finds: a call's arguments, say, which its result may hold. An object literal is
+ * not one of them, since one property of it is none of the others and not the
+ * object; nor is an array whose element is read by its index.
+ */
+function holdersOf(value: Node, name: string, bound: Bound): readonly Node[] {
+  const found: Node[] = [];
+  const seen = new Set<Node>();
+  const pending: Node[] = [value];
+  while (pending.length) {
+    const node = unwrapShallow(pending.pop() as Expression) as Node;
+    if (seen.has(node)) {
+      continue;
+    }
+    seen.add(node);
+    const read = node.type === 'MemberExpression' ? memberName(node) : undefined;
+    if (node.type === 'Identifier') {
+      pending.push(...(bound.names.get(node.name) ?? []));
+    } else if (node.type === 'MemberExpression' && read !== undefined) {
+      pending.push(node.object, ...membersNamed(node.object, read, bound));
+    } else if (node.type === 'ObjectExpression') {
+      for (const member of node.properties) {
+        if (member.type === 'SpreadElement') {
+          pending.push(member.argument);
+        }
+      }
+    } else if (node.type !== 'ArrayExpression' || !/^\d+$/.test(name)) {
+      found.push(node);
+    }
+  }
+  return found;
+}
+
+/** Whether a function names `this`. */
+function namesThis(node: Node): boolean {
+  let found = false;
+  if (/Function/.test(node.type)) {
+    walk(node, (inside) => {
+      found ||= inside.type === 'ThisExpression';
+      return !found;
+    });
+  }
+  return found;
+}
+
 /** The `const` of `name` wherever it is, when the binding is the only one of its name. */
 function declaratorAnywhere(parsed: ParsedModule, name: string): VariableDeclarator | undefined {
   if (bindingSites(parsed).get(name) !== 1) {
@@ -1019,8 +1068,8 @@ function isObjectAssign(callee: Node): boolean {
 /**
  * Whether what the app runs leads to one literal and to none of those
  * counted as commands: through names, the arguments of calls, what a function
- * returns and what an object spreads. A property of an object is not followed,
- * since what an object holds is not what it is.
+ * returns and what an object spreads. A property of an object is followed only
+ * where it is the one read, since what an object holds is not what it is.
  */
 function leadsOnlyTo(
   parsed: ParsedModule,
@@ -1153,11 +1202,17 @@ function leadsOnlyTo(
         pending.push(node.right);
         break;
       case 'MemberExpression': {
-        pending.push(node.object);
         const name = memberName(node);
-        if (name !== undefined) {
-          pending.push(...membersNamed(node.object, name, bound));
+        if (name === undefined) {
+          pending.push(node.object);
+          break;
         }
+        const held = membersNamed(node.object, name, bound);
+        // a method that names `this` may hand back the object it is called on
+        pending.push(
+          ...held,
+          ...(held.some(namesThis) ? [node.object] : holdersOf(node.object, name, bound))
+        );
         break;
       }
       case 'SpreadElement':

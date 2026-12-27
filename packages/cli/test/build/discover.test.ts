@@ -3234,6 +3234,45 @@ export default pick();
       );
     });
 
+    it.each([
+      // [what the default export reads one member of, the module]
+      [
+        'an object beside a helper',
+        "const holder = { app: { commands: { x: './commands/a.js' } }, other: { run() {} } };\nexport default holder.other;",
+      ],
+      [
+        'the helper itself',
+        "const helper = { commands: { x: './commands/a.js' }, other: { run() {} } };\nexport default helper.other;",
+      ],
+      [
+        'a spread of the helper',
+        "const helper = { commands: { x: './commands/a.js' } };\nconst holder = { ...helper, other: { run() {} } };\nexport default holder.other;",
+      ],
+      [
+        'an array beside a helper',
+        "export default [{ commands: { x: './commands/a.js' } }, { run() {} }][1];",
+      ],
+      [
+        'a pattern beside a helper',
+        "const { other } = { commands: { x: './commands/a.js' }, other: { run() {} } };\nexport default other;",
+      ],
+      [
+        'the helper, by a method',
+        "const helper = { commands: { x: './commands/a.js' }, make() { return { run() {} }; } };\nexport default helper.make();",
+      ],
+      [
+        'a member that is the helper',
+        "const holder = { in: { commands: { x: './commands/a.js' }, other: { run() {} } } };\nexport default holder.in.other;",
+      ],
+    ])('should not take a helper for one member of %s (SIG-1539)', async (_what, source) => {
+      await withSchema(`${source}\n`, (dir) => {
+        const { commands, diagnostics } = readAppCommands(discoverApp(dir));
+
+        expect(commands).toBeUndefined();
+        expect(diagnostics.map((d) => d.severity)).toContain('error');
+      });
+    });
+
     it('should fail a command that a call held by a const may add subcommands to (SIG-1538)', async () => {
       const source = `const make = (c) => ({ ...c, commands: ['./commands/a.js'] });
 const x = make({ desc: 'x' });
@@ -3262,6 +3301,16 @@ export default { commands: { x } };
       [
         'a field a class inherits',
         'class Base { app = helper; }\nclass App extends Base {}\nexport default new App().app;',
+      ],
+      ['a member of what a call returns', 'export default define(helper).schema;'],
+      [
+        'a member of an instance handed it',
+        'class App { constructor(s) { this.app = s; } }\nconst it = new App(helper);\nexport default it.app;',
+      ],
+      ['a method of an array', 'export default [helper].find(Boolean);'],
+      [
+        'a method that returns its object',
+        'const app = { ...helper, done() { return this; } };\nexport default app.done();',
       ],
       [
         'a name bound to a member of itself',
