@@ -70,6 +70,7 @@ describe('a spread after a command the build could not read said nothing of repl
   // what a spread declares is in the app, so what fails it fails the build (SIG-1535)
   it.each([
     ['carries', '...{ late: { path: name() } }'],
+    // as the same value written in the map itself is (SIG-1538)
     ['gives a computed value', '...{ late: name() }'],
     ['of a missing module carries', "...{ late: './commands/gone.js' }"],
     ['of a module that does not parse carries', "...{ late: './commands/a.js' }"],
@@ -3099,7 +3100,11 @@ const app = { commands: { x: sub } };\n${declared}\n`
       ['a command with commands', "{ x: { commands: { y: './commands/a.js' } } }"],
     ] as const;
 
-    it.each(reaches.flatMap(([how, end]) => held.map(([what, map]) => [how, what, end, map])))(
+    // an imported function handed nothing may return another module's schema, so
+    // the literal here is not taken for it (SIG-1539)
+    const followed = reaches.filter(([how]) => how !== 'an imported function handed nothing');
+
+    it.each(followed.flatMap(([how, end]) => held.map(([what, map]) => [how, what, end, map])))(
       'should take the one schema the export reaches by %s where it holds %s (SIG-1537)',
       async (_how, _what, end, map) => {
         const shared = "const shared = { x: './commands/a.js' };";
@@ -3111,6 +3116,60 @@ const app = { commands: { x: sub } };\n${declared}\n`
         });
       }
     );
+
+    const named = "export const schema = { commands: { one: './commands/a.js' } };";
+    const helper = "const helper = { commands: { one: './commands/a.js' } };";
+
+    it.each([
+      // [what the runtime reads instead of the literal, the module]
+      ['a default function', `${named}\nexport default function app() { return { run() {} }; }`],
+      ['a default class', `${named}\nexport default class App {}`],
+      ['a re-exported default', `${named}\nexport { default } from './commands/a.js';`],
+      ['a default re-exported by another name', `${named}\nexport { x as default } from 'pkg';`],
+      ['a namespace as the default', `${named}\nexport * as default from './commands/a.js';`],
+      ['a re-exported schema', `${helper}\nexport { schema } from 'pkg';`],
+      ['an export * that may hold one', `${helper}\nexport * from './commands/a.js';`],
+    ])('should not take a literal beside %s (SIG-1539)', async (_what, source) => {
+      await withSchema(`${source}\n`, (dir) => {
+        const { commands, diagnostics } = readAppCommands(discoverApp(dir));
+
+        expect(commands).toBeUndefined();
+        expect(diagnostics.map((d) => d.severity)).toContain('error');
+      });
+    });
+
+    it.each([
+      // [what says which literal the app runs, the module]
+      [
+        'a main() call',
+        `import { main } from '@ttylabs/sigil';\nmain({ schema: { commands: { one: './commands/a.js' } } });`,
+      ],
+      ['a schema export', named],
+      ['a default export', "export default { commands: { one: './commands/a.js' } };"],
+    ])(
+      'should still take the literal of %s beside an export * (SIG-1539)',
+      async (_what, source) => {
+        await withSchema(`export * from './commands/a.js';\n${source}\n`, (dir) => {
+          const { commands, diagnostics } = readAppCommands(discoverApp(dir));
+
+          expect(commands).toMatchObject({ commands: [{ name: 'one' }] });
+          expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+        });
+      }
+    );
+
+    it('should not take the one literal for what an imported function returns (SIG-1539)', async () => {
+      const source = `import { pick } from './pick.js';
+const helper = { commands: { x: './commands/a.js' } };
+export default pick();
+`;
+      await withSchema(source, (dir) => {
+        const { commands, diagnostics } = readAppCommands(discoverApp(dir));
+
+        expect(commands).toBeUndefined();
+        expect(diagnostics.map((d) => d.severity)).toContain('error');
+      });
+    });
 
     it.each(reaches)(
       'should not take the other literal where the export reaches the schema by %s (SIG-1537)',
@@ -3127,6 +3186,242 @@ const app = { commands: { x: sub } };\n${declared}\n`
         );
       }
     );
+
+    // [what the module's default export is, what follows `const helper`]
+    it.each([
+      [
+        'a factory that only mentions the helper',
+        'function make() { return { run() { return helper; } }; }\nexport default make();',
+      ],
+      [
+        'a factory that shares a global with it',
+        'const make = () => ({ run() { return process.env.NOPE; } });\nexport default make();',
+      ],
+      [
+        'an object written to from it',
+        'const app = {};\napp.commands = helper.commands;\nexport default app;',
+      ],
+    ])('should not take a helper where the default export is %s (SIG-1539)', async (_what, end) => {
+      const helper =
+        "const helper = { commands: { x: './commands/a.js' }, debug: process.env.DEBUG };";
+      await withSchema(`${helper}\n${end}\n`, (dir) => {
+        const { commands, diagnostics } = readAppCommands(discoverApp(dir));
+
+        expect(commands).toBeUndefined();
+        expect(diagnostics.map((d) => d.severity)).toContain('error');
+      });
+    });
+
+    it.each([
+      [
+        'a factory that spreads it into what it returns',
+        "import { command } from '@ttylabs/sigil';\nconst wrap = (s) => ({ ...s, ...helper });\nexport default command(wrap({ run() {} }));",
+      ],
+      ['nothing, beside a named schema', 'export { helper as schema };\nexport default undefined;'],
+      [
+        'a member of a member',
+        'const holder = { in: { app: helper } };\nexport default holder.in.app;',
+      ],
+    ])('should take the schema where the default export is %s (SIG-1539)', async (_what, end) => {
+      await withSchema(
+        `const helper = { commands: { x: './commands/a.js' } };\n${end}\n`,
+        (dir) => {
+          const { commands, diagnostics } = readAppCommands(discoverApp(dir));
+
+          expect(commands).toMatchObject({ commands: [{ name: 'x' }] });
+          expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+        }
+      );
+    });
+
+    it.each([
+      // [what the default export reads one member of, the module]
+      [
+        'an object beside a helper',
+        "const holder = { app: { commands: { x: './commands/a.js' } }, other: { run() {} } };\nexport default holder.other;",
+      ],
+      [
+        'the helper itself',
+        "const helper = { commands: { x: './commands/a.js' }, other: { run() {} } };\nexport default helper.other;",
+      ],
+      [
+        'a spread of the helper',
+        "const helper = { commands: { x: './commands/a.js' } };\nconst holder = { ...helper, other: { run() {} } };\nexport default holder.other;",
+      ],
+      [
+        'an array beside a helper',
+        "export default [{ commands: { x: './commands/a.js' } }, { run() {} }][1];",
+      ],
+      [
+        'a pattern beside a helper',
+        "const { other } = { commands: { x: './commands/a.js' }, other: { run() {} } };\nexport default other;",
+      ],
+      [
+        'the helper, by a method',
+        "const helper = { commands: { x: './commands/a.js' }, make() { return { run() {} }; } };\nexport default helper.make();",
+      ],
+      [
+        'a member that is the helper',
+        "const holder = { in: { commands: { x: './commands/a.js' }, other: { run() {} } } };\nexport default holder.in.other;",
+      ],
+    ])('should not take a helper for one member of %s (SIG-1539)', async (_what, source) => {
+      await withSchema(`${source}\n`, (dir) => {
+        const { commands, diagnostics } = readAppCommands(discoverApp(dir));
+
+        expect(commands).toBeUndefined();
+        expect(diagnostics.map((d) => d.severity)).toContain('error');
+      });
+    });
+
+    it('should fail a command that a call held by a const may add subcommands to (SIG-1538)', async () => {
+      const source = `const make = (c) => ({ ...c, commands: ['./commands/a.js'] });
+const x = make({ desc: 'x' });
+export default { commands: { x } };
+`;
+      await withSchema(source, (dir) => {
+        const { diagnostics } = readAppCommands(discoverApp(dir));
+
+        expect(diagnostics.map((d) => d.severity)).toContain('error');
+      });
+    });
+
+    // [how the default export reaches the schema, what follows `const helper`]
+    it.each([
+      ['a destructured key', 'const { app } = { app: helper };\nexport default app;'],
+      ['a destructured element', 'const [app] = [helper];\nexport default app;'],
+      [
+        'a member written later',
+        'const holder = {};\nholder.app = helper;\nexport default holder.app;',
+      ],
+      ['a computed string key', "const holder = { app: helper };\nexport default holder['app'];"],
+      [
+        'a field a constructor writes',
+        'class App { constructor() { this.schema = helper; } }\nexport default new App().schema;',
+      ],
+      [
+        'a field a class inherits',
+        'class Base { app = helper; }\nclass App extends Base {}\nexport default new App().app;',
+      ],
+      ['a member of what a call returns', 'export default define(helper).schema;'],
+      [
+        'a member of an instance handed it',
+        'class App { constructor(s) { this.app = s; } }\nconst it = new App(helper);\nexport default it.app;',
+      ],
+      ['a method of an array', 'export default [helper].find(Boolean);'],
+      [
+        'a method that returns its object',
+        'const app = { ...helper, done() { return this; } };\nexport default app.done();',
+      ],
+      [
+        'a name bound to a member of itself',
+        'let mod = { app: { app: helper } };\nmod = mod.app;\nexport default mod.app;',
+      ],
+    ])('should take the schema the export reaches by %s (SIG-1539)', async (_what, end) => {
+      await withSchema(
+        `const helper = { commands: { x: './commands/a.js' } };\n${end}\n`,
+        (dir) => {
+          const { commands, diagnostics } = readAppCommands(discoverApp(dir));
+
+          expect(commands).toMatchObject({ commands: [{ name: 'x' }] });
+          expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+        }
+      );
+    });
+
+    it.each([
+      ['names that are members of each other', 'let a = b.x;\nlet b = a.x;\nexport default a;'],
+      [
+        'two members at each of many levels',
+        `let a0 = {};\n${Array.from({ length: 30 }, (_, i) => `let a${i + 1} = a${i}.p;\na${i + 1} = a${i}.q;`).join('\n')}\nexport default a30;`,
+      ],
+    ])('should end over %s (SIG-1539)', async (_what, end) => {
+      await withSchema(
+        `const helper = { commands: { x: './commands/a.js' } };\n${end}\n`,
+        (dir) => {
+          const { diagnostics } = readAppCommands(discoverApp(dir));
+
+          expect(diagnostics.map((d) => d.severity)).toContain('error');
+        }
+      );
+    });
+
+    // [a command with no commands that the build cannot follow, the module]
+    it.each([
+      [
+        'a const of a function',
+        'function make() { const x = { run() {} }; return { commands: { x } }; }\nexport default make();',
+      ],
+      [
+        'a const declared below its use',
+        'export default function schema() { return { commands: { x } }; }\nconst x = { run() {} };',
+      ],
+      [
+        'a frozen const',
+        'const x = Object.freeze({ run() {} });\nexport default { commands: { x } };',
+      ],
+      ['`undefined`', 'export default { commands: { x: undefined } };'],
+    ])('should not fail a command held by %s (SIG-1538)', async (_what, source) => {
+      await withSchema(`${source}\n`, (dir) => {
+        const { diagnostics } = readAppCommands(discoverApp(dir));
+
+        expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+      });
+    });
+
+    it('should build a command in a map spread where it is written (SIG-1538)', async () => {
+      const source = `const x = { commands: { y: './commands/a.js' } };
+export default { commands: { ...{ x } } };
+`;
+      await withSchema(source, (dir) => {
+        const { commands, diagnostics } = readAppCommands(discoverApp(dir));
+
+        expect(commands).toMatchObject({ commands: [{ commands: [{ name: 'y' }], name: 'x' }] });
+        expect(diagnostics).toEqual([]);
+      });
+    });
+
+    it('should fail a command in a map spread where it is written that it would lose subcommands of (SIG-1538)', async () => {
+      const source = `const x = make();
+export default { commands: { ...{ x } } };
+`;
+      await withSchema(source, (dir) => {
+        const { diagnostics } = readAppCommands(discoverApp(dir));
+
+        expect(diagnostics.map((d) => d.severity)).toEqual(['error']);
+        expect(diagnostics[0]!.message).toContain('would have nothing it declares');
+      });
+    });
+
+    // each const named twice is two ways to the one before it
+    it.each([
+      ['in a condition', 'const a = globalThis.c ? a : { run() {} };'],
+      ['beside a ||', 'const a = null || (globalThis.d ? a : { run() {} });'],
+      ['beside a ??', 'const a = null ?? (globalThis.d ? a : { run() {} });'],
+      [
+        'through another',
+        'const a = globalThis.c ? b : { run() {} };\nconst b = globalThis.d ? a : { run() {} };',
+      ],
+      ['and nothing else', 'const a = b;\nconst b = a;'],
+    ])(
+      'should fail a command held by a const that names itself %s (SIG-1538)',
+      async (_w, consts) => {
+        // it was read again and again until the stack overflowed
+        await withSchema(`${consts}\nexport default { commands: { x: a } };\n`, (dir) => {
+          const { diagnostics } = readAppCommands(discoverApp(dir));
+
+          expect(diagnostics.filter((d) => d.severity === 'error')).toHaveLength(1);
+          expect(diagnostics[0]!.message).toContain('"x"');
+        });
+      }
+    );
+
+    it('should read a long chain of conditional consts once each (SIG-1538)', async () => {
+      const chain = Array.from({ length: 40 }, (_, i) => `const a${i + 1} = c ? a${i} : a${i};`);
+      const source = `const c = 1;\nconst a0 = {};\n${chain.join('\n')}\nexport default { commands: { x: a40 } };\n`;
+      await withSchema(source, (dir) => {
+        expect(readAppCommands(discoverApp(dir)).diagnostics).toHaveLength(1);
+      });
+    });
 
     it.each([
       ['main() is handed', 'main({ schema: { commands: { x: sub } } });'],

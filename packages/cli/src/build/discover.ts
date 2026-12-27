@@ -40,6 +40,7 @@
  */
 
 import {
+  heldCommand,
   lacksResolver,
   spreadsOf,
   sealedResolver,
@@ -1042,7 +1043,7 @@ function readList(
       continue;
     }
 
-    const value = unwrapShallow(element);
+    const value = unwrapShallow(heldCommand(parsed, element).value);
     const asPath = literalString(value);
     if (asPath !== undefined) {
       add(readUnnamed(asPath, value, from, parsed, diagnostics), element);
@@ -1160,7 +1161,7 @@ function hasRelativePaths(value: Expression, parsed: ParsedModule): boolean {
  * @returns Whether it does, or may.
  */
 function isRelativeEntry(value: Expression, parsed: ParsedModule): boolean {
-  const node = unwrapShallow(value);
+  const node = unwrapShallow(heldCommand(parsed, value).value);
   const object = objectLiteral(node);
   if (!object) {
     const asPath = literalString(node);
@@ -1270,17 +1271,12 @@ function readInline(
       return [readCommand(name, value, from, parsed, diagnostics)];
     }
 
-    // a value that is neither a path nor a literal has nothing to read
-    if (literalString(value) === undefined && !objectLiteral(value)) {
-      diagnostics.push(
-        spread
-          ? {
-              ...locate(parsed, value.start),
-              message: `the "${escapeControls(name)}" command is computed rather than a path or an object literal, so a built app would not have it`,
-              severity: 'error',
-            }
-          : leftOut(parsed, value, name)
-      );
+    // a value that is neither a path nor a literal, nor a `const` of one, has nothing
+    // to read. One a spread brings is `readCommand()`'s to judge, as one written in
+    // the map itself is (SIG-1538)
+    const held = heldCommand(parsed, value);
+    if (!spread && literalString(held.value) === undefined && !objectLiteral(held.value)) {
+      diagnostics.push(leftOut(parsed, value, name));
       return [];
     }
 
@@ -1461,11 +1457,14 @@ function readNested(
  */
 function readCommand(
   name: string,
-  value: Expression,
+  written: Expression,
   from: string,
   parsed: ParsedModule,
   diagnostics: Diagnostic[]
 ): ResolvedCommand {
+  // a command held by a `const` is read as one written here (SIG-1538)
+  const { bare, value } = heldCommand(parsed, written);
+
   // `commands: { build: './build.js' }` is a path, which the runtime resolves
   // as one command however many files sit behind it
   const asPath = literalString(value);
@@ -1526,10 +1525,15 @@ function readCommand(
 
   const object = objectLiteral(value);
   if (!object) {
+    // one that may have subcommands the built app would not is an error
     diagnostics.push({
       ...locate(parsed, value.start),
-      message: `the "${escapeControls(name)}" command is computed rather than a literal, so nothing about it can be read at build time`,
-      severity: 'warning',
+      message:
+        `the "${escapeControls(name)}" command is computed rather than a literal, so nothing about it can be read at build time` +
+        (bare
+          ? ''
+          : ", and a built app would have nothing it declares; give its module's path instead of the command, or write it as a literal, here or in a `const` of this module that nothing changes"),
+      severity: bare ? 'warning' : 'error',
     });
     return { commands: [], kind: 'inline', name };
   }

@@ -1460,6 +1460,31 @@ makes it testable with a fixture directory and no bundler at all.
   declares none rather than two. The catalog check keeps the files of the literals it
   did not choose, for the clean guard.
 
+  **A command in a `const` is read as one written where it is used (SIG-1538).**
+  `{ x }`, `{ y: x }` and `[x]` built a command with nothing in it, warned of
+  as computed. `heldCommand()` in `bindings.ts` follows the names to a string, or
+  to an object literal where every name on the way is only read (`onlyRead()`,
+  with `alias` among the keys a use may not reach through). A value it cannot
+  follow is an **error**, since a built app may lose its subcommands: a `let`, a
+  `const` the module may write or hand on, an import, a call, a member. It stays
+  a warning where the value visibly has no `commands` and nothing writes to it. A
+  `const` map that holds the command and is spread into `commands` is not an
+  occurrence `onlyRead()` allows, so that one is the error too.
+
+  **What the export is, is the schema, `commands` or none (SIG-1539).** A default
+  export with only a `run` beside `const helper = { commands }` built the
+  helper as the app. The export is `default ?? schema`, as the runtime reads it.
+  Where `soleSchemaWith()` finds one literal with the key and it is not the
+  export's: an export that is visibly an object with no such key, only read and
+  behind no call but `command()`, means the app has none. Otherwise the other
+  literal is taken only where the export leads to it (`leadsOnlyTo()`: names,
+  call arguments, what a function returns, spreads, and a member of an object or
+  class written in the module). A shared identifier is not a link, since a
+  global, an import or a type made a helper the app that way. Where it does not
+  lead there, it is an error, so an export that an imported function returns is
+  one. The literals left out are returned as `ignored`, whose catalog loaders
+  the clean guard keeps.
+
   **Two schemas mean neither for the catalogs as for the commands, and a getter of
   `commands` is followed as far as the runtime reads it without guessing (SIG-737,
   SIG-738).** Follow-ups of the entry above, from its review.
