@@ -726,7 +726,7 @@ export function soleSchemaWith(
   // as `default ?? schema` reads them, so a default of nothing is no default
   const present = (each: string) => {
     const value = exportedAs(parsed, each);
-    return value !== undefined && !isNothing(value);
+    return value === undefined ? reExports(parsed, each) : !isNothing(value);
   };
   let name = followed.export;
   if (name === undefined || (name === 'default' && !present(name))) {
@@ -797,6 +797,19 @@ export function soleSchemaWith(
     }
   }
   return { schema: run.length === 1 ? run[0] : undefined, schemas };
+}
+
+/** Whether a module exports a name from another file, whose value is not read here. */
+function reExports(parsed: ParsedModule, name: string): boolean {
+  const names = (exported: Node) =>
+    ((exported as { name?: string }).name ?? (exported as { value?: string }).value) === name;
+  return parsed.program.body.some((node) =>
+    node.type === 'ExportAllDeclaration'
+      ? node.exported !== null && names(node.exported)
+      : node.type === 'ExportNamedDeclaration' &&
+        node.source !== null &&
+        node.specifiers.some((each) => names(each.exported))
+  );
 }
 
 /** Whether an expression visibly reads as `null` or `undefined`. */

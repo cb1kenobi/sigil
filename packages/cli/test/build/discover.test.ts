@@ -3117,6 +3117,26 @@ const app = { commands: { x: sub } };\n${declared}\n`
       }
     );
 
+    const named = "export const schema = { commands: { one: './commands/a.js' } };";
+    const helper = "const helper = { commands: { one: './commands/a.js' } };";
+
+    it.each([
+      // [what the runtime reads instead of the literal, the module]
+      ['a default function', `${named}\nexport default function app() { return { run() {} }; }`],
+      ['a default class', `${named}\nexport default class App {}`],
+      ['a re-exported default', `${named}\nexport { default } from './commands/a.js';`],
+      ['a default re-exported by another name', `${named}\nexport { x as default } from 'pkg';`],
+      ['a namespace as the default', `${named}\nexport * as default from './commands/a.js';`],
+      ['a re-exported schema', `${helper}\nexport { schema } from 'pkg';`],
+    ])('should not take a literal beside %s (SIG-1539)', async (_what, source) => {
+      await withSchema(`${source}\n`, (dir) => {
+        const { commands, diagnostics } = readAppCommands(discoverApp(dir));
+
+        expect(commands).toBeUndefined();
+        expect(diagnostics.map((d) => d.severity)).toContain('error');
+      });
+    });
+
     it('should not take the one literal for what an imported function returns (SIG-1539)', async () => {
       const source = `import { pick } from './pick.js';
 const helper = { commands: { x: './commands/a.js' } };
