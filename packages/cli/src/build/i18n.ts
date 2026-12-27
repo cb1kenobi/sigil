@@ -27,6 +27,7 @@ import {
   importBindings,
   reachable,
   sealedResolver,
+  commandsWith,
   soleSchemaWith,
   spellingIn,
   unwrap,
@@ -404,8 +405,12 @@ export function readAppCatalogs(app: DiscoveredApp): AppCatalogs {
     return loaderFiles(own && objectLiteral(own.value), dirname(schemaFile));
   };
 
+  // a command's are never read as the app's catalogs, and are imported all the same
+  files.push(...commandsWith(parsed, 'locales').flatMap(namedBy));
+
   if (!schemas.length) {
-    return { catalogs, declared: false, diagnostics, files: ignored.flatMap(namedBy) };
+    files.push(...ignored.flatMap(namedBy));
+    return { catalogs, declared: false, diagnostics, files: [...new Set(files)] };
   }
 
   if (!schema) {

@@ -3053,6 +3053,28 @@ export const suite = { commands: { app, wrong: './commands/a.js' } };`;
       }
     );
 
+    it.each([
+      ['a function', 'export function cli() {}'],
+      ['a class', 'export class cli {}'],
+      ['a let with no initializer', 'export let cli;'],
+      ['a destructured name', 'export const { cli } = globalThis;'],
+    ])(
+      'should not throw where the named export the entry follows is %s (SIG-1537)',
+      async (_what, declared) => {
+        await withSchema("export { cli as default } from './app.js';\n", (dir) => {
+          writeFileSync(
+            join(dir, 'src', 'app.js'),
+            `const sub = { commands: { one: './commands/a.js' } };
+const app = { commands: { x: sub } };\n${declared}\n`
+          );
+          const { commands, diagnostics } = readAppCommands(discoverApp(dir));
+
+          expect(commands).toBeUndefined();
+          expect(diagnostics.map((d) => d.severity)).toContain('error');
+        });
+      }
+    );
+
     // [how the export reaches the schema, what follows `const app`]
     const reaches = [
       ['a member of a holder', 'const holder = { app };\nexport default holder.app;'],
@@ -3281,6 +3303,28 @@ export default { commands: { ...{ x } } };
     });
 
     // each const named twice is two ways to the one before it
+    it.each([
+      ['in a condition', 'const a = globalThis.c ? a : { run() {} };'],
+      ['beside a ||', 'const a = null || (globalThis.d ? a : { run() {} });'],
+      ['beside a ??', 'const a = null ?? (globalThis.d ? a : { run() {} });'],
+      [
+        'through another',
+        'const a = globalThis.c ? b : { run() {} };\nconst b = globalThis.d ? a : { run() {} };',
+      ],
+      ['and nothing else', 'const a = b;\nconst b = a;'],
+    ])(
+      'should fail a command held by a const that names itself %s (SIG-1538)',
+      async (_w, consts) => {
+        // it was read again and again until the stack overflowed
+        await withSchema(`${consts}\nexport default { commands: { x: a } };\n`, (dir) => {
+          const { diagnostics } = readAppCommands(discoverApp(dir));
+
+          expect(diagnostics.filter((d) => d.severity === 'error')).toHaveLength(1);
+          expect(diagnostics[0]!.message).toContain('"x"');
+        });
+      }
+    );
+
     it('should read a long chain of conditional consts once each (SIG-1538)', async () => {
       const chain = Array.from({ length: 40 }, (_, i) => `const a${i + 1} = c ? a${i} : a${i};`);
       const source = `const c = 1;\nconst a0 = {};\n${chain.join('\n')}\nexport default { commands: { x: a40 } };\n`;
