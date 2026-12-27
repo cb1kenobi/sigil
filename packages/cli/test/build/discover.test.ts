@@ -3128,6 +3128,7 @@ const app = { commands: { x: sub } };\n${declared}\n`
       ['a default re-exported by another name', `${named}\nexport { x as default } from 'pkg';`],
       ['a namespace as the default', `${named}\nexport * as default from './commands/a.js';`],
       ['a re-exported schema', `${helper}\nexport { schema } from 'pkg';`],
+      ['an export * that may hold one', `${helper}\nexport * from './commands/a.js';`],
     ])('should not take a literal beside %s (SIG-1539)', async (_what, source) => {
       await withSchema(`${source}\n`, (dir) => {
         const { commands, diagnostics } = readAppCommands(discoverApp(dir));
@@ -3136,6 +3137,26 @@ const app = { commands: { x: sub } };\n${declared}\n`
         expect(diagnostics.map((d) => d.severity)).toContain('error');
       });
     });
+
+    it.each([
+      // [what says which literal the app runs, the module]
+      [
+        'a main() call',
+        `import { main } from '@ttylabs/sigil';\nmain({ schema: { commands: { one: './commands/a.js' } } });`,
+      ],
+      ['a schema export', named],
+      ['a default export', "export default { commands: { one: './commands/a.js' } };"],
+    ])(
+      'should still take the literal of %s beside an export * (SIG-1539)',
+      async (_what, source) => {
+        await withSchema(`export * from './commands/a.js';\n${source}\n`, (dir) => {
+          const { commands, diagnostics } = readAppCommands(discoverApp(dir));
+
+          expect(commands).toMatchObject({ commands: [{ name: 'one' }] });
+          expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+        });
+      }
+    );
 
     it('should not take the one literal for what an imported function returns (SIG-1539)', async () => {
       const source = `import { pick } from './pick.js';

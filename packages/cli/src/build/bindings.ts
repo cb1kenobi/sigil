@@ -732,6 +732,11 @@ export function soleSchemaWith(
   if (name === undefined || (name === 'default' && !present(name))) {
     name = ['default', 'schema'].find(present) ?? name;
   }
+  // an `export *` may supply the `schema`, unless a `main()` call here says what
+  // the app runs and the star is likelier of helpers
+  if (name === undefined && reExportsAll(parsed) && !appValues(parsed, undefined).length) {
+    name = 'schema';
+  }
   const { literal, opaque, settled } =
     followed.ambiguous || name === undefined
       ? { literal: undefined, opaque: false, settled: false }
@@ -797,6 +802,14 @@ export function soleSchemaWith(
     }
   }
   return { schema: run.length === 1 ? run[0] : undefined, schemas };
+}
+
+/** Whether a module has an `export * from` of values, which names nothing it exports. */
+function reExportsAll(parsed: ParsedModule): boolean {
+  return parsed.program.body.some(
+    (node) =>
+      node.type === 'ExportAllDeclaration' && node.exported === null && node.exportKind !== 'type'
+  );
 }
 
 /** Whether a module exports a name from another file, whose value is not read here. */
