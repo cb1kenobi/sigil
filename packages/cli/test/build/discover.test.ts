@@ -3052,6 +3052,28 @@ export const suite = { commands: { app, wrong: './commands/a.js' } };`;
       }
     );
 
+    it.each([
+      ['a function', 'export function cli() {}'],
+      ['a class', 'export class cli {}'],
+      ['a let with no initializer', 'export let cli;'],
+      ['a destructured name', 'export const { cli } = globalThis;'],
+    ])(
+      'should not throw where the named export the entry follows is %s (SIG-1537)',
+      async (_what, declared) => {
+        await withSchema("export { cli as default } from './app.js';\n", (dir) => {
+          writeFileSync(
+            join(dir, 'src', 'app.js'),
+            `const sub = { commands: { one: './commands/a.js' } };
+const app = { commands: { x: sub } };\n${declared}\n`
+          );
+          const { commands, diagnostics } = readAppCommands(discoverApp(dir));
+
+          expect(commands).toBeUndefined();
+          expect(diagnostics.map((d) => d.severity)).toContain('error');
+        });
+      }
+    );
+
     // [how the export reaches the schema, what follows `const app`]
     const reaches = [
       ['a member of a holder', 'const holder = { app };\nexport default holder.app;'],

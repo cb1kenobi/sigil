@@ -651,6 +651,19 @@ function commandParts(parsed: ParsedModule, run?: ObjectExpression): Set<ObjectE
 }
 
 /**
+ * The commands and command maps of a module that spell `key`, which are no schema
+ * but are in the bundle all the same.
+ *
+ * @param parsed - The module.
+ * @param key - The property to look for.
+ * @returns The literals.
+ */
+export function commandsWith(parsed: ParsedModule, key: string): ObjectExpression[] {
+  const resolve = sealedResolver(parsed);
+  return [...commandParts(parsed)].filter((object) => lastPlain(object, key, resolve));
+}
+
+/**
  * What the module-scope declaration of `name` is initialized with, where it is
  * the only binding of that name: a parameter or a local of the same name may be
  * what a map names, and there is no scope tree here to say.
@@ -777,7 +790,9 @@ export function soleSchemaWith(
  */
 function appValues(parsed: ParsedModule, name: string | undefined): Node[] {
   if (name !== undefined) {
-    return [exportedAs(parsed, name)!];
+    // a function, a class or a binding with no initializer has no value to follow
+    const value = exportedAs(parsed, name);
+    return value ? [value] : [];
   }
 
   const mains = importBindings(parsed, RUNTIME, 'main');

@@ -438,6 +438,31 @@ describe('reading an app`s catalogs', () => {
       expect(read.catalogs.map((catalog) => catalog.locale)).toEqual(['fr']);
       expect(read.diagnostics).toEqual([]);
     });
+
+    it.each([
+      ['a const holds', 'commands: { x: sub }', ['fr']],
+      [
+        'a const holds, beside a schema with its own',
+        `locales: { ${loader('de')} }, commands: { x: sub }`,
+        ['de', 'fr'],
+      ],
+      ['a list holds', 'commands: [sub]', ['fr']],
+      ['is written in the map', `commands: { x: { locales: { ${loader('fr')} } } }`, ['fr']],
+    ])(
+      'should keep the files of a command %s, which is no schema (SIG-1537)',
+      async (_what, members, files) => {
+        // the bundle imports them, so the clean guard must not empty their directory
+        const read = await withSchema(
+          `const sub = { name: 'x', locales: { ${loader('fr')} }, commands: {} };\nexport default { ${members} };\n`
+        );
+
+        expect(read.files.map((file) => basename(file)).sort()).toEqual(
+          files.map((l) => `${l}.json`)
+        );
+        expect(read.catalogs.map((c) => c.locale)).toEqual(files.filter((l) => l !== 'fr'));
+        expect(read.diagnostics).toEqual([]);
+      }
+    );
   });
 
   it('should answer nothing for an app that declares no locales', async () => {
