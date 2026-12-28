@@ -22,7 +22,7 @@ import { dirname, join } from 'node:path';
  * private app. `should name the site the website is published on` in
  * `agents.test.ts` holds the two together.
  */
-export const SITE_URL = 'https://ttylabs.dev';
+export const SITE_URL = 'https://sigil.ttylabs.dev';
 
 const require = createRequire(import.meta.url);
 

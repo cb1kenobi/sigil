@@ -59,13 +59,13 @@ Make a release for three platforms from one machine
 sigil package --runtime bun --target darwin-arm64 --target linux-x64 --target windows-x64
 ```
 
-package.runtime, package.target and package.out in sigil.json stand in for the flags; every key is in the guide (https://ttylabs.dev/docs/sigil-json)
+package.runtime, package.target and package.out in sigil.json stand in for the flags; every key is in the guide (https://sigil.ttylabs.dev/docs/sigil-json)
 
 ```
 sigil package
 ```
 
-Package for another platform; a package with a native addon needs that platform's addon installed first (https://ttylabs.dev/docs/native-addons)
+Package for another platform; a package with a native addon needs that platform's addon installed first (https://sigil.ttylabs.dev/docs/native-addons)
 
 ```
 sigil package --runtime bun --target linux-x64

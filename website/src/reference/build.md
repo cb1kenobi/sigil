@@ -57,13 +57,13 @@ Turn a feature on, and another off, for good in this build
 sigil build --features newDeploy,-legacyAuth
 ```
 
-A flag beats sigil.json for one build; every key it takes, compileCache included, is in the guide (https://ttylabs.dev/docs/sigil-json)
+A flag beats sigil.json for one build; every key it takes, compileCache included, is in the guide (https://sigil.ttylabs.dev/docs/sigil-json)
 
 ```
 sigil build --no-sourcemap
 ```
 
-Leave a package that loads a native addon as an import; the guide covers carrying it in the build instead (https://ttylabs.dev/docs/native-addons)
+Leave a package that loads a native addon as an import; the guide covers carrying it in the build instead (https://sigil.ttylabs.dev/docs/native-addons)
 
 ```
 sigil build --external @node-rs/xxhash
