@@ -33,7 +33,7 @@ import { stringWidth } from '@ttylabs/sigil/width';
  * It reads no keys, so there is nothing here that needs a terminal on both sides.
  */
 
-const url = 'https://github.com/cb1kenobi/sigil';
+const url = 'https://github.com/ttylabs/sigil';
 
 /**
  * How big a drawn code is, in cells.

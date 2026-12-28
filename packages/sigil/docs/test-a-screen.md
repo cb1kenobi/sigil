@@ -4,7 +4,7 @@ Mount the screen on a test terminal, press keys, and read what is on it. The ter
 one in the test's own process, so there is no pty, no timing and no flake, and the test reads the
 same rows a person would see.
 
-The code is [`demos/guides/07-test-a-screen.js`](https://github.com/cb1kenobi/sigil/blob/main/demos/guides/07-test-a-screen.js),
+The code is [`demos/guides/07-test-a-screen.js`](https://github.com/ttylabs/sigil/blob/main/demos/guides/07-test-a-screen.js),
 a script that tests the list and detail pane of [Show a list with a detail pane](list-and-detail.md)
 and exits `0`. In a test file the same body is an `it()` with `expect()` where it says `assert`, and
 `packages/cli/test/task-guides.test.ts` does exactly that for all three screens of these guides. The

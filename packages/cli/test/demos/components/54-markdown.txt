@@ -4,8 +4,8 @@ Release 2.1.0
 
 The markdown release: markdown() draws a document like this one, and
 parseMarkdown() reads one. See the README
-(https://github.com/cb1kenobi/sigil#readme) or the changelog
-(https://github.com/cb1kenobi/sigil/releases).
+(https://github.com/ttylabs/sigil#readme) or the changelog
+(https://github.com/ttylabs/sigil/releases).
 
 Added
 
@@ -54,10 +54,9 @@ Release 2.1.0
 The markdown release: markdown() draws a
 document like this one, and parseMarkdown()
 reads one. See the README
-(https://github.com/cb1kenobi/sigil#readme)
-or the changelog
-(https://github.com/cb1kenobi/sigil/releases
-).
+(https://github.com/ttylabs/sigil#readme) or
+the changelog
+(https://github.com/ttylabs/sigil/releases).
 
 Added
 
@@ -115,8 +114,8 @@ Release 2.1.0
 
 The markdown release: markdown() draws a document like this one, and
 parseMarkdown() reads one. See the README
-(https://github.com/cb1kenobi/sigil#readme) or the changelog
-(https://github.com/cb1kenobi/sigil/releases).
+(https://github.com/ttylabs/sigil#readme) or the changelog
+(https://github.com/ttylabs/sigil/releases).
 
 Added
 

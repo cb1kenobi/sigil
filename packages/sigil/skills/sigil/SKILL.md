@@ -47,7 +47,7 @@ ship beside it, and every section below links to them:
 Those docs are written for the repository, so their links into `src/`,
 `examples/`, `demos/` and the other packages lead nowhere inside
 `node_modules`. Read the exported types in `dist/` instead of `src/`, and the
-examples on GitHub (`cb1kenobi/sigil`).
+examples on GitHub (`ttylabs/sigil`).
 
 ## Task map
 

@@ -60,7 +60,7 @@ import { stringWidth } from '@ttylabs/sigil/width';
  * actually wants out of a framework's demo -- and a browser handed it redirects to
  * the repository anyway, so it costs the click nothing.
  */
-const REPO = 'https://github.com/cb1kenobi/sigil.git';
+const REPO = 'https://github.com/ttylabs/sigil.git';
 
 /**
  * What a number key selects. `sigil` first, because it is what you start on, and

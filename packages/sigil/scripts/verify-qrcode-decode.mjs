@@ -153,7 +153,7 @@ function reads(text, opts, form, invert, surround) {
 }
 
 const PAYLOADS = [
-  'https://github.com/cb1kenobi/sigil',
+  'https://github.com/ttylabs/sigil',
   '01234567',
   'HELLO WORLD',
   'otpauth://totp/Example:alice@example.com?secret=JBSWY3DPEHPK3PXP&issuer=Example',

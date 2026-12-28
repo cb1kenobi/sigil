@@ -3,7 +3,7 @@
 One property on the schema, `updateCheck`, and `main()` looks for a newer release without blocking the
 command, then prints one line to stderr after it succeeds. It says nothing where nobody would read it.
 
-The code is [`demos/guides/08-update-check.js`](https://github.com/cb1kenobi/sigil/blob/main/demos/guides/08-update-check.js).
+The code is [`demos/guides/08-update-check.js`](https://github.com/ttylabs/sigil/blob/main/demos/guides/08-update-check.js).
 It runs piped, as every demo does, which is the case the check is quiet in, so what it can show
 offline is the declaration, that run, and the line a user would read. On a terminal the demo skips
 the run, because a terminal is where the check is live and the repository in it is not real.

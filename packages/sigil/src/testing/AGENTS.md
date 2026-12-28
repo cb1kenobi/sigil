@@ -2956,7 +2956,7 @@ runner passes it to `bash` unquoted.
    ```sh
    cd "$(mktemp -d)"
    echo '{"pull_request":{"head":{"repo":{"full_name":"stranger/sigil"}}}}' > event.json
-   GITHUB_EVENT_NAME=pull_request GITHUB_REPOSITORY=cb1kenobi/sigil GITHUB_EVENT_PATH=$PWD/event.json \
+   GITHUB_EVENT_NAME=pull_request GITHUB_REPOSITORY=ttylabs/sigil GITHUB_EVENT_PATH=$PWD/event.json \
      bash -e /usr/local/libexec/sigil-runner/runner-job-started.sh; echo "exit $?"
    test -w /usr/local/libexec/sigil-runner/runner-job-started.sh && echo 'WRITABLE, fix it'
    ```

@@ -4,7 +4,7 @@ A command that asks a question, shows how far it has got, and ends on a summary 
 data for a script, out of one `run()`. It is the shape of an installer, a deploy or a migration, and
 the part worth getting right is the same in all of them: what happens when nobody is there to ask.
 
-The code is [`demos/guides/04-prompt-progress.js`](https://github.com/cb1kenobi/sigil/blob/main/demos/guides/04-prompt-progress.js).
+The code is [`demos/guides/04-prompt-progress.js`](https://github.com/ttylabs/sigil/blob/main/demos/guides/04-prompt-progress.js).
 Run it with no arguments and it walks the three runs below; `packages/cli/test/demos.test.ts` runs it
 and `packages/cli/test/task-guides.test.ts` checks what each run prints.
 

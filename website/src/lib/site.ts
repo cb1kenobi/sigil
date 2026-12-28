@@ -20,7 +20,7 @@ export const SITE_NAME = 'sigil';
 export const SITE_URL = 'https://sigil.ttylabs.dev';
 
 /** The repository, for the structured data and anything else that links to the source. */
-export const REPO_URL = 'https://github.com/cb1kenobi/sigil';
+export const REPO_URL = 'https://github.com/ttylabs/sigil';
 
 /** The branch every link into the repository points at. */
 export const REPO_BRANCH = 'main';

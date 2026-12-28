@@ -591,7 +591,7 @@ describe('the quiet zone', () => {
       return { top, bottom };
     };
 
-    for (const payload of ['x', 'https://github.com/cb1kenobi/sigil', 'a'.repeat(300)]) {
+    for (const payload of ['x', 'https://github.com/ttylabs/sigil', 'a'.repeat(300)]) {
       const code = encodeQr(payload);
       const where = `v${code.version}`;
 
