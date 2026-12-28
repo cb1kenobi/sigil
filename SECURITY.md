@@ -19,8 +19,13 @@ them, so please check that the problem is still there in the latest one.
 
 ## What this covers
 
-Every package published from this repository under `@ttylabs`, and the apps and
-binaries that `sigil build` and `sigil package` produce.
+- Every package published from this repository under `@ttylabs`.
+- What sigil itself puts into the apps and binaries that `sigil build` and
+  `sigil package` produce: its runtime library, its launcher and the packaging.
 
-For a vulnerability in one of the packages' dependencies, please tell that
-project first. Do write to us if the way sigil uses it makes the problem worse.
+A bug in an app's own code is not covered, even when the app is built with sigil.
+Please report it to that app's author.
+
+For a vulnerability in a dependency, or in the Node.js or Bun inside a packaged
+binary, please tell that project first. Do write to us if the way sigil uses it
+makes the problem worse.
