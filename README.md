@@ -9,10 +9,10 @@
 <p align="center"><strong>Command-line apps in TypeScript, with nothing else to install.</strong></p>
 
 <p align="center">
-  <a href="https://ttylabs.dev">Website</a> ·
-  <a href="https://ttylabs.dev/docs/getting-started">Getting started</a> ·
-  <a href="https://ttylabs.dev/docs">Docs</a> ·
-  <a href="https://ttylabs.dev/examples">Examples</a>
+  <a href="https://sigil.ttylabs.dev">Website</a> ·
+  <a href="https://sigil.ttylabs.dev/docs/getting-started">Getting started</a> ·
+  <a href="https://sigil.ttylabs.dev/docs">Docs</a> ·
+  <a href="https://sigil.ttylabs.dev/examples">Examples</a>
 </p>
 
 Start an app:
@@ -29,14 +29,14 @@ with real selectors, a flexbox layout engine, signals, and templates in JSX or a
 tagged string. The runtime has **zero dependencies, always.**
 
 <p align="center">
-  <a href="https://ttylabs.dev/examples">
+  <a href="https://sigil.ttylabs.dev/examples">
     <img alt="Six example apps built on sigil: a dashboard, a git client, a text editor with a Markdown preview, a file manager, a chat interface and a system monitor" src=".github/readme/examples.png" width="100%">
   </a>
 </p>
 
 Those are some of the [examples](examples), each a complete full-screen app.
 They are played back, in a terminal, at
-[ttylabs.dev/examples](https://ttylabs.dev/examples).
+[sigil.ttylabs.dev/examples](https://sigil.ttylabs.dev/examples).
 
 ## Packages
 

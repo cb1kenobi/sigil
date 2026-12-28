@@ -11,14 +11,13 @@ export const SITE_NAME = 'sigil';
 /**
  * The production origin, with no trailing slash and no path.
  *
- * **A placeholder until SIG-271 settles the domain.** `ttylabs.dev` is the likely
- * one, and whether sigil sits at its root or at `sigil.ttylabs.dev` is still
- * open; either is a change to this line and to nothing that reads it. It is
- * also what makes `isIndexableHost()` say yes, so until the real domain is set
- * here, a deployment on it is treated as a preview: closed to crawlers, with no
- * sitemap. That is the safe way round to be wrong.
+ * The subdomain leaves `ttylabs.dev` itself for TTY Labs (SIG-1541). It is also what
+ * makes `isIndexableHost()` say yes, so a deployment on any other host is treated
+ * as a preview: closed to crawlers, with no sitemap.
+ *
+ * `packages/cli/src/scaffold/agents.ts` has the same address, and ships it.
  */
-export const SITE_URL = 'https://ttylabs.dev';
+export const SITE_URL = 'https://sigil.ttylabs.dev';
 
 /** The repository, for the structured data and anything else that links to the source. */
 export const REPO_URL = 'https://github.com/cb1kenobi/sigil';

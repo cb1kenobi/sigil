@@ -280,11 +280,11 @@ npx lighthouse@13.6.0 http://localhost:3273/ --chrome-flags="--headless=new"
 
 Its SEO score is 66 on `localhost`, and that is the site working: `robots.txt`
 disallows every host but the production one (`src/proxy.ts`). To score SEO as
-production would, the request has to arrive as `https://ttylabs.dev`, and `.dev`
+production would, the request has to arrive as `https://sigil.ttylabs.dev`, and `.dev`
 is HSTS-preloaded, so plain HTTP will not do. A local HTTPS proxy with a
-self-signed certificate, forwarding to port 3273 with `Host: ttylabs.dev`, and a
+self-signed certificate, forwarding to port 3273 with `Host: sigil.ttylabs.dev`, and a
 Chrome started with `--ignore-certificate-errors` and
-`--host-resolver-rules="MAP ttylabs.dev:443 127.0.0.1:<proxy port>"` does it;
+`--host-resolver-rules="MAP sigil.ttylabs.dev:443 127.0.0.1:<proxy port>"` does it;
 pass that Chrome to Lighthouse with `--port`.
 
 Decisions the pass made, so they are not undone:
