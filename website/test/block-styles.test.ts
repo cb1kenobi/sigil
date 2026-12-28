@@ -21,7 +21,7 @@ describe('a block named by <!-- as … -->', () => {
 
   it('should make a paragraph that is one link to the repository the GitHub button', () => {
     const [paragraph] = styled(
-      `<!-- as github -->\n\n[github.com/cb1kenobi/sigil](${REPO_URL})\n`
+      `<!-- as github -->\n\n[github.com/ttylabs/sigil](${REPO_URL})\n`
     ).children;
     const link = paragraph?.type === 'paragraph' ? paragraph.children[0] : undefined;
 

@@ -1,7 +1,7 @@
 # @ttylabs/highlight-tree-sitter
 
 A [tree-sitter](https://tree-sitter.github.io/) syntax highlighter for
-[sigil](https://github.com/cb1kenobi/sigil). It is a `Highlighter` -- the one
+[sigil](https://github.com/ttylabs/sigil). It is a `Highlighter` -- the one
 `(code, lang) => spans` function that `markdown()`, `diff()`, `codeView()`,
 `TextArea()` and the prompts all take -- that reads code with a real grammar where
 `highlightCode()` reads it with a lexer.
@@ -29,7 +29,7 @@ TextArea({ highlight, lang: 'ts' });
 `web-tree-sitter` and a grammar for every language are a dependency, and
 `@ttylabs/sigil` has none. An app that wants the more exact highlighter installs this
 and an app that does not pays nothing -- the reasoning
-[`@ttylabs/config-xml`](https://github.com/cb1kenobi/sigil/tree/main/packages/config-xml)
+[`@ttylabs/config-xml`](https://github.com/ttylabs/sigil/tree/main/packages/config-xml)
 follows for the same constraint. Nothing in `@ttylabs/sigil` changed for it: every
 highlight seam already took a `Highlighter`.
 

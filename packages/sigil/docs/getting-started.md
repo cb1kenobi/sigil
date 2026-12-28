@@ -63,7 +63,7 @@ Pass `--pm npm` to see exactly the output shown here.
 
 In a monorepo the same command adds a package to the workspace instead: it uses the workspace's
 package manager, installs from the root, and leaves to the root what belongs there. See
-[Add a CLI to a monorepo](https://github.com/cb1kenobi/sigil/blob/main/packages/cli/README.md#add-a-cli-to-a-monorepo).
+[Add a CLI to a monorepo](https://github.com/ttylabs/sigil/blob/main/packages/cli/README.md#add-a-cli-to-a-monorepo).
 
 ## What you got
 
@@ -480,7 +480,7 @@ Two related commands:
 - `sigil check` reports what is wrong with the app without building it.
 - `sigil package` builds the app and compiles it, with a runtime embedded, into a
   single binary for users who do not have Node installed. See the
-  [`@ttylabs/cli` README](https://github.com/cb1kenobi/sigil/blob/main/packages/cli/README.md).
+  [`@ttylabs/cli` README](https://github.com/ttylabs/sigil/blob/main/packages/cli/README.md).
 
 ## <a id="agents"></a>Use sigil with an agent
 

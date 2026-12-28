@@ -54,7 +54,7 @@ canvas.paint((p) => {
   p.text(2, 7, 'docs', {
     attrs: ATTR.underline,
     fg: palette(4),
-    link: 'https://github.com/cb1kenobi/sigil',
+    link: 'https://github.com/ttylabs/sigil',
   });
   p.text(7, 7, '⣀⣤⣶⣿⣶⣤⣀', { fg: palette(3) });
 });

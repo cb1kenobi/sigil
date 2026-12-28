@@ -4,7 +4,7 @@ Two text fields, an error under each once somebody has left it, and a Save that 
 form is valid. The state is `createForm()`'s, which has no elements in it, and the controls are
 ordinary text fields and a button over its signals.
 
-The code is [`demos/guides/02-form-saves.js`](https://github.com/cb1kenobi/sigil/blob/main/demos/guides/02-form-saves.js),
+The code is [`demos/guides/02-form-saves.js`](https://github.com/ttylabs/sigil/blob/main/demos/guides/02-form-saves.js),
 mounted on a test terminal by `packages/cli/test/task-guides.test.ts`. Like every full-screen
 program it refuses without a terminal, with one line and exit code `1`.
 

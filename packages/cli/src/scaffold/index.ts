@@ -1236,7 +1236,7 @@ screen back as text. It is the test to copy for the next screen.
 
   return `# ${title}
 
-A CLI built with [sigil](https://github.com/cb1kenobi/sigil).
+A CLI built with [sigil](https://github.com/ttylabs/sigil).
 
 ## Getting started
 

@@ -171,7 +171,7 @@ function anchors(markdown: string): Set<string> {
  * package becomes in a file that ships (SIG-1111). Only the repository's own
  * links are followed -- any other `https:` link is skipped, as it always was.
  */
-const REPO_LINK = /^https:\/\/github\.com\/cb1kenobi\/sigil\/(blob|tree)\/main\/([^#]*)(#.*)?$/;
+const REPO_LINK = /^https:\/\/github\.com\/ttylabs\/sigil\/(blob|tree)\/main\/([^#]*)(#.*)?$/;
 
 /**
  * What is wrong with one link, or `undefined` when it lands.
@@ -417,7 +417,7 @@ describe('what links in markdown are read as', () => {
     const known = new Set(['a.md', 'b', 'b/README.md', 'b/x.ts']);
     const headings = (name: string) =>
       name.endsWith('.md') ? new Set(name === 'a.md' ? ['top'] : ['readme']) : undefined;
-    const base = 'https://github.com/cb1kenobi/sigil';
+    const base = 'https://github.com/ttylabs/sigil';
     const problem = (target: string) => check('a.md', target, known, headings);
 
     expect(problem(`${base}/blob/main/b/x.ts`)).toBeUndefined();

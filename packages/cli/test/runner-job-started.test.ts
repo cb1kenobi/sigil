@@ -19,7 +19,7 @@ import { describe, expect, it } from 'vitest';
  */
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const script = join(root, 'scripts', 'runner-job-started.sh');
-const REPOSITORY = 'cb1kenobi/sigil';
+const REPOSITORY = 'ttylabs/sigil';
 
 const headRepo = (fullName: string, fork: boolean) => ({
   pull_request: { head: { repo: { full_name: fullName, fork } } },
@@ -252,7 +252,7 @@ describe.skipIf(process.platform === 'win32')('the job-started hook of a runner'
       const signal = await new Promise((done) => child.on('close', (_, by) => done(by)));
 
       expect(signal).toBe('SIGKILL');
-      expect(output).toContain('is not cb1kenobi/sigil');
+      expect(output).toContain('is not ttylabs/sigil');
     });
   });
 

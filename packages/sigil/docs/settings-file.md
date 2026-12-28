@@ -4,7 +4,7 @@
 one layer of a config stack, a schema says what each setting is and what it is when nobody has said,
 and a value the schema refuses is never written.
 
-The code is [`demos/guides/05-settings.js`](https://github.com/cb1kenobi/sigil/blob/main/demos/guides/05-settings.js).
+The code is [`demos/guides/05-settings.js`](https://github.com/ttylabs/sigil/blob/main/demos/guides/05-settings.js).
 Run with no arguments it walks the four runs below against a temporary directory it removes
 afterward, so it never touches a real config; `packages/cli/test/task-guides.test.ts` runs them as
 separate processes and reads the file back.

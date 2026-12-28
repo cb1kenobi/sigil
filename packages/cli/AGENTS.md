@@ -12209,7 +12209,7 @@ executable a test in this package writes for something to run -- a fake `bun`, a
   distinct file-and-target pairs in five packages (`@ttylabs/sigil` 33, `@ttylabs/cli` 2,
   `@ttylabs/screenshot` 2, `@ttylabs/config-yaml` 1, `@ttylabs/pty` 1), and 50 uses
   of them. They are
-  `https://github.com/cb1kenobi/sigil/blob/main/<path>` for a file and
+  `https://github.com/ttylabs/sigil/blob/main/<path>` for a file and
   `.../tree/main/<path>` for a directory, with a fragment kept. Only the **target**
   of each link was edited, never the prose around it, and what is not shipped --
   `AGENTS.md`, `docs/history/` -- is untouched.
@@ -12219,7 +12219,7 @@ executable a test in this package writes for something to run -- a fake `bun`, a
   branch and not as it was in the release being read. It is the same reasoning that
   keeps the skills off the website, which describes whichever version it is on, and
   it is the smaller of the two evils: the alternative is a link that resolves
-  nowhere. Pinning is the follow-up, and the `https://github.com/cb1kenobi/sigil/`
+  nowhere. Pinning is the follow-up, and the `https://github.com/ttylabs/sigil/`
   prefix is one string to find.
 - **Three things read these links, and each answers a different question.**
   `packages/cli/test/shipped-links.test.ts` asks `pnpm pack --dry-run --json` for
@@ -13187,7 +13187,7 @@ case's `survived`, the killed-outright case's `survived` on Windows and the deta
 assertion; a green run prints nothing. To measure
 again -- a new Windows image, a new node -- put a `console.log` of what `left()`, `gone()` or
 `alive()` answered back where it was, push, and read the Windows job's log with `gh api
---allow-escape-sequences repos/cb1kenobi/sigil/actions/jobs/<id>/logs`; it does not need to be
+--allow-escape-sequences repos/ttylabs/sigil/actions/jobs/<id>/logs`; it does not need to be
 kept. Sabotaged
 on macOS by taking the group kill out of `#signalGroup()`: the four cases with a child that
 ignores the hangup fail (and the three signals and the second-signal case with them), where

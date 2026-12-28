@@ -25,7 +25,7 @@
 │                                                    │
 │ index.ts:1:35: warning: no baseDir                 │
 │                                                    │
-│ ↗ https://github.com/cb1kenobi/sigil.git           │
+│ ↗ https://github.com/ttylabs/sigil.git             │
 │                                                    │
 │ (seven declarations, everything above)             │
 │                                                    │
@@ -61,7 +61,7 @@
 │                                                    │
 │ index.ts:1:35: warning: no baseDir                 │
 │                                                    │
-│ ↗ https://github.com/cb1kenobi/sigil.git           │
+│ ↗ https://github.com/ttylabs/sigil.git             │
 │                                                    │
 │ (seven declarations, everything above)             │
 │                                                    │
@@ -97,7 +97,7 @@
 │                                                    │
 │ index.ts:1:35: warning: no baseDir                 │
 │                                                    │
-│ ↗ https://github.com/cb1kenobi/sigil.git           │
+│ ↗ https://github.com/ttylabs/sigil.git             │
 │                                                    │
 │ (seven declarations, everything above)             │
 │                                                    │
@@ -133,7 +133,7 @@
 │                                                    │
 │ index.ts:1:35: warning: no baseDir                 │
 │                                                    │
-│ ↗ https://github.com/cb1kenobi/sigil.git           │
+│ ↗ https://github.com/ttylabs/sigil.git             │
 │                                                    │
 │ (seven declarations, everything above)             │
 │                                                    │
@@ -169,7 +169,7 @@
 │                                                    │
 │ index.ts:1:35: warning: no baseDir                 │
 │                                                    │
-│ ↗ https://github.com/cb1kenobi/sigil.git           │
+│ ↗ https://github.com/ttylabs/sigil.git             │
 │                                                    │
 │ (seven declarations, everything above)             │
 │                                                    │
@@ -205,7 +205,7 @@
 │                                                    │
 │ index.ts:1:35: warning: no baseDir                 │
 │                                                    │
-│ ↗ https://github.com/cb1kenobi/sigil.git           │
+│ ↗ https://github.com/ttylabs/sigil.git             │
 │                                                    │
 │ (seven declarations, everything above)             │
 │                                                    │
