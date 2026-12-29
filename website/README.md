@@ -337,8 +337,21 @@ To learn more about Next.js, take a look at the following resources:
 
 You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
 
-## Deploy on Vercel
+## Deploying
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+A push to `main` that touches what the site is built from runs
+`.github/workflows/website.yml`, which can also be started by hand from the
+Actions tab. It builds the site on GitHub and replaces the `deploy` branch with one
+commit: `deploy/Dockerfile` at the root and the standalone server in `app/`. The
+host watches that branch and builds the image, which only copies files.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+The build needs two repository variables (Settings, then Secrets and variables,
+Actions, Variables), and fails without them:
+
+- `NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN`
+- `NEXT_PUBLIC_POSTHOG_HOST`
+
+They are read when the site is built, so a change to one takes a new run.
+
+A full clone fetches the `deploy` branch too. `git clone --single-branch` leaves it
+out.

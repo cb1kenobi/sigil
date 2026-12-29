@@ -1,0 +1,132 @@
+name: Website
+
+# Builds the site and publishes the result as the only commit on the `deploy`
+# branch. The server that hosts it watches that branch and builds
+# `website/deploy/Dockerfile`, which only copies files, so it never has to build
+# the site itself. See "Deploying" in `website/README.md`.
+#
+# The paths are what the site is built from: its own files, the runtime package
+# and its docs, the demos, and what decides how they are installed and built.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/website.yml'
+      - 'demos/**'
+      - 'docs/**'
+      - 'package.json'
+      - 'packages/sigil/**'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - 'tsconfig.base.json'
+      - 'turbo.json'
+      - 'website/**'
+  workflow_dispatch:
+
+concurrency:
+  cancel-in-progress: true
+  group: website
+
+permissions:
+  contents: read
+
+# Two jobs, for the reason `publish.yml` has two: `build` runs every dependency's
+# code and can only read, and `deploy` can write to the repository and runs none.
+jobs:
+  build:
+    name: Build
+    # `workflow_dispatch` can name any branch, and only `main` is the site.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      # The whole history, because a page's date is that of the last commit to touch
+      # its source and `src/lib/last-modified.ts` gives none in a shallow clone.
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Use Node.js 26
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # `VERCEL_ENV` is how the site asks whether a build is the production one
+      # (`website/src/lib/analytics-env.ts`), and with it set a build that is missing
+      # either PostHog value fails. Both are repository variables and not secrets:
+      # they are in the JavaScript that every visitor downloads.
+      - name: Build the site
+        run: pnpm exec turbo run build --filter=website
+        env:
+          NEXT_PUBLIC_POSTHOG_HOST: ${{ vars.NEXT_PUBLIC_POSTHOG_HOST }}
+          NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN: ${{ vars.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN }}
+          VERCEL_ENV: production
+
+      # The standalone server leaves out `public/` and `.next/static/`, which Next
+      # expects a CDN to serve. A tar, because the server's `node_modules` is full of
+      # pnpm's symlinks and an uploaded directory would lose them.
+      - name: Pack the site
+        run: |
+          site="$RUNNER_TEMP/site"
+          mkdir "$site"
+          cp website/deploy/Dockerfile "$site/Dockerfile"
+          cp -R website/.next/standalone "$site/app"
+          mkdir -p "$site/app/website/public"
+          cp -R website/.next/static "$site/app/website/.next/static"
+          cp -R website/public/. "$site/app/website/public/"
+          tar -czf "$RUNNER_TEMP/site.tar.gz" -C "$site" .
+
+      - name: Upload the site
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ runner.temp }}/site.tar.gz
+          archive: false
+          if-no-files-found: error
+          retention-days: 7
+
+  deploy:
+    name: Publish to the deploy branch
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download the site
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: site.tar.gz
+          path: ${{ runner.temp }}/download
+          skip-decompress: true
+
+      # One commit with no parent, so the branch never grows a history. The git
+      # directory is outside the unpacked files, so nothing in them can be its config
+      # or its hooks, and `--force` adds what a `.gitignore` among them would leave out.
+      - name: Push the deploy branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir "$RUNNER_TEMP/site"
+          tar -xzf "$RUNNER_TEMP/download/site.tar.gz" -C "$RUNNER_TEMP/site"
+          git init -q --bare -b deploy "$RUNNER_TEMP/deploy.git"
+          deploy() {
+            git --git-dir="$RUNNER_TEMP/deploy.git" --work-tree="$RUNNER_TEMP/site" "$@"
+          }
+          deploy config user.name 'github-actions[bot]'
+          deploy config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          cd "$RUNNER_TEMP/site"
+          deploy add --all --force .
+          deploy commit -qm "Deploy $GITHUB_SHA"
+          deploy push -qf "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git" deploy

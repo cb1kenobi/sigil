@@ -13,8 +13,9 @@
  * `next build` sets `NODE_ENV` to `production` for every build, preview
  * deployments and a contributor's `pnpm build` included, so keying on it would
  * fail all of them. `VERCEL_ENV` is `production`, `preview` or `development` on
- * Vercel and absent everywhere else, which is the distinction wanted: CI, a
- * local build and a preview all pass with nothing set.
+ * Vercel, `.github/workflows/website.yml` sets it to `production` for the build
+ * it deploys, and it is absent everywhere else, which is the distinction wanted:
+ * CI, a local build and a preview all pass with nothing set.
  *
  * The two names are spelled out in `analytics.ts` and `instrumentation-client.ts`
  * as well, because `NEXT_PUBLIC_` variables are inlined by a literal
@@ -47,8 +48,8 @@ export function assertAnalyticsConfigured(env: Env = process.env): void {
     throw new Error(
       `A production deploy needs analytics configured, and ${missing.join(' and ')} ` +
         `${missing.length === 1 ? 'is' : 'are'} not set. Set ` +
-        `${missing.length === 1 ? 'it' : 'them'} in the Vercel project's production ` +
-        'environment variables. Preview deploys and local builds do not need them.'
+        `${missing.length === 1 ? 'it' : 'them'} as a variable of the GitHub repository, ` +
+        'which the Website workflow reads. Local builds do not need it.'
     );
   }
 }

@@ -26,6 +26,14 @@ const markdownSuffix = [
   { source: '/:root(docs|reference)/:path*.md', destination: '/md/:root/:path*' },
 ];
 
+const unusedByServer = [
+  '../node_modules/.pnpm/@img+*/**/*',
+  '../node_modules/.pnpm/sharp@*/**/*',
+  '../packages/sigil/registry/**/*',
+  '../packages/sigil/src/**/*',
+  '../packages/sigil/test/**/*',
+];
+
 const nextConfig: NextConfig = {
   /* config options here */
   reactCompiler: true,
@@ -35,6 +43,18 @@ const nextConfig: NextConfig = {
    * `/_next/image` that resizes and caches on request (SIG-1413).
    */
   images: { unoptimized: true },
+
+  /**
+   * `.next/standalone` is a server with only the files it needs, which is what
+   * `.github/workflows/website.yml` deploys. What is left out below is traced and
+   * never read: `sharp` is the image optimizer's, which is off, and the pages made
+   * from the runtime package are all written at build time.
+   */
+  output: 'standalone',
+  outputFileTracingExcludes: {
+    '/*': unusedByServer,
+    'next-server': unusedByServer,
+  },
 
   /**
    * `/docs` is not a page, it is the docs: the first guide is where it goes.
