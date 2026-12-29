@@ -40,7 +40,7 @@ const LEDE = (
 /** What the index has before the root command's page: the box that starts an app. */
 const INTRO = (
   <div className="mb-10">
-    <InstallCommand location="reference" package="cli" variant="title-bar" />
+    <InstallCommand package="cli" variant="title-bar" />
   </div>
 );
 

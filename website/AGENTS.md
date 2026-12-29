@@ -43,7 +43,7 @@ own route, which is what the helpers are for.
 **What the type-check hashes.** The override repeats the root's `type-check` inputs (`inputs`
 replaces rather than extends, and `should let no type-check override drop a root type-check
 input` is the drift check) and adds what the website's `include` of `**/*.ts` compiles beyond
-them: `scripts/**`, `instrumentation-client.ts`, `next.config.ts`, and the ten files its
+them: `scripts/**`, `next.config.ts`, and the ten files its
 `scripts/` import from `packages/cli` and `packages/sigil` (`../packages/cli/src/scaffold/**`,
 `test/installed-sigil.ts`, `own-suite.ts`, `guides.ts`, `demos.ts`, `spawned.ts`,
 `recordings/cast.ts`, and `../packages/sigil/test/growth.ts`).

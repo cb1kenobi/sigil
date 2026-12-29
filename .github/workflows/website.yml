@@ -61,16 +61,8 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      # `VERCEL_ENV` is how the site asks whether a build is the production one
-      # (`website/src/lib/analytics-env.ts`), and with it set a build that is missing
-      # either PostHog value fails. Both are repository variables and not secrets:
-      # they are in the JavaScript that every visitor downloads.
       - name: Build the site
         run: pnpm exec turbo run build --filter=website
-        env:
-          NEXT_PUBLIC_POSTHOG_HOST: ${{ vars.NEXT_PUBLIC_POSTHOG_HOST }}
-          NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN: ${{ vars.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN }}
-          VERCEL_ENV: production
 
       # The standalone server leaves out `public/` and `.next/static/`, which Next
       # expects a CDN to serve. A tar, because the server's `node_modules` is full of

@@ -70,7 +70,7 @@ export function SiteHeader() {
         <div className="hidden grow md:block" />
         <div className="hidden items-center gap-3 md:flex">
           <SearchTrigger className="w-36 lg:w-60" />
-          <GithubLink location="header" />
+          <GithubLink />
         </div>
 
         <MobileNav active={active} />

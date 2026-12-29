@@ -1,9 +1,9 @@
-import type { PackageManager } from './analytics.ts';
 import {
   DEFAULT_PACKAGE_MANAGER,
   STORAGE_KEY,
   readStoredManager,
   writeStoredManager,
+  type PackageManager,
   type StorageSource,
 } from './install-command.ts';
 

@@ -1,7 +1,7 @@
-import type { PackageManager } from './analytics.ts';
-
 /** The tabs, in the order the box shows them. */
-export const PACKAGE_MANAGERS = ['vlt', 'pnpm', 'npm'] as const satisfies readonly PackageManager[];
+export const PACKAGE_MANAGERS = ['vlt', 'pnpm', 'npm'] as const;
+
+export type PackageManager = (typeof PACKAGE_MANAGERS)[number];
 
 /** What the server renders, and what a reader with no stored choice sees. */
 export const DEFAULT_PACKAGE_MANAGER: PackageManager = 'npm';

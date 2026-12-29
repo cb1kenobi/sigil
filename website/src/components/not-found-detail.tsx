@@ -3,14 +3,12 @@
 import { PlaceCard } from '@/components/failure-actions';
 import { SearchTrigger } from '@/components/search-trigger';
 import { TerminalBlock } from '@/components/terminal-block';
-import { capture } from '@/lib/analytics';
 import { notFoundRows } from '@/lib/failure-rows';
 import { NAV_ITEMS, type Section } from '@/lib/nav';
 import { nearestRoute } from '@/lib/nearest-route';
 import { brokenLinkUrl } from '@/lib/report';
 import { useHydrated } from '@/lib/use-hydrated';
 import { usePathname } from 'next/navigation';
-import { useEffect } from 'react';
 
 /** Where a section of the nav leads, so the 404 cannot link somewhere the header does not. */
 function sectionHref(section: Section): string {
@@ -19,7 +17,7 @@ function sectionHref(section: Section): string {
 
 /**
  * The part of the 404 that depends on the address that missed: the terminal, its
- * suggestion, the broken-link report and the analytics event.
+ * suggestion and the broken-link report.
  *
  * A client component because `not-found.tsx` is handed no params and no URL;
  * `usePathname()` is the only way to read what was asked for. The page stays a
@@ -50,12 +48,6 @@ export function NotFoundDetail({ routes }: { routes: readonly string[] }) {
   const path = hydrated ? pathname : null;
   const suggestion = path === null ? undefined : nearestRoute(path, routes);
   const referrer = hydrated ? document.referrer || null : null;
-
-  useEffect(() => {
-    if (path !== null) {
-      capture('page_not_found', { path, suggestion: suggestion ?? null, referrer });
-    }
-  }, [path, suggestion, referrer]);
 
   return (
     <>

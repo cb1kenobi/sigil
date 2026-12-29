@@ -174,7 +174,6 @@ export default async function DemoPage({ params }: PageProps<'/examples/[folder]
             <TerminalBlock
               cwd="~/sigil"
               label={`How to run ${path}`}
-              language="sh"
               rows={[commandRow('pnpm build', false), commandRow(run, false)]}
             />
             {listed.length > 0 ? (
@@ -185,7 +184,6 @@ export default async function DemoPage({ params }: PageProps<'/examples/[folder]
                 <TerminalBlock
                   cwd="~/sigil"
                   label={`More ways to run ${path}`}
-                  language="sh"
                   rows={listed.map(listedRow)}
                 />
               </>
@@ -216,12 +214,7 @@ export default async function DemoPage({ params }: PageProps<'/examples/[folder]
                 are tested.
               </p>
             )}
-            <TerminalBlock
-              cwd="~/sigil"
-              label={`What ${run} printed`}
-              language="sh"
-              rows={outputRows(demo)}
-            />
+            <TerminalBlock cwd="~/sigil" label={`What ${run} printed`} rows={outputRows(demo)} />
           </Section>
 
           <Section id="source" title="Source">
