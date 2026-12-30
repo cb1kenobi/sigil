@@ -1,10 +1,8 @@
 'use client';
 
-import { captureException } from '@/lib/analytics';
 import { BG, BRAND, BRAND_FG, FG, FG_STRONG, MUTED } from '@/lib/brand';
 import { SEAL_CELLS, SEAL_PATH } from '@/lib/seal';
 import type { CSSProperties } from 'react';
-import { useEffect } from 'react';
 
 /**
  * The last resort (SIG-268): the root layout itself failed.
@@ -55,10 +53,6 @@ const button: CSSProperties = {
 };
 
 export default function GlobalError({ error }: { error: Error & { digest?: string } }) {
-  useEffect(() => {
-    captureException(error, { digest: error.digest, boundary: 'global-error' });
-  }, [error]);
-
   return (
     <html lang="en">
       <head>

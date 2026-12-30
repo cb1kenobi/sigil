@@ -1,6 +1,4 @@
-import { assertAnalyticsConfigured } from './src/lib/analytics-env.ts';
 import type { NextConfig } from 'next';
-import { PHASE_PRODUCTION_BUILD } from 'next/constants';
 
 /**
  * `<path>.md` beside `<path>`, for the machine-readable corpus (SIG-267).
@@ -26,6 +24,14 @@ const markdownSuffix = [
   { source: '/:root(docs|reference)/:path*.md', destination: '/md/:root/:path*' },
 ];
 
+const unusedByServer = [
+  '../node_modules/.pnpm/@img+*/**/*',
+  '../node_modules/.pnpm/sharp@*/**/*',
+  '../packages/sigil/registry/**/*',
+  '../packages/sigil/src/**/*',
+  '../packages/sigil/test/**/*',
+];
+
 const nextConfig: NextConfig = {
   /* config options here */
   reactCompiler: true,
@@ -35,6 +41,18 @@ const nextConfig: NextConfig = {
    * `/_next/image` that resizes and caches on request (SIG-1413).
    */
   images: { unoptimized: true },
+
+  /**
+   * `.next/standalone` is a server with only the files it needs, which is what
+   * `.github/workflows/website.yml` deploys. What is left out below is traced and
+   * never read: `sharp` is the image optimizer's, which is off, and the pages made
+   * from the runtime package are all written at build time.
+   */
+  output: 'standalone',
+  outputFileTracingExcludes: {
+    '/*': unusedByServer,
+    'next-server': unusedByServer,
+  },
 
   /**
    * `/docs` is not a page, it is the docs: the first guide is where it goes.
@@ -51,17 +69,4 @@ const nextConfig: NextConfig = {
   },
 };
 
-/**
- * The function form is what lets the analytics check run for a build and for
- * nothing else: `next dev` and `next start` evaluate this file too, and a
- * contributor with no PostHog project must be able to run both. See
- * `src/lib/analytics-env.ts` for why the check is here and what a production
- * deploy is.
- */
-export default function config(phase: string): NextConfig {
-  if (phase === PHASE_PRODUCTION_BUILD) {
-    assertAnalyticsConfigured();
-  }
-
-  return nextConfig;
-}
+export default nextConfig;

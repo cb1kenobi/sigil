@@ -828,6 +828,7 @@ describe('@ttylabs/cli', () => {
         'benchmarks.yml',
         'publish.yml',
         'test.yml',
+        'website.yml',
       ]);
     });
 
@@ -1136,6 +1137,35 @@ describe('@ttylabs/cli', () => {
       for (const checkout of checkouts) {
         expect(checkout.lines).toContain('          persist-credentials: false');
       }
+    });
+
+    it('should give write access to the website deploy job alone, which runs no package code', () => {
+      const writes = workflows.flatMap(({ file, workflow }) => [
+        ...workflow.outside
+          .filter((line) => /contents:\s*write|write-all/.test(line))
+          .map(() => `${file} (every job)`),
+        ...[...workflow.jobs.values()].flatMap(({ name, lines }) =>
+          lines.some((line) => /contents:\s*write|write-all/.test(line)) ? [`${file} ${name}`] : []
+        ),
+      ]);
+      expect(writes).toStrictEqual(['website.yml deploy']);
+
+      const jobs = workflows.find(({ file }) => file === 'website.yml')?.workflow.jobs;
+      const deploy = jobs?.get('deploy')?.lines ?? [];
+      expect(deploy).toContain('    needs: build');
+      expect(runBlocks(deploy).length).toBeGreaterThan(0);
+      // it handles the built site as files: no checkout, no install, nothing run from it
+      expect(usesOf(deploy).map((value) => value.split('@')[0])).toStrictEqual([
+        'actions/download-artifact',
+      ]);
+      expect(
+        runBlocks(deploy).filter((block) => /\b(?:pnpm|npm|npx|node|bun)\b/.test(block))
+      ).toStrictEqual([]);
+      // and the job that does run package code leaves no credentials for it to find
+      const checkout = jobs
+        ?.get('build')
+        ?.steps.find((s) => s.lines.some((line) => line.includes('uses: actions/checkout@')));
+      expect(checkout?.lines).toContain('          persist-credentials: false');
     });
 
     it('should run no package code in the job that holds the token', () => {

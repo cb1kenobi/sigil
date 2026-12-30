@@ -22,7 +22,7 @@ export function SiteFooter() {
           </Link>
         </p>
         <div className="grow" />
-        <GithubLink location="footer" className="size-11 justify-center" />
+        <GithubLink className="size-11 justify-center" />
       </div>
     </footer>
   );

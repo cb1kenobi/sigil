@@ -126,17 +126,14 @@ describe('the guides', () => {
     assert.equal(it.sections[at]?.text, 'Use sigil with an agent');
     assert.equal(it.sections[at + 1]?.id, 'where-next');
     // the block itself, filled in, and nothing of the directive left over
-    assert.match(
-      it.source,
-      /^```md title="AGENTS\.md · sigil v\d+\.\d+\.\d+[^"]*" event=agent_instructions_copied$/m
-    );
+    assert.match(it.source, /^```md title="AGENTS\.md · sigil v\d+\.\d+\.\d+[^"]*"$/m);
     assert.doesNotMatch(it.source, /<!--\s*\/?include|\{\{/);
   });
 
   it('should open Getting started with the install box, for the command the guide shows', () => {
     assert.match(
       guide('getting-started')!.source,
-      /^```sh install=cli location=getting-started\nnpm create @ttylabs\/sigil@latest my-cli\n```$/m
+      /^```sh install=cli\nnpm create @ttylabs\/sigil@latest my-cli\n```$/m
     );
   });
 

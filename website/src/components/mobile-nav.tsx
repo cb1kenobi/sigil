@@ -134,7 +134,7 @@ export function MobileNav({ active }: { active: Section | undefined }) {
 
         <div className="flex flex-col gap-3 border-t border-line px-5 py-4">
           <SearchTrigger className="w-full" onActivate={close} />
-          <GithubLink location="header" className="h-11 px-3">
+          <GithubLink className="h-11 px-3">
             <span className="text-small">GitHub</span>
           </GithubLink>
         </div>

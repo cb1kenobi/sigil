@@ -15,7 +15,7 @@ import { join } from 'node:path';
  * it does not:
  *
  * ```md
- * <!-- include agents.md title="AGENTS.md · sigil v{{version}}" event=agent_instructions_copied -->
+ * <!-- include agents.md title="AGENTS.md · sigil v{{version}}" -->
  *
  * The block is [`agents.md`](agents.md), beside this guide.
  *
@@ -23,9 +23,9 @@ import { join } from 'node:path';
  * ```
  *
  * On the site all of that is the file as a fence, `md` after its extension,
- * with what follows the file name as the fence's meta -- so the title and the
- * Copy button's event are said by the guide, and read by `fence.ts` exactly as
- * they would be on a fence written by hand.
+ * with what follows the file name as the fence's meta -- so the title is said by
+ * the guide, and read by `fence.ts` exactly as it would be on a fence written by
+ * hand.
  *
  * Done to the text rather than as a remark plugin, because what the guide *is*
  * once its includes are in is a markdown file of its own: the outline is read

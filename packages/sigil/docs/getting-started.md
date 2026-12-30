@@ -16,7 +16,7 @@ checked by its own `tsc`, and `@ttylabs/cli` accepts TypeScript 5.4 or newer.
 
 ## Create the app
 
-```sh install=cli location=getting-started
+```sh install=cli
 npm create @ttylabs/sigil@latest my-cli
 ```
 
@@ -488,7 +488,7 @@ Paste this into your project's `AGENTS.md` or `CLAUDE.md`, so that a coding agen
 uses this version of sigil the way it is meant to be used. Every page of these
 docs is also available as Markdown, by adding `.md` to its address.
 
-<!-- include agents.md title="AGENTS.md · sigil v{{version}}" event=agent_instructions_copied -->
+<!-- include agents.md title="AGENTS.md · sigil v{{version}}" -->
 
 The block is [`agents.md`](agents.md), beside this guide. The website shows it
 here with this version's number filled in.

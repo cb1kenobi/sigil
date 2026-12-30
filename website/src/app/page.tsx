@@ -142,7 +142,7 @@ export default function Home() {
               {after}
             </p>
             <div className="mt-7 flex">
-              <InstallCommand location="home-hero" package="cli" />
+              <InstallCommand package="cli" />
             </div>
             <ul
               aria-label="Highlights"

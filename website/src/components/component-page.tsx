@@ -276,7 +276,7 @@ export function ComponentPage({ slug }: { slug: string }) {
       <div className="docs-body gutter pt-8 pb-24 md:px-0 md:pt-10">
         <div className="[&>figure]:mt-0">
           <CodeBlock code={exampleSource(slug)} lang="javascript" title={`${slug}.mjs`} />
-          <ComponentOutput component={slug} views={outputViews(entry, captured.views)} />
+          <ComponentOutput views={outputViews(entry, captured.views)} />
         </div>
 
         {api.options.length > 0 ? (

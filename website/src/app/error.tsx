@@ -2,11 +2,9 @@
 
 import { FailureLayout, PRIMARY_BUTTON, SECONDARY_BUTTON } from '@/components/failure-actions';
 import { TerminalBlock } from '@/components/terminal-block';
-import { captureException } from '@/lib/analytics';
 import { errorRows } from '@/lib/failure-rows';
 import { errorReportUrl } from '@/lib/report';
 import { usePathname } from 'next/navigation';
-import { useEffect } from 'react';
 
 /**
  * The error boundary (SIG-268): what a reader sees when a page throws.
@@ -37,12 +35,6 @@ export default function ErrorPage({
   retry: () => void;
 }) {
   const path = usePathname();
-
-  useEffect(() => {
-    // React stops the error at this boundary, so `window.onerror` never sees it
-    // and PostHog's automatic capture does not either
-    captureException(error, { digest: error.digest, path });
-  }, [error, path]);
 
   return (
     <FailureLayout>

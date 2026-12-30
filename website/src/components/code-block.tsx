@@ -1,11 +1,9 @@
-import { CopyButton, type CopyEvent } from '@/components/copy-button';
+import { CopyButton } from '@/components/copy-button';
 import { highlight } from '@/lib/highlight';
 
 export interface CodeBlockProps {
   /** The code, exactly as it is copied. */
   readonly code: string;
-  /** What copying it sends, when it is not `command_copied`. */
-  readonly event?: CopyEvent;
   /** The fence's language, which decides the highlighting. */
   readonly lang?: string;
   /** What the title bar names: `src/index.ts`. Defaults to the language. */
@@ -25,7 +23,7 @@ export interface CodeBlockProps {
  * block and is focusable, so a keyboard can scroll it too, and the page never
  * does.
  */
-export function CodeBlock({ code, event, lang, title }: CodeBlockProps) {
+export function CodeBlock({ code, lang, title }: CodeBlockProps) {
   const lines = highlight(code, lang);
   const name = title ?? lang;
 
@@ -33,13 +31,7 @@ export function CodeBlock({ code, event, lang, title }: CodeBlockProps) {
     <figure aria-label={name ?? 'Code'} className="window mt-5" data-copy-block="">
       <div className="window-bar justify-between">
         <span className="window-label min-w-0 truncate">{name ?? 'code'}</span>
-        <CopyButton
-          event={event}
-          label={title ? `Copy ${title}` : 'Copy the code'}
-          language={lang}
-          location="code_block"
-          text={code}
-        />
+        <CopyButton label={title ? `Copy ${title}` : 'Copy the code'} text={code} />
       </div>
       <pre
         // a region that scrolls is reachable by keyboard only if it can be
