@@ -3,12 +3,12 @@
   "version": "0.0.2",
   "description": "Creates a sigil app: npm, pnpm, vlt and bun create @ttylabs/sigil",
   "keywords": [],
-  "homepage": "https://github.com/ttylabs/sigil",
+  "homepage": "https://sigil.ttylabs.dev",
   "bugs": {
     "url": "https://github.com/ttylabs/sigil/issues"
   },
   "license": "MIT",
-  "author": "Chris Barber <me@chrisbarber.dev>",
+  "author": "Chris Barber <hello@ttylabs.dev>",
   "repository": {
     "type": "git",
     "url": "https://github.com/ttylabs/sigil.git",

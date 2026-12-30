@@ -4,12 +4,12 @@
   "private": true,
   "description": "Workspace root for sigil and its toolchain",
   "keywords": [],
-  "homepage": "https://github.com/ttylabs/sigil",
+  "homepage": "https://sigil.ttylabs.dev",
   "bugs": {
     "url": "https://github.com/ttylabs/sigil/issues"
   },
   "license": "MIT",
-  "author": "Chris Barber <me@chrisbarber.dev>",
+  "author": "Chris Barber <hello@ttylabs.dev>",
   "repository": {
     "type": "git",
     "url": "https://github.com/ttylabs/sigil.git"

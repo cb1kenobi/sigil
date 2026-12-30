@@ -1,14 +1,14 @@
 {
   "name": "@ttylabs/sigil",
   "version": "0.0.2",
-  "description": "CLI framework 2",
+  "description": "The terminal framework built for humans and AI agents.",
   "keywords": [],
-  "homepage": "https://github.com/ttylabs/sigil",
+  "homepage": "https://sigil.ttylabs.dev",
   "bugs": {
     "url": "https://github.com/ttylabs/sigil/issues"
   },
   "license": "MIT",
-  "author": "Chris Barber <me@chrisbarber.dev>",
+  "author": "Chris Barber <hello@ttylabs.dev>",
   "repository": {
     "type": "git",
     "url": "https://github.com/ttylabs/sigil.git",
