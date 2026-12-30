@@ -1,6 +1,5 @@
 'use client';
 
-import { capture } from '@/lib/analytics';
 import { componentViewStore } from '@/lib/component-view-store';
 import type { ViewId } from '@/lib/components';
 import { nextTabIndex } from '@/lib/install-command';
@@ -31,17 +30,9 @@ export interface OutputView {
  *
  * The choice is `componentViewStore`'s, kept for the session, so a reader who
  * wants the accessible form keeps getting it from page to page; a page without
- * the view it remembers shows Rendered. Choosing one sends
- * `component_output_viewed`.
+ * the view it remembers shows Rendered.
  */
-export function ComponentOutput({
-  component,
-  views,
-}: {
-  /** The component's slug, for the analytics event. */
-  component: string;
-  views: readonly OutputView[];
-}) {
+export function ComponentOutput({ views }: { views: readonly OutputView[] }) {
   const stored = useSyncExternalStore(
     componentViewStore.subscribe,
     componentViewStore.getSnapshot,
@@ -56,7 +47,6 @@ export function ComponentOutput({
       return;
     }
     componentViewStore.select(view.id);
-    capture('component_output_viewed', { component, view: view.id });
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {

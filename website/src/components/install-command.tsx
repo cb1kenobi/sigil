@@ -1,13 +1,13 @@
 'use client';
 
 import { CopyIcon } from '@/components/copy-icon';
-import { capture, type PackageManager } from '@/lib/analytics';
 import { copyText } from '@/lib/clipboard';
 import {
   COMMANDS,
   PACKAGE_MANAGERS,
   nextTabIndex,
   type InstallPackage,
+  type PackageManager,
 } from '@/lib/install-command';
 import { packageManagerStore } from '@/lib/package-manager-store';
 import {
@@ -27,8 +27,6 @@ export interface InstallCommandProps {
    * puts the tabs and Copy in a terminal block's title bar, for the docs.
    */
   variant?: 'box' | 'title-bar';
-  /** Where it is on the page, sent with the analytics events: `home-hero`, `getting-started`. */
-  location: string;
 }
 
 /**
@@ -43,7 +41,7 @@ export interface InstallCommandProps {
  * box all three commands are laid in one grid cell with the unselected two
  * hidden, so the box is as wide as the longest and a switch never resizes it.
  */
-export function InstallCommand({ package: pkg, variant = 'box', location }: InstallCommandProps) {
+export function InstallCommand({ package: pkg, variant = 'box' }: InstallCommandProps) {
   const manager = useSyncExternalStore(
     packageManagerStore.subscribe,
     packageManagerStore.getSnapshot,
@@ -60,7 +58,6 @@ export function InstallCommand({ package: pkg, variant = 'box', location }: Inst
       return;
     }
     packageManagerStore.select(next);
-    capture('package_manager_selected', { manager: next, location });
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
@@ -113,9 +110,6 @@ export function InstallCommand({ package: pkg, variant = 'box', location }: Inst
   const copy = (
     <CopyButton
       command={command}
-      manager={manager}
-      package={pkg}
-      location={location}
       className={titleBar ? 'h-8 after:-inset-y-[6px]' : 'h-[38px] after:-inset-y-[4px]'}
     />
   );
@@ -182,19 +176,7 @@ export function InstallCommand({ package: pkg, variant = 'box', location }: Inst
 /** How long the check stays up before the button is the copy icon again. */
 const COPIED_MS = 2000;
 
-function CopyButton({
-  command,
-  manager,
-  package: pkg,
-  location,
-  className,
-}: {
-  command: string;
-  manager: PackageManager;
-  package: InstallPackage;
-  location: string;
-  className: string;
-}) {
+function CopyButton({ command, className }: { command: string; className: string }) {
   // The command that was copied rather than a flag, so switching manager
   // while the check is up is the copy icon again: it is a different command.
   const [copiedCommand, setCopiedCommand] = useState<string>();
@@ -212,7 +194,6 @@ function CopyButton({
     // The command without its `$`, which is not part of what is typed.
     if (await copyText(command)) {
       setCopiedCommand(command);
-      capture('command_copied', { location, manager, package: pkg });
     }
   }
 

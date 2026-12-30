@@ -161,6 +161,19 @@ function put(out: Record<string, unknown>, name: string, value: unknown): void {
  * @throws If the document has two answers for one setting, or mixed content.
  */
 export function readElement(el: XmlNode, path: readonly string[], shape: ReadShape): unknown {
+  return readAt(el, [...path], shape);
+}
+
+/**
+ * The walk under `readElement()`, over one path that every level shares.
+ *
+ * Each level adds its name and takes it off again. A copy per level is alive for
+ * as long as the levels under it are, so the memory grew with the square of the
+ * depth: a file nested 19,000 deep took 2 GB before the stack ran out, which is
+ * more heap than a small machine gives node. A throw leaves the path as it was,
+ * and nothing reads it after one.
+ */
+function readAt(el: XmlNode, path: string[], shape: ReadShape): unknown {
   const attrs = settingAttrs(el);
   const children = elementChildren(el);
   const text = ownText(el);
@@ -215,7 +228,9 @@ export function readElement(el: XmlNode, path: readonly string[], shape: ReadSha
       );
     }
     from[name] = 'attribute';
-    put(out, name, wrap((attr.value ?? '').trim(), [...path, name], shape));
+    path.push(name);
+    put(out, name, wrap((attr.value ?? '').trim(), path, shape));
+    path.pop();
   }
 
   // grouped by name in document order, so that a repeat is an array at the
@@ -263,10 +278,11 @@ export function readElement(el: XmlNode, path: readonly string[], shape: ReadSha
     }
     from[name] = 'element';
 
-    const here = [...path, name];
-    const values = nodes.map((node) => readElement(node, here, shape));
+    path.push(name);
+    const values = nodes.map((node) => readAt(node, path, shape));
 
-    put(out, name, nodes.length > 1 ? values : wrap(values[0], here, shape));
+    put(out, name, nodes.length > 1 ? values : wrap(values[0], path, shape));
+    path.pop();
   }
 
   return out;

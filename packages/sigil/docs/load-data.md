@@ -5,7 +5,7 @@ in place of the rows when the request fails, and `r` to ask again. The pieces ar
 `createResource()`, which holds an async value in a signal, and `Loading`, which draws the branch
 that matches.
 
-The code is [`demos/guides/03-load-data.js`](https://github.com/cb1kenobi/sigil/blob/main/demos/guides/03-load-data.js),
+The code is [`demos/guides/03-load-data.js`](https://github.com/ttylabs/sigil/blob/main/demos/guides/03-load-data.js),
 mounted on a test terminal by `packages/cli/test/task-guides.test.ts` with a loader that fails once.
 It refuses without a terminal, like every full-screen program.
 

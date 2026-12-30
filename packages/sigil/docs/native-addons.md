@@ -146,7 +146,7 @@ machine's own, or should be packaged for each target with `sigil package`.
 `sigil package` makes one executable that embeds a runtime. Nothing is installed where it
 runs, so an addon has to be inside it. [Getting started](getting-started.md) builds an app;
 the toolchain's README covers
-[the binary itself](https://github.com/cb1kenobi/sigil/blob/main/packages/cli/README.md#packaging-a-binary):
+[the binary itself](https://github.com/ttylabs/sigil/blob/main/packages/cli/README.md#packaging-a-binary):
 the runtimes, the targets and signing.
 
 ### What goes in the binary
@@ -257,7 +257,7 @@ as Alpine, is musl. To get one for each, package on a machine of that kind.
   package's own fallback is what runs when its search fails. `sigil package` warns.
 - A dependency can say for itself that it cannot be inlined under one runtime, with
   `"sigil": { "external": ["node"] }` in its own `package.json`, as `@ttylabs/pty` does for
-  Node. [The README covers it](https://github.com/cb1kenobi/sigil/blob/main/packages/cli/README.md#packaging-a-binary).
+  Node. [The README covers it](https://github.com/ttylabs/sigil/blob/main/packages/cli/README.md#packaging-a-binary).
 
 ## Limits
 
@@ -527,7 +527,7 @@ replacement looked inside the packages whose addons the binary carries.
 ## A complete example
 
 `examples/xxhash` is a command that hashes files with `@node-rs/xxhash`, a napi-rs package.
-[Its source](https://github.com/cb1kenobi/sigil/tree/main/examples/xxhash) is a schema and
+[Its source](https://github.com/ttylabs/sigil/tree/main/examples/xxhash) is a schema and
 two scripts:
 
 ```sh

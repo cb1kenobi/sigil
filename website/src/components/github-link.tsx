@@ -1,6 +1,3 @@
-'use client';
-
-import { captureBeforeLeaving } from '@/lib/analytics';
 import { REPO_URL } from '@/lib/site';
 import type { ReactNode } from 'react';
 
@@ -14,8 +11,6 @@ export function GithubMark({ className = 'size-5' }: { className?: string }) {
 }
 
 export interface GithubLinkProps {
-  /** Where the link is, sent with the `github_link_clicked` event. */
-  location: 'header' | 'footer' | 'about';
   /** Sizing, for the places that are not the 40px square: the footer's 44px, a menu row. */
   className?: string;
   /** A visible label, for the phone menu's row. The icon-only link has none. */
@@ -30,15 +25,9 @@ export interface GithubLinkProps {
 
 /**
  * The link to the repository: a square holding the mark, with no border, 40px in the
- * header and 44px in the footer.
- *
- * It opens a new tab, so the page is not going anywhere, but the event is sent
- * as a beacon anyway: a middle click and a modified click leave in other ways,
- * and `captureBeforeLeaving` is the transport `analytics.ts` names for this
- * event.
+ * header and 44px in the footer. It opens a new tab.
  */
 export function GithubLink({
-  location,
   className = 'size-10 justify-center',
   children,
   name = 'sigil on GitHub',
@@ -50,7 +39,6 @@ export function GithubLink({
       rel="noreferrer"
       aria-label={name}
       title="GitHub"
-      onClick={() => captureBeforeLeaving('github_link_clicked', { location })}
       className={`flex shrink-0 items-center gap-3 text-fg-body transition-colors hover:text-brand ${className}`}
     >
       <GithubMark />

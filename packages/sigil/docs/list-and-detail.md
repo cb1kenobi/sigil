@@ -4,7 +4,7 @@ A list on the left, the thing the cursor is on described on the right, and the t
 one signal. This is the shape of a file manager, a git client and a package browser, in about
 forty lines.
 
-The code is [`demos/guides/01-list-detail.js`](https://github.com/cb1kenobi/sigil/blob/main/demos/guides/01-list-detail.js),
+The code is [`demos/guides/01-list-detail.js`](https://github.com/ttylabs/sigil/blob/main/demos/guides/01-list-detail.js),
 which `packages/cli/test/task-guides.test.ts` mounts on a test terminal, so what follows is what runs.
 It needs a terminal on both ends, and without one it refuses with one line and exit code `1`.
 
@@ -84,7 +84,7 @@ can mount the same `App` without a terminal. That is [Test a full-screen screen]
   `current` and `key`; [Load data in a full-screen app](load-data.md) uses one.
 
 For a whole app in this shape, read the git client and the file manager under
-[`examples/`](https://github.com/cb1kenobi/sigil/tree/main/examples); the
+[`examples/`](https://github.com/ttylabs/sigil/tree/main/examples); the
 [full-screen guide](full-screen-apps.md#lists-trees-and-other-views) lists the other views.
 
 ## The APIs it uses

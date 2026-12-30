@@ -7,7 +7,6 @@ import {
   type SymbolPayload,
   type SymbolTable,
 } from './symbols.ts';
-import { capture, captureBeforeLeaving } from '@/lib/analytics';
 import { registerSearch } from '@/lib/open-search';
 import type { SearchKind } from '@/lib/search-records';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
@@ -235,28 +234,6 @@ export function SiteSearch() {
     document.getElementById(`${listId}-${active}`)?.scrollIntoView({ block: 'nearest' });
   }, [active, listId]);
 
-  /**
-   * Enter navigates with `window.location.assign` on the next line, so this one
-   * goes out as a beacon. The anchor below is a normal link click and uses the
-   * batched path, which the browser gives time to drain. The property is the
-   * group the result was in: `symbol` says the name matcher answered.
-   *
-   * A real navigation rather than the router's, as on titaniumsdk.com, and here
-   * it is load-bearing: a result is usually a fragment -- an option's row, a
-   * guide's section -- and only a navigation sets `:target`, which is what
-   * marks the row a result landed on. `history.pushState` does not, so the
-   * router would land on a page too short to scroll the row to the top with
-   * nothing to say which row was meant. The dialog closes first, because a
-   * result on the page already open is a fragment navigation, which does not
-   * unload it.
-   */
-  const choose = (hit: Hit, leaving = false) => {
-    (leaving ? captureBeforeLeaving : capture)('site_search_result_selected', {
-      result_kind: hit.kind,
-    });
-    hide();
-  };
-
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (!ordered.length) return;
     if (e.key === 'ArrowDown') {
@@ -269,7 +246,15 @@ export function SiteSearch() {
       e.preventDefault();
       const hit = ordered[active];
       if (hit) {
-        choose(hit, true);
+        // A real navigation rather than the router's, as on titaniumsdk.com, and
+        // here it is load-bearing: a result is usually a fragment -- an option's
+        // row, a guide's section -- and only a navigation sets `:target`, which is
+        // what marks the row a result landed on. `history.pushState` does not, so
+        // the router would land on a page too short to scroll the row to the top
+        // with nothing to say which row was meant. The dialog closes first, because
+        // a result on the page already open is a fragment navigation, which does
+        // not unload it.
+        hide();
         window.location.assign(hit.url);
       }
     }
@@ -360,7 +345,7 @@ export function SiteSearch() {
                         aria-selected={i === active}
                         href={hit.url}
                         onMouseEnter={() => setActive(i)}
-                        onClick={() => choose(hit)}
+                        onClick={hide}
                         className={`block border-l-2 px-4 py-2.5 focus-visible:-outline-offset-2 ${
                           i === active
                             ? 'border-brand bg-surface-2'

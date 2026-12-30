@@ -39,7 +39,7 @@ import { markdown, rule } from '@ttylabs/sigil/components';
 const NOTES = `# Release 2.1.0
 
 The **markdown** release: \`markdown()\` draws a document like this one, and
-\`parseMarkdown()\` reads one. See the [README](https://github.com/cb1kenobi/sigil#readme)
+\`parseMarkdown()\` reads one. See the [README](https://github.com/ttylabs/sigil#readme)
 or the [changelog][changes].
 
 ## Added
@@ -76,7 +76,7 @@ or the [changelog][changes].
 npm install @ttylabs/sigil
 \`\`\`
 
-[changes]: https://github.com/cb1kenobi/sigil/releases
+[changes]: https://github.com/ttylabs/sigil/releases
 [^legacy]: It read its configuration from the working directory, which is
     nowhere an installed CLI can rely on.
 [^gfm]: GitHub's extensions, read by default, since GitHub is where a README is

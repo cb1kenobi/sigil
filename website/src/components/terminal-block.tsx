@@ -14,8 +14,6 @@ export interface TerminalBlockProps {
   readonly cwd?: string;
   /** What a screen reader calls it. Defaults to `Terminal, <cwd>`, or `Terminal` with none. */
   readonly label?: string;
-  /** The fence's language, for `command_copied`. */
-  readonly language?: string;
   /** The shell and the size, on the right of the title bar. */
   readonly shell?: string;
   /** `hero` is 14px, for a terminal that is the subject of a section. */
@@ -54,7 +52,6 @@ export function TerminalBlock({
   copy,
   cwd = '~',
   label,
-  language,
   rows,
   shell = SHELL,
   size = 'default',
@@ -72,12 +69,7 @@ export function TerminalBlock({
       <div className="window-bar">
         {cwd ? <span className="window-label min-w-0 truncate">{cwd}</span> : null}
         <span className="ml-auto shrink-0">{shell}</span>
-        <CopyButton
-          label={commands ? 'Copy the commands' : 'Copy the output'}
-          language={language}
-          location="terminal_block"
-          text={text}
-        />
+        <CopyButton label={commands ? 'Copy the commands' : 'Copy the output'} text={text} />
       </div>
       <div
         className={`overflow-x-auto font-mono text-fg-term focus-visible:-outline-offset-2 ${

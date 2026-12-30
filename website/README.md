@@ -240,15 +240,9 @@ and an anchor that page has, every link into the repository is a file that is
 there, every page is in exactly one corpus, and nothing from the site's chrome
 is in any file.
 
-## Analytics
+## Tests
 
-PostHog, started from `instrumentation-client.ts` and called through
-`src/lib/analytics.ts`, which owns the list of events. Both
-`NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN` and `NEXT_PUBLIC_POSTHOG_HOST` are optional:
-with either unset analytics is off and nothing else changes, so nobody needs a
-PostHog project to work on the site (`.env.example`). A production deploy
-(`VERCEL_ENV=production`) refuses to build without them, which `next.config.ts`
-enforces. `pnpm --filter website test` runs the tests in `website/test/`.
+`pnpm --filter website test` runs the tests in `website/test/`.
 
 ## Checking the built site
 
@@ -280,11 +274,11 @@ npx lighthouse@13.6.0 http://localhost:3273/ --chrome-flags="--headless=new"
 
 Its SEO score is 66 on `localhost`, and that is the site working: `robots.txt`
 disallows every host but the production one (`src/proxy.ts`). To score SEO as
-production would, the request has to arrive as `https://ttylabs.dev`, and `.dev`
+production would, the request has to arrive as `https://sigil.ttylabs.dev`, and `.dev`
 is HSTS-preloaded, so plain HTTP will not do. A local HTTPS proxy with a
-self-signed certificate, forwarding to port 3273 with `Host: ttylabs.dev`, and a
+self-signed certificate, forwarding to port 3273 with `Host: sigil.ttylabs.dev`, and a
 Chrome started with `--ignore-certificate-errors` and
-`--host-resolver-rules="MAP ttylabs.dev:443 127.0.0.1:<proxy port>"` does it;
+`--host-resolver-rules="MAP sigil.ttylabs.dev:443 127.0.0.1:<proxy port>"` does it;
 pass that Chrome to Lighthouse with `--port`.
 
 Decisions the pass made, so they are not undone:
@@ -337,8 +331,13 @@ To learn more about Next.js, take a look at the following resources:
 
 You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
 
-## Deploy on Vercel
+## Deploying
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+A push to `main` that touches what the site is built from runs
+`.github/workflows/website.yml`, which can also be started by hand from the
+Actions tab. It builds the site on GitHub and replaces the `deploy` branch with one
+commit: `deploy/Dockerfile` at the root and the standalone server in `app/`. The
+host watches that branch and builds the image, which only copies files.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+A full clone fetches the `deploy` branch too. `git clone --single-branch` leaves it
+out.

@@ -54,7 +54,7 @@ function anchor(resolve: (href: string | undefined) => string | undefined) {
   return function Anchor({ href, node, ...rest }: Renderer<'a'>) {
     if (node?.properties.dataButton === 'github') {
       return (
-        <GithubLink location="about" name={textOf(node)} className="github-button h-11 w-fit px-4">
+        <GithubLink name={textOf(node)} className="github-button h-11 w-fit px-4">
           <span>{rest.children}</span>
         </GithubLink>
       );

@@ -74,6 +74,6 @@ describe('a link into the repository', () => {
   });
 
   it('should open a new issue on the same repository', () => {
-    assert.equal(REPO_NEW_ISSUE_URL, 'https://github.com/cb1kenobi/sigil/issues/new');
+    assert.equal(REPO_NEW_ISSUE_URL, 'https://github.com/ttylabs/sigil/issues/new');
   });
 });

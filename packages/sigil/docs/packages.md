@@ -18,7 +18,7 @@ README is the full reference.
 
 ## An XML config layer
 
-`xml()` is a store for [`createConfig()`](https://github.com/cb1kenobi/sigil/blob/main/packages/sigil/README.md#sigilconfig),
+`xml()` is a store for [`createConfig()`](https://github.com/ttylabs/sigil/blob/main/packages/sigil/README.md#sigilconfig),
 beside the `json()` and `jsonc()` stores the runtime has. Attributes and child elements share one
 path space, so `<server port="9090"/>` and `<server><port>9090</port></server>` are both
 `server.port`. A single element is a scalar unless the schema says it is a list, so pass the
@@ -44,7 +44,7 @@ config.get('server.port');
 ```
 
 The mapping, the lists, what a write keeps and what XML cannot hold are in the
-[`@ttylabs/config-xml` README](https://github.com/cb1kenobi/sigil/blob/main/packages/config-xml/README.md).
+[`@ttylabs/config-xml` README](https://github.com/ttylabs/sigil/blob/main/packages/config-xml/README.md).
 
 ## A YAML config layer
 
@@ -68,7 +68,7 @@ const config = await createConfig({
 config.get('server.port');
 ```
 
-See the [`@ttylabs/config-yaml` README](https://github.com/cb1kenobi/sigil/blob/main/packages/config-yaml/README.md).
+See the [`@ttylabs/config-yaml` README](https://github.com/ttylabs/sigil/blob/main/packages/config-yaml/README.md).
 
 ## Tree-sitter highlighting
 
@@ -97,7 +97,7 @@ It has grammars for JavaScript, TypeScript, TSX, JSON, Bash, YAML, Markdown and 
 grammars of your own. `languages` says which to load (all of them by default). A highlighter that
 is made and thrown away calls `dispose()`. An app bundled into one file has to say where
 `web-tree-sitter.wasm` is, with `runtime`. See the
-[`@ttylabs/highlight-tree-sitter` README](https://github.com/cb1kenobi/sigil/blob/main/packages/highlight-tree-sitter/README.md).
+[`@ttylabs/highlight-tree-sitter` README](https://github.com/ttylabs/sigil/blob/main/packages/highlight-tree-sitter/README.md).
 
 ## An MCP server
 
@@ -126,7 +126,7 @@ export default {
 `@ttylabs/mcp/protocol` is the protocol layer on its own, `serveTools()`, for a server whose tools
 are not an app's commands. [Agent-friendly apps](agent-friendly.md#serve-it-over-mcp-ttylabsmcp)
 covers when to use it, and the
-[`@ttylabs/mcp` README](https://github.com/cb1kenobi/sigil/blob/main/packages/mcp/README.md) the
+[`@ttylabs/mcp` README](https://github.com/ttylabs/sigil/blob/main/packages/mcp/README.md) the
 protocol. `sigil mcp` in `@ttylabs/cli` is a different thing: a server for an agent to run a
 full-screen app and read its screen.
 
@@ -158,7 +158,7 @@ Under Node it is node-pty, which is a native module: an app built with `sigil bu
 Bun's own terminal, so `sigil package --runtime bun` makes a single binary with nothing to install,
 while `--runtime node` refuses an app that uses it. It runs on macOS, Linux and Windows 10 1809 or
 newer, and not on Alpine or another musl system. See the
-[`@ttylabs/pty` README](https://github.com/cb1kenobi/sigil/blob/main/packages/pty/README.md).
+[`@ttylabs/pty` README](https://github.com/ttylabs/sigil/blob/main/packages/pty/README.md).
 
 ## Screenshots
 
@@ -184,4 +184,4 @@ A snapshot is of what was presented, so a canvas with no terminal behind it has 
 it calls `present()`. The same frame and options draw the same image on every machine; the colour
 scheme is the one thing read from the environment, so a golden-file test passes `env: {}`. Colours,
 fonts and every option are in the
-[`@ttylabs/screenshot` README](https://github.com/cb1kenobi/sigil/blob/main/packages/screenshot/README.md).
+[`@ttylabs/screenshot` README](https://github.com/ttylabs/sigil/blob/main/packages/screenshot/README.md).

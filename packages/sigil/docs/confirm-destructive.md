@@ -5,7 +5,7 @@ instruction rather than hanging where nobody can answer. It also says it is dest
 three places that read it: the `schema` command an agent calls, the generated skill and the MCP
 server's tool list.
 
-The code is [`demos/guides/06-confirm.js`](https://github.com/cb1kenobi/sigil/blob/main/demos/guides/06-confirm.js).
+The code is [`demos/guides/06-confirm.js`](https://github.com/ttylabs/sigil/blob/main/demos/guides/06-confirm.js).
 Run with no arguments it walks the three runs below; `packages/cli/test/task-guides.test.ts` checks
 each of them, and `demos.test.ts` runs the demo.
 

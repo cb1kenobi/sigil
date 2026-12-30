@@ -143,7 +143,7 @@ describe('the links in what a package publishes', () => {
     let outside = 0;
     for (const name of guides) {
       for (const { target } of links(readFileSync(join(dir, name), 'utf-8'))) {
-        if (target.startsWith('https://github.com/cb1kenobi/sigil/')) {
+        if (target.startsWith('https://github.com/ttylabs/sigil/')) {
           outside++;
         } else if (!/^[a-z][a-z\d+.-]*:/i.test(target) && !target.startsWith('#')) {
           inside++;
@@ -165,7 +165,7 @@ describe('the links in what a package publishes', () => {
       '[missing](../src/panel.ts)',
       '[above](../../cli/README.md#x)',
       '[rooted](/docs/a.md)',
-      '[external](https://github.com/cb1kenobi/sigil/blob/main/packages/cli/README.md)',
+      '[external](https://github.com/ttylabs/sigil/blob/main/packages/cli/README.md)',
       '[here](#heading)',
       '[root](./)',
     ].join('\n');

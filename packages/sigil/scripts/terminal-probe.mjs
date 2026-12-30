@@ -1572,7 +1572,7 @@ async function qrcodeProbe() {
   write(CLEAR + HOME + SHOW_CURSOR);
   write('QR codes, against this terminal and your phone. Ctrl-C stops.\r\n');
 
-  const url = 'https://github.com/cb1kenobi/sigil';
+  const url = 'https://github.com/ttylabs/sigil';
   const code = encodeQr(url);
   write(
     `\r\nthe payload is ${url}\r\n` +

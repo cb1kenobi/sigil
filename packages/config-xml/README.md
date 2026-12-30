@@ -1,6 +1,6 @@
 # @ttylabs/config-xml
 
-An XML config layer for [sigil](https://github.com/cb1kenobi/sigil), as a
+An XML config layer for [sigil](https://github.com/ttylabs/sigil), as a
 separate package rather than as a parser you wire in yourself.
 
 ```sh

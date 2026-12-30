@@ -5,7 +5,7 @@ it into an executable that depends on nothing.
 
 This package may depend on whatever it needs — a bundler, a parser — because it
 is a devDependency of your app rather than part of what your app ships. The
-runtime it compiles against, [`@ttylabs/sigil`](https://github.com/cb1kenobi/sigil/tree/main/packages/sigil), stays at zero
+runtime it compiles against, [`@ttylabs/sigil`](https://github.com/ttylabs/sigil/tree/main/packages/sigil), stays at zero
 dependencies, and so does what this produces.
 
 There is no `sigil dev`. This is a resolver and a compiler, not a server.
@@ -19,7 +19,7 @@ npm i -D @ttylabs/cli                      # add the toolchain to an existing on
 ```
 
 Both give you the `sigil` command. `sigil new` takes the directory to create as its
-argument and asks about the rest; [Getting started](https://github.com/cb1kenobi/sigil/blob/main/packages/sigil/docs/getting-started.md) walks through what it writes.
+argument and asks about the rest; [Getting started](https://github.com/ttylabs/sigil/blob/main/packages/sigil/docs/getting-started.md) walks through what it writes.
 
 ## Add a CLI to a monorepo
 
@@ -111,7 +111,7 @@ unless the server is started with `--cwd <dir>` (programs run there or inside it
 which program starts, not what it does, so `--allow node` still runs `node -e` and a client's
 `env` (`NODE_OPTIONS`) still loads code. The server says so on stderr when an entry is a
 common interpreter; silence is not a promise that the program is closed.
-[Let an agent see a full-screen app](https://github.com/cb1kenobi/sigil/blob/main/packages/sigil/docs/agent-friendly.md#let-an-agent-see-a-full-screen-app-sigil-mcp)
+[Let an agent see a full-screen app](https://github.com/ttylabs/sigil/blob/main/packages/sigil/docs/agent-friendly.md#let-an-agent-see-a-full-screen-app-sigil-mcp)
 has the tools in full.
 
 It is built on `@ttylabs/pty` for the terminal, which is a dependency of this
@@ -321,7 +321,7 @@ its `node_modules`. This is why the `sigil` CLI itself cannot be packaged: it
 declares two native bindings external.
 
 A native addon does not need an external. The
-[native addons guide](https://github.com/cb1kenobi/sigil/blob/main/packages/sigil/docs/native-addons.md)
+[native addons guide](https://github.com/ttylabs/sigil/blob/main/packages/sigil/docs/native-addons.md)
 says how each kind of package loads one, which command to use, and what every note and error
 means; this is the short form. `sigil package` does not read
 `build.addons`, which is for `sigil build`: it carries **every** `.node` file in
@@ -406,7 +406,7 @@ tool definitions of every agent framework take. It is one document, to stdout or
 to the file `--out` names, and `--check` compares it like the snapshot; it has no
 `sigil.json` key yet. A command with a `default` subcommand is left out, of the
 skill too, since naming it runs the subcommand. What it says and what it deliberately leaves out is under
-[`sigil/reference`](https://github.com/cb1kenobi/sigil/tree/main/packages/sigil#sigilreference).
+[`sigil/reference`](https://github.com/ttylabs/sigil/tree/main/packages/sigil#sigilreference).
 
 Two artifacts over one payload. The **markdown** is for reading: usage,
 arguments, options, aliases, examples and the subcommand list, with YAML front
@@ -508,7 +508,7 @@ is an error.
 ```
 
 Every key, with its type, its default and the command that reads it, is in
-[the `sigil.json` guide](https://github.com/cb1kenobi/sigil/blob/main/packages/sigil/docs/sigil-json.md)
+[the `sigil.json` guide](https://github.com/ttylabs/sigil/blob/main/packages/sigil/docs/sigil-json.md)
 (on the website, `/docs/sigil-json`). That page is the one copy; this README does not repeat it.
 
 ## Building this package

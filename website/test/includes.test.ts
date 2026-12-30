@@ -45,7 +45,7 @@ describe('expandIncludes()', () => {
     const guide = [
       'Before.',
       '',
-      '<!-- include block.md title="B v{{version}}" event=agent_instructions_copied -->',
+      '<!-- include block.md title="B v{{version}}" -->',
       '',
       'See [`block.md`](block.md).',
       '',
@@ -60,7 +60,7 @@ describe('expandIncludes()', () => {
       [
         'Before.',
         '',
-        `\`\`\`\`\`md title="B v${sigilVersion()}" event=agent_instructions_copied`,
+        `\`\`\`\`\`md title="B v${sigilVersion()}"`,
         '## A block',
         '',
         `With \`code\` and \`\`\`\` four \`\`\`\`, v${sigilVersion()}.`,

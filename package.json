@@ -4,15 +4,15 @@
   "private": true,
   "description": "Workspace root for sigil and its toolchain",
   "keywords": [],
-  "homepage": "https://github.com/cb1kenobi/sigil",
+  "homepage": "https://github.com/ttylabs/sigil",
   "bugs": {
-    "url": "https://github.com/cb1kenobi/sigil/issues"
+    "url": "https://github.com/ttylabs/sigil/issues"
   },
   "license": "MIT",
   "author": "Chris Barber <me@chrisbarber.dev>",
   "repository": {
     "type": "git",
-    "url": "https://github.com/cb1kenobi/sigil.git"
+    "url": "https://github.com/ttylabs/sigil.git"
   },
   "type": "module",
   "scripts": {
@@ -37,7 +37,7 @@
     "oxfmt": "0.84.0",
     "oxlint": "1.99.0",
     "rimraf": "6.1.6",
-    "tsdown": "0.23.12",
+    "tsdown": "0.23.13",
     "turbo": "2.11.17",
     "typescript": "7.1.2",
     "vitest": "5.1.2"

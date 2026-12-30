@@ -90,7 +90,7 @@ on:
 #    expires. So each package's is created just before the first release that
 #    publishes through it, with npm 11.15 or later, as a maintainer with 2FA:
 #
-#      npm trust github @ttylabs/<name> --file publish.yml --repo cb1kenobi/sigil --allow-publish -y
+#      npm trust github @ttylabs/<name> --file publish.yml --repo ttylabs/sigil --allow-publish -y
 #
 #    with a pause of a couple of seconds between packages, which npm asks for.
 #    `npm trust list @ttylabs/<name>` shows one that already exists. Once a

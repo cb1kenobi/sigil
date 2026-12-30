@@ -11,17 +11,16 @@ export const SITE_NAME = 'sigil';
 /**
  * The production origin, with no trailing slash and no path.
  *
- * **A placeholder until SIG-271 settles the domain.** `ttylabs.dev` is the likely
- * one, and whether sigil sits at its root or at `sigil.ttylabs.dev` is still
- * open; either is a change to this line and to nothing that reads it. It is
- * also what makes `isIndexableHost()` say yes, so until the real domain is set
- * here, a deployment on it is treated as a preview: closed to crawlers, with no
- * sitemap. That is the safe way round to be wrong.
+ * The subdomain leaves `ttylabs.dev` itself for TTY Labs (SIG-1541). It is also what
+ * makes `isIndexableHost()` say yes, so a deployment on any other host is treated
+ * as a preview: closed to crawlers, with no sitemap.
+ *
+ * `packages/cli/src/scaffold/agents.ts` has the same address, and ships it.
  */
-export const SITE_URL = 'https://ttylabs.dev';
+export const SITE_URL = 'https://sigil.ttylabs.dev';
 
 /** The repository, for the structured data and anything else that links to the source. */
-export const REPO_URL = 'https://github.com/cb1kenobi/sigil';
+export const REPO_URL = 'https://github.com/ttylabs/sigil';
 
 /** The branch every link into the repository points at. */
 export const REPO_BRANCH = 'main';
@@ -81,17 +80,9 @@ export function absoluteUrl(path: string): string {
 /**
  * Whether a request's `Host` header identifies the production site.
  *
- * **Keyed on the host, and that is a different question from
- * `isProductionDeploy()` in `analytics-env.ts`.** That one asks whether _this
- * build_ is the production deployment, from `VERCEL_ENV`, and answers it once at
- * build time to refuse a build that is missing its analytics variables. This
- * one asks whether _this request_ is for the public address, and answers it per
- * request: a preview deployment, a `*.vercel.app` URL, a custom domain pointed
- * at a branch and `localhost` are all hosts that are not the production host,
- * and the production deployment is reachable at some of them too (the project's
- * own `*.vercel.app` URL), where `VERCEL_ENV` says `production` and the page
- * still must not compete with the real one. The two agree wherever both apply,
- * which is why neither needs the other.
+ * Asked per request rather than of the build: a preview deployment, a `*.vercel.app`
+ * URL, the host's own temporary address and `localhost` can all serve the
+ * production build, and none of them may compete with the real site.
  *
  * Exactly one host is indexable, the one `SITE_URL` names. A `www.` or any other
  * alias is not, since an alias that is crawlable is a second copy of the site.

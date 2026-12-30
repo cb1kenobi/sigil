@@ -4,7 +4,6 @@
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
-      "env": ["VERCEL_ENV", "NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN", "NEXT_PUBLIC_POSTHOG_HOST"],
       "inputs": [
         "src/**",
         "../packages/sigil/docs/**",
@@ -17,7 +16,6 @@
         "!public/_pagefind/**",
         "!public/symbols.json",
         ".env*",
-        "instrumentation-client.ts",
         "next.config.ts",
         "postcss.config.mjs",
         "tsconfig*.json",
@@ -35,7 +33,6 @@
         "src/**",
         "test/**",
         "scripts/**",
-        "instrumentation-client.ts",
         "next.config.ts",
         "../packages/cli/src/scaffold/**",
         "../packages/cli/test/installed-sigil.ts",

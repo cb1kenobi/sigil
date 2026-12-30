@@ -3,15 +3,15 @@
   "version": "0.0.2",
   "description": "A pseudo-terminal for sigil's terminal element, under Node and Bun",
   "keywords": [],
-  "homepage": "https://github.com/cb1kenobi/sigil",
+  "homepage": "https://github.com/ttylabs/sigil",
   "bugs": {
-    "url": "https://github.com/cb1kenobi/sigil/issues"
+    "url": "https://github.com/ttylabs/sigil/issues"
   },
   "license": "MIT",
   "author": "Chris Barber <me@chrisbarber.dev>",
   "repository": {
     "type": "git",
-    "url": "https://github.com/cb1kenobi/sigil.git",
+    "url": "https://github.com/ttylabs/sigil.git",
     "directory": "packages/pty"
   },
   "files": [
@@ -46,7 +46,7 @@
     "@types/node": "26.6.12",
     "@vitest/coverage-v8": "5.1.2",
     "rimraf": "6.1.6",
-    "tsdown": "0.23.12",
+    "tsdown": "0.23.13",
     "typescript": "7.1.2",
     "vitest": "5.1.2"
   },

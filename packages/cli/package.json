@@ -3,15 +3,15 @@
   "version": "0.0.2",
   "description": "The sigil toolchain: builds and packages CLI apps",
   "keywords": [],
-  "homepage": "https://github.com/cb1kenobi/sigil",
+  "homepage": "https://github.com/ttylabs/sigil",
   "bugs": {
-    "url": "https://github.com/cb1kenobi/sigil/issues"
+    "url": "https://github.com/ttylabs/sigil/issues"
   },
   "license": "MIT",
   "author": "Chris Barber <me@chrisbarber.dev>",
   "repository": {
     "type": "git",
-    "url": "https://github.com/cb1kenobi/sigil.git",
+    "url": "https://github.com/ttylabs/sigil.git",
     "directory": "packages/cli"
   },
   "bin": {
@@ -55,7 +55,7 @@
     "remark-gfm": "4.0.1",
     "remark-parse": "11.0.0",
     "rimraf": "6.1.6",
-    "tsdown": "0.23.12",
+    "tsdown": "0.23.13",
     "typescript": "7.1.2",
     "typescript-5.4": "npm:typescript@5.4.5",
     "unified": "11.0.5",
