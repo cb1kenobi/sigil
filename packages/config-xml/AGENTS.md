@@ -627,6 +627,10 @@ five things core had deliberately not published, which is the entry below.
   3,000 nested elements threw a bare `RangeError`. `document()` catches the
   stack overflow and throws `readTooDeeply()` from `@ttylabs/sigil/config`, for
   both reads. A write already names it, in `rewrite()`.
+  The walk shares one path and does not copy it per level. Every copy was alive
+  until the stack ran out, and once V8 had optimized the walk that was 19,000
+  levels and 2 GB, which ended the test worker on GitHub's macOS runner with
+  node 22 (`Worker exited unexpectedly with exit code 1`).
 
 #### A C0 control character anywhere in a document refuses the read (SIG-581)
 
