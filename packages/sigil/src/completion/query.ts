@@ -62,9 +62,11 @@ export const LIVE_TIMEOUT_SECONDS = 3;
  * - **A trap on `INT`, `TERM` and `HUP` kills the app and removes the file.** A job
  *   started with `&` by a shell with no job control ignores `SIGINT`, so a Ctrl-C
  *   during a tab ended the subshell and left the app running until the watchdog's
- *   three seconds were up, in bash, and held the whole tab for them in zsh. The
- *   variables the trap reads are empty until set, so a signal that arrives early
- *   kills nothing it should not.
+ *   three seconds were up, in bash, and held the whole tab for them in zsh.
+ * - **A signal before both pids are saved is held, not acted on (SIG-1542).** One that
+ *   landed between starting the app and `__app=$!` found nothing to kill, and left the
+ *   app running with no watchdog. The first trap only notes it, and the line after the
+ *   second trap acts on the note.
  * - **No `timeout`.** It is GNU coreutils, which macOS does not have, and macOS
  *   ships bash 3.2.
  *
@@ -74,19 +76,23 @@ export const LIVE_TIMEOUT_SECONDS = 3;
  * @returns The function, ending in a newline.
  */
 export function liveQuery(pre: string, quoted: string, setup = ''): string {
+  const stop =
+    'pkill -9 -P $__app 2>/dev/null; kill -9 $__app 2>/dev/null; kill $__dog 2>/dev/null; command rm -f "$__f"; exit 130';
   return `# runs the app for a tab and prints what it wrote. The app is waited for at most
 # ${LIVE_TIMEOUT_SECONDS} seconds, and is killed after that: its startup or a source that blocks the
 # thread would otherwise hold the prompt for as long as it takes. $1 is the line
 ${pre}_query() {
   (
     exec 2>/dev/null
-${setup}    __app= __dog=
+${setup}    __stop=
+    trap '__stop=1' INT TERM HUP
     __f=$(command mktemp "\${TMPDIR:-/tmp}/sigil-live.XXXXXX") || exit 1
-    trap 'pkill -9 -P $__app 2>/dev/null; kill -9 $__app 2>/dev/null; kill $__dog 2>/dev/null; command rm -f "$__f"; exit 130' INT TERM HUP
     ${quoted} completion "--live=$1" </dev/null >|"$__f" &
     __app=$!
     ( trap 'kill $__spid 2>/dev/null; exit 0' TERM; sleep ${LIVE_TIMEOUT_SECONDS} & __spid=$!; wait $__spid; pkill -9 -P $__app 2>/dev/null; kill -9 $__app 2>/dev/null ) >/dev/null 2>&1 &
     __dog=$!
+    trap '${stop}' INT TERM HUP
+    if [ -n "$__stop" ]; then ${stop}; fi
     wait $__app
     __rc=$?
     kill $__dog 2>/dev/null

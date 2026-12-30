@@ -2410,9 +2410,9 @@ would" in `docs/parser.md`; what follows is why it is that grammar.
   __liveapp_ask` over it. The subshell now traps `INT`, `TERM` and `HUP`, kills what it
   started and removes the file, so both shells return at once (0.01 to 0.02 s from the
   keypress) and nothing is left running. The `Killed by signal` line is zsh's own notice
-  for an interrupted function and is still printed; it was measured and is left. The
-  variables the trap reads are set empty first, so a signal before the app starts kills
-  nothing (an empty `$__app` expands to nothing, where `0` would name the process group).
+  for an interrupted function and is still printed; it was measured and is left. A
+  signal that arrives before the app and the watchdog have both been started and their
+  pids saved is held until they are (below).
 
   Two shell options and one habit would have broken the file, and are handled (found by
   review, and covered for both shells): `noclobber` refuses `>` onto a file that exists, which
@@ -2420,9 +2420,13 @@ would" in `docs/parser.md`; what follows is why it is that grammar.
   `>|`; and an alias of the user's, `alias cat='cat -n'`, is expanded where the function is
   defined, which is when the script is sourced, and put numbers in front of the marker -- so
   `mktemp`, `cat` and `rm` go through `command`. A signal in the instant between starting the
-  app and `__app=$!` still finds the trap with nothing to kill, removes the file and leaves
-  the app to run on with no watchdog; it was left, because closing it needs `$!` in a trap
-  and `$!` is an error under `set -u` before any job exists.
+  app and `__app=$!` used to find the trap with nothing to kill, remove the file and leave
+  the app to run on with no watchdog. It was left at first, and then failed a CI run
+  (SIG-1542). So the first trap only notes the signal, and the real one is set once both
+  pids are saved, with a check of the note after it. `$!` in the trap was the other way,
+  and is wrong twice: it is an error under `set -u` before any job exists, and until the
+  app starts it is the user's own last job, inherited from their shell. The test holds
+  the gap open with a line it adds to the script, so it does not depend on the timing.
 
   What the kill still does not reach is a descendant deeper than the app's direct
   children: it is no longer **waited for**, which is the whole of the bound, but it runs on

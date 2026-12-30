@@ -14,9 +14,12 @@
  * what it asks about afterwards. `backMs` is Ctrl-C until the shell runs the next
  * command typed, and `appGone` is whether that `sleep` has ended a second after
  * that.
+ *
+ * `LIVE_GAP` names a file that appears a moment after the Ctrl-C, for a script that
+ * was edited to wait for it (SIG-1542).
  */
 
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 
@@ -29,6 +32,7 @@ const [shell, script] = process.argv.slice(2);
 const zsh = basename(shell).startsWith('zsh');
 const dir = mkdtempSync(join(tmpdir(), 'sigil-live-interrupt-'));
 const pidFile = join(dir, 'pid');
+const gapFile = join(dir, 'gap');
 let seen = '';
 
 /** Waits for a condition, polling, and says whether it came true in time. */
@@ -59,6 +63,7 @@ try {
     env: {
       ...process.env,
       HISTFILE: '/dev/null',
+      LIVE_GAP: gapFile,
       LIVE_PID: pidFile,
       PROMPT: 'READY> ',
       PS1: 'READY> ',
@@ -97,6 +102,7 @@ try {
   const mark = seen.length;
   const pressed = performance.now();
   type('\x03');
+  setTimeout(() => writeFileSync(gapFile, ''), 200);
   // what is typed now is read once the tab has let go, which is the moment measured
   type('\x15echo BACK_$((1+1))\n');
   const back = await until(() => /BACK_2\r?\n/.test(seen.slice(mark)), 30_000);
