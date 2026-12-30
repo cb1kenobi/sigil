@@ -18,7 +18,7 @@ and a Node built-in is whichever Node ran the generator.
 
 What each writes for the same text, compared by what a terminal would draw.
 
-| Input | sigil 0.0.1 | chalk 6.0.1 | picocolors 1.1.1 | ansis 4.6.0 | kleur 4.1.5 | colorette 2.0.20 | |
+| Input | sigil 0.0.2 | chalk 6.0.1 | picocolors 1.1.1 | ansis 4.6.0 | kleur 4.1.5 | colorette 2.0.20 | |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | red around two lines: `"first\nsecond"` | `"\u001b[31mfirst\u001b[39m\n\u001b[31msecond\u001b[39m"` | `"\u001b[31mfirst\u001b[39m\n\u001b[31msecond\u001b[39m"` | `"\u001b[31mfirst\nsecond\u001b[39m"` | `"\u001b[31mfirst\u001b[39m\n\u001b[31msecond\u001b[39m"` | `"\u001b[31mfirst\nsecond\u001b[39m"` | `"\u001b[31mfirst\nsecond\u001b[39m"` | **differs**: sigil + chalk + ansis / picocolors + kleur + colorette |
 | red around its own close: `"a\u001b[39mb"` | `"\u001b[31ma\u001b[39m\u001b[31mb\u001b[39m"` | `"\u001b[31ma\u001b[39m\u001b[31mb\u001b[39m"` | `"\u001b[31ma\u001b[39mb\u001b[39m"` | `"\u001b[31ma\u001b[31mb\u001b[39m"` | `"\u001b[31ma\u001b[39m\u001b[31mb\u001b[39m"` | `"\u001b[31ma\u001b[39mb\u001b[39m"` | **differs**: sigil + chalk + ansis + kleur / picocolors + colorette |
@@ -30,7 +30,7 @@ What each writes for the same text, compared by what a terminal would draw.
 
 The text left, compared exactly.
 
-| Input | sigil 0.0.1 | strip-ansi 7.2.0 | util.stripVTControlCharacters (node) | |
+| Input | sigil 0.0.2 | strip-ansi 7.2.0 | util.stripVTControlCharacters (node) | |
 | --- | --- | --- | --- | --- |
 | SGR: `"a\u001b[1;31mb\u001b[0mc"` | `"abc"` | `"abc"` | `"abc"` | same |
 | truecolor with a color space: `"a\u001b[38;2;;255;0;0mb\u001b[39mc"` | `"abc"` | `"abc"` | `"abc"` | same |
@@ -49,7 +49,7 @@ The text left, compared exactly.
 
 Columns, compared exactly.
 
-| Input | sigil 0.0.1 | string-width 9.0.0 | fast-string-width 3.0.2 | get-east-asian-width 1.7.0 | |
+| Input | sigil 0.0.2 | string-width 9.0.0 | fast-string-width 3.0.2 | get-east-asian-width 1.7.0 | |
 | --- | --- | --- | --- | --- | --- |
 | ASCII: `"hello world"` | `11` | `11` | `11` | `11` | same |
 | CJK: `"日本語のテキスト"` | `16` | `16` | `16` | `16` | same |
@@ -69,7 +69,7 @@ Columns, compared exactly.
 | BEL and NUL: `"a\u0007\u0000b"` | `2` | `2` | `2` | `4` | **differs**: sigil + string-width + fast-string-width / get-east-asian-width |
 | zero width space: `"a\u200bb"` | `2` | `2` | `3` | `3` | **differs**: sigil + string-width / fast-string-width + get-east-asian-width |
 
-| Input | sigil 0.0.1 | string-width 9.0.0 | fast-string-width 3.0.2 | |
+| Input | sigil 0.0.2 | string-width 9.0.0 | fast-string-width 3.0.2 | |
 | --- | --- | --- | --- | --- |
 | SGR: `"\u001b[1;38;2;255;0;0mred\u001b[0m plain"` | `9` | `9` | `9` | same |
 | OSC 8 link, ST: `"\u001b]8;;https://x.test\u001b\\link\u001b]8;;\u001b\\ after"` | `10` | `10` | `10` | same |
@@ -79,7 +79,7 @@ Columns, compared exactly.
 
 Compared by what a terminal would draw, at the width the row says.
 
-| Input | sigil 0.0.1 | wrap-ansi 11.0.0 | |
+| Input | sigil 0.0.2 | wrap-ansi 11.0.0 | |
 | --- | --- | --- | --- |
 | indentation (width 5): `"  indented text here"` | `"  ind\nented\ntext\nhere"` | `"inden\nted\ntext\nhere"` | **differs**: sigil / wrap-ansi |
 | trailing spaces (width 5): `"ab   \ncd   "` | `"ab\ncd"` | `"ab\ncd"` | same |
@@ -94,7 +94,7 @@ Compared by what a terminal would draw, at the width the row says.
 
 Compared by what a terminal would draw, at the width the row says.
 
-| Input | sigil 0.0.1 | cli-truncate 6.2.0 | |
+| Input | sigil 0.0.2 | cli-truncate 6.2.0 | |
 | --- | --- | --- | --- |
 | ellipsis inside a color (ellipsis, 6): `"\u001b[31mabcdefghij\u001b[39m"` | `"\u001b[31mabcde…\u001b[39m"` | `"\u001b[31mabcde…\u001b[39m"` | same |
 | ellipsis after a link (ellipsis, 6): `"\u001b]8;;https://x.test\u001b\\abcdefghij\u001b]8;;\u001b\\"` | `"\u001b]8;;https://x.test\u001b\\abcde…\u001b]8;;\u001b\\"` | `"\u001b]8;;https://x.test\u001b\\abcde\u001b]8;;\u001b\\…"` | **differs**: sigil / cli-truncate |
@@ -104,7 +104,7 @@ Compared by what a terminal would draw, at the width the row says.
 | ellipsis-start where a color ends (ellipsis-start, 6): `"\u001b[31mabcdef\u001b[39mghijkl"` | `"\u001b[31m…\u001b[39mhijkl"` | `"…hijkl"` | **differs**: sigil / cli-truncate |
 | ellipsis-middle where a color ends (ellipsis-middle, 7): `"\u001b[31mabcdef\u001b[39mghijkl"` | `"\u001b[31mabc…\u001b[39mjkl"` | `"\u001b[31mabc\u001b[39m…jkl"` | **differs**: sigil / cli-truncate |
 
-| Input | sigil 0.0.1 | cli-truncate 6.2.0 | slice-ansi 10.0.1 | |
+| Input | sigil 0.0.2 | cli-truncate 6.2.0 | slice-ansi 10.0.1 | |
 | --- | --- | --- | --- | --- |
 | clip a color (clip, 6): `"\u001b[31mabcdefghij\u001b[39m"` | `"\u001b[31mabcdef\u001b[39m"` | `"\u001b[31mabcdef\u001b[39m"` | `"\u001b[31mabcdef\u001b[39m"` | same |
 | clip a wide character at the edge (clip, 6): `"abcde日本"` | `"abcde"` | `"abcde"` | `"abcde"` | same |
