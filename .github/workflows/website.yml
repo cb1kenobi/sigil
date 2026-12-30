@@ -24,9 +24,11 @@ on:
       - 'website/**'
   workflow_dispatch:
 
+# The ref is in the group because GitHub applies it before a job's `if:`: a run started
+# by hand on another branch would cancel a deploy of `main` and then skip itself.
 concurrency:
   cancel-in-progress: true
-  group: website
+  group: website-${{ github.ref }}
 
 permissions:
   contents: read
