@@ -20922,8 +20922,10 @@ is where a schema meets it.
   the `check` that runs before the rename and before each of its Windows retries. A trim that
   lost its lock is dropped and **not reported**, as one that never got the lock is not: nothing
   is lost, and the next load asks again. A lock that cannot be read counts as lost.
-  **What it does not close:** a stall between the check and the rename, which is one syscall,
-  since a file system has no compare-and-rename; and an **append** whose holder was taken over
+  **What it does not close:** a stall between the check and the end of the rename call,
+  since a file system has no compare-and-rename. Measured with two real processes and the
+  trim held for 4.5 s: held after its flush, 150 of the other's 150 lines are kept; held
+  inside `renameSync()`, none are. And an **append** whose holder was taken over
   still lands, which is one line and only at risk if the taker is itself a trim between its
   read and its rename. A longer `STALE_LOCK` was not the fix: it moves the stall that loses
   and makes every waiter behind a dead process wait longer. Pinned by `a trim that was taken
