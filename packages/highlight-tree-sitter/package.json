@@ -1,6 +1,6 @@
 {
   "name": "@ttylabs/highlight-tree-sitter",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "description": "A tree-sitter syntax highlighter for sigil",
   "keywords": [],
   "homepage": "https://sigil.ttylabs.dev",

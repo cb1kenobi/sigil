@@ -4,7 +4,7 @@
     {
       "command": "sigil build",
       "cwd": "~/my-cli",
-      "output": "\u001b[1mFile                                               Size  Loads\u001b[0m\nchunks/theme-DEtsqoAN.mjs                      152.7 kB  dynamic\nchunks/interactive-00ad2c4b-DiaQxV1l.mjs        91.8 kB  dynamic\nchunks/completion-70ca6550-BolxU1aQ.mjs         35.2 kB  dynamic\nchunks/parse-b73d419a-CXC5aCsi.mjs              20.9 kB  dynamic\nchunks/load-command-8919ae6b-CRWx21IB.mjs       20.3 kB  dynamic\nchunks/auto-92d298b1-DXpmnGcm.mjs               19.8 kB  dynamic\nchunks/program-name-823c6155-DX3R_1JB.mjs       18.6 kB  dynamic\n\u001b[2m# 54 more lines\u001b[22m\n\nmy-cli (src/index.ts): 1 command into dist/my-cli.mjs, dist/extension.mjs and dist/extension.shared.mjs"
+      "output": "\u001b[1mFile                                               Size  Loads\u001b[0m\nchunks/theme-DEtsqoAN.mjs                      152.7 kB  dynamic\nchunks/interactive-00ad2c4b-Cqap0-0z.mjs        91.8 kB  dynamic\nchunks/completion-70ca6550-CXOfxiv3.mjs         35.3 kB  dynamic\nchunks/parse-b73d419a-BN_NQcGB.mjs              20.9 kB  dynamic\nchunks/load-command-8919ae6b-CRWx21IB.mjs       20.3 kB  dynamic\nchunks/auto-92d298b1-DXpmnGcm.mjs               19.8 kB  dynamic\nchunks/program-name-823c6155-DX3R_1JB.mjs       18.6 kB  dynamic\n\u001b[2m# 54 more lines\u001b[22m\n\nmy-cli (src/index.ts): 1 command into dist/my-cli.mjs, dist/extension.mjs and dist/extension.shared.mjs"
     }
   ]
 }

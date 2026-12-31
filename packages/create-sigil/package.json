@@ -1,6 +1,6 @@
 {
   "name": "@ttylabs/create-sigil",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "description": "Creates a sigil app: npm, pnpm, vlt and bun create @ttylabs/sigil",
   "keywords": [],
   "homepage": "https://sigil.ttylabs.dev",
