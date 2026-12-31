@@ -20910,6 +20910,27 @@ is where a schema meets it.
   size is: a history of one command alternating with another can be rewritten in place with
   the same last 64 bytes, and is read on from as though it had not been. That needs the
   inode to collide first, which is the case the check is behind.
+- **A trim asks whether the lock is still its own right before it replaces the file
+  (SIG-1545).** SIG-756 stopped a holder that was taken over from deleting its taker's lock,
+  and left what a trim does before that: it read the file, stalled past `STALE_LOCK`, and
+  renamed its old copy over everything other sessions had appended since, with no error.
+  Reproduced on macOS with the published 0.0.3 by holding the rename for 4.5 s: a second
+  process's 150 lines were all there when it finished and none were there afterwards. That is
+  the symptom of a Windows CI failure on 2026-12-31 (one writer's 150 lines missing), but
+  nothing recorded says that runner stalled that long, so the cause of that run is an
+  inference. `owns()` reads the token back, and `trim()` gives it to `writeAtomicSync()` as
+  the `check` that runs before the rename and before each of its Windows retries. A trim that
+  lost its lock is dropped and **not reported**, as one that never got the lock is not: nothing
+  is lost, and the next load asks again. A lock that cannot be read counts as lost.
+  **What it does not close:** a stall between the check and the rename, which is one syscall,
+  since a file system has no compare-and-rename; and an **append** whose holder was taken over
+  still lands, which is one line and only at risk if the taker is itself a trim between its
+  read and its rename. A longer `STALE_LOCK` was not the fix: it moves the stall that loses
+  and makes every waiter behind a dead process wait longer. Pinned by `a trim that was taken
+  over` in `repl-history-takeover.test.ts`, where a second history really takes the lock over
+  while the trim stands still. The multi-process test in `packages/cli` now prints what a
+  history reported and compares all four writers at once, since the CI failure named only the
+  first.
 - **`writeAtomicSync()` is imported from `../config/atomic.js`, not the `config`
   entry.** The entry made the config module a chunk of its own under a 656-byte
   stub, which was a fourteenth module on `config.mjs`'s graph for a function that

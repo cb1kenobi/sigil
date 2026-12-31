@@ -247,3 +247,40 @@ describe.each(renames)('a busy rename in %s', (_name, move) => {
     expect(waited).to.deep.equal([]);
   });
 });
+
+describe('the check a caller hands a sync write (SIG-1545)', () => {
+  it('should be asked before every attempt, and stop the write when it throws', () => {
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    script = ['EPERM', 'EBUSY'];
+    let asked = 0;
+
+    expect(() =>
+      writeAtomicSync(target, 'new', () => {
+        asked += 1;
+        if (asked === 3) {
+          throw new Error('not yours any more');
+        }
+      })
+    ).toThrow('not yours any more');
+
+    // refused twice, and stopped before the third, which would have gone through
+    expect(attempts).toBe(2);
+    expect(readFileSync(target, 'utf8')).toBe('old');
+    expect(readdirSync(root)).toEqual(['config.jsonc']);
+  });
+
+  it('should not have its own error taken for a busy file and retried', () => {
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    let asked = 0;
+
+    expect(() =>
+      renameWithRetrySync(target, join(root, 'moved'), () => {
+        asked += 1;
+        throw Object.assign(new Error('mine'), { code: 'EPERM' });
+      })
+    ).toThrow('mine');
+
+    expect(asked).toBe(1);
+    expect(attempts).toBe(0);
+  });
+});

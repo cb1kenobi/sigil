@@ -12642,6 +12642,12 @@ held for good — read-only, or an executable that is running — answers with t
 same codes and costs the whole second before it fails. It was added without
 being reproduced on Windows.
 
+`writeAtomicSync(path, text, check)` and `renameWithRetrySync(from, to, check)`
+take an optional `check`, called right before the file is replaced and again
+before every retry. If it throws, the file is left as it was and the error is
+passed on. It is for a caller that holds a lock others may take over: check that
+the lock is still yours, and throw if it is not.
+
 `physicalPath(path)` is the path the kernel would resolve `path` to -- every
 symlink on the way followed, a `..` after a symlinked directory read the way
 the kernel reads it rather than collapsed lexically -- for a path that need not

@@ -2162,6 +2162,14 @@ failed to close.
   (`runtimes-integrity.test.ts`), which reaches the retry because `vi.mock` of
   `node:fs` covers the built chunk the cli imports it from.
 
+  **The two sync ones take a `check`, run before every attempt (SIG-1545).** The REPL's
+  history trim holds a lock that is taken over after three seconds, and has to ask whether
+  it is still its own at the last moment before the rename -- which is inside this file,
+  and again after each wait, since the retries alone are a second. It throws rather than
+  answering a boolean, so the temp file goes by the `catch` that was there, and it is
+  called outside the rename's own `try`, so an error of its own with a busy code is not
+  retried. The async pair has none, because nothing asks.
+
 ### A config watcher that survives our own atomic write
 
 SIG-148 refused watching, and what stood was the _reason_ it refused, because it

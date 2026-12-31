@@ -44,11 +44,17 @@ function quantile(sorted: number[], fraction: number): number {
   return sorted[Math.ceil(sorted.length * fraction) - 1] ?? Number.NaN;
 }
 
+/**
+ * Prints what a history could not do, in a script. It never throws, so an append that went
+ * ahead without its lock would otherwise be told from a lost line by nobody (SIG-1545).
+ */
+const REPORT = `(error) => console.error('history: ' + (error?.stack ?? error))`;
+
 /** A writer: adds `count` lines named for itself, as fast as it can. */
 const WRITER = `
 import { createHistory } from '@ttylabs/sigil/components/repl-history';
 const [file, name, count, max] = process.argv.slice(1);
-const history = createHistory({ file, max: Number(max) });
+const history = createHistory({ file, max: Number(max), onError: ${REPORT} });
 for (let i = 0; i < Number(count); i++) {
   history.add(name + '-' + i);
 }
@@ -58,7 +64,7 @@ for (let i = 0; i < Number(count); i++) {
 const TRIMMER = `
 import { createHistory } from '@ttylabs/sigil/components/repl-history';
 const [file, rounds] = process.argv.slice(1);
-const history = createHistory({ file, max: 10000 });
+const history = createHistory({ file, max: 10000, onError: ${REPORT} });
 for (let i = 0; i < Number(rounds); i++) {
   history.trim();
   // a trim happens now and then and not back to back: a lock taken again the
@@ -94,6 +100,9 @@ function spawnScript(script: string, name: string, args: string[]): Promise<numb
       clearTimeout(timer);
       if (code !== 0) {
         fail(new Error(`${name} exited ${code}: ${stderr}`));
+      }
+      if (stderr !== '') {
+        console.warn(`${name}: ${stderr}`);
       }
       settle(code);
     });
@@ -223,11 +232,15 @@ describe('a REPL history shared by processes', { timeout: HANG }, () => {
     await Promise.all([...names.map((name) => write(file, name, 150, 10_000)), trimmer(file, 40)]);
 
     const held = entries(file);
-    for (const name of names) {
-      expect(
-        held.filter((line) => line.startsWith(`${name}-`)),
-        name
-      ).toEqual(Array.from({ length: 150 }, (_, i) => `${name}-${i}`));
-    }
+    // all four at once, so that a failure says whether one writer lost its lines or all did
+    expect(
+      Object.fromEntries(
+        names.map((name) => [name, held.filter((line) => line.startsWith(`${name}-`))])
+      )
+    ).toEqual(
+      Object.fromEntries(
+        names.map((name) => [name, Array.from({ length: 150 }, (_, i) => `${name}-${i}`)])
+      )
+    );
   });
 });
