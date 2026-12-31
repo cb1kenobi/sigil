@@ -90,6 +90,9 @@ function setup(isTTY = true): Setup {
   return { fail, log, proc, screen, terminal };
 }
 
+/** Windows has no `SIGTSTP`, so nothing listens for one there. */
+const windows = process.platform === 'win32';
+
 const count = (text: string, marker: string): number => text.split(marker).length - 1;
 
 /** Whether the last marker written leaves the terminal holding its output. */
@@ -182,7 +185,7 @@ describe.each(Object.entries(drawers))('the frames of %s', (_name, create) => {
     }
   );
 
-  it('should be ended before the process stops for Ctrl-Z', () => {
+  it.skipIf(windows)('should be ended before the process stops for Ctrl-Z', () => {
     const { fail, log, proc, terminal } = setup();
     const drawer = create(terminal);
     drawer.draw('one');
@@ -266,7 +269,7 @@ describe.each(Object.entries(inline))('a line written above %s', (_name, create)
     expect(shown(screen)).toContain('region');
   });
 
-  it('should write the line alone while the process is stopped', () => {
+  it.skipIf(windows)('should write the line alone while the process is stopped', () => {
     const { log, proc, terminal } = setup();
     const region = create(terminal);
     proc.emit('SIGTSTP');
