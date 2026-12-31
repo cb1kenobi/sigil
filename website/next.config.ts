@@ -24,6 +24,21 @@ const markdownSuffix = [
   { source: '/:root(docs|reference)/:path*.md', destination: '/md/:root/:path*' },
 ];
 
+/**
+ * Sent with every page and file, since the host in front of the site adds none (SIG-271).
+ *
+ * `includeSubDomains` and `preload` are left off: `.dev` is preloaded by the
+ * browsers as a whole, so they would add nothing. There is no
+ * `Content-Security-Policy` yet, because Next writes inline scripts into every
+ * page and a policy has to be tried against all of them.
+ */
+const securityHeaders = [
+  { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+  { key: 'Strict-Transport-Security', value: 'max-age=63072000' },
+  { key: 'X-Content-Type-Options', value: 'nosniff' },
+  { key: 'X-Frame-Options', value: 'DENY' },
+];
+
 const unusedByServer = [
   '../node_modules/.pnpm/@img+*/**/*',
   '../node_modules/.pnpm/sharp@*/**/*',
@@ -62,6 +77,10 @@ const nextConfig: NextConfig = {
    */
   async redirects() {
     return [{ source: '/docs', destination: '/docs/getting-started', permanent: false }];
+  },
+
+  async headers() {
+    return [{ source: '/:path*', headers: securityHeaders }];
   },
 
   async rewrites() {
