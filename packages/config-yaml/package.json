@@ -1,6 +1,6 @@
 {
   "name": "@ttylabs/config-yaml",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "description": "A YAML config store for sigil",
   "keywords": [],
   "homepage": "https://sigil.ttylabs.dev",

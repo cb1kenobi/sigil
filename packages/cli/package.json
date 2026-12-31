@@ -1,6 +1,6 @@
 {
   "name": "@ttylabs/cli",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "description": "The sigil toolchain: builds and packages CLI apps",
   "keywords": [],
   "homepage": "https://sigil.ttylabs.dev",
