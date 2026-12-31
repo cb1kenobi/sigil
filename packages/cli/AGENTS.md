@@ -4787,9 +4787,9 @@ other is refused with numbers.
   the measurement above could not rule out: **a peer dependency cannot be relied on to be in
   range**, because pnpm links the app's own copy whatever it is, and nothing stops an app
   depending on both packages at different versions either. Not measured then: a registry
-  install of the published versions, because the only versions on npm are the `0.0.1`
+  install of the published versions, because the only versions on npm were the `0.0.1`
   placeholders (the `0.0.2` here is the `0.0.1` tarball re-versioned, and the incompatible one
-  the same with an export removed), and Yarn and Bun.
+  the same with an export removed), and Yarn and Bun. SIG-1153 measured all three, below.
 
   **A launcher in front of the toolchain: the `sigil` bin asks the range of the runtime it is
   about to import, and imports nothing from the runtime until it has (SIG-1152).** `bin` is
@@ -4846,7 +4846,25 @@ other is refused with numbers.
   | npm, after   |                                                                | `sigil --version` is `0.0.1`; `sigil check` prints the refusal (the toolchain's own nested `0.0.1` is what it loads) |
 
   The "after" refusal under pnpm is `Install a matching runtime: pnpm add '@ttylabs/sigil@^0.0.1'`.
-  Not measured: Yarn and Bun, and a registry install of the published versions.
+
+  **Measured again from npm itself, with Yarn and Bun, once two real versions were published
+  (SIG-1153).** `0.0.2` and `0.0.3` of both packages, installed from the registry into a
+  scratch app with a scratch home, each way round: the app's runtime newer than the toolchain,
+  and older. npm 12.2.3, pnpm 12.23.0, Yarn 4.19.0 with `nodeLinker: node-modules`, Bun 1.5.0,
+  node 26.15.1, macOS. Both directions gave the same answer on every manager:
+
+  |      | the runtime the toolchain loads | `sigil --version`      | `sigil check`       | what the install says                      |
+  | ---- | ------------------------------- | ---------------------- | ------------------- | ------------------------------------------ |
+  | npm  | its own, nested under the cli   | prints its own version | the refusal, exit 1 | nothing                                    |
+  | pnpm | **the app's**                   | the refusal, exit 1    | the refusal, exit 1 | `Issues with peer dependencies found`      |
+  | Yarn | **the app's**                   | the refusal, exit 1    | the refusal, exit 1 | `YN0060`, naming the version and the range |
+  | Bun  | its own, nested under the cli   | prints its own version | the refusal, exit 1 | nothing                                    |
+
+  So npm and pnpm do from the registry what they did from the tarballs, Yarn is pnpm's case and
+  Bun is npm's, and the refusal prints on all four, with that manager's own install line.
+  With both packages at `0.0.3` all four load one shared copy and `sigil check` passes.
+  Not measured: Yarn classic, Windows, and a published runtime that has dropped an export the
+  toolchain imports, since there is none.
 
   Covered by `test/launcher.test.ts`, which lays a copy of the built toolchain out the way pnpm
   does -- the toolchain and the runtime side by side in one `node_modules` -- with a runtime that
