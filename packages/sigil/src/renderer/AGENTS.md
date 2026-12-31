@@ -2960,3 +2960,52 @@ looks like a choice and is a constraint.
   both syntaxes, `<anonymous>`, an escaped name, no line outside an owner or for
   a bare effect, the elision, `runApp()`'s name, and a component's disposal with
   its parent and with the run that built it.
+
+### Every frame is marked with synchronized output (SIG-1446)
+
+`BEGIN_SYNC` (`CSI ? 2026 h`) goes in front of what a frame writes and `END_SYNC`
+(`CSI ? 2026 l`) after it: the full-screen canvas, the inline one and the live region, so
+everything `runApp()` and the built-in components draw. A terminal that knows the mode
+shows the frame whole. `sigil mcp` holds a wait open for the same markers (SIG-1445).
+
+- **They are written without asking the terminal.** Run by hand on 2026-12-31 with
+  `node packages/sigil/scripts/sync-output-probe.mjs`:
+
+  | terminal                                  | answers DECRQM | tears with the markers | an unended frame is shown after |
+  | ----------------------------------------- | -------------- | ---------------------- | ------------------------------- |
+  | iTerm2 3.7.10                             | supported      | no                     | 1.0 s                           |
+  | Cursor's terminal 3.36.19 (says `vscode`) | supported      | no                     | 1.0 s                           |
+  | Windows Terminal                          | supported      | no                     | 0.0 s                           |
+  | Terminal.app 488.9                        | nothing        | yes, as without them   | 0.0 s                           |
+  | Tabby on Windows                          | unknown mode   | yes, as without them   | 0.0 s                           |
+  | the older Windows console                 | unknown mode   | yes, as without them   | 0.0 s                           |
+
+  None drew anything for a marker it did not know, so asking first would cost a round trip
+  and buy nothing. A program that died inside a frame came back to the shell's prompt in
+  all six. **Not run:** Ghostty, kitty, WezTerm, Alacritty, foot, VS Code itself, the Linux
+  console, tmux, GNU screen, and anything over ssh.
+
+- **A frame is one write with both markers in it** (`syncFrame()`), and not two calls
+  around one. Nothing of ours can then run between them: no signal handler, no `exit`, no
+  throw. That is why there is no `begin()` and `end()` on `Terminal`.
+- **There are two ways to be inside a frame all the same, and `writeTo()` watches for both**
+  by the two ends of each chunk it writes to stdout. One is a write that broke off. The
+  other is a line for stderr above a region, which is three writes on two streams, with the
+  last in a `finally`. `restore()` and the stop for Ctrl-Z write the end before they put
+  anything else back. `SIGKILL` cannot be answered, and leaves it to the terminal.
+- **The erase belongs to the frame that draws again.** An inline canvas used to write it by
+  itself, on a resize and before a line written above, which is a screen with the region
+  gone. It is kept in `pending` and goes out in the next present; `stop()`, `done()` and a
+  Ctrl-Z write it if there is none.
+- **Nothing is marked where the output is not a terminal**, and a frame that changed nothing
+  still writes nothing. There is no option and no environment variable to turn it off, since
+  no terminal was found that needs one.
+- **The markers are 16 bytes a frame and no time that matters.** Ten interleaved processes a
+  side on an M-series Mac, with a stream that encodes what it is given as a real one does,
+  medians: every cell of 80x24, 68.8 us before and 60.2 after; one cell full-screen, 7.98 and
+  8.05; one cell inline, 0.63 and 0.70; a live region's line, 0.15 and 0.19; a line above it,
+  0.21 and 0.22. A stream that only counts `length` says the full frame got 3 us slower: the
+  new code joins the string, which the encoding otherwise does.
+- **Tests:** `test/terminal/sync-frames.test.ts`; `a frame cut in half by a write that failed`
+  in `test/terminal/signals.test.ts`, in real processes; and `split-app.mjs` in
+  `packages/cli/test/drive-frame-pty.test.ts`, a sigil app whose frames arrive in halves.

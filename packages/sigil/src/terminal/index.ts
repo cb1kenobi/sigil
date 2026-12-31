@@ -4,6 +4,7 @@ import { raiseSignal, removeSignalListener } from '../util/held-signal.js';
 import { holdSuspend } from '../util/suspend.js';
 import { DEFAULT_WIDTH, terminalWidth } from '../wrap/index.js';
 import {
+  BEGIN_SYNC,
   crlf,
   DISABLE_MOUSE_BUTTONS,
   DISABLE_MOUSE_MOTION,
@@ -13,6 +14,7 @@ import {
   ENABLE_MOUSE_MOTION,
   ENABLE_MOUSE_SGR,
   ENABLE_PASTE,
+  END_SYNC,
   ENTER_ALT_SCREEN,
   HIDE_CURSOR,
   LEAVE_ALT_SCREEN,
@@ -34,6 +36,7 @@ export {
 export { raiseSignal, removeSignalListener } from '../util/held-signal.js';
 export { createLiveRegion, frameHeight, type LiveRegion, type LiveRegionOptions } from './live.js';
 export {
+  BEGIN_SYNC,
   CURSOR_HOME,
   CURSOR_TOP_LEFT,
   cursorDown,
@@ -47,6 +50,7 @@ export {
   ENABLE_MOUSE_MOTION,
   ENABLE_MOUSE_SGR,
   ENABLE_PASTE,
+  END_SYNC,
   ENTER_ALT_SCREEN,
   ERASE_DOWN,
   ERASE_LINE,
@@ -384,6 +388,12 @@ export function createTerminal(opts: TerminalOptions = {}): Terminal {
   /** Which tracking mode is on, so that the right one is turned back off. */
   let mouse: 'buttons' | 'motion' | undefined;
   let claim: InternalClaim | undefined;
+  /**
+   * Whether stdout has a `BEGIN_SYNC` with no `END_SYNC` after it. A frame is one write
+   * with both, so this is a write that broke off inside one, or the middle of a line that
+   * goes to stderr above a region.
+   */
+  let midFrame = false;
 
   // what has been attached to the process and to the streams, so that each is
   // attached once and removed when the last reason for it goes away
@@ -437,8 +447,16 @@ export function createTerminal(opts: TerminalOptions = {}): Terminal {
     // exception the guard exists to prevent
     guard(stream);
 
+    // the two ends of the chunk and not a search of it, since this is every write there is
+    if (stream === stdout) {
+      midFrame = chunk.startsWith(BEGIN_SYNC) || midFrame;
+    }
+
     try {
       stream.write(chunk);
+      if (stream === stdout && chunk.endsWith(END_SYNC)) {
+        midFrame = false;
+      }
       return true;
     } catch (err) {
       // a synchronous throw is the pipe being gone already. Anything else is a
@@ -485,6 +503,13 @@ export function createTerminal(opts: TerminalOptions = {}): Terminal {
     guards.clear();
   }
 
+  /** Ends a frame that was left open, so that the terminal shows what comes next. */
+  function endFrame(): void {
+    if (midFrame) {
+      writeTo(stdout, END_SYNC);
+    }
+  }
+
   /** Writes a mode, unless the screen has been given back for a stop. */
   function writeMode(chunk: string): void {
     if (!suspended) {
@@ -500,6 +525,7 @@ export function createTerminal(opts: TerminalOptions = {}): Terminal {
     if (suspended) {
       return;
     }
+    endFrame();
     // the holder first, while the screen it drew on is still up
     claim?.pause?.suspend();
     suspended = true;
@@ -721,6 +747,9 @@ export function createTerminal(opts: TerminalOptions = {}): Terminal {
   }
 
   function restore(): void {
+    // before anything else: a terminal still holding a frame back may hold these too
+    endFrame();
+
     if (claim?.active) {
       claim.evict();
     }

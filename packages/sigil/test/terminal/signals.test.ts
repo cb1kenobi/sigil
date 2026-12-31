@@ -239,6 +239,64 @@ describe.skipIf(windows)('restoring in a real process', () => {
     30000
   );
 
+  // a frame is one write, so the only middle there is to die in is a write that broke off
+  describe('a frame cut in half by a write that failed (SIG-1446)', () => {
+    const cut = (after: string): string => `
+      import { createLiveRegion, createTerminal } from <TERMINAL>;
+      let broken = false;
+      const stdout = {
+        columns: 40, isTTY: true, rows: 10, on() {}, removeListener() {},
+        write(chunk) {
+          if (chunk.includes('second') && !broken) {
+            broken = true;
+            process.stdout.write(chunk.slice(0, chunk.indexOf('second') + 3));
+            throw Object.assign(new Error('write EAGAIN'), { code: 'EAGAIN' });
+          }
+          return process.stdout.write(chunk);
+        },
+      };
+      const region = createLiveRegion({ terminal: createTerminal({ stdout }) });
+      region.render('first');
+      ${after}
+    `;
+    const BEGIN = '\u001b[?2026h';
+    const END = '\u001b[?2026l';
+
+    it('should be ended when the process crashes of it', async () => {
+      const { code, stderr, stdout } = await run(
+        fixture('cut-crash.mjs', cut(`region.render('second');`))
+      );
+
+      expect(stderr).to.contain('EAGAIN');
+      expect(code).to.equal(1);
+      expect(stdout).to.contain(`${BEGIN}\r\u001b[0Jsec${END}`);
+      expect(stdout.endsWith(SHOW)).to.equal(true);
+    }, 30000);
+
+    it.each<NodeJS.Signals>(['SIGINT', 'SIGTERM', 'SIGHUP'])(
+      'should be ended when the process dies of %s',
+      async (signal) => {
+        const { signal: died, stdout } = await run(
+          fixture(
+            `cut-${signal}.mjs`,
+            cut(`
+              try { region.render('second'); } catch {}
+              // not through the terminal, whose next frame would end this one
+              process.stdout.write('ready');
+              setInterval(() => {}, 1000);
+            `)
+          ),
+          { signal }
+        );
+
+        expect(died).to.equal(signal);
+        expect(stdout).to.contain(`${BEGIN}\r\u001b[0Jsecready${END}`);
+        expect(stdout.endsWith(SHOW)).to.equal(true);
+      },
+      30000
+    );
+  });
+
   describe.each<NodeJS.Signals>(['SIGINT', 'SIGTERM', 'SIGHUP'])(
     'a %s caught during synchronous work and dropped by the teardown after it',
     (signal) => {

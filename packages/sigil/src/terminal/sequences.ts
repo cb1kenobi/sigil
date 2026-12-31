@@ -201,6 +201,29 @@ export const PUSH_KEYBOARD_FLAGS: string = `${ESC}[>1u`;
 export const POP_KEYBOARD_FLAGS: string = `${ESC}[<u`;
 
 /**
+ * Begins a frame of synchronized output (DECSET 2026): a terminal that knows the mode
+ * keeps showing what it had until `END_SYNC`, so that nobody sees half a frame. One that
+ * does not know it ignores both. It is not a stack: two begins take one end.
+ */
+export const BEGIN_SYNC: string = `${ESC}[?2026h`;
+
+/** Ends the frame, which the terminal then shows. Whatever began one owes the terminal this. */
+export const END_SYNC: string = `${ESC}[?2026l`;
+
+/**
+ * A whole frame, marked so that a terminal shows all of it at once.
+ *
+ * One string and not two writes, so that nothing can run between the markers: not a
+ * signal's handler, not an `exit`, not a throw.
+ *
+ * @param frame - What the frame writes. Nothing is written for an empty one.
+ * @returns What to write.
+ */
+export function syncFrame(frame: string): string {
+  return frame === '' ? '' : BEGIN_SYNC + frame + END_SYNC;
+}
+
+/**
  * Line endings a terminal will still be reading as line endings.
  *
  * A bare `\n` reaches column zero only because something translates it -- a

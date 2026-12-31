@@ -37,7 +37,14 @@ import {
   type Terminal,
   terminal as defaultTerminal,
 } from '../terminal/index.js';
-import { crlf, crlfFor, cursorStyle, cursorTo } from '../terminal/sequences.js';
+import {
+  BEGIN_SYNC,
+  crlf,
+  crlfFor,
+  cursorStyle,
+  cursorTo,
+  syncFrame,
+} from '../terminal/sequences.js';
 import type { CursorPlacement, Painter } from './buffer.js';
 import { type Canvas, createCanvas } from './index.js';
 
@@ -427,6 +434,13 @@ export function createInlineCanvas(opts: InlineCanvasOptions = {}): CanvasBacken
    */
   let anchored = false;
 
+  /**
+   * What goes out in front of the next frame and inside it: the erase of rows a resize
+   * gave up, or that and a line written above. Written by itself it would be a screen with
+   * the region gone, which is the half a frame `syncFrame()` keeps off it.
+   */
+  let pending = '';
+
   /** The last frame written when this is not a terminal, so repeats are not. */
   let plainWritten: string | undefined;
 
@@ -485,12 +499,13 @@ export function createInlineCanvas(opts: InlineCanvasOptions = {}): CanvasBacken
 
   /** Puts the cursor at the canvas's top-left and clears from there down. */
   function eraseSequence(): string {
-    return anchored ? cursorUp(row) + CURSOR_HOME + ERASE_DOWN : '';
+    return anchored ? cursorUp(row) + CURSOR_HOME + ERASE_DOWN : pending;
   }
 
   /** Gives the rows up, so the next present reserves them again. */
   function unanchor(): void {
     anchored = false;
+    pending = '';
     row = 0;
     // the rows are not where they were, so neither is the top-left. Both halves
     // matter: clearing it is what makes the router ask again, and the bump is
@@ -501,7 +516,7 @@ export function createInlineCanvas(opts: InlineCanvasOptions = {}): CanvasBacken
   }
 
   function erase(): void {
-    if (isLive() && anchored) {
+    if (isLive()) {
       terminal.write(eraseSequence());
     }
     unanchor();
@@ -548,6 +563,9 @@ export function createInlineCanvas(opts: InlineCanvasOptions = {}): CanvasBacken
       if (claim.active && isLive() && anchored) {
         terminal.write(cursorUp(row) + CURSOR_HOME + '\n'.repeat(canvas.height));
         unanchor();
+      } else if (claim.active) {
+        // resized and never drawn again, so the rows it gave up are still there
+        erase();
       }
 
       stopDrawing();
@@ -623,7 +641,8 @@ export function createInlineCanvas(opts: InlineCanvasOptions = {}): CanvasBacken
         // the screen would paint every one of its rows onto that line. The
         // newlines are what scroll the log up to make room; the walk back up
         // is what puts the cursor where the diff expects to start
-        lead = '\n'.repeat(canvas.height - 1) + cursorUp(canvas.height - 1) + CURSOR_HOME;
+        lead = pending + '\n'.repeat(canvas.height - 1) + cursorUp(canvas.height - 1) + CURSOR_HOME;
+        pending = '';
         full = true;
       }
 
@@ -654,7 +673,7 @@ export function createInlineCanvas(opts: InlineCanvasOptions = {}): CanvasBacken
 
       // the way back to the top-left is for a diff to start from, and a frame with no
       // cells to write has nothing starting there: the cursor is already where it was left
-      terminal.write(hide + (moved ? lead : '') + result.output + place);
+      terminal.write(syncFrame(hide + (moved ? lead : '') + result.output + place));
       anchored = true;
       row = landed;
     },
@@ -674,8 +693,11 @@ export function createInlineCanvas(opts: InlineCanvasOptions = {}): CanvasBacken
       // present. A canvas that grew needs rows the screen has not given it, and
       // the only way to get them is to scroll the log; one that shrank leaves
       // the rows it is giving up blank behind it, which is a cost paid where it
-      // is visible rather than by walking the log up to close the gap
-      erase();
+      // is visible rather than by walking the log up to close the gap. The erase goes out
+      // with that present, so that the rows are never seen gone
+      const lead = isLive() ? eraseSequence() : '';
+      unanchor();
+      pending = lead;
       canvas.resize(next.width, next.height);
     },
 
@@ -706,27 +728,41 @@ export function createInlineCanvas(opts: InlineCanvasOptions = {}): CanvasBacken
         return;
       }
 
-      if (to === 'stderr') {
-        // a stderr that is not a screen has no row for the canvas to get out of
-        // the way of, and erasing and repainting it would only make the frame
-        // flicker for a line that is going to a file
-        if (!terminal.stderr.isTTY) {
-          terminal.writeErr(line);
-          return;
-        }
-
-        // the erase is stdout's, since that is where the canvas was drawn, and
-        // the line is stderr's: two streams onto one screen, in that order
-        terminal.write(eraseSequence());
-        terminal.writeErr(crlf(line));
-      } else {
-        // the text has to land above the canvas, and the only way there is
-        // through it: erase, write, and reserve the rows again underneath
-        terminal.write(eraseSequence() + crlf(line));
+      // a stderr that is not a screen has no row for the canvas to get out of
+      // the way of, and erasing and repainting it would only make the frame
+      // flicker for a line that is going to a file
+      if (to === 'stderr' && !terminal.stderr.isTTY) {
+        terminal.writeErr(line);
+        return;
       }
 
+      if (paused) {
+        // the screen is the shell's, with nothing of this canvas's to get past
+        emit(terminal, crlf(line), to);
+        owed = true;
+        return;
+      }
+
+      // the text has to land above the canvas, and the only way there is
+      // through it: erase, write, and reserve the rows again underneath
+      const lead = eraseSequence();
       unanchor();
-      backend.present({ full: true });
+
+      if (to !== 'stderr') {
+        pending = lead + crlf(line);
+        backend.present({ full: true });
+        return;
+      }
+
+      // the erase is stdout's, since that is where the canvas was drawn, and
+      // the line is stderr's: two streams onto one screen, in that order. The
+      // present ends the frame this begins, whether or not the line went out
+      terminal.write(BEGIN_SYNC + lead);
+      try {
+        terminal.writeErr(crlf(line));
+      } finally {
+        backend.present({ full: true });
+      }
     },
   };
 
@@ -905,7 +941,7 @@ export function createFullscreenCanvas(opts: FullscreenCanvasOptions = {}): Canv
       // absolute rather than relative: this backend owns every row, so there is
       // no log above to be careful of and no cursor position to carry between
       // frames
-      terminal.write(hide + (drew ? CURSOR_TOP_LEFT + result.output : '') + place);
+      terminal.write(syncFrame(hide + (drew ? CURSOR_TOP_LEFT + result.output : '') + place));
     },
 
     render(draw: Draw): void {

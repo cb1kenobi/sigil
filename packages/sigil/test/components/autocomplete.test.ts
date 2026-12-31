@@ -380,8 +380,8 @@ describe('autocomplete() over a static list', () => {
     await type(ui.stdin, 'w');
 
     // the frame is a diff: what changed is the `w` in the label, rewritten bold
-    // (`1` in the sequence's parameters) and nothing else of the row
-    expect(ui.output).toMatch(/\[(?:\d+;)*1(?:;\d+)*mw\S*\[0m$/);
+    // (`1` in the sequence's parameters) and nothing else of the row before the frame ends
+    expect(ui.output).toMatch(/\[(?:\d+;)*1(?:;\d+)*mw\S*\[0m\S\[\?2026l$/);
     await type(ui.stdin, CTRL_C);
     await answer;
   });

@@ -2,6 +2,7 @@ import { createFullscreenCanvas, createInlineCanvas } from '../../src/canvas/bac
 import { createTerminal, type ProcessLike } from '../../src/terminal/index.js';
 import { createLiveRegion } from '../../src/terminal/live.js';
 import {
+  BEGIN_SYNC,
   CURSOR_HOME,
   cursorUp,
   DISABLE_MOUSE_BUTTONS,
@@ -10,6 +11,7 @@ import {
   ENABLE_MOUSE_BUTTONS,
   ENABLE_MOUSE_SGR,
   ENABLE_PASTE,
+  END_SYNC,
   ENTER_ALT_SCREEN,
   ERASE_DOWN,
   HIDE_CURSOR,
@@ -65,8 +67,12 @@ function createStream(columns = 40) {
     _refreshSize() {
       stream.refreshed++;
     },
-    /** What has been written since the last call. */
-    take: () => stream.chunks.splice(0).join(''),
+    /**
+     * What has been written since the last call, without the markers around a frame, which
+     * are `sync-frames.test.ts`'s subject.
+     */
+    take: () =>
+      stream.chunks.splice(0).join('').replaceAll(BEGIN_SYNC, '').replaceAll(END_SYNC, ''),
     write(chunk: string) {
       stream.chunks.push(chunk);
       return true;

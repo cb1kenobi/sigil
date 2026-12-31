@@ -1,6 +1,15 @@
 import { stringWidth } from '../width/index.js';
 import { type LiveClaim, type Terminal, terminal as defaultTerminal } from './index.js';
-import { crlf, crlfFor, CURSOR_HOME, cursorUp, ERASE_DOWN } from './sequences.js';
+import {
+  BEGIN_SYNC,
+  crlf,
+  crlfFor,
+  CURSOR_HOME,
+  cursorUp,
+  END_SYNC,
+  ERASE_DOWN,
+  syncFrame,
+} from './sequences.js';
 
 /**
  * How many rows a frame occupies once the terminal has wrapped it.
@@ -291,7 +300,7 @@ export function createLiveRegion(opts: LiveRegionOptions = {}): LiveRegion {
         return;
       }
 
-      terminal.write(eraseSequence() + crlf(next));
+      terminal.write(syncFrame(eraseSequence() + crlf(next)));
       frame = next;
       height = frameHeight(next, terminal.width);
     },
@@ -328,18 +337,27 @@ export function createLiveRegion(opts: LiveRegionOptions = {}): LiveRegion {
 
       // the frame is redrawn underneath rather than left where it was: the
       // text has to land above it, and the only way there is through it
-      const redraw = frame;
-      if (to === 'stderr') {
-        terminal.write(eraseSequence());
+      const lead = eraseSequence();
+      if (frame === undefined) {
+        // nothing is drawn, so there is no frame for the line to be part of
+        terminal.write(lead);
         out(line);
-      } else {
-        terminal.write(eraseSequence() + line);
+        return;
       }
-      frame = undefined;
-      height = 0;
 
-      if (redraw !== undefined) {
-        this.render(redraw);
+      const redraw = crlf(frame);
+      height = frameHeight(frame, terminal.width);
+      if (to !== 'stderr') {
+        terminal.write(syncFrame(lead + line + redraw));
+        return;
+      }
+      // the line is stderr's, so the frame is three writes, and a throw from the
+      // second must not leave it open or the region erased
+      terminal.write(BEGIN_SYNC + lead);
+      try {
+        out(line);
+      } finally {
+        terminal.write(redraw + END_SYNC);
       }
     },
   };
