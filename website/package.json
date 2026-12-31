@@ -7,6 +7,7 @@
     "brand": "node scripts/brand-assets.ts",
     "build": "node scripts/generate-search-index.ts && node scripts/generate-symbol-index.ts && next build",
     "check:contrast": "node scripts/check-contrast.ts",
+    "check:links": "node scripts/check-links.ts",
     "dev": "next dev",
     "fonts": "node scripts/fetch-fonts.ts",
     "fonts:check": "node scripts/fetch-fonts.ts --check",

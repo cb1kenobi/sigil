@@ -1,4 +1,30 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# The sigil website
+
+The source of [sigil.ttylabs.dev](https://sigil.ttylabs.dev), a [Next.js](https://nextjs.org)
+app. It is a private member of this repository's pnpm workspace.
+
+## Running it
+
+From the repository root:
+
+```sh
+pnpm install
+pnpm exec turbo run build --filter=@ttylabs/sigil   # the site imports its dist/
+pnpm --filter website dev
+```
+
+The site is then at [localhost:3000](http://localhost:3000). The search index is
+written by the build, so run the build below once for search to work in development.
+
+## Building it
+
+```sh
+pnpm exec turbo run build --filter=website
+pnpm --filter website start
+```
+
+Turbo builds `@ttylabs/sigil` first. See "Checking the built site" for what to run
+against the result, and "Deploying" for how it reaches the server.
 
 ## The command reference
 
@@ -139,13 +165,13 @@ subpath, not the barrel (SIG-1266).
 ## Metadata, sitemap and robots.txt
 
 `src/lib/site.ts` is where the site's name, its production URL (`SITE_URL`),
-the repository and the tagline live, and `isIndexableHost()`. Nothing else
-spells the domain, so settling it (SIG-271) is a one-line change there.
-`SITE_URL` is a placeholder until then. A request is indexable only when its
-`Host` is the production host: previews, `*.vercel.app` URLs and `localhost`
-get `Disallow: /` from `robots.txt` and a 404 for `/sitemap.xml` (`src/proxy.ts`).
-That is a per-request question, unlike `isProductionDeploy()`, which asks at
-build time whether this build is the production deployment.
+the repository and the tagline live, and `isIndexableHost()`. The
+site is at `sigil.ttylabs.dev`, which leaves `ttylabs.dev` itself for TTY Labs
+(SIG-1541). `packages/cli/src/scaffold/agents.ts` ships the same address, and a
+test holds the two together. A request is indexable only when its `Host` is the
+production host: any other host the build is served from, `localhost` included,
+gets `Disallow: /` from `robots.txt` and a 404 for `/sitemap.xml` (`src/proxy.ts`).
+That is asked per request, because one build can be served from any host.
 
 `src/lib/seo.ts` has what every route shares: `pageMetadata()` gives a page its
 canonical, Open Graph and Twitter fields from one title and description, and a
@@ -246,6 +272,16 @@ is in any file.
 
 ## Checking the built site
 
+```sh
+pnpm --filter website build
+pnpm --filter website check:links
+```
+
+`scripts/check-links.ts` serves the build itself, loads every prerendered page and
+follows each address of ours it names, `#fragment` included. It fails on anything
+that does not answer 200 and on a fragment that is no id on its page. CI builds the
+site and runs this on every pull request, in the `Check` job of `test.yml`.
+
 The pre-launch pass (SIG-273) is a script, so it can be run again:
 
 ```sh
@@ -301,35 +337,6 @@ Decisions the pass made, so they are not undone:
   so a weight nothing uses is a request every visitor pays for. Barlow is 600
   alone: reading `document.fonts` after loading every page found 500 and 700
   drawn nowhere.
-
-## Getting Started
-
-First, run the development server:
-
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
-
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
-
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
-
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
 
 ## Deploying
 

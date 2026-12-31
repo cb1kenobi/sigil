@@ -114,6 +114,15 @@ jobs:
       - name: Website tests
         run: pnpm exec turbo run build --filter=@ttylabs/sigil --filter=@ttylabs/cli && pnpm --filter website test
 
+      # `website.yml` builds the site only once a change is on `main`, so without
+      # this a pull request that breaks `next build` is found out by the deploy. The
+      # link check reads what was built, and starts and stops its own server.
+      - name: Build the website
+        run: pnpm exec turbo run build --filter=website
+
+      - name: Check the website's links
+        run: pnpm --filter website check:links
+
       # The other package tests that read whatever is under `website/`, which the
       # matrix below does not run for a website-only PR (SIG-1482): its sources,
       # markdown, `AGENTS.md` files, tsconfigs and tests, and in the last line the
