@@ -49,9 +49,22 @@ interface Interrupted {
   backMs: number;
 }
 
+/**
+ * Holds the script between starting the app and saving its pid until the harness has
+ * pressed Ctrl-C, which is a gap too short to hit on purpose (SIG-1542).
+ */
+function holdTheGap(script: string): string {
+  const line = '    __app=$!\n';
+  expect(script.split(line)).toHaveLength(2);
+  return script.replace(line, () => `    while [ ! -e "$LIVE_GAP" ]; do :; done\n${line}`);
+}
+
 /** Presses Ctrl-C during a tab in a real shell, and reports how it went. */
-function interrupt(shell: 'bash' | 'zsh'): Promise<Interrupted> {
-  const script = join(dir, `liveapp.${shell}`);
+function interrupt(
+  shell: 'bash' | 'zsh',
+  edit: (script: string) => string = (script) => script
+): Promise<Interrupted> {
+  const script = join(dir, `liveapp-${edit.name}.${shell}`);
   return new Promise((settle, fail) => {
     const printed = spawn(process.execPath, [cli, 'completion', shell], {
       stdio: ['ignore', 'pipe', 'inherit'],
@@ -59,7 +72,12 @@ function interrupt(shell: 'bash' | 'zsh'): Promise<Interrupted> {
     let text = '';
     printed.stdout.on('data', (chunk: Buffer) => void (text += chunk.toString()));
     printed.on('close', () => {
-      writeFileSync(script, text);
+      try {
+        writeFileSync(script, edit(text));
+      } catch (err) {
+        fail(err);
+        return;
+      }
       const child = spawn(bun!, [harness, whichSync(shell)!, script], {
         stdio: ['ignore', 'pipe', 'inherit'],
       });
@@ -104,6 +122,17 @@ describe.skipIf(!available && !mustRun)('Ctrl-C during a live tab', () => {
       expect(ran.backMs).toBeLessThan(2000);
       expect(ran.appGone).toBe(true);
     }, 100_000);
+
+    it('should end the app when the Ctrl-C lands before its pid is saved', async () => {
+      if (!available) {
+        return;
+      }
+      const ran = await interrupt('bash', holdTheGap);
+
+      expect(ran.back).toBe(true);
+      expect(ran.backMs).toBeLessThan(2000);
+      expect(ran.appGone).toBe(true);
+    }, 100_000);
   });
 
   describe.skipIf(!whichSync('zsh'))('in zsh', () => {
@@ -112,6 +141,17 @@ describe.skipIf(!available && !mustRun)('Ctrl-C during a live tab', () => {
         return;
       }
       const ran = await interrupt('zsh');
+
+      expect(ran.back).toBe(true);
+      expect(ran.backMs).toBeLessThan(2000);
+      expect(ran.appGone).toBe(true);
+    }, 100_000);
+
+    it('should end the app when the Ctrl-C lands before its pid is saved', async () => {
+      if (!available) {
+        return;
+      }
+      const ran = await interrupt('zsh', holdTheGap);
 
       expect(ran.back).toBe(true);
       expect(ran.backMs).toBeLessThan(2000);
