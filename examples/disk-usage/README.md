@@ -70,7 +70,10 @@ the map.
   the map until it ends, and a scan from `r` keeps the last one on screen until
   the new one is ready, with the selection and the open directories where they
   were. It does not follow links, does not enter a directory on another device
-  (as `du -x` does), and lists a directory it could not read with the reason.
+  (as `du -x` does), and lists a directory it could not read with the reason. A
+  directory with two paths, as macOS gives `/Users`, is scanned once, and the other
+  path says where; it is not deleted from there. A disk with more files than fit in
+  Node's memory ends the scan with a message rather than a crash.
 - **Delete is permanent**: it does not go to the trash. The confirm says what is
   going and how much, and starts on No, so Enter and Escape both keep it. The
   sizes above it are taken down at once, without a rescan; if the delete fails

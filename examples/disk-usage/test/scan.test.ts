@@ -1,5 +1,12 @@
 import { categoryOf, createDisk, type Disk, formatSize, isWithin } from '../src/disk.ts';
-import { findNode, removePath, scanDisk, shownPath, startProgress } from '../src/scan.ts';
+import {
+  countedElsewhere,
+  findNode,
+  removePath,
+  scanDisk,
+  shownPath,
+  startProgress,
+} from '../src/scan.ts';
 import { removeTempDirs, tempDir, write } from './fixture.ts';
 import { linkSync, mkdirSync, symlinkSync } from 'node:fs';
 import { join, sep } from 'node:path';
@@ -159,6 +166,57 @@ describe('scanDisk()', () => {
     const mounted = findNode(tree, join(root, 'mounted'));
     expect(mounted?.children).toStrictEqual([]);
     expect(mounted?.note).toMatch(/another file system/);
+  });
+
+  it('should enter a directory with two paths once, at the one nearest the root', async () => {
+    // macOS has one: `/Users` is `/System/Volumes/Data/Users` too, on one device,
+    // so a scan of `/` read and counted the whole disk twice
+    const root = tempDir();
+    write(root, { system: { data: { users: { 'a.bin': 100 } } }, users: { 'a.bin': 100 } });
+    const real = createDisk(root);
+    const twin = join(root, 'system', 'data', 'users');
+    const listed: string[] = [];
+    const disk: Disk = {
+      ...real,
+      list(dir) {
+        listed.push(dir);
+        return real.list(dir);
+      },
+      // a directory cannot be given two names in a test, so the disk says it has
+      stat: (path) => real.stat(path === twin ? join(root, 'users') : path),
+    };
+    const { root: tree } = await scanDisk(disk);
+    expect(tree.bytes).toBe(100);
+    expect(tree.files).toBe(1);
+    expect(listed).not.toContain(twin);
+    expect(findNode(tree, twin)).toMatchObject({ also: join(root, 'users'), children: [] });
+    // found from any directory above it, and nowhere else
+    expect(countedElsewhere(findNode(tree, join(root, 'system'))!)?.path).toBe(twin);
+    expect(countedElsewhere(findNode(tree, join(root, 'users'))!)).toBeUndefined();
+  });
+
+  it('should fail, and read nothing more, once the heap has no room', async () => {
+    // V8 aborts the process at its limit, which nothing can catch: the terminal
+    // was left on the alternate screen with the mouse reporting
+    const root = tempDir();
+    const names = Array.from({ length: 50_000 }, (_, i) => `${i}.bin`);
+    let reads = 0;
+    const info = { dev: '1', ino: '1', nlink: 1 };
+    const disk: Disk = {
+      ...createDisk(root),
+      list: async () => names,
+      async stat(path) {
+        reads++;
+        return path === root
+          ? { ...info, kind: 'directory', size: 0 }
+          : { ...info, kind: 'file', size: 1 };
+      },
+    };
+    await expect(scanDisk(disk, { full: () => true })).rejects.toThrow(/too many files to hold/);
+    const then = reads;
+    expect(then).toBeLessThan(names.length);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(reads).toBe(then);
   });
 
   it('should keep a directory that could not be read, and say why', async () => {

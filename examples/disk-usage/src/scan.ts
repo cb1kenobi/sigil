@@ -10,9 +10,16 @@
 
 import { type Category, CATEGORIES, categoryOf, type Disk, isWithin, type Kind } from './disk.ts';
 import { basename, join, relative, sep } from 'node:path';
+import { setImmediate as nextTurn } from 'node:timers/promises';
+import { getHeapStatistics } from 'node:v8';
 
 /** One name under the root, as the scan found it. */
 export interface DiskNode {
+  /**
+   * For a directory that is another one in the tree under a second path: where it
+   * was scanned and counted. Its contents are not listed here again.
+   */
+  readonly also?: string;
   /**
    * What it counts for, in bytes: a file's length, a directory's total. A link
    * counts nothing, nor does a second name of a hard-linked file, whose length is
@@ -70,9 +77,14 @@ export function startProgress(): Progress {
 /** What {@link scanDisk} is told. */
 export interface ScanOptions {
   /**
-   * How many reads may be in flight at once. A scan is a few hundred thousand
-   * `lstat`s, and one at a time is the time of all of them added up; the disk and
-   * the thread pool take many at once, and past a few dozen nothing gets faster.
+   * Whether the heap has no room for more of the tree, asked every few thousand
+   * names. Defaults to {@link heapIsFull}.
+   */
+  readonly full?: () => boolean;
+  /**
+   * How many reads may be in flight at once. A scan is a few million `lstat`s, and
+   * one at a time is the time of all of them added up; the disk and the thread
+   * pool take many at once, and past a few dozen nothing gets faster.
    */
   readonly parallel?: number;
   /** Written as the scan goes. */
@@ -81,37 +93,77 @@ export interface ScanOptions {
   readonly signal?: AbortSignal;
 }
 
-/** A node while the scan is still filling it in. */
-interface Building {
-  children?: Building[];
-  kind: Kind;
-  link?: string;
-  name: string;
-  note?: string;
-  path: string;
-  size: number;
+/** A path, from the directory it is in and its name. `join()` would normalize every one again. */
+function pathIn(dir: string, name: string): string {
+  return dir.endsWith(sep) ? dir + name : dir + sep + name;
 }
 
 /**
- * Runs `fn` once fewer than `n` others started here are still running. Only the
- * reads go through it, never the walk that waits on them, so a directory waiting
- * for its children never holds a place one of them needs.
+ * A file with one name, which is nearly everything on a disk, in the least that
+ * says it: the rest is worked out when it is read. A whole disk is millions of
+ * these, and what each one holds is what decides whether they fit in the heap.
  */
-function limiter(n: number): <T>(fn: () => Promise<T>) => Promise<T> {
-  let active = 0;
-  const waiting: (() => void)[] = [];
-  return async (fn) => {
-    if (active >= n) {
-      await new Promise<void>((resolve) => waiting.push(resolve));
-    }
-    active++;
-    try {
-      return await fn();
-    } finally {
-      active--;
-      waiting.shift()?.();
-    }
-  };
+class FileNode implements DiskNode {
+  readonly bytes: number;
+  /** The path of the directory it is in: one string, shared by everything there. */
+  readonly #dir: string;
+  readonly name: string;
+
+  constructor(dir: string, name: string, bytes: number) {
+    this.#dir = dir;
+    this.name = name;
+    this.bytes = bytes;
+  }
+
+  get category(): Category {
+    return categoryOf(this.name);
+  }
+
+  get files(): number {
+    return 1;
+  }
+
+  get kind(): Kind {
+    return 'file';
+  }
+
+  get path(): string {
+    return pathIn(this.#dir, this.name);
+  }
+
+  get size(): number {
+    return this.bytes;
+  }
+}
+
+/** A node the scan is still filling in, and the same object once it has: there is no second copy. */
+type Filling = { -readonly [K in keyof DiskNode]: DiskNode[K] };
+
+/** How full the heap may get before a scan gives up: what is left is for adding the tree up. */
+const HEAP_SHARE = 0.85;
+
+/**
+ * What V8 counts in the limit it reports for new objects, which a tree that stays
+ * cannot have: 96 MB on a 64-bit Node, measured at every limit from 60 MB to 4 GB.
+ */
+const YOUNG_BYTES = 96 * 1024 * 1024;
+
+/** How many names are read between two looks at the heap. */
+const HEAP_EVERY = 4096;
+
+/** How long the tree is added up for before the screen gets a turn. */
+const SLICE_MS = 12;
+
+/**
+ * Whether the JavaScript heap is nearly at its limit. Going past it is not an
+ * error anything can catch: V8 aborts the process where it stands, and the
+ * terminal is left on the alternate screen with the mouse reporting.
+ *
+ * @returns Whether it is.
+ */
+function heapIsFull(): boolean {
+  const { heap_size_limit: limit, used_heap_size: used } = getHeapStatistics();
+  return used > (limit - YOUNG_BYTES) * HEAP_SHARE;
 }
 
 /** The error code on a file system error, or its message where it has none. */
@@ -128,23 +180,33 @@ function codeOf(err: unknown): string {
  * link to `/` or a loop of them costs one `lstat`. A directory on another device
  * than the root is listed and not entered, the way `du -x` reads one, so scanning
  * `/` on Linux does not wander into `/proc`, whose `kcore` claims to be 128 TB. A
- * name that vanished between the listing and its `lstat` is left out; one that
- * could not be read is kept, with the reason as its note.
+ * directory that is one already found, under a second path, is listed and not
+ * entered either. A name that vanished between the listing and its `lstat` is left
+ * out; one that could not be read is kept, with the reason as its note.
+ *
+ * A fixed number of readers share one queue of directories, and a directory's
+ * names are read before the next is listed, so what is waiting is a list of
+ * directories rather than a promise for every name on the disk.
  *
  * @param disk - The disk, and the root to scan.
  * @param opts - The progress to write, a signal to stop it, and how many reads at once.
  * @returns What it found.
+ * @throws If the tree is too big for the heap, before the heap runs out.
  */
 export async function scanDisk(disk: Disk, opts: ScanOptions = {}): Promise<Scan> {
-  const { signal } = opts;
+  const { full = heapIsFull, parallel = 48, signal } = opts;
   const progress = opts.progress ?? startProgress();
-  const limit = limiter(opts.parallel ?? 48);
-  /** Every name of each hard-linked file found so far. */
-  const linked = new Map<string, string[]>();
+  /** Every name of each hard-linked file found so far, with the node each is. */
+  const linked = new Map<string, { node: Filling; path: string }[]>();
+  /** Where each directory was first found, by `dev:ino`. */
+  const entered = new Map<string, string>();
 
   signal?.throwIfAborted();
   const rootInfo = await disk.stat(disk.root);
-  const top: Building = {
+  const top: Filling = {
+    bytes: rootInfo.size,
+    category: categoryOf(basename(disk.root)),
+    files: rootInfo.kind === 'file' ? 1 : 0,
     kind: rootInfo.kind,
     name: basename(disk.root) || disk.root,
     path: disk.root,
@@ -155,119 +217,207 @@ export async function scanDisk(disk: Disk, opts: ScanOptions = {}): Promise<Scan
     progress.bytes += rootInfo.size;
   }
 
-  const walk = async (dir: Building, dev: string): Promise<void> => {
-    signal?.throwIfAborted();
+  /**
+   * Every directory to read, in the order found, so nearest the root first: the
+   * ones from `next` on are still to be listed. Nothing is taken off the front,
+   * which on a long array costs its whole length each time, and the order is what
+   * adds the tree up afterwards.
+   */
+  const dirs: Filling[] = [];
+  let next = 0;
+  /** Directories listed whose names are not all read yet. */
+  const open: { children: DiskNode[]; dir: string; names: string[] }[] = [];
+  /** Readers with nothing to do until another finds something. */
+  let idle: (() => void)[] = [];
+  let busy = 0;
+  let reads = 0;
+  /** Set once a reader has failed: what the others still have in flight starts nothing more. */
+  let stopped = false;
+
+  const wake = (): void => {
+    const waiting = idle;
+    idle = [];
+    for (const resolve of waiting) {
+      resolve();
+    }
+  };
+
+  const enter = (node: Filling, key: string): void => {
+    entered.set(key, node.path);
+    dirs.push(node);
+  };
+
+  const list = async (node: Filling): Promise<void> => {
+    const children: DiskNode[] = [];
+    node.children = children;
     progress.dirs++;
-    progress.where = dir.path;
-    let names: string[];
+    progress.where = node.path;
     try {
-      names = await limit(() => {
-        // a read still queued when the scan was thrown away is never made
-        signal?.throwIfAborted();
-        return disk.list(dir.path);
-      });
+      const names = await disk.list(node.path);
+      if (names.length > 0) {
+        open.push({ children, dir: node.path, names });
+      }
     } catch (err) {
-      signal?.throwIfAborted();
-      dir.children = [];
-      dir.note = `Could not be read: ${codeOf(err)}`;
+      node.note = `Could not be read: ${codeOf(err)}`;
       progress.errors++;
+    }
+  };
+
+  const read = async (children: DiskNode[], dir: string, name: string): Promise<void> => {
+    const path = pathIn(dir, name);
+    let info;
+    try {
+      info = await disk.stat(path);
+    } catch (err) {
+      // gone between the listing and now: nothing to count
+      if (!signal?.aborted && codeOf(err) !== 'ENOENT') {
+        const note = `Could not be read: ${codeOf(err)}`;
+        children.push({ ...nothing('other', name, path), note });
+        progress.errors++;
+      }
       return;
     }
-    const children: Building[] = [];
-    dir.children = children;
-    await Promise.all(
-      names.map(async (name) => {
-        const path = join(dir.path, name);
-        let info;
-        try {
-          info = await limit(() => {
-            signal?.throwIfAborted();
-            return disk.stat(path);
-          });
-        } catch (err) {
-          signal?.throwIfAborted();
-          // gone between the listing and now: nothing to count
-          if (codeOf(err) !== 'ENOENT') {
-            children.push({
-              kind: 'other',
-              name,
-              note: `Could not be read: ${codeOf(err)}`,
-              path,
-              size: 0,
-            });
-            progress.errors++;
-          }
+    // a scan thrown away while this was on its way writes nothing more
+    signal?.throwIfAborted();
+    const key = `${info.dev}:${info.ino}`;
+    if (info.kind === 'file' && info.nlink <= 1) {
+      progress.files++;
+      progress.bytes += info.size;
+      children.push(new FileNode(dir, name, info.size));
+      return;
+    }
+    const node: Filling = nothing(info.kind, name, path);
+    children.push(node);
+    if (info.kind === 'file') {
+      progress.files++;
+      node.files = 1;
+      node.size = info.size;
+      const names = linked.get(key);
+      if (names === undefined) {
+        linked.set(key, [{ node, path }]);
+        progress.bytes += info.size;
+      } else {
+        names.push({ node, path });
+      }
+    } else if (info.kind === 'directory') {
+      const first = entered.get(key);
+      if (info.dev !== rootInfo.dev) {
+        node.children = [];
+        node.note = 'On another file system, so not scanned';
+      } else if (first !== undefined) {
+        // one directory with two paths, which a file system is not supposed to
+        // have and macOS does: `/Users` is `/System/Volumes/Data/Users` too
+        node.also = first;
+        node.children = [];
+      } else {
+        enter(node, key);
+      }
+    }
+  };
+
+  const reader = async (): Promise<void> => {
+    for (;;) {
+      // a read not yet made when the scan was thrown away is never made
+      signal?.throwIfAborted();
+      if (stopped) {
+        return;
+      }
+      if (++reads % HEAP_EVERY === 0 && full()) {
+        throw new Error(
+          `too many files to hold in memory (${progress.files.toLocaleString('en-US')} so far). ` +
+            'Scan a smaller directory, or give Node more memory with NODE_OPTIONS=--max-old-space-size=16384'
+        );
+      }
+      const at = open.at(-1);
+      if (at === undefined && next === dirs.length) {
+        if (busy === 0) {
+          wake();
           return;
         }
-        signal?.throwIfAborted();
-        const child: Building = { kind: info.kind, name, path, size: info.size };
-        children.push(child);
-        if (info.kind === 'file') {
-          progress.files++;
-          if (info.nlink > 1) {
-            const key = `${info.dev}:${info.ino}`;
-            child.link = key;
-            const paths = linked.get(key);
-            if (paths === undefined) {
-              linked.set(key, [path]);
-              progress.bytes += info.size;
-            } else {
-              paths.push(path);
-            }
-          } else {
-            progress.bytes += info.size;
+        await new Promise<void>((resolve) => idle.push(resolve));
+        continue;
+      }
+      busy++;
+      try {
+        if (at === undefined) {
+          await list(dirs[next++] as Filling);
+        } else {
+          const name = at.names.pop() as string;
+          if (at.names.length === 0) {
+            open.splice(open.indexOf(at), 1);
           }
-        } else if (info.kind === 'directory') {
-          if (info.dev === dev) {
-            await walk(child, dev);
-          } else {
-            child.children = [];
-            child.note = 'On another file system, so not scanned';
-          }
+          await read(at.children, at.dir, name);
         }
-      })
-    );
+      } finally {
+        busy--;
+      }
+      wake();
+    }
   };
 
   if (rootInfo.kind === 'directory') {
-    await walk(top, rootInfo.dev);
+    enter(top, `${rootInfo.dev}:${rootInfo.ino}`);
+    try {
+      await Promise.all(Array.from({ length: parallel }, reader));
+    } catch (err) {
+      stopped = true;
+      wake();
+      throw err;
+    }
   }
   signal?.throwIfAborted();
 
   // the name that counts is the first in byte order rather than the first a
   // scan happened to reach, so two scans of one tree say the same thing
   const links = new Map<string, readonly string[]>();
-  const counted = new Set<string>();
-  for (const [key, paths] of linked) {
-    paths.sort(byteOrder);
-    counted.add(paths[0] as string);
-    if (paths.length > 1) {
-      links.set(key, paths);
+  for (const [key, names] of linked) {
+    names.sort((a, b) => byteOrder(a.path, b.path));
+    const { node } = names[0] as { node: Filling };
+    node.bytes = node.size;
+    if (names.length > 1) {
+      for (const name of names) {
+        name.node.link = key;
+      }
+      links.set(
+        key,
+        names.map((name) => name.path)
+      );
     }
   }
 
-  const finish = (b: Building): DiskNode => {
-    if (b.children !== undefined) {
-      return directory(
-        { kind: b.kind, name: b.name, note: b.note, path: b.path },
-        b.children.map(finish)
-      );
+  // a directory is found after the one it is in, so from the last back every one
+  // is added up before the one above it. In slices, since a few million names
+  // sorted in one go is a screen that takes no keys for seconds
+  let since = performance.now();
+  for (let i = dirs.length - 1; i >= 0; i--) {
+    const node = dirs[i] as Filling;
+    Object.assign(node, totals(node.children ?? []));
+    if (performance.now() - since > SLICE_MS) {
+      await nextTurn();
+      signal?.throwIfAborted();
+      since = performance.now();
     }
-    const counts = b.kind === 'file' && (b.link === undefined || counted.has(b.path));
-    return {
-      bytes: counts ? b.size : 0,
-      category: categoryOf(b.name),
-      files: b.kind === 'file' ? 1 : 0,
-      kind: b.kind,
-      name: b.name,
-      path: b.path,
-      size: b.size,
-      ...(b.link === undefined || !links.has(b.link) ? {} : { link: b.link }),
-      ...(b.note === undefined ? {} : { note: b.note }),
-    };
-  };
+  }
 
-  return { errors: progress.errors, links, root: finish(top) };
+  return { errors: progress.errors, links, root: top };
+}
+
+/** A node that counts for nothing yet. Every key is here, so that all of them have one shape. */
+function nothing(kind: Kind, name: string, path: string): Filling {
+  return {
+    also: undefined,
+    bytes: 0,
+    category: categoryOf(name),
+    children: undefined,
+    files: 0,
+    kind,
+    link: undefined,
+    mix: undefined,
+    name,
+    note: undefined,
+    path,
+    size: 0,
+  };
 }
 
 /** Compares two strings by code unit, which no locale moves. */
@@ -281,16 +431,15 @@ function bySize(a: DiskNode, b: DiskNode): number {
 }
 
 /**
- * A directory over its contents: the totals added up and the contents sorted.
+ * What a directory counts for, from its contents: the totals added up and the
+ * contents sorted.
  *
- * @param base - What the directory is, apart from its contents.
  * @param children - Its contents, in any order.
- * @returns The node.
+ * @returns The parts of its node that its contents decide.
  */
-function directory(
-  base: Pick<DiskNode, 'kind' | 'name' | 'note' | 'path'>,
+function totals(
   children: readonly DiskNode[]
-): DiskNode {
+): Required<Pick<DiskNode, 'bytes' | 'category' | 'children' | 'files' | 'mix'>> {
   const mix = CATEGORIES.map(() => 0);
   let bytes = 0;
   let files = 0;
@@ -316,12 +465,7 @@ function directory(
     category: CATEGORIES[most] as Category,
     children: children.toSorted(bySize),
     files,
-    kind: base.kind,
     mix,
-    name: base.name,
-    path: base.path,
-    size: 0,
-    ...(base.note === undefined ? {} : { note: base.note }),
   };
 }
 
@@ -405,7 +549,7 @@ function rebuild(
     return node;
   }
   const next = now === undefined ? children.toSpliced(at, 1) : children.with(at, now);
-  return directory(node, next);
+  return { ...node, ...totals(next) };
 }
 
 /**
@@ -460,4 +604,26 @@ export function removePath(scan: Scan, path: string): Scan {
 export function shownPath(root: DiskNode, path: string): string {
   const rel = relative(root.path, path);
   return rel === '' ? root.name : join(root.name, rel);
+}
+
+/**
+ * A directory at or under a node that was counted somewhere else in the tree.
+ * Deleting the node would delete what is there, for a size that does not say so.
+ *
+ * @param node - The node.
+ * @returns The first one found, or `undefined` where there is none.
+ */
+export function countedElsewhere(node: DiskNode): DiskNode | undefined {
+  const waiting = [node];
+  for (let at = waiting.pop(); at !== undefined; at = waiting.pop()) {
+    if (at.also !== undefined) {
+      return at;
+    }
+    for (const child of at.children ?? []) {
+      if (child.children !== undefined) {
+        waiting.push(child);
+      }
+    }
+  }
+  return undefined;
 }

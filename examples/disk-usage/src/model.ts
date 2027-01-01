@@ -11,6 +11,7 @@
 import { DiskContext, formatCount, formatSize, isWithin, reason } from './disk.ts';
 import {
   chainTo,
+  countedElsewhere,
   type DiskNode,
   findNode,
   type Progress,
@@ -434,7 +435,12 @@ export function createModel(): Model {
         : node.bytes === 0
           ? ` · a hard link, counted at ${printable(shownPath(found.root, found.links.get(node.link)?.[0] ?? ''))}`
           : ' · a hard link, counted here once';
-    const note = node.note === undefined ? '' : ` · ${node.note}`;
+    const note =
+      node.also === undefined
+        ? node.note === undefined
+          ? ''
+          : ` · ${node.note}`
+        : ` · the same directory as ${printable(shownPath(found.root, node.also))}, counted there`;
     return `${printable(shownPath(found.root, node.path))} · ${formatSize(node.bytes)}${share}${what}${linked}${note}`;
   };
 
@@ -502,6 +508,13 @@ export function createModel(): Model {
     }
     if (node === found.root) {
       status.set('The root is not deleted from here');
+      return;
+    }
+    const twin = countedElsewhere(node);
+    if (twin !== undefined) {
+      status.set(
+        `Not deleted: ${printable(shownPath(found.root, twin.path))} is also ${printable(shownPath(found.root, twin.also ?? ''))}`
+      );
       return;
     }
     const whole =
