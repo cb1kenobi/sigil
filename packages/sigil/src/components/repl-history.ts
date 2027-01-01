@@ -435,6 +435,28 @@ function release(lock: string, token: string, wait: number): void {
 }
 
 /**
+ * Whether the lock is still the one this token was written in (SIG-1545).
+ *
+ * A lock that is gone or that cannot be read is answered as not owned: the caller is about
+ * to replace a file other sessions append to, and not doing so loses nothing.
+ *
+ * @param lock - The lock file.
+ * @param token - What its owner wrote in it.
+ */
+function owns(lock: string, token: string): boolean {
+  let mine = false;
+  try {
+    // retried for a moment: on Windows a scanner may be holding the file
+    untilFree(() => {
+      mine = readFileSync(lock, 'utf8') === token;
+    }, APPEND_WAIT);
+  } catch {
+    return false;
+  }
+  return mine;
+}
+
+/**
  * Makes the lock the old way: an exclusive create, then the token written into it.
  *
  * What `linkLock()` falls back to where a hard link is not to be had. The lock is
@@ -625,10 +647,11 @@ function removeStaged(staged: string): void {
  *
  * @param file - The history file.
  * @param wait - How long to wait for it, in ms.
- * @param fn - What to do while holding it.
+ * @param fn - What to do while holding it. It is handed a question: whether the lock is
+ *   still this call's, which it stops being once a waiter has found it stale.
  * @returns Whether the lock was held, and so whether `fn` ran.
  */
-function locked(file: string, wait: number, fn: () => void): boolean {
+function locked(file: string, wait: number, fn: (owned: () => boolean) => void): boolean {
   const lock = `${file}.lock`;
   const until = Date.now() + wait;
   const token = newToken();
@@ -665,7 +688,7 @@ function locked(file: string, wait: number, fn: () => void): boolean {
         }
         removed = true;
         try {
-          fn();
+          fn(() => owns(lock, token));
         } finally {
           try {
             // retried: on Windows a file another process is opening at that instant
@@ -819,14 +842,24 @@ export function createHistory(opts: HistoryOptions = {}): History {
     if (file === undefined) {
       return;
     }
+    /** Whether the lock was taken over while this was working, so that the file was left alone. */
+    let robbed = false;
     try {
-      locked(file, wait, () => {
+      locked(file, wait, (owned) => {
         // read again inside the lock: what was read to decide to trim is stale by
         // however long the lock took to get, and an append lands only outside it
         const kept = parse(readFileSync(file, 'utf8')).slice(-max);
         const text = kept.map((line) => `${JSON.stringify(line)}\n`).join('');
         const written = Buffer.from(text);
-        writeAtomicSync(file, text);
+        // asked at the last moment, and before every retry: a trim that stalled past
+        // `STALE_LOCK` was taken over, and what it read is missing every line appended
+        // since, so renaming it into place would erase them (SIG-1545)
+        writeAtomicSync(file, text, () => {
+          if (!owned()) {
+            robbed = true;
+            throw new Error('The history lock was taken over');
+          }
+        });
         const at = statSync(file);
         identity = `${at.dev}:${at.ino}`;
         // what was written and not what is there: a line an appender that gave up on the
@@ -836,7 +869,11 @@ export function createHistory(opts: HistoryOptions = {}): History {
         entries = kept;
       });
     } catch (error) {
-      report('trim', error);
+      // a trim that lost its lock is one that did not happen, like one that never got it:
+      // nothing is lost and it is asked again later, so there is nothing to report
+      if (!robbed) {
+        report('trim', error);
+      }
     }
   }
 

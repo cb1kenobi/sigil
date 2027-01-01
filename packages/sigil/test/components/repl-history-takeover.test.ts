@@ -32,6 +32,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const hooks = vi.hoisted(() => ({
   /** Runs once, right after the next append to the history file. */
   afterAppend: undefined as (() => void) | undefined,
+  /** Runs once, right after the next flush of a file, which is a rewrite's last step before its rename. */
+  afterFlush: undefined as (() => void) | undefined,
+  /** Runs once, instead of the next rename, and may throw. */
+  beforeRename: undefined as (() => void) | undefined,
   /** Runs once, right after the next stat of a lock. */
   afterLockStat: undefined as (() => void) | undefined,
   /** Runs once, instead of the next unlink of a lock, and may throw. */
@@ -58,7 +62,7 @@ vi.mock('../../src/util/sleep-sync.js', () => ({
 vi.mock('node:fs', async (original) => {
   const actual = await original<typeof import('node:fs')>();
   /** Takes the hook out before running it, so a hook that triggers its own trigger runs once. */
-  const once = (name: 'afterAppend' | 'afterLockStat'): void => {
+  const once = (name: 'afterAppend' | 'afterFlush' | 'afterLockStat' | 'beforeRename'): void => {
     const hook = hooks[name];
     hooks[name] = undefined;
     hook?.();
@@ -70,6 +74,14 @@ vi.mock('node:fs', async (original) => {
       once('afterAppend');
       return result;
     }) as typeof actual.appendFileSync,
+    fsyncSync: ((fd: number) => {
+      actual.fsyncSync(fd);
+      once('afterFlush');
+    }) as typeof actual.fsyncSync,
+    renameSync: ((...args: Parameters<typeof actual.renameSync>) => {
+      once('beforeRename');
+      actual.renameSync(...args);
+    }) as typeof actual.renameSync,
     statSync: ((...args: Parameters<typeof actual.statSync>) => {
       const result = actual.statSync(...args);
       if (String(args[0]).endsWith('.lock')) {
@@ -131,6 +143,8 @@ vi.mock('node:fs', async (original) => {
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
   hooks.afterAppend = undefined;
+  hooks.afterFlush = undefined;
+  hooks.beforeRename = undefined;
   hooks.afterLockStat = undefined;
   hooks.beforeLockUnlink = undefined;
   hooks.writeFails = undefined;
@@ -386,5 +400,84 @@ describe('an empty lock', () => {
     // the new lock stands until it is itself three seconds old
     expect((hooks.deleted[0] ?? Number.NaN) - made).toBeGreaterThanOrEqual(3000);
     expect(readFileSync(file, 'utf8').split('\n').filter(Boolean)).toEqual(['"other"', '"one"']);
+  });
+});
+
+describe('a trim that was taken over (SIG-1545)', () => {
+  /**
+   * What another session does while the trim stands still: finds the lock stale, takes it
+   * over and appends. Nothing is played by hand but the time, and the stamp is set because
+   * the file system's clock is not the fake one (SIG-1173).
+   */
+  function stall(file: string, errors: unknown[]): void {
+    const now = new Date();
+    utimesSync(`${file}.lock`, now, now);
+    vi.advanceTimersByTime(4000);
+    createHistory({ file, onError: (error) => errors.push(error) }).add('late');
+  }
+
+  /** Every file beside the history, which is none once a trim has cleaned up. */
+  function beside(file: string): string[] {
+    return readdirSync(join(file, '..')).filter((name) => name !== basename(file));
+  }
+
+  it('should not erase what the taker wrote when it wakes just before its rename', () => {
+    const file = join(tempDir('sigil-history-stalled-trim-'), 'history');
+    writeFileSync(file, '"one"\n"two"\n');
+    const errors: unknown[] = [];
+    const history = createHistory({ file, onError: (error) => errors.push(error) });
+    let stalled = false;
+    hooks.afterFlush = () => {
+      stalled = true;
+      stall(file, errors);
+    };
+
+    history.trim();
+
+    expect(stalled).toBe(true);
+    expect(readFileSync(file, 'utf8')).toBe('"one"\n"two"\n"late"\n');
+    // a trim that did not happen is not a failure, as one that never got the lock is not
+    expect(errors).toEqual([]);
+    expect(beside(file)).toEqual([]);
+    history.sync();
+    expect(history.entries).toEqual(['one', 'two', 'late']);
+  });
+
+  it('should ask again before each retry of a rename that Windows refused', () => {
+    const real = process.platform;
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    try {
+      const file = join(tempDir('sigil-history-refused-trim-'), 'history');
+      writeFileSync(file, '"one"\n"two"\n');
+      const errors: unknown[] = [];
+      const history = createHistory({ file, onError: (error) => errors.push(error) });
+      let refusals = 0;
+      hooks.beforeRename = () => {
+        refusals += 1;
+        stall(file, errors);
+        throw Object.assign(new Error('EPERM'), { code: 'EPERM' });
+      };
+
+      history.trim();
+
+      expect(refusals).toBe(1);
+      expect(readFileSync(file, 'utf8')).toBe('"one"\n"two"\n"late"\n');
+      expect(errors).toEqual([]);
+      expect(beside(file)).toEqual([]);
+    } finally {
+      Object.defineProperty(process, 'platform', { value: real });
+    }
+  });
+
+  it('should still rewrite the file when nobody took the lock over', () => {
+    const file = join(tempDir('sigil-history-live-trim-'), 'history');
+    writeFileSync(file, '"one"\n"two"\n"three"\n');
+    const history = createHistory({ file, max: 3 });
+    writeFileSync(file, '"one"\n"two"\n"three"\n"four"\n');
+
+    history.trim();
+
+    expect(readFileSync(file, 'utf8')).toBe('"two"\n"three"\n"four"\n');
+    expect(beside(file)).toEqual([]);
   });
 });

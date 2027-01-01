@@ -758,10 +758,15 @@ export async function renameWithRetry(from: string, to: string): Promise<void> {
  *
  * @param from - The file to move.
  * @param to - Where it goes, replacing what is there.
- * @throws What `renameSync()` raised on the last attempt.
+ * @param check - Called right before every attempt, the retries included, and what it
+ * throws stops the rename. For a caller whose right to replace the file can end while it
+ * waits, as one holding a lock that others may take over (SIG-1545).
+ * @throws What `renameSync()` raised on the last attempt, or what `check` threw.
  */
-export function renameWithRetrySync(from: string, to: string): void {
+export function renameWithRetrySync(from: string, to: string, check?: () => void): void {
   for (let attempt = 0; ; attempt++) {
+    // outside the `try`, so that what it throws is never taken for a busy file
+    check?.();
     try {
       renameSync(from, to);
       return;
@@ -879,25 +884,27 @@ async function replace(path: string, real: string, place: Place, text: string): 
  *
  * @param path - The file.
  * @param text - What it should hold.
- * @throws For the reasons `writeAtomic()` does.
+ * @param check - Called right before the file is replaced, and before every retry of it.
+ * What it throws stops the write, with the file as it was and nothing left beside it.
+ * @throws For the reasons `writeAtomic()` does, or what `check` threw.
  */
-export function writeAtomicSync(path: string, text: string): void {
+export function writeAtomicSync(path: string, text: string, check?: () => void): void {
   try {
-    saveSync(path, text);
+    saveSync(path, text, check);
   } catch (e: unknown) {
     throw inertError(e);
   }
 }
 
 /** `writeAtomicSync()` before its errors are made inert. */
-function saveSync(path: string, text: string): void {
+function saveSync(path: string, text: string, check?: () => void): void {
   const real = realPathOf(path);
 
   mkdirOwnerSync(dirname(real));
 
   const place = placeOf(real);
   try {
-    replaceSync(path, real, place, text);
+    replaceSync(path, real, place, text, check);
   } catch (e: unknown) {
     throw withOwnPath(e, place.name, real);
   } finally {
@@ -908,7 +915,13 @@ function saveSync(path: string, text: string): void {
 }
 
 /** `replace()` without awaiting. */
-function replaceSync(path: string, real: string, place: Place, text: string): void {
+function replaceSync(
+  path: string,
+  real: string,
+  place: Place,
+  text: string,
+  check?: () => void
+): void {
   const keep = keepOf(place);
   const { fd, temp } = openTempSync(place.name, keep.mode ?? 0o666);
 
@@ -936,7 +949,7 @@ function replaceSync(path: string, real: string, place: Place, text: string): vo
       closeSync(fd);
     }
 
-    renameWithRetrySync(temp, place.name);
+    renameWithRetrySync(temp, place.name, check);
   } catch (e: unknown) {
     try {
       unlinkSync(temp);
