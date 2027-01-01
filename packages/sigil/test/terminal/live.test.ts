@@ -1,8 +1,10 @@
 import { createTerminal, type OutputStream } from '../../src/terminal/index.js';
 import { createLiveRegion, frameHeight } from '../../src/terminal/live.js';
 import {
+  BEGIN_SYNC,
   CURSOR_HOME,
   cursorUp,
+  END_SYNC,
   ERASE_DOWN,
   HIDE_CURSOR,
   SHOW_CURSOR,
@@ -17,8 +19,9 @@ function createStream(opts: { columns?: number; isTTY?: boolean } = {}) {
     isTTY: opts.isTTY ?? true,
     written: [] as string[],
 
+    /** Without the markers around a frame, which are `sync-frames.test.ts`'s subject. */
     get output() {
-      return this.written.join('');
+      return this.written.join('').replaceAll(BEGIN_SYNC, '').replaceAll(END_SYNC, '');
     },
 
     on(event: string, listener: (...args: unknown[]) => void) {

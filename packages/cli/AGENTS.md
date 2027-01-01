@@ -12713,11 +12713,12 @@ signal handling around `serveTools()`.
   two: its quiet is never met, so a wait for one (the settle after a key included) ends a
   second past its deadline, as `timeout`. The per-frame count is kept, since counting from the
   last whole screen would answer a new frame that had only just begun. `app_screen` and `settle_ms: 0` do not wait, and
-  say what is there. **For a program that marks nothing this changes nothing**, sigil's own
-  renderer included: a longer quiet would only move the odds and slow every call, so none was
+  say what is there. **For a program that marks nothing this changes nothing**: a longer quiet would only move the odds and slow every call, so none was
   raised, and the description tells the agent to wait for text that belongs in what is
-  missing. Whether the renderer should write the mode is a change to what every app sends to
-  every terminal and is not decided here. `test/drive-frame.test.ts` splits frames over a
+  missing. sigil's own renderer marks its frames since SIG-1446 ("Every frame is marked with
+  synchronized output" in `packages/sigil/src/renderer/AGENTS.md`), so a wait on a sigil app
+  has the whole of one; `split-app.mjs` is a sigil app whose frames arrive in halves.
+  `test/drive-frame.test.ts` splits frames over a
   fake pty and a fake clock, and `drive-frame-pty.test.ts` over a real one; the latter is
   skipped on Windows, where ConPTY redraws a program's output and whether it keeps the
   markers in place has not been measured.

@@ -4557,6 +4557,15 @@ still walks the cursor up by the right amount. On a resize the previous
 frame's height is no longer knowable, so the next repaint cleans from the
 cursor down rather than walking up a number it cannot trust.
 
+Every frame drawn to a terminal is marked with **synchronized output** (`BEGIN_SYNC` and
+`END_SYNC`), by the live region and by the canvases behind the components and
+`runApp()`, so a terminal that supports the mode never shows half of one. The others ignore
+the markers. A line written above the region is part of the frame that draws the region
+again. Nothing is marked where the output is not a terminal, and a frame that changed
+nothing writes nothing. A frame that a failed write cut short is ended by `restore()`, so
+by an exit, a signal and Ctrl-Z. In iTerm2 and Cursor's terminal a frame that is never ended
+is shown after about a second.
+
 Creating a second region evicts the first, through the same claim the terminal
 hands out. `LiveRegion` and `LiveRegionOptions` are the types, and `LiveClaim` is what
 `terminal.claimLive()` hands back.
@@ -4642,6 +4651,7 @@ process.stdout.write(SHOW_CURSOR + LEAVE_ALT_SCREEN);
 | `ERASE_LINE_END`, `ERASE_LINE`                   | erase from the cursor to the end of the line, and the whole line, leaving the cursor where it is                                                                           |
 | `ERASE_DOWN`                                     | erase from the cursor to the end of the screen; what a repaint of the live region clears with, in one sequence and whatever the last frame wrapped to                      |
 | `ENTER_ALT_SCREEN`, `LEAVE_ALT_SCREEN`           | switch to the alternate screen buffer, which has no scrollback, and back: the user's scrollback is left as it was found (`1049`: save the cursor, switch and clear in one) |
+| `BEGIN_SYNC`, `END_SYNC`                         | begin and end a frame (synchronized output, mode `2026`): a terminal that knows the mode shows what is between them all at once, and one that does not ignores both        |
 | `ENABLE_PASTE`, `DISABLE_PASTE`                  | ask the terminal to wrap a paste in markers, so a newline in it is content and not Enter                                                                                   |
 | `PASTE_START`, `PASTE_END`                       | the markers themselves, `ESC [ 200 ~` and `ESC [ 201 ~`                                                                                                                    |
 | `ENABLE_MOUSE_SGR`, `DISABLE_MOUSE_SGR`          | report the mouse in the SGR encoding (`1006`), whose coordinates do not run out at column 223; enable it **before** a tracking mode and disable it **after** one           |

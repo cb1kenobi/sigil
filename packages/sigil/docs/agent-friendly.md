@@ -362,8 +362,9 @@ app_keys     { "session": "s1", "keys": "enter down enter" }
 - **A screen can be answered half drawn.** Output arrives in pieces. No wait answers inside
   a frame marked with synchronized output (DECSET 2026) until it ends, has been open a
   second or the program ends, so a wait whose `timeout_ms` runs out inside such a frame can
-  end up to a second late. A sigil app marks no frames: where part of a screen is missing,
-  wait for text that belongs in it.
+  end up to a second late. A sigil app marks every frame if its
+  `@ttylabs/sigil` is later than 0.0.3. For an older one, or another program that marks none, wait for text that belongs in the part
+  that is missing.
 - **A program that ended with "output may be incomplete" on its footer is not one that
   printed nothing.** On macOS a program that writes and exits before the server has read its
   terminal can lose what it wrote, and the screen is then blank or short. The footer and

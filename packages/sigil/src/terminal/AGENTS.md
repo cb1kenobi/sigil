@@ -700,3 +700,9 @@ is the vocabulary and the probe, the framing that makes a reply recognisable is
     a terminal with the translation off (`stty -onlcr`, `stty raw`, a stream with
     `isTTY` and no line discipline), and `testScreen()`, which reads a bare `\n`
     the strict way. `process.stdout` on such a pty was drawn both ways to check.
+
+- **A frame's markers are the backends' to write and the terminal's to finish (SIG-1446).**
+  `BEGIN_SYNC` and `END_SYNC` are not a mode on the restore list like the others: a frame
+  carries both in one write. The terminal only notices one left open, and ends it first in
+  `restore()` and in a stop for Ctrl-Z. The decision, and which terminals it was tried in, is
+  under "Every frame is marked with synchronized output" in `../renderer/AGENTS.md`.
