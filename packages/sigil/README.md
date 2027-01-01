@@ -4491,6 +4491,14 @@ of it over: sigil then gives nothing back and does not stop the process. A stop 
 `SIGSTOP` cannot be caught, and `bg` lets a program that is still drawing draw over
 the shell. Windows has no `SIGTSTP`.
 
+**A crash that runs no JavaScript.** Running out of memory, a `SIGKILL` and a fault in a
+native addon end the process before anything in it can put the terminal back. So while the
+alternate screen or the mouse is on, a `/bin/sh` of about 2 MB waits beside the app, and
+once the app is gone it writes what undoes the modes that were on. The terminal kills it
+when it restores itself. A spinner or a prompt on the main screen starts none, and there is
+none on Windows or where stdout is not a terminal. `createTerminal({ crashRestore: false })`
+turns it off; hand that terminal to `runApp()` as its `terminal`.
+
 The other modes the terminal switches on are the same shape as `hideCursor()` and
 `setRawMode()`: `enterAltScreen()`, `enableBracketedPaste()`, `enableMouse({ motion? })`
 and `enableKeyboardProtocol()` each write their sequence, register its partner
