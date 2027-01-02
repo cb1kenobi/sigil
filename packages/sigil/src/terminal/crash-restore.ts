@@ -13,14 +13,24 @@ import type { ChildProcess } from 'node:child_process';
 
 /** The process that waits for this one to end. */
 export interface CrashRestore {
-  /** Says what to write if this process dies now. */
-  arm(sequence: string): void;
+  /**
+   * Says what to write if this process dies now.
+   *
+   * @param sequence - What undoes every mode that is on.
+   * @param again - The part of it that is safe to write twice, which is written after it.
+   */
+  arm(sequence: string, again: string): void;
   /** Ends it, with nothing written. */
   end(): void;
 }
 
-/** Keeps the last line, and writes it once there are no more. `%b` reads `\033` as an escape. */
-const SCRIPT = `s=; while IFS= read -r l; do s=$l; done; printf %b "$s"`;
+/**
+ * Keeps the two words of the last line, and writes them once there are no more. `%b` reads
+ * `\033` as an escape. Two writes, since the shell that started the app may be writing as
+ * well, and a terminal with a full buffer takes part of one write, then the other's.
+ */
+const SCRIPT =
+  's=; t=; while IFS=" " read -r a b; do s=$a; t=$b; done; printf %b "$s"; printf %b "$t"';
 
 /**
  * Starts the process, where the stream is this process's own and really a terminal.
@@ -68,10 +78,12 @@ export function startCrashRestore(stream: OutputStream): CrashRestore | undefine
   (child.stdin as { unref?: () => void } | null)?.unref?.();
 
   let last = '';
-  const arm = (sequence: string): void => {
-    if (sequence !== last && child.stdin?.writable) {
-      last = sequence;
-      child.stdin.write(`${sequence.replaceAll('\u001b', '\\033')}\n`);
+  const arm = (sequence: string, again: string): void => {
+    // no sequence has a space in it
+    const line = `${sequence} ${again}`;
+    if (line !== last && child.stdin?.writable) {
+      last = line;
+      child.stdin.write(`${line.replaceAll('\u001b', '\\033')}\n`);
     }
   };
   return {

@@ -62,21 +62,28 @@ import { existsSync, readFileSync } from 'node:fs';
 const [runtime, app, kind, pidFile] = process.argv.slice(2);
 let out = '';
 const decoder = new TextDecoder();
+// no core dump, where Linux is asked for one: the kernel writes it before it closes what
+// the process had open, and Bun's is large. Nor what Node says as it aborts
 const shell = Bun.spawn(
-  ['bash', '--norc', '--noprofile', '-i', '-c', '"$0" "$1" "$2" "$3"; echo "<back>"; read x',
+  ['bash', '--norc', '--noprofile', '-i', '-c',
+    '{ echo 0 > /proc/self/coredump_filter; } 2>/dev/null; "$0" "$1" "$2" "$3" 2>/dev/null; echo "<back>"; read x',
     runtime, app, kind, pidFile],
   { terminal: { cols: 60, rows: 10, data(_, d) { out += decoder.decode(d, { stream: true }); } } }
 );
 const until = async (what, test) => {
   const end = Date.now() + 20000;
-  while (!test()) {
-    if (Date.now() > end) throw new Error('never ' + what + ': ' + JSON.stringify(out));
+  while (!(await test())) {
+    if (Date.now() > end) {
+      const state = pid && (await ps('-o', 'stat=,wchan=,command=', '-p', String(pid)));
+      throw new Error('never ' + what + ': ' + state + ' ' + JSON.stringify(out));
+    }
     await Bun.sleep(10);
   }
 };
-const ps = (...args) => Bun.spawnSync(['ps', ...args]).stdout.toString().trim();
+// waited for and not spawnSync(), which would leave what the pty has to say unread
+const ps = async (...args) => (await new Response(Bun.spawn(['ps', ...args]).stdout).text()).trim();
 // a zombie is a process that has ended, whoever has still to read its status
-const alive = (p) => !/^(Z.*)?$/.test(ps('-o', 'stat=', '-p', p));
+const alive = async (p) => !/^(Z.*)?$/.test(await ps('-o', 'stat=', '-p', p));
 
 let pid = 0;
 try {
@@ -85,20 +92,20 @@ try {
   // 0 and -1 are not a process: a signal sent to either goes to the test runner as well
   if (!(read > 1)) throw new Error('no pid: ' + read);
   pid = read;
-  const waiting = ps('-axo', 'pid=,ppid=,command=').split('\\n')
+  const waiting = (await ps('-axo', 'pid=,ppid=,command=')).split('\\n')
     .map((line) => line.trim().split(/\\s+/))
     .filter(([, parent, command]) => Number(parent) === pid && command.endsWith('sh'))
     .map(([child]) => child);
   const before = out.length;
   if (kind === 'stopped') {
     process.kill(pid, 'SIGTSTP');
-    await until('stopped', () => ps('-o', 'stat=', '-p', String(pid)).startsWith('T'));
+    await until('stopped', async () => (await ps('-o', 'stat=', '-p', String(pid))).startsWith('T'));
     await until('back', () => out.includes('<back>'));
   }
   process.kill(pid, ['abort', 'exit', 'quit'].includes(kind) ? 'SIGUSR2' : 'SIGKILL');
-  await until('ended', () => !alive(String(pid)) && out.includes('<back>'));
+  await until('ended', async () => out.includes('<back>') && !(await alive(String(pid))));
   // whatever it writes is written before it ends
-  await until('left alone', () => !waiting.some(alive));
+  await until('left alone', async () => !(await Promise.all(waiting.map(alive))).includes(true));
   // and read from the pty after
   await Bun.sleep(100);
   process.stdout.write(JSON.stringify({ after: out.slice(before), waiting: waiting.length }));
@@ -171,11 +178,12 @@ describe.skipIf(skip)('a crash that left the mouse reporting into the shell', ()
 
   describe.each(['node', 'bun'])('under %s', (runtime) => {
     it.concurrent.each(['abort', 'kill'])(
-      'should put the terminal back once after the process is ended by %s',
+      // all but the screen a second time, in case the shell's own words split the first
+      'should put the terminal back after the process is ended by %s',
       async (kind) => {
         const { after, waiting } = await drive(runtime, kind);
         expect(waiting).toBe(1);
-        expect(counts(after)).toStrictEqual([1, 1, 1, 1, 1]);
+        expect(counts(after)).toStrictEqual([2, 2, 2, 1, 2]);
         // the process may have died inside a frame, which hides everything after it
         expect(after).toContain(`\u001b[?2026l${UNDO[0]}`);
       },

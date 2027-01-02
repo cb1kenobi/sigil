@@ -520,8 +520,13 @@ export function createTerminal(opts: TerminalOptions = {}): Terminal {
 
   let crashRestore: CrashRestore | undefined;
 
-  /** What would undo every mode that is on, in the order `restore()` uses. */
-  function undo(): string {
+  /**
+   * What would undo every mode that is on, in the order `restore()` uses.
+   *
+   * @param repeatable - Only what does no harm written twice: not the keyboard modes,
+   *   which are a stack, nor the alternate screen, which moves the cursor.
+   */
+  function undo(repeatable = false): string {
     let out = '';
     if (mouse) {
       out +=
@@ -530,13 +535,13 @@ export function createTerminal(opts: TerminalOptions = {}): Terminal {
     if (bracketedPaste) {
       out += DISABLE_PASTE;
     }
-    if (pushed.alt) {
+    if (pushed.alt && !repeatable) {
       out += POP_KEYBOARD_FLAGS;
     }
-    if (altScreen) {
+    if (altScreen && !repeatable) {
       out += LEAVE_ALT_SCREEN;
     }
-    if (pushed.main) {
+    if (pushed.main && !repeatable) {
       out += POP_KEYBOARD_FLAGS;
     }
     if (cursorHidden) {
@@ -560,7 +565,7 @@ export function createTerminal(opts: TerminalOptions = {}): Terminal {
       crashRestore = startCrashRestore(stdout);
     }
     // the end of a frame first, since the process may die inside one, and it is ignored outside
-    crashRestore?.arm(END_SYNC + undo());
+    crashRestore?.arm(END_SYNC + undo(), END_SYNC + undo(true));
   }
 
   /** Writes a mode, unless the screen has been given back for a stop. */

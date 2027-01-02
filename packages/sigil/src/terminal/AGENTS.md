@@ -658,6 +658,11 @@ is the vocabulary and the probe, the framing that makes a reply recognisable is
     moves the cursor. So every mode goes through `writeMode()`, which sends it again.
     `END_SYNC` is the exception and always goes first: a process can die inside a frame,
     and outside one a terminal ignores it.
+  - **What is safe to write twice is written twice, in a second write.** The shell says
+    `Abort trap: 6` at the same moment, and a pty whose buffer is full takes part of one
+    write and then the other's: `ESC[Abort trap: 6` and then `?1003l` as text, with the mouse
+    still on. CI hit it once and a slow reader with 4,070 bytes queued reproduces it. The
+    keyboard pops and `?1049l` are still written once, for the reasons above.
   - **It is killed when there is nothing to undo, not told so.** A line down the pipe was
     the first version. Bun holds a child's stdin write until a later turn, so a program
     stopped by `SIGTSTP` never sent it, and killing that program restored a terminal the
