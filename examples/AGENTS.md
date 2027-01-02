@@ -2085,10 +2085,13 @@ about where the space went.
   256 colours, where a name is now drawn in black or white as at truecolor rather
   than in the terminal's own foreground. The figures are in the library's entry.
 
-- **The scan is asynchronous, bounded, and shown as it goes.** Every read goes
-  through a limiter of 48 in flight and nothing waits on a read while holding a
-  place, so a directory waiting for its children never starves them; 178,988 files
-  under `/Applications` took 4.2 s, measured as of this change. The scan writes its
+- **The scan is asynchronous, bounded, and shown as it goes.** 48 readers share one
+  queue of directories, and a directory's names are all read before another is
+  listed. It was a promise for every name behind a limiter of 48, whose queue then
+  held every name found and not yet read, and `shift()` on that array costs its
+  length: over an in-memory disk 217k names took 8.5 s and 867k took 105 s, where
+  the queue of directories takes 0.2 s and 0.8 s, measured as of this change. So the
+  queue is an index into an array nothing is taken off. The scan writes its
   counts into one object and the screen copies them on a 100 ms timer, rather than
   a signal write per file. A scan from `r` keeps the last one on screen until it
   ends; one thrown away -- by another `r`, or by quitting -- changes nothing.
@@ -2116,6 +2119,29 @@ about where the space went.
   one. Scanning `/` on Linux would otherwise wander into `/proc`, whose `kcore`
   claims 128 TB, and into network mounts. A test cannot make a mount point, so it
   wraps `stat` to report another device for one directory.
+
+- **A directory with two paths is entered once, and not deleted at the other.** On
+  macOS `/`, `/Users` and `/System/Volumes/Data/Users` all report one device, so the
+  rule above let a scan of `/` read the data volume twice and count it twice. The
+  two paths do share an inode, so a directory already entered by `dev:ino` is listed
+  with `also`, where it was counted, and no contents. The queue is in the order
+  found, so the path nearest the root is the one entered. Such a directory says
+  `0 B` and is the real one, so `d` and `t` refuse it and any directory above it
+  (`countedElsewhere()`) rather than ask about deleting nothing.
+
+- **A tree too big for the heap is a scan that failed, not a process that died.** A
+  scan of a whole Mac ran for 33 minutes and then V8 aborted at its heap limit. An
+  abort runs no JavaScript, so nothing put the terminal back: the shell was left on
+  the alternate screen with every move of the mouse typed into it. Two things
+  answer it. A node is small: the scan fills in the nodes it returns instead of
+  building a second tree from a first, and a file with one name is a `FileNode`,
+  which holds its name, its bytes and its directory's path, one string shared by
+  everything there, and works the rest out when it is read. That is about 165 bytes a
+  name where it was 400 and a peak of several times that, so 7.5 million names fit
+  in 1.3 GB. And every 4,096 names the heap is looked at, and past 85% of its limit
+  -- less the 96 MB V8 counts in it for new objects, or a small heap still aborts --
+  the scan throws, which the map shows as it does any scan that failed. The
+  totals are added up in slices of 12 ms, so the screen takes keys meanwhile.
 
 - **Delete is permanent and starts on No.** The file manager's rule, for the
   reason it gives: a confirm that loses work starts on the answer that loses

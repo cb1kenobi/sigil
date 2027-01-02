@@ -644,6 +644,41 @@ is the vocabulary and the probe, the framing that makes a reply recognisable is
 
   Covered by `test/late-signals.test.ts`.
 
+- **A `/bin/sh` waits beside an app that has the alternate screen or the mouse, for a
+  death that runs no JavaScript.** The disk usage example ran out of memory, V8 aborted,
+  and the shell was left with every move of the mouse typed into it. `restore()` runs on
+  `exit`, a signal and a throw, and an abort, a `SIGKILL` and a fault are none of them, so
+  only another process can answer. `crash-restore.ts` is that process, and Chris's call
+  that every full-screen app gets one. It costs about 2 MB and 0.2 ms to spawn, measured on
+  macOS as of this change.
+  - **It learns of the death from a pipe closing**, which the kernel does however the
+    process ends, so nothing polls and no pid can be reused under it.
+  - **It is sent what undoes the modes that are on, not a fixed reset.** A keyboard mode
+    popped that was never pushed is somebody else's, and `?1049l` off the alternate screen
+    moves the cursor. So every mode goes through `writeMode()`, which sends it again.
+    `END_SYNC` is the exception and always goes first: a process can die inside a frame,
+    and outside one a terminal ignores it.
+  - **What is safe to write twice is written twice, in a second write.** The shell says
+    `Abort trap: 6` at the same moment, and a pty whose buffer is full takes part of one
+    write and then the other's: `ESC[Abort trap: 6` and then `?1003l` as text, with the mouse
+    still on. CI hit it once and a slow reader with 4,070 bytes queued reproduces it. The
+    keyboard pops and `?1049l` are still written once, for the reasons above.
+  - **It is killed when there is nothing to undo, not told so.** A line down the pipe was
+    the first version. Bun holds a child's stdin write until a later turn, so a program
+    stopped by `SIGTSTP` never sent it, and killing that program restored a terminal the
+    shell already had. A stop ends it too, and `resume()` starts another.
+  - **Only the alternate screen and the mouse start one.** A prompt or a spinner leaves a
+    hidden cursor at worst, and is not worth a process each.
+  - **It does not touch the line settings.** Raw mode is left for the shell, which puts its
+    own back after a program dies of a signal; an `stty` from here would race the
+    shell's line editor for them. The sequences race the prompt in principle as well.
+  - **The stream has to be this process's own and `isatty()`**, not only `isTTY`, which a
+    test sets on a pipe. In a session of its own, so a Ctrl-C or a signal to the app's group
+    is not for it.
+  - Not on Windows, which has no `/bin/sh`.
+
+  Covered by `test/terminal/crash-restore.test.ts`, on a real pty under node and Bun.
+
 - **A stop with `SIGTSTP` gives the screen back, and `SIGCONT` takes it again (SIG-1448).**
   Ctrl-Z stays an ordinary key in raw mode (Chris, on the ticket), so this is spinners,
   bars and what else draws outside it, and `kill -TSTP` for the rest. The listeners are in

@@ -3,6 +3,7 @@ import { isStreamGone } from '../output.js';
 import { raiseSignal, removeSignalListener } from '../util/held-signal.js';
 import { holdSuspend } from '../util/suspend.js';
 import { DEFAULT_WIDTH, terminalWidth } from '../wrap/index.js';
+import { type CrashRestore, startCrashRestore } from './crash-restore.js';
 import {
   BEGIN_SYNC,
   crlf,
@@ -111,6 +112,13 @@ export interface TerminalOptions {
    * does not have to be told the same level a second time.
    */
   colorLevel?: ColorLevel;
+  /**
+   * Whether a small process waits beside this one while the alternate screen or the mouse
+   * is on, to put the terminal back if this one dies without running any JavaScript: an
+   * out-of-memory abort, a `SIGKILL`. Defaults to `true`. None is started on Windows, or
+   * where the output stream is not the process's own and a terminal.
+   */
+  crashRestore?: boolean;
   /** The environment to read `COLUMNS` from. Defaults to `process.env`. */
   env?: Record<string, string | undefined>;
   /** Overrides TTY detection, which is otherwise the output stream's. */
@@ -510,8 +518,59 @@ export function createTerminal(opts: TerminalOptions = {}): Terminal {
     }
   }
 
+  let crashRestore: CrashRestore | undefined;
+
+  /**
+   * What would undo every mode that is on, in the order `restore()` uses.
+   *
+   * @param repeatable - Only what does no harm written twice: not the keyboard modes,
+   *   which are a stack, nor the alternate screen, which moves the cursor.
+   */
+  function undo(repeatable = false): string {
+    let out = '';
+    if (mouse) {
+      out +=
+        (mouse === 'motion' ? DISABLE_MOUSE_MOTION : DISABLE_MOUSE_BUTTONS) + DISABLE_MOUSE_SGR;
+    }
+    if (bracketedPaste) {
+      out += DISABLE_PASTE;
+    }
+    if (pushed.alt && !repeatable) {
+      out += POP_KEYBOARD_FLAGS;
+    }
+    if (altScreen && !repeatable) {
+      out += LEAVE_ALT_SCREEN;
+    }
+    if (pushed.main && !repeatable) {
+      out += POP_KEYBOARD_FLAGS;
+    }
+    if (cursorHidden) {
+      out += SHOW_CURSOR;
+    }
+    return out;
+  }
+
+  /**
+   * Tells the process that outlives this one what is on now, starting it with the first
+   * of the two modes that take a terminal over and ending it with the last. A stop ends
+   * it as well, since the terminal is the shell's until `resume()`.
+   */
+  function syncCrashRestore(): void {
+    if (suspended || (!altScreen && !mouse)) {
+      crashRestore?.end();
+      crashRestore = undefined;
+      return;
+    }
+    if (crashRestore === undefined && opts.crashRestore !== false) {
+      crashRestore = startCrashRestore(stdout);
+    }
+    // the end of a frame first, since the process may die inside one, and it is ignored outside
+    crashRestore?.arm(END_SYNC + undo(), END_SYNC + undo(true));
+  }
+
   /** Writes a mode, unless the screen has been given back for a stop. */
   function writeMode(chunk: string): void {
+    syncCrashRestore();
     if (!suspended) {
       writeTo(stdout, chunk);
     }
@@ -533,27 +592,8 @@ export function createTerminal(opts: TerminalOptions = {}): Terminal {
     if (rawMode) {
       stdin?.setRawMode?.(false);
     }
-    let out = '';
-    if (mouse) {
-      out +=
-        (mouse === 'motion' ? DISABLE_MOUSE_MOTION : DISABLE_MOUSE_BUTTONS) + DISABLE_MOUSE_SGR;
-    }
-    if (bracketedPaste) {
-      out += DISABLE_PASTE;
-    }
-    if (pushed.alt) {
-      out += POP_KEYBOARD_FLAGS;
-    }
-    if (altScreen) {
-      out += LEAVE_ALT_SCREEN;
-    }
-    if (pushed.main) {
-      out += POP_KEYBOARD_FLAGS;
-    }
-    if (cursorHidden) {
-      out += SHOW_CURSOR;
-    }
-    writeTo(stdout, out);
+    writeTo(stdout, undo());
+    syncCrashRestore();
   }
 
   /** Takes everything again after a stop, and has the holder draw. */
@@ -590,6 +630,7 @@ export function createTerminal(opts: TerminalOptions = {}): Terminal {
     if (cursorHidden) {
       out += HIDE_CURSOR;
     }
+    syncCrashRestore();
     writeTo(stdout, out);
     claim?.pause?.resume();
   }
