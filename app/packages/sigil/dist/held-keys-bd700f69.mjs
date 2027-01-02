@@ -1,0 +1,1 @@
+const e=Symbol.for(`@ttylabs/sigil/input/held-keys`);export{e as t};

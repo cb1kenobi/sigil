@@ -1,0 +1,1 @@
+function e(e=process.env){let t=e.SIGIL_ACCESSIBLE?.trim().toLowerCase();if(t){if(t===`1`||t===`on`||t===`yes`||t===`true`)return!0;if(t===`0`||t===`off`||t===`no`||t===`false`)return!1}}function t(t){return typeof t.accessible==`boolean`?t.accessible:e()??!1}export{t as n,e as t};

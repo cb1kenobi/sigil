@@ -1,0 +1,106 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/list-view -->
+
+# ListView
+
+A list view: a focusable, virtualized list of rows with a current row and single or multiple selection by key.
+
+- Family: Full-screen
+- Exports: `ListView`, `createListSelection`, `describeListView`, `describedHosts`, `listControl`, from `@ttylabs/sigil/components/list-view`
+- Copy it into your app with `sigil add list-view`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/list-view.ts
+
+## Example
+
+```js title="list-view.mjs"
+import { runApp } from '@ttylabs/sigil/app';
+import { ListView } from '@ttylabs/sigil/components/list-view';
+
+const app = runApp(() =>
+  ListView({
+    items: [
+      { name: 'api-7d9f', status: 'Running' },
+      { name: 'worker-5c2a', status: 'Running' },
+      { name: 'cron-81bb', status: 'Completed' },
+      { name: 'db-0', status: 'Terminating' },
+      { name: 'cache-3e1', status: 'Running' },
+    ],
+    key: (pod) => pod.name,
+    row: (pod) => `${pod.name.padEnd(14)}${pod.status}`,
+    disabled: (pod) => pod.status === 'Terminating',
+    multiple: true,
+  })
+);
+
+process.exitCode = await app.exited;
+```
+
+### Rendered
+
+The example as it draws in a terminal 80 columns wide.
+
+```console
+  ◯ api-7d9f      Running                                                      █
+  ◉ worker-5c2a   Running                                                      █
+  ◯ cron-81bb     Completed                                                    █
+  ◯ db-0          Terminating                                                  █
+❯ ◉ cache-3e1     Running                                                      █
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+  ◯ api-7d9f      Running              █
+  ◉ worker-5c2a   Running              █
+  ◯ cron-81bb     Completed            █
+  ◯ db-0          Terminating          █
+❯ ◉ cache-3e1     Running              █
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function ListView<T, K = T>(props: ListViewProps<T, K>): Element
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `items` | `readonly T[] \| ListItems<T>` | required | The items, in the order they are shown. |
+| `ascii` | `boolean` | what `unicodeSupported()` says | Draw the pointer and the marks with ASCII only, `>` and `[x]`. Defaults to what `unicodeSupported()` says, which is the rule `Tabs` keeps. |
+| `current` | `Written<K> \| State<K \| undefined>` | none | The current row, as its key, or the state that holds it, never a `Computed`: see `ListSelectionOptions.current`. |
+| `disabled` | `(item: T) => boolean` | none | Whether an item's row is disabled: drawn muted, passed over by the cursor, not clicked, and never selected by a key or a click. |
+| `empty` | `string \| (() => Element)` | "Nothing to show" | What to show when there are no items. A string is drawn muted; a function builds an element. Defaults to "Nothing to show". |
+| `find` | `boolean` | none | Type-to-find: a printable key moves the cursor to the next row whose `label` starts with what was typed in the last second. Off by default, because a list that takes every letter takes the app's own keys -- `q` among them -- while it has the focus. Not with `vim`, which wants four of those letters. |
+| `follow` | `boolean \| "first" \| State<boolean> \| State<boolean \| "first">` | none | What the cursor stays with when the items change: its row (`true`, the default), its position (`false`), or the first row (`'first'`), which is a list ranked as the user types. `createListSelection()`'s option, which says more; a `State` can be toggled while the list is up. |
+| `key` | `(item: T) => K` | the item itself | What identifies an item's row, which the cursor and the selection hold. Defaults to the item itself, which is right for strings and for objects that are never replaced; data that is fetched again wants its own id here. |
+| `label` | `(item: T) => string` | the item itself for a string or a number | The text type-to-find matches against. Defaults to the item itself for a string or a number, and nothing -- a row `find` never lands on -- otherwise. |
+| `multiple` | `boolean` | `false` | Whether more than one row can be selected. Space selects the current row, Ctrl-A every row, and a click the row clicked; each selected row carries a mark. Defaults to `false`, where the current row is the selection. |
+| `onActivate` | `(key: K, item: T) => void` | none | Called with the current row's key and item on Enter or a double-click. A list without one claims neither, so Enter reaches whatever is around it. |
+| `props` | `ElementPropsWithout<"onFocusChange" \| "onKey">` | none | The host box's own props: a height, a border, a class. |
+| `row` | `(item: T, key: K) => Element \| string` | none | Builds an item's row: an element, or a string drawn as one line. |
+| `rowClass` | `(item: T) => string \| readonly string[] \| undefined` | none | Classes for an item's row box, beside `is-current` and `is-selected`: a string of them or an array, as a `class` prop takes. A stylesheet reaches the row as `.sigil-list-row.crashing`, and a role class -- `sigil-error` -- colours the whole row through what its cells inherit. Read when the row is built, as `row` is: again when the item is replaced, and not when a signal it read changes. |
+| `rowHeight` | `number` | 1 | Every row's height in cells, fixed rather than measured. Defaults to 1. |
+| `scrollbar` | `boolean` | `true` | Whether to draw a scrollbar. Defaults to `true`. |
+| `selected` | `Iterable<K> \| State<ReadonlySet<K>>` | none | The selected rows, as keys, or the state that holds them: see `ListSelectionOptions.selected`. |
+| `tail` | `boolean \| State<boolean>` | none | Follow the last row as rows are added, the way `tail -f` and lnav do. |
+| `updateRow` | `(item: T, key: K, content: Element) => boolean` | none | Brings a row that is on screen up to date with the item and key now at its place, **in place**: the new item, its key and the element `row` returned. Returns whether it did. `true` keeps the row's element and its owner and builds nothing; `false` builds that place again, which is what a list with no `updateRow` does for every row whose item was replaced. |
+| `vim` | `boolean` | none | `j` and `k` to move, and `g` and `G` to the ends, which is `less`'s spelling and the pager's. Off by default for the reason `find` is. |
+
+## Keys
+
+| Keys | What they do |
+| --- | --- |
+| ↑, Home, PgUp | Move, or scroll |
+| Tab, Shift Tab, Space | Move the focus, or act on what has it |
+| Ctrl C | Quit the app |
+
+ListView draws no hint line, so these were found by pressing each key on the running example and seeing what it did.
+
+## Related
+
+- [TreeListView](https://sigil.ttylabs.dev/docs/components/tree-list-view.md): A tree list view: a focusable tree that opens and closes, selects by value, and reads children lazily.
+- [DiffView](https://sigil.ttylabs.dev/docs/components/diff-view.md): A diff view that scrolls: sized by the layout, with a cursor on each hunk and prose between the diffs.
+- [MarkdownViewer](https://sigil.ttylabs.dev/docs/components/markdown-viewer.md): A Markdown document in a scrolling pane that builds only the part in view, so a long one costs a screenful.

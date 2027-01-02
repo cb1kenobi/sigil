@@ -1,0 +1,67 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/task-log -->
+
+# taskLog()
+
+A subprocess's output in a window under a spinner, cleared when it succeeds.
+
+- Family: Output
+- Exports: `taskLog`, from `@ttylabs/sigil/components/tasks`
+- Copy it into your app with `sigil add tasks`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/tasks.ts
+
+## Example
+
+```js title="task-log.mjs"
+import { taskLog } from '@ttylabs/sigil/components/tasks';
+
+const log = taskLog({ title: 'npm test', limit: 4 });
+
+for (const line of ['parser: 212 passed', 'renderer: 96 passed', 'prompts: running']) {
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  log.message(line);
+}
+```
+
+### Rendered
+
+The example as it draws in a terminal 80 columns wide.
+
+```console
+npm test
+  parser: 212 passed
+  renderer: 96 passed
+  prompts: running
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+npm test
+  parser: 212 passed
+  renderer: 96 passed
+  prompts: running
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function taskLog(opts: TaskLogOptions): TaskLog
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `title` | `string` | required | What the work is, shown above the output. |
+| `limit` | `number` | 6 | How many lines of output are shown at once. Defaults to 6. |
+| `retain` | `number` | 1000 | How many lines are kept for a failure to show. Defaults to 1000. |
+
+It also takes the options every mounted component does: `ansi`, `backend`, `colorLevel`, `colorScheme`, `frameMs`, `onError`, `quiet`, `reducedMotion`, `sheets`, `terminal`, `theme`.
+
+## Related
+
+- [table()](https://sigil.ttylabs.dev/docs/components/table.md): A table with measured column widths, alignment and truncation.
+- [badge()](https://sigil.ttylabs.dev/docs/components/badge.md): A short status label: PASS, FAIL or beta, in a state role colour, usable as a table cell.
+- [note()](https://sigil.ttylabs.dev/docs/components/note.md): A titled, bordered block that shrinks to its message, in a state role colour.

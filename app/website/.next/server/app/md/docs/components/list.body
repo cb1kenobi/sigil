@@ -1,0 +1,89 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/list -->
+
+# list()
+
+A list prompt: one line split on a separator and returned as an array.
+
+- Family: Prompts
+- Exports: `list`, from `@ttylabs/sigil/components/list`
+- Accessible: asks on plain lines a screen reader reads, with `SIGIL_ACCESSIBLE=1`
+- Takes an `AbortSignal`
+- Copy it into your app with `sigil add list`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/list.ts
+
+## Example
+
+```js title="list.mjs"
+import { list } from '@ttylabs/sigil/components/list';
+
+const tags = await list({ message: 'Tags' });
+
+console.log(`Tagged ${tags.length}: ${tags.join(' / ')}`);
+```
+
+### Rendered
+
+The prompt as it draws in a terminal 80 columns wide.
+
+```console
+? Tags api, cli, docs
+```
+
+### Accessible
+
+With accessible mode on (SIGIL_ACCESSIBLE=1), the same prompt asks on plain lines that a screen reader reads in order, and nothing on them is redrawn.
+
+```console
+Tags api, cli
+Tagged 2: api / cli
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+? Tags api, cli, docs
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function list(opts: ListOptions): Promise<string[]>
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `message` | `string` | required | What is being asked. |
+| `accessible` | `boolean` | none | Asks with plain lines in and lines out rather than a region that redraws, for a screen reader: the question is written once, what is typed is echoed where it is typed, and nothing already written is ever moved or erased. |
+| `back` | `boolean` | `false` | Whether Escape leaves the prompt to go back a step. Defaults to `false`, where Escape does nothing, as it always has. |
+| `default` | `readonly string[]` | none | Returned when the line holds no entries. Shown dimmed in the empty field, joined the way `initial` is, unless `placeholder` says otherwise. |
+| `initial` | `string \| readonly string[]` | none | What the field starts with, editable. A string is the line as it is; an array is joined with the separator, and is refused if splitting that line would not give the array back (an entry holding the separator, say, or one with whitespace around it). Unlike `default`, it is not a fallback. |
+| `placeholder` | `string` | none | Shown dimmed when nothing has been typed, in place of `default`. |
+| `router` | `InputRouter` | none | The input router to read keys through. One is built if not given. |
+| `separator` | `string \| RegExp` | `','` | What ends one entry and starts the next. A string is matched literally; a `RegExp` is matched wherever it matches, so `/[\s,]+/` takes commas and spaces alike. Defaults to `','`. An empty string is refused: it would split between every character. |
+| `signal` | `AbortSignal` | none | Gives the prompt up when this aborts, the way Ctrl-C does. |
+| `stdin` | `InputStream` | the terminal's input | Where keys come from. Defaults to the terminal's input. |
+| `validate` | `(value: string[]) => string \| undefined \| false \| Promise<string \| undefined \| false>` | none | Checks the answer, after the line has been read. Return a string to reject it with that message, or anything falsy to accept. This is where a minimum or a maximum number of entries is enforced. |
+| `value` | `readonly string[]` | none | An answer to start from: the field opens holding it joined with the separator, which beats `initial`. One that does not survive being joined and split -- an answer given under another separator, say -- is dropped rather than refused, leaving `initial`. |
+
+It also takes the options every mounted component does: `ansi`, `backend`, `colorLevel`, `colorScheme`, `frameMs`, `onError`, `quiet`, `reducedMotion`, `sheets`, `terminal`, `theme`.
+
+## Keys
+
+| Keys | What they do |
+| --- | --- |
+| ←, Home | Move the cursor |
+| Space, Backspace | Change the answer |
+| Enter | Answer |
+| Ctrl C, Ctrl D | Cancel. The prompt rejects with a `PromptError`. |
+
+list() draws no hint line, so these were found by pressing each key on the running example and seeing what it did.
+
+## Related
+
+- [selectTree()](https://sigil.ttylabs.dev/docs/components/select-tree.md): One item from a nested list whose branches open and close.
+- [directoryTree()](https://sigil.ttylabs.dev/docs/components/directory-tree.md): A file or a folder, from a tree of the file system read as it opens.
+- [commandPalette()](https://sigil.ttylabs.dev/docs/components/command-palette.md): A command palette generated from the command registry, answering with an argv.

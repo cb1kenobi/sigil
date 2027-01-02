@@ -1,0 +1,6 @@
+{"version":2,"width":80,"height":10,"title":"demos/guides/06-confirm.js"}
+[0,"o","\u001b[?25l"]
+[0,"o","\u001b[H\u001b[2J\u001b[36m?\u001b[0m \u001b[1mDelete 3 files?\u001b[0m \u001b[2m(y/N)\u001b[0m"]
+[1.2,"m","poster"]
+[1.31,"o","\u001b[H\u001b[2J\u001b[32m?\u001b[0m \u001b[1mDelete 3 files?\u001b[0m \u001b[2myes\u001b[0m\r\n{\r\n  \"deleted\": [\r\n    \"dist/a.mjs\",\r\n    \"dist/b.mjs\",\r\n    \"dist/c.mjs\"\r\n  ]\r\n}"]
+[3.81,"o",""]

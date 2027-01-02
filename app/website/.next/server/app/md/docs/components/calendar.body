@@ -1,0 +1,75 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/calendar -->
+
+# calendar()
+
+A month as a grid, with today, a selected day and highlighted days marked.
+
+- Family: Output
+- Exports: `calendar`, `calendarView`, from `@ttylabs/sigil/components/calendar`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/calendar.ts
+
+## Example
+
+```js title="calendar.mjs"
+import { calendar } from '@ttylabs/sigil/components/calendar';
+
+console.log(
+  calendar({
+    selected: new Date(2026, 10, 12),
+    highlight: [new Date(2026, 10, 3), new Date(2026, 10, 20)],
+  })
+);
+```
+
+### Rendered
+
+The example as it draws in a terminal 80 columns wide.
+
+```console
+       November 2026
+ Su  Mo  Tu  We  Th  Fr  Sa
+  1   2   3*  4   5   6   7
+  8   9  10  11 [12] 13  14
+ 15  16  17  18  19  20* 21
+ 22  23  24  25  26  27  28
+ 29  30
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+       November 2026
+ Su  Mo  Tu  We  Th  Fr  Sa
+  1   2   3*  4   5   6   7
+  8   9  10  11 [12] 13  14
+ 15  16  17  18  19  20* 21
+ 22  23  24  25  26  27  28
+ 29  30
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function calendar(opts?: CalendarOptions): string
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `date` | `Date` | today | Any day in the month to show. Defaults to today. |
+| `highlight` | `readonly Date[]` | none | Days to mark, as `Date`s. Only the day is read, in local time. A marked day carries a `*` after its number, so it survives a terminal with no colour, and the `sigil-calendar-highlight` role besides. |
+| `indent` | `number` | 0 | How far the whole block is indented. Defaults to 0. |
+| `locale` | `string` | the locale the app's catalog resolved | The language month and weekday names are written in, as a BCP 47 tag. Defaults to the locale the app's catalog resolved, else the system's. |
+| `selected` | `Date` | none | The selected day, drawn in reverse and set in `[]`. Defaults to none. |
+| `weekStart` | `number` | what the locale says | The weekday a row starts on: 0 is Sunday, 1 is Monday, up to 6. Defaults to what the locale says, and to Sunday where the runtime cannot say. |
+
+It also takes the options every mounted component does: `ansi`, `colorLevel`, `colorScheme`, `reducedMotion`, `sheets`, `theme`.
+
+## Related
+
+- [sparkline()](https://sigil.ttylabs.dev/docs/components/sparkline.md): A row of numbers as one line of block characters, or a live element fed from a Series and sized by the layout.
+- [barChart()](https://sigil.ttylabs.dev/docs/components/bar-chart.md): Labelled values as horizontal or vertical bars, printed or live.
+- [lineChart()](https://sigil.ttylabs.dev/docs/components/line-chart.md): Series drawn in braille dots, with an axis and a legend, printed or live.

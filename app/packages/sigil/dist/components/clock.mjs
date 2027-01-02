@@ -1,0 +1,1 @@
+export{t as stopwatch,n as timer}from"../clock-f022f61a.mjs";

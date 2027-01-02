@@ -1,0 +1,90 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/radio-set -->
+
+# RadioSet
+
+A radio set: one of several options as one focus stop, the arrows selecting inside it.
+
+- Family: Full-screen
+- Exports: `RadioSet`, `describeRadioSet`, from `@ttylabs/sigil/components/radio-set`
+- Copy it into your app with `sigil add radio-set`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/radio-set.ts
+
+## Example
+
+```js title="radio-set.mjs"
+import { runApp, useApp } from '@ttylabs/sigil/app';
+import { keyHelp } from '@ttylabs/sigil/components/key-help';
+import { describeRadioSet, RadioSet } from '@ttylabs/sigil/components/radio-set';
+import { box } from '@ttylabs/sigil/element';
+
+const app = runApp(() => {
+  const { input } = useApp();
+  const region = RadioSet({
+    options: ['eu-west', 'us-east', { label: 'ap-south', disabled: 'at capacity' }, 'us-west'],
+    value: 'eu-west',
+  });
+  describeRadioSet(input, region);
+  return box({ 'flex-direction': 'column', 'row-gap': 1 }, region, keyHelp(input));
+});
+
+process.exitCode = await app.exited;
+```
+
+### Rendered
+
+The example as it draws in a terminal 80 columns wide.
+
+```console
+  ◯ eu-west
+❯ ◉ us-east
+  ◯ ap-south at capacity
+  ◯ us-west
+
+↑ previous · ↓ next · space select · q quit
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+  ◯ eu-west
+❯ ◉ us-east
+  ◯ ap-south at capacity
+  ◯ us-west
+
+↑ previous · space select · q quit …
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function RadioSet<T = string>(props: RadioSetProps<T>): Element
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `options` | `readonly (RadioOption<T> \| string)[]` | required | The options, in order. A string is an option whose label is its value. A `disabled` option is drawn muted with its reason beside it, the arrows step over it and a click does nothing. |
+| `direction` | `"column" \| "row"` | a column | Whether the options are a column, one per line, or a row. Defaults to a column. |
+| `disabled` | `ControlCondition` | `false` | Whether the whole set refuses to change. |
+| `onChange` | `(value: T) => void` | none | Called with the option's value after a key or a click selected it. Not called for a write the app made. |
+| `props` | `ElementPropsWithout<"onFocusChange" \| "onKey">` | none | The host box's own props: a class, a margin. Geometry only, never a colour. |
+| `value` | `State<T \| undefined> \| State<T> \| Written<T>` | none selected | The value of the option that is selected. |
+
+## Keys
+
+| Keys | What they do |
+| --- | --- |
+| ↑, ↓, ←, →, Home, End | Move, or scroll |
+| Tab, Shift Tab | Move the focus, or act on what has it |
+| Ctrl C | Quit the app |
+
+RadioSet draws no hint line, so these were found by pressing each key on the running example and seeing what it did.
+
+## Related
+
+- [Slider](https://sigil.ttylabs.dev/docs/components/slider.md): A slider: a value on a track, moved a step or a page by the keys and dragged by the pointer, with an optional readout.
+- [Switch](https://sigil.ttylabs.dev/docs/components/switch.md): A switch: two named states, moved with Left, Right, Space or a click, for a form.
+- [TextArea](https://sigil.ttylabs.dev/docs/components/text-area.md): A text area: several editable lines as an element, scrolled both ways, with line numbers, a selection and a highlight seam.

@@ -1,0 +1,85 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/confirm -->
+
+# confirm()
+
+Yes or no, with the default in capitals.
+
+- Family: Prompts
+- Exports: `confirm`, from `@ttylabs/sigil/components/prompt`
+- Accessible: asks on plain lines a screen reader reads, with `SIGIL_ACCESSIBLE=1`
+- Takes an `AbortSignal`
+- Copy it into your app with `sigil add prompt`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/prompt.ts
+
+## Example
+
+```js title="confirm.mjs"
+import { confirm } from '@ttylabs/sigil/components/prompt';
+
+const overwrite = await confirm({ message: 'Overwrite dist/?', default: false });
+
+console.log(overwrite ? 'Overwriting' : 'Leaving dist/ alone');
+```
+
+### Rendered
+
+The prompt as it draws in a terminal 80 columns wide.
+
+```console
+? Overwrite dist/? (y/N)
+```
+
+### Accessible
+
+With accessible mode on (SIGIL_ACCESSIBLE=1), the same prompt asks on plain lines that a screen reader reads in order, and nothing on them is redrawn.
+
+```console
+Overwrite dist/? (y/N) y
+Overwriting
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+? Overwrite dist/? (y/N)
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function confirm(opts: ConfirmOptions): Promise<boolean>
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `message` | `string` | required | What is being asked. |
+| `accessible` | `boolean` | none | Asks with plain lines in and lines out rather than a region that redraws, for a screen reader: the question is written once, what is typed is echoed where it is typed, and nothing already written is ever moved or erased. |
+| `back` | `boolean` | `false` | Whether Escape leaves the prompt to go back a step. Defaults to `false`, where Escape does nothing, as it always has. |
+| `default` | `boolean` | `true` | What Enter alone means. Defaults to `true`. |
+| `option` | `string` | none | The option or argument whose value answers this prompt: an option's spelling, `--region` or `-r`, or an argument's name, `target`. Looked up in `state` the way argv would reach it, so an ancestor's option answers too. One the command does not declare is refused with a `PromptError`, as is one with no `state`. |
+| `router` | `InputRouter` | none | The input router to read keys through. One is built if not given. |
+| `signal` | `AbortSignal` | none | Gives the prompt up when this aborts, the way Ctrl-C does. |
+| `state` | `ParseState` | none | The parse state of the command that is asking, which `option` is read from. |
+| `stdin` | `InputStream` | the terminal's input | Where keys come from. Defaults to the terminal's input. |
+| `value` | `boolean` | none | An answer to start from, which is what Enter alone means. Beats `default`. |
+
+It also takes the options every mounted component does: `ansi`, `backend`, `colorLevel`, `colorScheme`, `frameMs`, `onError`, `quiet`, `reducedMotion`, `sheets`, `terminal`, `theme`.
+
+## Keys
+
+| Keys | What they do |
+| --- | --- |
+| Enter | Answer |
+| Ctrl C, Ctrl D | Cancel. The prompt rejects with a `PromptError`. |
+
+confirm() draws no hint line, so these were found by pressing each key on the running example and seeing what it did.
+
+## Related
+
+- [toggle()](https://sigil.ttylabs.dev/docs/components/toggle.md): A toggle prompt: a setting with two named states, flipped with the arrows, Tab or Space.
+- [select()](https://sigil.ttylabs.dev/docs/components/select.md): One choice from a list, answered with the arrow keys and Enter.
+- [multiselect()](https://sigil.ttylabs.dev/docs/components/multiselect.md): Any number of choices from a list, ticked with Space.

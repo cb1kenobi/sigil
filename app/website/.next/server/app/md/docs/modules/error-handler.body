@@ -1,0 +1,302 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/modules/error-handler -->
+
+# @ttylabs/sigil/error-handler
+
+Escape a value a message quotes, and tell a Node system error from a crash. The error classes and handler are on the root.
+
+What `main()` does with a thrown value, as functions to use on their own, is exported from
+`@ttylabs/sigil` and from nowhere else: `CLIError` and `UsageError`, the classes the
+handler tells apart -- see [`CLIError` and `UsageError`](#clierror-and-usageerror) for which
+failure is which -- and `errorHandler`, `renderError`, `errorExitCode` and `errorMessage`,
+which are described [under their own heading](#errorhandler-rendererror-errorexitcode-errormessage).
+This subpath holds what the root does not.
+
+**Breaking change since 0.0.1:** this subpath also exported those six, and no longer does.
+Code that imports any of them from `@ttylabs/sigil/error-handler` fails to load with
+`does not provide an export named ...`, and that includes a prompt copied into your app by
+`sigil add` before this change, which imports `UsageError` from here. To migrate, import those
+six from `@ttylabs/sigil` instead, and keep `escapeControls`, `isSystemError` and
+`assertOwnParse` on this subpath. The types that describe them left with them:
+`CLIErrorOptions`, `UsageErrorCode`, `ErrorContext`, `ErrorHandler`, `ErrorHandlerOptions`
+and `ErrorRenderer` are imported from `@ttylabs/sigil` too, and an `import type` of one from
+this subpath fails to compile with `has no exported member`.
+
+```js
+import { CLIError, UsageError, errorExitCode, errorHandler, renderError } from '@ttylabs/sigil';
+
+const failure = new CLIError('The deploy key has expired', { code: 'key-expired', exitCode: 3 });
+
+renderError(failure); // 'Error: The deploy key has expired'
+errorExitCode(failure); // 3
+errorExitCode(new UsageError('Port 80 is reserved', 'invalid-value')); // 2
+errorExitCode(new Error('boom')); // 1: a crash
+
+errorHandler(failure, { stderr: process.stderr }); // writes the message, sets process.exitCode
+```
+
+`errorHandler()` is the one place a thrown value becomes output: it never calls `process.exit()`,
+so buffered stdout still flushes, and it never prints a stack for a `CLIError`. Use it
+from code that reports a failure without a `main()` around it, such as a worker, a test or a
+script that borrows sigil's messages. Its options are `render`, to replace the default
+renderer, `stderr`, and the `ErrorContext` the renderer is given.
+
+What `@ttylabs/sigil/error-handler` exports is the rest. `escapeControls()` makes the control
+characters in a value you echo -- an argv word, an environment variable -- inert
+before they reach a terminal. `isSystemError()` is the question the handler asks of what it
+is about to call a crash: an `Error` with a string `code` and a string `syscall`,
+which is how Node's file system errors are told from every other error that has a
+`code`. `assertOwnParse()` is what a prompt that names an `option` asks of the
+parse it was handed before it reads one, and it throws `SIGIL_FOREIGN_INTERNAL` for a parse
+another copy of `@ttylabs/sigil` built; it is here so that a copy of the prompt in your own
+app can ask it too.
+
+**The types.** `errorHandler()` takes `ErrorHandlerOptions`, which is the `ErrorContext` plus
+`render` and `stderr`. `render` is an `ErrorRenderer`, `(err, ctx) => string`, the text that
+goes to stderr; `ErrorHandler`, `(err, ctx) => void | Promise<void>`, is the whole of it, which
+owns the output and the exit code and is what `Settings.errorHandler` takes in place of this one.
+`new CLIError(message, options)` takes `CLIErrorOptions`, `{ code, cause, exitCode }`, and
+`UsageErrorCode` is the closed list a `UsageError`'s `code` is one of: `extra-arguments`,
+`invalid-value`, `missing-argument`, `missing-option`, `missing-value`, `unexpected-argument`,
+`unknown-command`, `unknown-option` and `unsupported-format`.
+
+```ts
+import { errorHandler, type ErrorRenderer, UsageError } from '@ttylabs/sigil';
+
+const render: ErrorRenderer = (err) => `fatal: ${err instanceof Error ? err.message : err}\n`;
+
+errorHandler(new UsageError('Port 80 is reserved', 'invalid-value'), { render });
+```
+
+## `errorHandler`, `renderError`, `errorExitCode`, `errorMessage`
+
+The built-in handler is what `main()` uses unless you replace it. The pieces
+are exported so you can use them from a `settings.errorHandler` of your own:
+
+```js
+import { renderError, errorExitCode } from '@ttylabs/sigil';
+
+await main({
+  schema,
+  settings: {
+    errorHandler(err) {
+      console.error(`✖ ${renderError(err)}`);
+      process.exitCode = errorExitCode(err);
+    },
+  },
+});
+```
+
+`settings.errorHandler: false` rethrows instead, so you can `try`/`catch`
+around `main()`.
+
+```js
+try {
+  await main({
+    argv: ['--nope'],
+    schema,
+    settings: { allowUnknownOptions: false, errorHandler: false },
+  });
+} catch (err) {
+  renderError(err); // 'Error: Unknown option "--nope"'
+  errorExitCode(err); // 2
+}
+```
+
+A `settings.errorHandler` is an `ErrorHandler`, `(err, ctx) => void | Promise<void>`, and
+owns both the output and the exit code. `errorHandler(err, options)` takes an
+`ErrorHandlerOptions`: the `state` and `crashes` of the `ErrorContext` a handler is given, the
+`stderr` stream to write to, and `render`, an `ErrorRenderer` -- `(err, ctx) => string` -- to use
+in place of `renderError()`. A handler that wants other text and nothing else is
+`errorHandler(err, { state: ctx.state, crashes: ctx.crashes, render })`.
+
+## `CLIError` and `UsageError`
+
+Three things go wrong and they are not the same. The user ran the program
+wrongly. The program refuses to do something, on purpose, and says why. Or the
+program is broken. The error handler tells them apart by asking one question of
+what was thrown: **is it a `CLIError`?** If it is, the message is for the person
+running the program and is printed alone, with no stack. A Node system error
+(`ENOENT`, `EACCES`) is printed the same way. If it is neither, it is a crash.
+
+```js
+import { CLIError } from '@ttylabs/sigil';
+
+class NoSuchProject extends CLIError {
+  constructor(name) {
+    super(`No project called "${name}"`, { code: 'no-such-project' });
+  }
+}
+
+throw new CLIError('The deploy key has expired', { exitCode: 3 });
+```
+
+The second argument is a `CLIErrorOptions`: `code`, `exitCode` and a `cause` for the
+error this one wraps. A `CLIError` exits with **1**, or with the `exitCode` it was given. Its optional
+`code` is a string of your own choosing, not translated, which a script reads off
+the serialized error (`{ "error": { "code": "no-such-project", ... } }`) where the
+message may be in another language. An app subclasses it for its own deliberate
+failures, and the framework's own refusals are `CLIError`s: `runApp()` without a
+terminal, a config file it cannot read, a prompt with nobody to ask, and the
+toolchain's every `sigil build` and `sigil.json` complaint.
+
+`UsageError` is the `CLIError` for what the person typed. Everything the parser
+rejects about argv is one, so `instanceof` tells the two apart in a
+`beforeError` hook, a custom `errorHandler` or a `catch`. It exits with **2**.
+
+```js
+import { UsageError } from '@ttylabs/sigil';
+
+if (err instanceof UsageError) {
+  err.code; // 'unknown-option', 'missing-argument', 'invalid-value', ...
+  err.exitCode; // 2
+}
+```
+
+`err.code` is not translated, so it is what to branch on where the message is
+not. The kinds are `unknown-option`, `unknown-command`, `unexpected-argument`,
+`extra-arguments`, `missing-value`, `missing-argument`, `missing-option`,
+`invalid-value` and `unsupported-format`, and `UsageErrorCode` is the type. Throw
+one from a `transform` or a `run()` of your own to have a check you wrote
+reported the way the parser's are: `new UsageError('Port 80 is reserved',
+'invalid-value')`. A `transform` that throws a plain `Error` is **not** guessed
+at -- the parser cannot tell a rejected value from a bug -- and is a crash.
+[docs/parser.md](https://sigil.ttylabs.dev/docs/parser.md#usage-errors) has the whole table.
+
+`exitCode` is an ordinary property, so a hook can change what a particular error
+exits with. An exit code of `2` for a bad invocation is new; a script that tests
+for non-zero is unaffected.
+
+### A crash
+
+Anything that is not a `CLIError` or a Node system error is a crash: a `TypeError`
+out of `run()`, an invalid schema, a plain `throw new Error()`. What it prints depends on how the
+app runs, and `settings.crashes` is the knob:
+
+- **From source** (unset, or `'stack'`), the real error with its real name and
+  its stack, styled: the first line in bold red, the frames inside `node:` and
+  `node_modules` dimmed, and a `cause` beneath a `Caused by:` heading. Colors are
+  off for a stream that is not a terminal and under `NO_COLOR`.
+- **Built** (`'message'`), one generic line and no stack:
+  `Error: Something went wrong. Run it again with DEBUG=sigil:error set to see
+  what happened.` The message and the name are left out, since they are the
+  author's and not the user's, and the exit code is the error's own, `1` unless it
+  named another. `DEBUG=sigil:error` logs the whole error, stack included.
+
+`sigil build` bakes `'message'` into the executable it writes, so a built app
+needs nothing. `crashes` in `sigil.json` changes what is baked
+(`{ "crashes": "stack" }` for a tool whose users are developers), and a
+`settings.crashes` on the schema beats both. An app that bundles an entry of its
+own is not generated for, and says it in its schema: `settings: { crashes:
+'message' }`. The same form is used by `runApp()` when it reports a frame that
+threw, and a serialized error (`--json`) carries the generic message and no
+`name` in the built form.
+
+A Node system error that escapes a `run()` -- `EACCES` on a path the user named,
+`ENOENT` -- is **not** a crash: it is what the environment refused (a file, a spawn, a connection), so it is printed
+as its message alone, with no stack, from source and built, and exits 1. The message
+is escaped, since it quotes the user's path. A system error is an `Error` with a
+string `code` **and** a string `syscall`: an error that has only a `code`, or
+that wraps one as its `cause`, is still a crash. Catch it where you know what the
+user was doing and rethrow a `CLIError` that says so, when that sentence is better
+than Node's.
+
+A `settings.errorHandler` of your own, a custom `render`, and a `catch` around
+`main()` under `errorHandler: false` are handed the error exactly as it was
+thrown: a system error arrives as Node's own `Error`, not a `CLIError`, and its
+message is **not** escaped -- only the built-in renderer escapes it. A handler that
+prints the message itself asks the same question the built-in one does:
+
+```js
+import { escapeControls, isSystemError } from '@ttylabs/sigil/error-handler';
+
+if (isSystemError(err)) {
+  console.error(`Error: ${escapeControls(err.message)}`);
+}
+```
+
+Two copies of `@ttylabs/sigil` in one app each have a `CLIError` class, and an
+error from one is not an `instanceof` the other. The error handler asks the
+**brand** a `CLIError` carries (`Symbol.for('@ttylabs/sigil.CLIError')`) rather
+than the class, so a message an app's plugin threw is not reported as a crash
+for that reason. Your own `catch` should still use `instanceof`: there it is your
+copy that you hold.
+
+`errorMessage()` is the message on its own, without the `Error: ` prefix, from
+`@ttylabs/sigil`. It takes anything that can be
+thrown and never throws itself. A string is that string. For an object it tries,
+in order, a non-empty string `message`, a non-empty string `name`, and then the
+object's string form, so an `Error` whose `message` getter throws is `Error` and
+a plain object is `[object Object]`. Any other value is its string form. Only
+when there is nothing at all to say — `null`, `undefined`, an empty string, or an
+object with no prototype, whose string form throws — is it `Unknown error`. Use
+it in a `catch` that shows what went wrong, in place of
+`err instanceof Error ? err.message : String(err)`, which throws on an object
+with no prototype.
+
+```js
+import { errorMessage } from '@ttylabs/sigil';
+
+try {
+  await load();
+} catch (err) {
+  status = `Could not load: ${errorMessage(err)}`;
+}
+```
+
+The parser quotes argv and environment values in its messages —
+`Unexpected argument "…"`, `Invalid integer: …`, `Invalid value "…" for option
+--mode` — and argv is not always typed by the person reading the error: a glob
+over a hostile file name, a wrapper forwarding a branch name, or an environment
+variable set from a file can all put an escape sequence there. So every value
+the framework echoes has its control characters written out as `\xNN` (and the
+invisible ones below as `\u{NNNN}`), and
+`mycli $'bu\e]0;PWNED\aild'` reports `Unexpected argument "bu\x1B]0;PWNED\x07ild"`
+rather than renaming the terminal's window. Every `\p{Cc}` is escaped, which is
+C0, `DEL` and C1, and that includes a tab and a newline: inside a quoted value a
+newline would let argv print a second `Error:` line of its own. So is every
+format character, `\p{Cf}`, and U+2028 and U+2029, which are written
+`\u{NNNN}` because they are above U+00FF (the soft hyphen, the one that is
+not, is `\xAD`): a right-to-left override makes the
+terminal draw the rest of the line reversed, and a zero-width space is not
+drawn at all, so two values that print alike can differ. That includes the
+zero-width joiner, so a joined emoji in an echoed value shows `\u{200D}` between
+its parts. So is every other character Unicode says is drawn as nothing,
+`\p{Default_Ignorable_Code_Point}`: the Hangul fillers, the combining grapheme
+joiner and the variation selectors, which include the U+FE0F that follows an
+emoji, so a heart there shows as the heart and then `\u{FE0F}`. So is the blank
+braille pattern, U+2800, which is drawn as a space but is not one. The no-break
+space and the other spaces are drawn and are left alone. Only the echoed value is escaped, never the message around it, so an
+error your own code throws keeps its colors.
+
+`escapeControls()` from `@ttylabs/sigil/error-handler` is that function. Use it
+when a message of your own quotes something your program did not write:
+
+```js
+import { CLIError } from '@ttylabs/sigil';
+import { escapeControls } from '@ttylabs/sigil/error-handler';
+
+throw new CLIError(`No branch called "${escapeControls(argv.branch)}"`);
+```
+
+It takes any value and turns it into a string first. It leaves the backslash
+alone, so `\x1B` typed literally and an escape character read the same, and
+nothing in either reaches the terminal as a sequence.
+
+A command module that fails to load is reported as `Failed to load command
+module (…): <message>`, and the error it failed with is that error's `cause`, so
+its stack still says which line of the module threw.
+
+> [!NOTE]
+> `parse()` is internal — `main()` is the entry point. The parse state is
+> reachable from every hook and from the argument `run()` is handed, and not from
+> what `main()` resolves with.
+
+## Exports
+
+3 exports from `@ttylabs/sigil/error-handler`, types included.
+
+| Export | What it is |
+| --- | --- |
+| `escapeControls` | A value as a message may quote it, with nothing in it a terminal would act on and nothing in it that reads differently from what it is. |
+| `assertOwnParse` | Refuses a parse another copy of this package built, before a reader walks it. |
+| `isSystemError` | Whether a thrown value is one of Node's system errors: an `Error` with a string `code` (`ENOENT`, `EACCES`, `EISDIR`) **and** a string `syscall` (`open`, `mkdir`). |

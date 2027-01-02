@@ -1,0 +1,115 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/reference/new -->
+
+# `sigil new`
+
+Create a new app
+
+`sigil new` writes a complete TypeScript or JavaScript app: a command you can run, a test, a linter setup, a release workflow, and an `AGENTS.md` that points coding agents at the docs for the version you installed. It then runs `git init` and installs the dependencies.
+
+At a terminal it asks about anything a flag did not answer. With `--yes` it takes the defaults and asks nothing, which is how a script or an agent runs it.
+
+Inside a pnpm, npm, vlt, Bun or Yarn workspace, the app is made as a package of that workspace. It uses the workspace's package manager, adds itself to the workspace file if the globs do not cover it, and leaves out what the root already has. Pass `--no-workspace` for a project that stands alone.
+
+## Examples
+
+Start an app; it asks about what no flag answers
+
+```sh cwd=""
+sigil new my-cli
+```
+
+Take every default, for a script or an agent
+
+```console cwd=~
+$ sigil new my-cli --yes
+Installing with pnpm...
+
+Created my-cli in /home/you/my-cli.
+
+  cd my-cli
+  pnpm run dev --help
+```
+
+Add a CLI to a monorepo, as a package of the workspace
+
+```console cwd=~/acme
+$ sigil new @acme/cli --dir apps/cli --bin acme --yes
+Installing with pnpm...
+
+Created @acme/cli in /home/you/acme/apps/cli.
+It is a member of the workspace already: "apps/*" in pnpm-workspace.yaml covers it.
+
+  cd apps/cli
+  pnpm run dev --help
+```
+
+Include a full-screen app, launched from a command
+
+```console cwd=~
+$ sigil new my-cli --tui-command dashboard --yes
+Installing with pnpm...
+
+Created my-cli in /home/you/my-cli.
+
+  cd my-cli
+  pnpm run dev dashboard
+  pnpm run dev --help
+
+The app is in JSX, so `dev` builds it before it runs. The Sigil UI template is the build-free alternative: `sigil new <name> --pm pnpm --linter oxlint --lang ts --layout multi --tui-command dashboard --syntax ui`
+```
+
+Write one command, with no subcommands, in JavaScript
+
+```console cwd=~
+$ sigil new my-cli --layout single --lang js --yes
+Installing with pnpm...
+
+Created my-cli in /home/you/my-cli.
+
+  cd my-cli
+  pnpm run dev --help
+```
+
+Make a standalone project inside a monorepo
+
+```console cwd=~/acme
+$ sigil new my-cli --no-workspace --yes
+Installing with pnpm...
+
+Created my-cli in /home/you/acme/my-cli.
+
+  cd my-cli
+  pnpm run dev --help
+```
+
+## Usage
+
+```
+sigil new [options] [project-name]
+```
+
+## Arguments
+
+| Argument | Type | Description |
+| --- | --- | --- |
+| `[project-name]` | `string` | The package name, which may be scoped; the directory and executable are named after it |
+
+## Options
+
+| Option | Type | Description |
+| --- | --- | --- |
+| `--bin [name]` | `string` | What the executable is called, defaulting to the name without its scope |
+| `--cwd [dir]` | `string` | The directory to create it in, defaulting to the working directory |
+| `--dir [path]` | `string` | Exactly the directory to create it in |
+| `--lang [js\|ts]` | `string` | Which language the app is written in |
+| `--linter [oxlint\|eslint\|biome\|none]` | `string` | Which linter to set up |
+| `--no-git` | `bool` | Do not run git init |
+| `--pm [pnpm\|vlt\|npm\|bun\|yarn]` | `string` | Which package manager to set the app up with |
+| `--no-install` | `bool` | Do not install dependencies |
+| `--layout [single\|multi]` | `string` | One command (single) or a commands directory (multi) |
+| `--no-workspace` | `bool` | Make a standalone project, even inside a monorepo |
+| `--syntax [jsx\|ui]` | `string` | Which template syntax the full-screen app is written in: jsx, or ui for the Sigil UI template |
+| `--no-tui` | `bool` | Do not include a full-screen app, and do not ask |
+| `--tui` | `bool` | Include a full-screen app, launched from the app itself |
+| `--tui-command [name]` | `string` | Include a full-screen app, launched from a command of this name |
+| `-y, --yes` | `bool` | Take the defaults for anything not passed. The name has none, so it is still required |

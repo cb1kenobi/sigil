@@ -1,0 +1,1 @@
+import{t}from"./rolldown-runtime-fdcf77fe.mjs";var e=/* @__PURE__ */ t({hosted:()=>r,isHosted:()=>i});const n=Symbol.for(`@ttylabs/sigil.hosted`);function r(t){return{...t,[n]:!0}}function i(t){return t[n]===!0}export{e as n,i as r,r as t};

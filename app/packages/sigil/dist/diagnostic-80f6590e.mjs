@@ -1,0 +1,3 @@
+let e;function t(t){e=t}function n(t,n,r,i){let a;try{a=e?.()}catch{}let o=new t(`[${n}] ${r}
+${a===void 0?``:`${a}
+`}See node_modules/@ttylabs/sigil/docs/errors.md#${n.toLowerCase()}`,i);return Object.assign(o,{code:n})}function r(e){let t=i.exec(e);return t?{code:t[1],guide:t[4],owner:t[3],sentence:t[2]}:void 0}const i=/^\[(SIGIL_[A-Z]+(?:_[A-Z]+)*)\] (.*?)(?:\n(in (?:\.\.\. > )?(?:<[^\n]*>(?: > effect)?|effect)))?\nSee ([\w@./-]+#[\w-]+)$/su;export{t as n,r,n as t};

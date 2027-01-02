@@ -1,0 +1,61 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/modules -->
+
+# Modules
+
+The parts of @ttylabs/sigil that are not components, one page each: import them by subpath, and use only what an app needs.
+
+## Terminal text
+
+Styling, wrapping and measuring what is printed.
+
+- [`@ttylabs/sigil/ansi`](https://sigil.ttylabs.dev/docs/modules/ansi.md): Chainable ANSI styling, stripping, and color and hyperlink support detection, with no dependency.
+- [`@ttylabs/sigil/wrap`](https://sigil.ttylabs.dev/docs/modules/wrap.md): Wrap, indent and truncate text that holds ANSI styles, keeping the styles right across the break.
+- [`@ttylabs/sigil/width`](https://sigil.ttylabs.dev/docs/modules/width.md): How many columns a string takes on a terminal: grapheme clusters and East Asian Width.
+
+## Drawing
+
+Elements, styles, layout and the canvas a full-screen app is painted on.
+
+- [`@ttylabs/sigil/element`](https://sigil.ttylabs.dev/docs/modules/element.md): The element tree a full-screen app and every component are built from: box, text and raw.
+- [`@ttylabs/sigil/template`](https://sigil.ttylabs.dev/docs/modules/template.md): The ui tag, which needs no build step, and the JSX runtimes: two syntaxes for one element tree.
+- [`@ttylabs/sigil/style`](https://sigil.ttylabs.dev/docs/modules/style.md): Style properties, selectors, the cascade, transitions and animations, and color degradation.
+- [`@ttylabs/sigil/theme`](https://sigil.ttylabs.dev/docs/modules/theme.md): The framework stylesheet, what a theme is, and the themes sigil ships.
+- [`@ttylabs/sigil/layout`](https://sigil.ttylabs.dev/docs/modules/layout.md): A flexbox subset over whole terminal cells, runnable with no terminal at all.
+- [`@ttylabs/sigil/canvas`](https://sigil.ttylabs.dev/docs/modules/canvas.md): A cell buffer and the diff that paints it: Pixels, Dots, styles and selection.
+- [`@ttylabs/sigil/signals`](https://sigil.ttylabs.dev/docs/modules/signals.md): The reactive core, shaped like the TC39 Signals proposal: state, computed, watcher and effect.
+- [`@ttylabs/sigil/png`](https://sigil.ttylabs.dev/docs/modules/png.md): Decode and encode PNG files with nothing beyond node:zlib.
+
+## Running an app
+
+The full-screen runner, the renderer under it, the terminal and its input.
+
+- [`@ttylabs/sigil/app`](https://sigil.ttylabs.dev/docs/modules/app.md): runApp(): from a component to a running full-screen program, put back on the way out.
+- [`@ttylabs/sigil/renderer`](https://sigil.ttylabs.dev/docs/modules/renderer.md): Components, effects and the frame loop: where signals, elements, style, layout and the canvas become one thing.
+- [`@ttylabs/sigil/terminal`](https://sigil.ttylabs.dev/docs/modules/terminal.md): The terminal's global state: its streams and size, the cursor, raw mode and a live region.
+- [`@ttylabs/sigil/input`](https://sigil.ttylabs.dev/docs/modules/input.md): One owner of stdin: key decoding, focus, the mouse, selection and the clipboard.
+- [`@ttylabs/sigil/form`](https://sigil.ttylabs.dev/docs/modules/form.md): A form's state with no elements in it: the values being edited, what was saved, each field's error, and whether it has been shown.
+- [`@ttylabs/sigil/vt`](https://sigil.ttylabs.dev/docs/modules/vt.md): A terminal emulator: run a program, keep its screen as a grid of cells, and send it keys, pastes and the mouse.
+
+## Command lines
+
+What a parsed command line, its help, its errors and its output are made of.
+
+- [`@ttylabs/sigil/help`](https://sigil.ttylabs.dev/docs/modules/help.md): The generated help screen: render it for a command chain, and hook into it.
+- [`@ttylabs/sigil/output`](https://sigil.ttylabs.dev/docs/modules/output.md): Write to standard output without being killed by the reader leaving, and know that it landed.
+- [`@ttylabs/sigil/error-handler`](https://sigil.ttylabs.dev/docs/modules/error-handler.md): Escape a value a message quotes, and tell a Node system error from a crash. The error classes and handler are on the root.
+- [`@ttylabs/sigil/extensions`](https://sigil.ttylabs.dev/docs/modules/extensions.md): Mount another program as a command: a sigil app in process, a script or a binary as a child that owns the terminal.
+- [`@ttylabs/sigil/reference`](https://sigil.ttylabs.dev/docs/modules/reference.md): An app's command surface as data (every command, option and argument), and as a JSON Schema for each command's input.
+- [`@ttylabs/sigil/coerce`](https://sigil.ttylabs.dev/docs/modules/coerce.md): The parser's coercion on its own: a string into a value of a declared data type.
+- [`@ttylabs/sigil/suggest`](https://sigil.ttylabs.dev/docs/modules/suggest.md): The parser's "did you mean" rule: the nearest candidate to what was typed.
+- [`@ttylabs/sigil/i18n`](https://sigil.ttylabs.dev/docs/modules/i18n.md): Translation: the __ tag, plurals, the locale chain and catalogs, with the English as the key.
+- [`@ttylabs/sigil/testing`](https://sigil.ttylabs.dev/docs/modules/testing.md): Run a command or a full-screen app in a test: a faked terminal, keys and screen assertions.
+
+## System
+
+Config files, base directories, executables, the trash and update checks.
+
+- [`@ttylabs/sigil/config`](https://sigil.ttylabs.dev/docs/modules/config.md): Layered config files: one merged, typed view over defaults, files and the environment, written back safely.
+- [`@ttylabs/sigil/paths`](https://sigil.ttylabs.dev/docs/modules/paths.md): XDG base directories on every platform, with ~ expanded.
+- [`@ttylabs/sigil/which`](https://sigil.ttylabs.dev/docs/modules/which.md): Resolve an executable name against PATH, the way the which command does.
+- [`@ttylabs/sigil/trash`](https://sigil.ttylabs.dev/docs/modules/trash.md): Move a file or directory to the trash on any platform, where the user can take it back, and list or restore what is there.
+- [`@ttylabs/sigil/updates`](https://sigil.ttylabs.dev/docs/modules/updates.md): Check npm, GitHub or a URL for a newer version in a spawned worker that never blocks the CLI.

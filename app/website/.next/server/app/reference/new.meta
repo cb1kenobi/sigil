@@ -1,0 +1,45 @@
+{
+  "headers": {
+    "x-nextjs-stale-time": "300",
+    "x-nextjs-prerender": "1",
+    "x-next-cache-tags": "_N_T_/layout,_N_T_/(sidebar)/layout,_N_T_/(sidebar)/reference/layout,_N_T_/(sidebar)/reference/[slug]/layout,_N_T_/(sidebar)/reference/[slug]/page,_N_T_/reference/new"
+  },
+  "segmentPaths": [
+    "/_tree",
+    "/_index",
+    "/!KHNpZGViYXIp",
+    "/!KHNpZGViYXIp/reference/$d$slug/__PAGE__"
+  ],
+  "prefetchHints": {
+    "hints": 0,
+    "slots": {
+      "children": {
+        "hints": 0,
+        "slots": {
+          "children": {
+            "hints": 64,
+            "slots": {
+              "children": {
+                "hints": 96,
+                "slots": {
+                  "children": {
+                    "hints": 160,
+                    "slots": null
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "routeCache": {
+    "key": "/route-cache/APP_PAGE/bc0ed46f89c49c2c7ca35c460e019d7149c7797c0cdf951e2745742a4dbb484f/$/reference/new",
+    "owner": {
+      "kind": "APP_PAGE",
+      "sourceRoute": "/(sidebar)/reference/[slug]/page"
+    },
+    "isFallback": false
+  }
+}

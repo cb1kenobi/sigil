@@ -1,0 +1,312 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/modules/signals -->
+
+# @ttylabs/sigil/signals
+
+The reactive core, shaped like the TC39 Signals proposal: state, computed, watcher and effect.
+
+The reactive core, shaped like the [TC39 Signals proposal][signals] (stage 1)
+rather than invented here — so `Signal.State` and `Signal.Computed` can be
+swapped for the native ones when they land, and anyone who has used signals
+anywhere already knows them. `effect()`, `flush()`, and the scheduler are sigil's
+own: the proposal deliberately leaves scheduling out.
+
+**Two families, and the difference is who ends them.** Inside a component, use the
+ones from `sigil/renderer`; outside one, the ones from here.
+
+| Call                                 | From                      | Lifetime                                                                                   |
+| ------------------------------------ | ------------------------- | ------------------------------------------------------------------------------------------ |
+| `createEffect()`, `createResource()` | `@ttylabs/sigil/renderer` | Owned by the component that created it, and disposed when that component goes              |
+| `effect()`, `resource()`             | `@ttylabs/sigil/signals`  | No owner: it lives until you call the disposer it returned, or a resource's dispose method |
+
+A bare `effect()` or `resource()` called while a component body runs throws
+[`SIGIL_BARE_EFFECT_IN_COMPONENT`](https://sigil.ttylabs.dev/docs/errors.md#sigil_bare_effect_in_component),
+because nothing would end it when the component goes: use `createEffect()` or
+`createResource()`, which do that for you. Where one should outlive the component,
+wrap it in `unowned()` and keep the disposer it returns: it is yours to call.
+
+```js
+import { Signal, effect } from '@ttylabs/sigil/signals';
+
+const count = new Signal.State(0);
+const doubled = new Signal.Computed(() => count.get() * 2);
+
+const stop = effect(() => console.log(doubled.get())); // logs 0 now
+count.set(21); // logs 42 on the next microtask
+stop();
+```
+
+[signals]: https://github.com/tc39/proposal-signals
+
+A `State` is a cell you write. A `Computed` derives from whatever it reads, and
+is **lazy** — it does not run until something reads it, and a computed nobody
+reads never runs however often its inputs change. Dependencies are recorded on
+every run, so a branch that stops reading a signal stops depending on it.
+
+An `effect()` runs immediately and again whenever something it read changed. It
+**may write signals** — reacting to a change by setting something else is most
+of what an effect is for — and a flush keeps draining until nothing is left
+dirty, so an effect that another effect's write dirtied still settles in the same
+pass.
+
+It may return a cleanup, which runs before each re-run and once more on dispose:
+
+```js
+const stop = effect(() => {
+  const off = terminal.onResize(redraw);
+  return off;
+});
+```
+
+Writes are coalesced: a burst settles into one run, on a microtask by default.
+`setScheduler()` replaces that — the renderer hands it the frame loop, because a
+terminal cannot absorb a repaint per microtask.
+
+```js
+import { setScheduler, flush } from '@ttylabs/sigil/signals';
+
+const previous = setScheduler((run) => setTimeout(run, 16));
+flush(); // or drive it by hand
+setScheduler(previous);
+```
+
+Coalescing is about how many times an effect runs, not whether it runs: a signal
+written to `1` and back to `0` before the flush re-runs its effects once, with
+the value it settled on.
+
+An effect created inside another effect's body belongs to it, and is disposed
+when the parent re-runs or is disposed. That is what keeps a component from
+leaking an effect per render.
+
+An error thrown by an effect goes to `setErrorHandler()` rather than out of the
+flush. Under the default scheduler a rethrow would land in a microtask nobody
+catches, which kills the process with a raw stack and skips every bit of error
+handling the framework has. The default handler writes the message and sets the
+exit code -- or, in a built app inside `main()`, the one generic line a crash is
+printed as there, with the whole error in `DEBUG=sigil:error`; the renderer
+replaces it with the real one. A handler that throws is
+skipped, and the default report writes both its throw and the error it was given.
+
+`setErrorHandler()` returns the handler that was in place, so an app can wrap it, and the
+default one it returns prints what the `main()` call the error came from says, whenever
+it is called: from inside the wrapper, or later from a timer, a promise or an event
+listener. It is the error that carries the call, so hand it on as it was given. A new
+error made from it is answered for by the delivery it is handed on inside; handed on
+later, it is answered for by whichever call is running then, which from a listener is none.
+
+**Throw `Error` objects from an effect.** The call is remembered against the error object,
+and a thrown string or number is not an object and has no identity to remember it by. One
+handed on later is answered for by whichever call is running then, so from a listener in a
+built app its whole message is printed where an `Error` would have printed the one generic
+line. Handed on inside the handler call, it is still covered. This is
+deliberate and the handler stays `(error: unknown) => void`: the alternative was a second
+argument carrying the call, which every wrapper written as `previous(error)` would have
+needed to pass on, and would have published the type of a call's setting for a hand-off
+nobody should write by hand.
+
+The first run is the one exception to that: it happens where `effect()` is called,
+so a throw in it reaches the caller rather than the handler. The effect is kept —
+watched, and run again when a signal it read before throwing changes — when
+something else will dispose it: the effect whose body it was created in, or a
+caller that took the disposer through the `adopt` option. A bare top-level
+`effect()` has neither, so it is torn down and the throw is the caller's to
+handle.
+
+`effect(fn, { adopt })` calls `adopt(dispose)` with the disposer **before** the
+first run, which is the only way to hold it through a first run that throws,
+since a throw returns nothing. Most apps never need it: the renderer's
+`createEffect()` and `onMount()` use it to hand the disposer to the component's
+owner, which disposes it when the component goes. Reach for it only when you
+have your own owner, and dispose what you adopt — an adopter that never does
+leaks the effect.
+
+## `resource()`
+
+A value that loads. `resource(key, load)` calls `load(key, signal)` whenever
+`key()` changes, and reads answer the last value a load produced while the next
+one runs, so a preview pane does not blank between two files:
+
+```js
+import { resource, State } from '@ttylabs/sigil/signals';
+import { readFile } from 'node:fs/promises';
+
+const path = new State('a.txt');
+const text = resource(
+  () => path.get(),
+  (path, signal) => readFile(path, { encoding: 'utf8', signal })
+);
+
+text.get(); // undefined, then the file, then the next one when `path` changes
+text.pending(); // true while a read is in flight
+text.error(); // what the last load threw, without the rethrow `get()` does
+text.latest(); // the last value a load produced, even while an error is held
+text.dispose();
+```
+
+`signal` fires when a newer load starts or the resource is disposed, which
+`fs`, `fetch` and `child_process` all take. What a superseded load answers is
+dropped whether it resolved, rejected, or ignored the signal, so no counter and
+no "am I still mounted" check is needed after an `await`. `get()` throws what the
+last load threw, as a `Computed` does, and goes on throwing until a later load
+succeeds and replaces it. `error()` is the way to read a failure without the
+throw; it notifies by `Object.is`, so two failures with one primitive reason do
+not notify twice. `latest()` is the matching read for the value: it never throws, so a
+view can go on showing the last good answer with the error beside it, and it
+tracks like `get()`. Pass `{ initial }` for something other than `undefined` before
+the first answer. `pending()` turns true when the effect starts the load, which
+under the renderer is the frame after the key changed; an answer for the old key
+that lands before then is dropped all the same.
+
+A key that recomputes to the same value starts nothing, and there is no
+`refetch()`. To load the same thing again -- a "refresh" key, or a file that
+changed on disk under the same path -- put a counter in the key and bump it:
+
+```js
+const reload = new State(0);
+const text = resource(
+  () => ({ path: path.get(), reload: reload.get() }),
+  ({ path }, signal) => readFile(path, { encoding: 'utf8', signal })
+);
+
+reload.set(reload.get() + 1); // aborts the load in flight and reads the file again
+```
+
+Tracking is the key's: only what `key()` reads starts a load, which is why there
+are two functions rather than one `async` body, where everything after the first
+`await` goes untracked. Under a component use `createResource()` from
+`@ttylabs/sigil/renderer`, which runs the load in the app's scope and aborts it
+when the component goes.
+
+`unowned(fn)` runs `fn` with no owner. An effect created inside a running effect's
+body is normally its child and is disposed when that body runs again; one created
+inside `unowned()` is not, so **what is created in there is yours to dispose** and
+nothing else will do it. It is for a lifetime something else already owns, the way the
+renderer's keyed list owns the rows it moved rather than rebuilt. Inside a component,
+reach for `runWithOwner()` from `@ttylabs/sigil/renderer` instead: it does this and
+hands the result to an owner, so the effect still dies with something.
+
+`sinkCount(signal)` is how many nodes still hold a reference to a `State` or a
+`Computed`, whether or not any of them is live. `hasSinks()` is the proposal's
+question and is about liveness; this one is for a leak test, because a source holds
+its sinks strongly and an edge that outlives its owner is a leak even when nothing
+is listening through it. `introspectSinks()` lists the live ones.
+
+`createEffects()` gives an independent scope — its own watcher, scheduler, queue,
+and error handler — for when one global is not enough: two canvases with
+different frame loops, or a test that wants isolation.
+
+## `Signal.subtle`
+
+The sharp edges, under the name the proposal gives them. Reaching for one is a
+signal in itself — ordinary code wants `State`, `Computed`, and `effect()`.
+
+| Export                                  | What it is                                                                 |
+| --------------------------------------- | -------------------------------------------------------------------------- |
+| `Watcher`                               | Notified that a watched signal may have changed. Never what to do about it |
+| `untrack(fn)`                           | Runs `fn` without recording what it reads                                  |
+| `currentComputed()`                     | The `Computed` being evaluated, if any                                     |
+| `watched` / `unwatched`                 | Option keys, called when a signal becomes live and stops being             |
+| `introspectSources` / `introspectSinks` | What a node reads, and what reads it                                       |
+| `hasSources` / `hasSinks`               | The same questions, answered cheaply                                       |
+
+`watched` and `unwatched` are about being **observed**, not about being read: a
+signal read only by a computed that nothing watches is not live, and its
+`watched` never fires. That is what makes them the right place to subscribe to
+something external — a `SIGWINCH` handler, a file watcher — since the
+subscription then lasts exactly as long as something is actually rendering.
+
+A `Watcher` fires at most once until `watch()` is called again, which is what
+turns a burst of writes into one notification. The holder schedules, drains with
+`getPending()`, and re-arms — which is all `effect()` is.
+
+```js
+const w = new Signal.subtle.Watcher(() => queueMicrotask(run));
+w.watch(someComputed);
+
+function run() {
+  for (const pending of w.getPending()) pending.get();
+  w.watch(); // re-arm
+}
+```
+
+## What it refuses
+
+A `Computed` may not write a signal, may not read itself, and a `Watcher`'s
+notify callback may not touch the graph at all. Each throws rather than being
+merely discouraged: all three make the result depend on evaluation order, and
+laziness is exactly what makes evaluation order unpredictable.
+
+An **effect** is exempt from the first of those. A derivation has an answer and a
+write would make that answer depend on who read it first; an effect has no
+answer. `untrack()` is not the escape hatch here — it hides a read, not a write.
+
+An effect may not be `async`. Tracking stops at the first `await`, so nothing
+read after it would be a dependency, and the returned promise would be stored as
+the cleanup and called on the next run. It throws rather than failing a run
+later.
+
+An error thrown by a `Computed` is cached the way a value is, rethrown on every
+read until something it depends on changes.
+
+## The types
+
+- `SignalNamespace` is the type of `Signal`: `State`, `Computed` and `subtle`. `SignalSubtle` is the
+  type of `Signal.subtle`, the table above: `Watcher`, `untrack`, `currentComputed`, `watched`,
+  `unwatched`, `hasSources`, `hasSinks` and the two introspection functions.
+- `SignalOptions<T>` is the second argument of `new State(value, options)` and of
+  `new Computed(fn, options)`: `equals(a, b)`, which decides whether a write is a change, and the
+  `watched` and `unwatched` keys, called when the signal gains its first watcher and loses its last.
+- `Scheduler` is `(flush) => void`, what `setScheduler()` takes: it asks for the queued work to be
+  run later, and it is called only when the queue goes from empty to not empty, so a burst of
+  writes asks once. `Flush` is the `() => void` it is handed, which runs the queue. A scheduler
+  may call it synchronously.
+- `EffectErrorHandler` is `(error) => void`, what `setErrorHandler()` takes and returns: where an
+  error an effect threw goes.
+- `EffectOptions` is the second argument of `effect()`: `adopt(dispose)`, which hands the disposer to
+  its caller before the first run. An effect whose first run throws is torn down, because nothing
+  could dispose it; one whose caller took the disposer here stays live instead.
+- `Effects` is what `createEffects()` returns, an independent scope: `effect()`, `flush()`,
+  `setScheduler()` and `setErrorHandler()`, each acting on that scope's own queue.
+- `Resource<V>` is what `resource()` returns: `get()`, `latest()`, `pending()`, `error()` and
+  `dispose()`, every one a closure, so `res.get` can be passed on bare. `ResourceOptions<K, V>`
+  is its third argument: `initial`, the value to hold before the first load settles; `equals`,
+  how two keys compare; and `effect`, a `MakeEffect`, the function the loads run from. Both
+  `effect()` and `createEffect()` from [`sigil/renderer`](https://sigil.ttylabs.dev/docs/modules/renderer.md) fit it, which is how
+  `createResource()` runs a load in the app's scope.
+
+## Exports
+
+31 exports from `@ttylabs/sigil/signals`, types included.
+
+| Export | What it is |
+| --- | --- |
+| `Computed` | A lazy, cached, automatically tracked derivation. |
+| `EffectErrorHandler` | Reports an error an effect threw. |
+| `EffectOptions` | What a caller may say about an effect it is creating. |
+| `Effects` | An independent set of effects: its own watcher, its own scheduler, its own queue. |
+| `Flush` | Runs the queued work. |
+| `MakeEffect` | Makes the effect a resource runs its loads from. |
+| `Resource` | What a resource answers. |
+| `ResourceOptions` | What `resource()` takes: the effect its loads run from, how two keys compare, and the value to hold before the first load settles. |
+| `Scheduler` | Asks for `flush` to be called later. |
+| `Signal` | The namespace object, so that code reads the way the proposal's examples do and so that switching to the native `Signal` is an import change. |
+| `SignalNamespace` | The shape of the `Signal` namespace, which holds `State`, `Computed` and the `subtle` functions. |
+| `SignalOptions` | What a signal is made with: how two values compare, and what to run when it gains its first watcher or loses its last. |
+| `SignalSubtle` | The parts of the API the proposal marks as sharp: introspection, the manual watcher, and the escape hatch out of tracking. |
+| `State` | A writable cell. |
+| `Watcher` | Watches signals and says when one of them may have changed. |
+| `createEffects` | Builds an independent set of effects. |
+| `currentComputed` | The `Computed` currently evaluating, if any. |
+| `effect` | Runs a function now and again whenever a signal it read changes, and returns a function that stops it. |
+| `flush` | Runs every effect that has gone stale, now. |
+| `hasSinks` | Whether anything is listening to this signal. |
+| `hasSources` | Whether this computed or watcher currently reads anything. |
+| `introspectSinks` | What currently reads a signal. |
+| `introspectSources` | What a computed or watcher currently reads. |
+| `resource` | A value loaded from a key, held across loads. |
+| `setErrorHandler` | Replaces where an error thrown by an effect goes. |
+| `setScheduler` | Replaces the scheduler that decides when pending effects run. |
+| `sinkCount` | How many edges point at this signal, live or not. |
+| `unowned` | Runs `fn` without whatever it creates belonging to the effect that is running. |
+| `untrack` | Runs a function without recording anything it reads. |
+| `unwatched` | Option key for the callback fired when a signal loses its last watcher. |
+| `watched` | Option key for the callback fired when a signal gains its first watcher. |

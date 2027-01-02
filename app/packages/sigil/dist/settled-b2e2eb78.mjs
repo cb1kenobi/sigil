@@ -1,0 +1,1 @@
+const e=`__SIGIL_FEATURES__`;function t(){let e=/* @__PURE__ */ new Map;if(typeof __SIGIL_FEATURES__!=`string`)return e;try{let t=JSON.parse(__SIGIL_FEATURES__);if(typeof t==`object`&&t)for(let[n,r]of Object.entries(t))n!==``&&typeof r==`boolean`&&e.set(n,r)}catch{}return e}export{t as n,e as t};

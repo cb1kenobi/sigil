@@ -1,0 +1,45 @@
+{
+  "headers": {
+    "x-nextjs-stale-time": "300",
+    "x-nextjs-prerender": "1",
+    "x-next-cache-tags": "_N_T_/layout,_N_T_/(sidebar)/layout,_N_T_/(sidebar)/docs/layout,_N_T_/(sidebar)/docs/about/layout,_N_T_/(sidebar)/docs/about/page,_N_T_/docs/about"
+  },
+  "segmentPaths": [
+    "/_tree",
+    "/_index",
+    "/!KHNpZGViYXIp",
+    "/!KHNpZGViYXIp/docs/about/__PAGE__"
+  ],
+  "prefetchHints": {
+    "hints": 0,
+    "slots": {
+      "children": {
+        "hints": 0,
+        "slots": {
+          "children": {
+            "hints": 64,
+            "slots": {
+              "children": {
+                "hints": 96,
+                "slots": {
+                  "children": {
+                    "hints": 160,
+                    "slots": null
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "routeCache": {
+    "key": "/route-cache/APP_PAGE/0eebc9a296dc474bce4fef32abab17e4c00263a4882cca3928d5ed6d4c47ed79/$/docs/about",
+    "owner": {
+      "kind": "APP_PAGE",
+      "sourceRoute": "/(sidebar)/docs/about/page"
+    },
+    "isFallback": false
+  }
+}

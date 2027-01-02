@@ -1,0 +1,104 @@
+{
+  "api": {
+    "interface": "DiffOptions",
+    "options": [
+      {
+        "description": "Lines of context kept around a change when the input is two texts. A patch brings the context it was written with. Defaults to 3.",
+        "default": "3",
+        "name": "context",
+        "optional": true,
+        "type": "number"
+      },
+      {
+        "description": "The environment to read the terminal from. Defaults to `process.env`.",
+        "default": "`process.env`",
+        "name": "env",
+        "optional": true,
+        "type": "Record<string, string | undefined>"
+      },
+      {
+        "description": "Says which stretches of a text are which tokens, for syntax highlighting -- the same hook, with the same spans, as `multiline()`'s.",
+        "name": "highlight",
+        "optional": true,
+        "type": "Highlighter"
+      },
+      {
+        "description": "Whether the changed stretch of a line that was edited is set apart from the rest of it. Defaults to true.",
+        "default": "true",
+        "name": "intraline",
+        "optional": true,
+        "type": "boolean"
+      },
+      {
+        "description": "The language the texts are in, handed to `highlight` as its second argument. Defaults to the extension of each file's name, where the input names one: `ts` for `src/diff.ts`.",
+        "default": "the extension of each file's name",
+        "name": "lang",
+        "optional": true,
+        "type": "string"
+      },
+      {
+        "description": "Which arrangement to draw. Defaults to `unified`.",
+        "default": "`unified`",
+        "name": "layout",
+        "optional": true,
+        "type": "DiffLayout"
+      },
+      {
+        "description": "Whether each line is numbered. Defaults to true.",
+        "default": "true",
+        "name": "lineNumbers",
+        "optional": true,
+        "type": "boolean"
+      },
+      {
+        "description": "With `wrap: 'none'`, how many columns of every line's text are left out before the first one drawn: how far the diff is scrolled sideways. The gutter and the marker are not scrolled. Defaults to 0; a negative or fractional value is brought to the whole number at or above zero below it.",
+        "default": "0",
+        "name": "offset",
+        "optional": true,
+        "type": "number"
+      },
+      {
+        "description": "The platform to detect for. Defaults to `process.platform`.",
+        "default": "`process.platform`",
+        "name": "platform",
+        "optional": true,
+        "type": "string"
+      },
+      {
+        "description": "How many columns the diff spans. Defaults to `terminalWidth()`.",
+        "default": "`terminalWidth()`",
+        "name": "width",
+        "optional": true,
+        "type": "number"
+      },
+      {
+        "description": "What a line too long for its room becomes. Defaults to `columns`.",
+        "default": "`columns`",
+        "name": "wrap",
+        "optional": true,
+        "type": "DiffWrap"
+      }
+    ],
+    "shared": [
+      "ansi",
+      "colorLevel",
+      "colorScheme",
+      "reducedMotion",
+      "sheets",
+      "theme"
+    ],
+    "signature": "function diff(input: DiffInput, opts?: DiffOptions): string"
+  },
+  "registryDescription": "A diff view: unified or side by side, over two texts or a unified patch, with the edited words set apart",
+  "source": "packages/sigil/src/components/diff.ts",
+  "views": {
+    "narrow": {
+      "columns": 40,
+      "output": "\u001b[34m@@ -1,2 +1,2 @@\u001b[0m\n\u001b[2m1   \u001b[0m\u001b[31m-const retries = \u001b[0m\u001b[31;1m3\u001b[0m\u001b[31m;\u001b[0m\n  \u001b[2m1 \u001b[0m\u001b[32m+const retries = \u001b[0m\u001b[32;1m5\u001b[0m\u001b[32m;\u001b[0m\n\u001b[2m2 2  run(env);\u001b[0m"
+    },
+    "rendered": {
+      "columns": 80,
+      "output": "\u001b[34m@@ -1,2 +1,2 @@\u001b[0m\n\u001b[2m1   \u001b[0m\u001b[31m-const retries = \u001b[0m\u001b[31;1m3\u001b[0m\u001b[31m;\u001b[0m\n  \u001b[2m1 \u001b[0m\u001b[32m+const retries = \u001b[0m\u001b[32;1m5\u001b[0m\u001b[32m;\u001b[0m\n\u001b[2m2 2  run(env);\u001b[0m"
+    }
+  }
+}

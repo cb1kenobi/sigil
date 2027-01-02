@@ -1,0 +1,141 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/modules/reference -->
+
+# @ttylabs/sigil/reference
+
+An app's command surface as data (every command, option and argument), and as a JSON Schema for each command's input.
+
+```js
+import { commandSurface } from '@ttylabs/sigil/reference';
+
+const surface = await commandSurface(schema);
+
+surface.program; // 'mycli'
+surface.commands; // the root first, then depth-first in name order
+surface.commands[1]; // { path: ['build'], tokens: ['build', 'b'], listed: ['build', 'b'], … }
+```
+
+Your app's whole command surface as plain data: every argv path, every token
+that reaches it, and what each one accepts. `listed` is the part of `tokens`
+help prints, so it leaves out a name from the `alias` property; the markdown
+reference prints `listed` and the snapshot records `tokens`. It is what
+[`sigil reference`](https://github.com/ttylabs/sigil/tree/main/packages/cli#the-command-reference-and-the-surface-snapshot)
+prints as markdown for a reader and as a sorted JSON snapshot for a diff, and it
+is a third reader of the registries beside `commandCatalog()` and the completion
+spec — all three answer different questions, and `should reach every command the
+completion spec reaches` is the differential that keeps them from drifting about
+the one they agree on.
+
+It **imports every command module**, because an option and an argument live only
+inside the module that declares them -- except a mounted extension, which is left
+out and never imported unless you pass `{ extensions: true }`. That is the same cost
+generating a completion script pays, for the same reason, and it is why this is a
+subpath nothing in the runtime imports: an app pays for it only by asking.
+
+What it records is what the app declared. `help`, `completion`, `schema`,
+`--help` and `--version` are `parse()`'s own additions, so a surface built from a schema does
+not have them — which is what keeps an app's snapshot moving when the app moves
+rather than when the framework does.
+
+`commandSurface(schema, { gates })` says what to do with [features](https://github.com/ttylabs/sigil/blob/main/packages/sigil/README.md#features).
+`'defaults'`, the default, is the program as its features' declared defaults leave
+it: a command, option or argument whose feature is off is absent and no `feature`
+is named. `'all'` records every declaration with its `feature` set, which is what
+the snapshot uses. `'current'` is the program as the `main()` call it runs under
+resolved its features, which is what a tool server offers an agent. A command's
+`readOnly`, `destructive` and `idempotent` are copied onto its `SurfaceCommand`
+where they were declared as booleans.
+
+```js
+import { commandSurface, inputSchema, inputSchemas } from '@ttylabs/sigil/reference';
+
+const surface = await commandSurface(schema);
+const doc = inputSchemas(surface);
+
+doc.commands[0];
+// { path: ['build'], description: 'Build the app',
+//   inputSchema: { $schema: '…/2020-12/schema', type: 'object',
+//                  properties: { entry: { type: 'string' }, minify: { type: 'boolean', default: false } },
+//                  required: ['entry'], additionalProperties: false } }
+```
+
+`inputSchemas(surface)` is every runnable command's input as a JSON Schema
+object, which is what MCP, the Anthropic and OpenAI tool definitions and the
+frameworks over them describe a tool with. `inputSchema(surface, command)` is
+one command's, and `inputSchemasJson(surface)` is the document as text, with
+every character `escapeControls()` would escape written as a `\u` escape so it is
+safe to print. A property is named after the `argv` destination, so what a
+caller sends and what `run()` reads are one vocabulary, and a command's schema
+holds the options of every command above it, since those resolve too.
+Each schema's `$schema` is `JSON_SCHEMA_DIALECT`, the 2020-12 dialect's URI
+(`https://json-schema.org/draft/2020-12/schema`), exported so that a validator can be told
+which dialect to read the document as without a second copy of the string.
+
+It describes the **typed** form, which `checkValue()` judges: `int` is an
+`integer` within the safe range, `bool` and `yesno` are `boolean`, `date` is a
+string matching the parser's own pattern, `choices` is an `enum` of the values
+the parser compares against, and `multiple` is an `array`. It is **sound rather
+than complete** — whatever it accepts, the parser takes — and the gaps are
+deliberate: a string where a type has a typed form, a `date` whose day does not
+exist (`2024-02-30` has the right shape), undeclared options
+(`additionalProperties` is `false`), and hidden commands and options unless
+`{ hidden: true }` is passed. A command with a `default` subcommand has no entry
+at all, the root among them: naming it runs the subcommand, so the entry would
+describe a call that does something else. In a chain of defaults only the last
+link has one. `json` takes any value but a string, because a
+string sent to one is read as JSON text. The `--format` and `--json` a `format`
+declaration adds are left out, since they never reach `argv`.
+[`sigil reference --json-schema`](https://github.com/ttylabs/sigil/tree/main/packages/cli#the-command-reference-and-the-surface-snapshot)
+prints the document.
+
+**The types.** `commandSurface()` returns a `CommandSurface`, `{ program, commands }`, and each
+of `commands` is a `SurfaceCommand`: `path`, `tokens` and `listed`, `args` and `options` -- a
+`SurfaceArgument` and a `SurfaceOption` each, with `name`, `dest`, `type`, `required`,
+`multiple`, `env`, `choices` and `choiceValues`, and for an option its `short` and `long`
+spellings, `negate`, `takesValue` and `group` -- and `examples`, a list of `SurfaceExample`,
+`{ label?, text }`, besides `default`, `hidden`, `runnable`, `passthrough` and the hints a
+command declared. `inputSchemas()` returns an `InputSchemaDocument`, `{ program, commands }`,
+of `CommandInputSchema`: `{ path, description?, annotations?, inputSchema }`, where
+`annotations` is MCP's `ToolAnnotations`, `{ destructiveHint?, idempotentHint?, readOnlyHint? }`,
+and `inputSchema` is a `JsonSchema`, the subset of JSON Schema that is written. What
+`inputSchema()` and `inputSchemas()` may be told is `InputSchemaOptions`: `{ hidden?, under? }`.
+
+`byCodeUnit(a, b)` is the order the surface is written in: two strings compared
+by UTF-16 code unit, so `B` comes before `a` and the result is the same on every
+machine. Sort anything you print beside the surface with it, rather than with
+`localeCompare`, which reads the process locale. A component copied by
+`sigil add` imports it, so it stays.
+
+`escapeRegExp(text)` is a string as a pattern that matches exactly it: every
+character the pattern grammar reads as syntax gets a backslash, so
+`new RegExp(escapeRegExp('a.b'))` matches `a.b` and not `axb`. It is the stand-in
+for `RegExp.escape()`, which the Node floor this package supports does not have,
+and it is what `sigil build` and the pager's literal search both escape with. The
+result is pattern source for `new RegExp()`, so a `/` is left alone -- it only
+delimits the literal syntax. It is safe only outside a character class:
+``new RegExp(`[${escapeRegExp('a-z')}]`)`` is still a range, and under the `v`
+flag a `--` or `&&` inside a class is an operator. A component copied by `sigil add` imports it, so it stays
+even once `RegExp.escape()` reaches the Node floor.
+
+## Exports
+
+17 exports from `@ttylabs/sigil/reference`, types included.
+
+| Export | What it is |
+| --- | --- |
+| `CommandInputSchema` | One runnable command and what it takes. |
+| `CommandSurface` | Everything a reference is printed from. |
+| `InputSchemaDocument` | Every command of an app that a path calls, and what each one takes. |
+| `InputSchemaOptions` | What `inputSchema()` and `inputSchemas()` may be told. |
+| `JsonSchema` | The subset of JSON Schema this writes. |
+| `SurfaceArgument` | One positional argument, in the place it is typed. |
+| `SurfaceCommand` | One command, as the program accepts it. |
+| `SurfaceExample` | One example, as the declaration wrote it. |
+| `SurfaceOption` | One option, as argv reaches it. |
+| `ToolAnnotations` | What a command declares about running it, in MCP's own words (SIG-718). |
+| `commandSurface` | Reads a whole command tree into the data a reference is printed from. |
+| `JSON_SCHEMA_DIALECT` | The dialect every schema here is written in. |
+| `inputSchema` | A command's input as a JSON Schema object. |
+| `inputSchemas` | Every command of an app that a path calls, and the input each one takes. |
+| `inputSchemasJson` | Every runnable command's input, as the text of a JSON document. |
+| `byCodeUnit` | Two strings in UTF-16 code-unit order, which is `Array.sort()`'s own default said out loud for a sort that has a key. |
+| `escapeRegExp` | A string as a regular expression that matches exactly it. |

@@ -1,0 +1,4 @@
+{
+  "code": 0,
+  "screen": "\n-- nobody said anything: resolveOutput() is reduce\nResolving\n✔ Resolved 12 packages\n\n-- reducedMotion: reduce: resolveOutput() is reduce\nCompiling\n✔ Compiled 2 files\nUploading 0%\nUploading 20%\nUploading 50%\nUploading 70%\nUploading 100%\n\n-- --quiet: resolveOutput() is quiet\n...and nothing in that block was drawn -- these lines are the answer, which surv\nives\n\n-- taken back: resolveOutput() is reduce\nCache\nℹ Nothing to do"
+}

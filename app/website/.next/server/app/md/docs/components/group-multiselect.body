@@ -1,0 +1,131 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/group-multiselect -->
+
+# groupMultiselect()
+
+A multiselect with its choices under named groups, where a group ticks its children.
+
+- Family: Prompts
+- Exports: `groupMultiselect`, from `@ttylabs/sigil/components/group-multiselect`
+- Accessible: asks on plain lines a screen reader reads, with `SIGIL_ACCESSIBLE=1`
+- Takes an `AbortSignal`
+- Copy it into your app with `sigil add group-multiselect`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/group-multiselect.ts
+
+## Example
+
+```js title="group-multiselect.mjs"
+import { groupMultiselect } from '@ttylabs/sigil/components/group-multiselect';
+
+const stack = await groupMultiselect({
+  message: 'Stack',
+  choices: {
+    Frontend: ['React', 'Vue', 'Svelte'],
+    Backend: ['Express', 'Fastify'],
+    Tooling: ['CI', { label: 'Linting', hint: 'oxlint' }],
+  },
+});
+
+console.log(`Using ${stack.join(', ')}`);
+```
+
+### Rendered
+
+The prompt as it draws in a terminal 80 columns wide.
+
+```console
+? Stack
+  ◐ Frontend
+    ◉ React
+    ◯ Vue
+    ◯ Svelte
+❯ ◉ Backend
+    ◉ Express
+    ◉ Fastify
+  ◯ Tooling
+    ◯ CI
+    ◯ Linting oxlint
+  space select · a all · i invert · enter confirm
+```
+
+### Accessible
+
+With accessible mode on (SIGIL_ACCESSIBLE=1), the same prompt asks on plain lines that a screen reader reads in order, and nothing on them is redrawn.
+
+```console
+Stack
+  Frontend (1-3)
+  1. React
+  2. Vue
+  3. Svelte
+  Backend (4-5)
+  4. Express
+  5. Fastify
+  Tooling (6-7)
+  6. CI
+  7. Linting (oxlint)
+Choose numbers from 1 to 7, separated by commas (default: none)
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+? Stack
+  ◐ Frontend
+    ◉ React
+    ◯ Vue
+    ◯ Svelte
+❯ ◉ Backend
+    ◉ Express
+    ◉ Fastify
+  ◯ Tooling
+    ◯ CI
+    ◯ Linting oxlint
+  space select · a all · enter confirm …
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function groupMultiselect<T = string>(opts: GroupMultiselectOptions<T>): Promise<T[]>
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `choices` | `Readonly<Record<string, readonly (Choice<T> \| string)[]>>` | required | What to offer, as group name to the choices under it. Groups are listed in the order the object holds them. A choice is what `multiselect()` takes: `disabled` and `selected` mean the same, and a `description` is shown while it is highlighted. A separator is not allowed -- the groups are the headings. |
+| `message` | `string` | required | What is being asked. |
+| `accessible` | `boolean` | none | Asks with plain lines in and lines out rather than a region that redraws, for a screen reader: the question is written once, what is typed is echoed where it is typed, and nothing already written is ever moved or erased. |
+| `back` | `boolean` | `false` | Whether Escape leaves the prompt to go back a step. Defaults to `false`, where Escape does nothing, as it always has. |
+| `loop` | `boolean` | `true` | Whether the cursor wraps from one end of the list to the other. Defaults to `true`; `false` stops it at the first and last row on offer. |
+| `max` | `number` | none | Refuse more than this many choices. Unlimited if omitted. Groups are not counted. |
+| `min` | `number` | 0 | Refuse fewer than this many. Defaults to 0, or 1 when `required`. |
+| `required` | `boolean` | `false` | Refuse an empty selection. Defaults to `false`. Same as `min: 1`. |
+| `router` | `InputRouter` | none | The input router to read keys through. One is built if not given. |
+| `selectableGroups` | `boolean` | `true` | Whether a group's heading can be ticked. Defaults to `true`. `false` makes a heading a heading: the cursor steps over it and only the choices under it can be ticked. |
+| `signal` | `AbortSignal` | none | Gives the prompt up when this aborts, the way Ctrl-C does. |
+| `stdin` | `InputStream` | the terminal's input | Where keys come from. Defaults to the terminal's input. |
+| `value` | `readonly T[]` | none | An answer to start from: exactly the choices on offer whose `value` is in it start ticked, and every `selected` is ignored -- what `multiselect()` does with one. A value no choice on offer holds is dropped. |
+
+It also takes the options every mounted component does: `ansi`, `backend`, `colorLevel`, `colorScheme`, `frameMs`, `onError`, `quiet`, `reducedMotion`, `sheets`, `terminal`, `theme`.
+
+## Keys
+
+| Keys | What they do |
+| --- | --- |
+| Space | Select |
+| A | All |
+| I | Invert |
+| Enter | Confirm |
+| ↑, ↓, Home, End | Move the cursor |
+| Ctrl C, Ctrl D | Cancel. The prompt rejects with a `PromptError`. |
+
+The hint line under the prompt is generated from these bindings, so it always lists what they do; the words above are its own. The rest were found by pressing each key on the running example.
+
+## Related
+
+- [selectKey()](https://sigil.ttylabs.dev/docs/components/select-key.md): A select-by-key prompt: press a choice's key, number the choices, or expand a compact line.
+- [selectRow()](https://sigil.ttylabs.dev/docs/components/select-row.md): A table prompt: a cursor over rows, a sticky heading, and a sort by column.
+- [sort()](https://sigil.ttylabs.dev/docs/components/sort.md): A sort prompt: pick a row up and move it to put a list in order.

@@ -1,0 +1,1 @@
+export{t as forcedAccessible,n as promptAsLines}from"../accessible-4cbc715e.mjs";

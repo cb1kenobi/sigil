@@ -1,0 +1,209 @@
+# sigil
+
+> sigil is a framework for command-line apps in TypeScript and JavaScript on Node.js, with no runtime dependencies: `@ttylabs/sigil` is the hierarchical argument parser, help, prompts, components and full-screen app runtime, and `@ttylabs/cli` is the `sigil` toolchain that scaffolds, checks, builds and packages an app. Build commands, prompts and full-screen TUIs in TypeScript.
+
+- This index documents sigil v0.0.3. Every file it links to starts with the version it describes; an API remembered from an older release may have changed since.
+- Working in a sigil app? Paste the agent instructions into the project's AGENTS.md or CLAUDE.md first: [Use sigil with an agent](https://sigil.ttylabs.dev/docs/getting-started.md#agents).
+- Each link below is a page's Markdown. The page itself is the same address without `.md`, and the whole docs are too large for one fetch, so the full text is split by area: see Optional, or https://sigil.ttylabs.dev/llms-full.txt.
+
+## Start here
+
+- [Getting started](https://sigil.ttylabs.dev/docs/getting-started.md): This guide builds a small CLI called my-cli, from an empty directory to a bundled executable.
+- [Building a full-screen app](https://sigil.ttylabs.dev/docs/full-screen-apps.md): This guide builds hello, the smallest full-screen sigil app: three rows you move between with Tab or the arrows, a count you raise with Enter, and q to quit.
+
+## Guides
+
+- [Show a list with a detail pane](https://sigil.ttylabs.dev/docs/list-and-detail.md): A list on the left, the thing the cursor is on described on the right, and the two kept in step by one signal.
+- [Validate and save a form](https://sigil.ttylabs.dev/docs/form-that-saves.md): Two text fields, an error under each once somebody has left it, and a Save that refuses until the form is valid.
+- [Load data in a full-screen app](https://sigil.ttylabs.dev/docs/load-data.md): A table that fills from an API: a spinner until the first answer, the rows once it lands, an error in place of the rows when the request fails, and r to ask again.
+- [Prompt, show progress, then print a summary or --json](https://sigil.ttylabs.dev/docs/prompt-and-progress.md): A command that asks a question, shows how far it has got, and ends on a summary for a person or on data for a script, out of one run().
+- [Keep settings in a config file](https://sigil.ttylabs.dev/docs/settings-file.md): tool settings list, get and set, over a JSON file in the user's config directory.
+- [Confirm before a destructive command](https://sigil.ttylabs.dev/docs/confirm-destructive.md): A clean that asks "Delete 3 files?" on a terminal, goes ahead on --yes, and fails with an instruction rather than hanging where nobody can answer.
+- [Test a full-screen screen](https://sigil.ttylabs.dev/docs/test-a-screen.md): Mount the screen on a test terminal, press keys, and read what is on it.
+- [Tell users about a new version](https://sigil.ttylabs.dev/docs/update-check.md): One property on the schema, updateCheck, and main() looks for a newer release without blocking the command, then prints one line to stderr after it succeeds.
+- [Feature flags](https://sigil.ttylabs.dev/docs/features.md): A feature is a boolean the app declares, and a command, an option or an argument that names it is absent until it is on.
+- [Testing](https://sigil.ttylabs.dev/docs/testing.md): This guide tests a small CLI with the helpers in @ttylabs/sigil/testing: a command's output and exit code, its errors, what changes on a terminal, a prompt, and a full-screen app.
+- [Telemetry](https://sigil.ttylabs.dev/docs/telemetry.md): This guide adds usage telemetry to a sigil app with two hooks: afterRun for a command that ran, and beforeError for one that never started.
+- [Making a CLI agent-friendly](https://sigil.ttylabs.dev/docs/agent-friendly.md): Coding agents run command-line tools the way a script does: they pass arguments, read stdout, and check the exit code.
+- [Extensions: mounting other programs as commands](https://sigil.ttylabs.dev/docs/extensions.md): An extension is another program that your app lists as one of its own commands.
+- [Letting users install extensions](https://sigil.ttylabs.dev/docs/installing-extensions.md): An extension is another CLI that your app mounts as one of its own commands, so mycli deploy ... runs the deploy extension.
+- [Native addons: what sigil build and sigil package do with them](https://sigil.ttylabs.dev/docs/native-addons.md): A native addon is a compiled file with a .node extension. A package ships one when it needs speed or a system library, and loads it with require().
+- [Companion packages](https://sigil.ttylabs.dev/docs/packages.md): @ttylabs/sigil has no dependencies, so anything that needs one is a package of its own: an XML or YAML config layer, a tree-sitter highlighter, an MCP server, a pseudo-terminal and screenshots.
+
+## Reference
+
+- [Errors](https://sigil.ttylabs.dev/docs/errors.md): This guide lists the coded errors that sigil raises when an app misuses its signals, its renderer, its templates, its elements or its styles, and says what each one means and how to fix it.
+- [sigil.json: the toolchain's settings](https://sigil.ttylabs.dev/docs/sigil-json.md): sigil.json is where an app tells the sigil toolchain how it is built, packaged and documented, so that every sigil build and every CI step agrees without repeating a flag.
+- [Parser](https://sigil.ttylabs.dev/docs/parser.md): The parser is a multi-pass, hierarchical argument parser. It resolves commands, subcommands, options, flags, and positional arguments from a declarative schema.
+
+## Parser
+
+- [How resolution works](https://sigil.ttylabs.dev/docs/parser.md#how-resolution-works)
+- [Commands](https://sigil.ttylabs.dev/docs/parser.md#commands)
+- [Arguments](https://sigil.ttylabs.dev/docs/parser.md#arguments)
+- [Options](https://sigil.ttylabs.dev/docs/parser.md#options)
+- [Data types](https://sigil.ttylabs.dev/docs/parser.md#data-types)
+- [Value precedence](https://sigil.ttylabs.dev/docs/parser.md#value-precedence)
+- [Terminator and leftovers](https://sigil.ttylabs.dev/docs/parser.md#terminator-and-leftovers)
+- [Settings](https://sigil.ttylabs.dev/docs/parser.md#settings)
+- [Sharing options between commands](https://sigil.ttylabs.dev/docs/parser.md#sharing-options-between-commands)
+- [Help](https://sigil.ttylabs.dev/docs/parser.md#help)
+- [A typed line, split like a shell would](https://sigil.ttylabs.dev/docs/parser.md#a-typed-line-split-like-a-shell-would)
+- [Help wins over what is missing](https://sigil.ttylabs.dev/docs/parser.md#help-wins-over-what-is-missing)
+- [Errors](https://sigil.ttylabs.dev/docs/parser.md#errors)
+- [Differences from Commander and yargs](https://sigil.ttylabs.dev/docs/parser.md#differences-from-commander-and-yargs)
+- [Hooks](https://sigil.ttylabs.dev/docs/parser.md#hooks)
+- [Changing a command from a hook](https://sigil.ttylabs.dev/docs/parser.md#changing-a-command-from-a-hook)
+- [Parse state](https://sigil.ttylabs.dev/docs/parser.md#parse-state)
+- [The schema is read, never written](https://sigil.ttylabs.dev/docs/parser.md#the-schema-is-read-never-written)
+
+## CLI
+
+- [sigil](https://sigil.ttylabs.dev/reference.md)
+- [sigil add](https://sigil.ttylabs.dev/reference/add.md): Copy a component into your app, so you own it
+- [sigil api](https://sigil.ttylabs.dev/reference/api.md): Look an export of the installed @ttylabs/sigil up, or list a subpath: its subpath, signature and docs
+- [sigil build](https://sigil.ttylabs.dev/reference/build.md): Build an app into a bundle that depends on nothing
+- [sigil check](https://sigil.ttylabs.dev/reference/check.md): Check an app without building it
+- [sigil mcp](https://sigil.ttylabs.dev/reference/mcp.md): Serve a full-screen app to an agent over MCP: start it, press keys, read the screen
+- [sigil new](https://sigil.ttylabs.dev/reference/new.md): Create a new app
+- [sigil package](https://sigil.ttylabs.dev/reference/package.md): Build an app and compile it into a single executable
+- [sigil reference](https://sigil.ttylabs.dev/reference/reference.md): Write a markdown command reference, a snapshot of the command surface, or its input schemas
+
+## Components
+
+- [All components](https://sigil.ttylabs.dev/docs/components.md): 84 components in three families. Every prompt takes an AbortSignal (group() leaves it to the prompts it runs), and those marked Accessible have a plain line form for screen readers.
+- [textPrompt()](https://sigil.ttylabs.dev/docs/components/text.md): One line of text, with a default, a placeholder and validation.
+- [password()](https://sigil.ttylabs.dev/docs/components/password.md): Text that is never shown as it is typed, for a token or a passphrase.
+- [number()](https://sigil.ttylabs.dev/docs/components/number.md): A number prompt: min, max, step, and arrows that change the value.
+- [maskedText()](https://sigil.ttylabs.dev/docs/components/masked-text.md): A masked text prompt: a line that follows a template, with fixed characters skipped.
+- [multiline()](https://sigil.ttylabs.dev/docs/components/multiline.md): Several lines of text, for a commit message or anything longer than a line.
+- [autocomplete()](https://sigil.ttylabs.dev/docs/components/autocomplete.md): Type to narrow a list, or to search a source that answers as you type.
+- [repl()](https://sigil.ttylabs.dev/docs/components/repl.md): A REPL: a prompt line that comes back, with history, a completion popup anchored at the word, a dim suggestion and a footer.
+- [commandRepl()](https://sigil.ttylabs.dev/docs/components/command-repl.md): An app's own commands as a REPL, completed from the parser, with the usage in the footer.
+- [autocompleteMultiselect()](https://sigil.ttylabs.dev/docs/components/autocomplete-multiselect.md): Several choices from a list you filter by typing, ticks kept across filters.
+- [path()](https://sigil.ttylabs.dev/docs/components/path.md): A path prompt: a text field that completes against the file system.
+- [filePicker()](https://sigil.ttylabs.dev/docs/components/file-picker.md): A file picker: browse a directory tree with the arrows, and answer the entry you land on.
+- [date()](https://sigil.ttylabs.dev/docs/components/date.md): A date prompt: year, month and day segments, with min and max.
+- [pickDate()](https://sigil.ttylabs.dev/docs/components/pick-date.md): A day picked from a month drawn as a calendar, with the arrows.
+- [confirm()](https://sigil.ttylabs.dev/docs/components/confirm.md): Yes or no, with the default in capitals.
+- [toggle()](https://sigil.ttylabs.dev/docs/components/toggle.md): A toggle prompt: a setting with two named states, flipped with the arrows, Tab or Space.
+- [select()](https://sigil.ttylabs.dev/docs/components/select.md): One choice from a list, answered with the arrow keys and Enter.
+- [multiselect()](https://sigil.ttylabs.dev/docs/components/multiselect.md): Any number of choices from a list, ticked with Space.
+- [gridMultiselect()](https://sigil.ttylabs.dev/docs/components/grid-multiselect.md): A grid of checkboxes: columns across the top, rows down the side, and a pair for every cell.
+- [groupMultiselect()](https://sigil.ttylabs.dev/docs/components/group-multiselect.md): A multiselect with its choices under named groups, where a group ticks its children.
+- [selectKey()](https://sigil.ttylabs.dev/docs/components/select-key.md): A select-by-key prompt: press a choice's key, number the choices, or expand a compact line.
+- [selectRow()](https://sigil.ttylabs.dev/docs/components/select-row.md): A table prompt: a cursor over rows, a sticky heading, and a sort by column.
+- [sort()](https://sigil.ttylabs.dev/docs/components/sort.md): A sort prompt: pick a row up and move it to put a list in order.
+- [list()](https://sigil.ttylabs.dev/docs/components/list.md): A list prompt: one line split on a separator and returned as an array.
+- [selectTree()](https://sigil.ttylabs.dev/docs/components/select-tree.md): One item from a nested list whose branches open and close.
+- [directoryTree()](https://sigil.ttylabs.dev/docs/components/directory-tree.md): A file or a folder, from a tree of the file system read as it opens.
+- [commandPalette()](https://sigil.ttylabs.dev/docs/components/command-palette.md): A command palette generated from the command registry, answering with an argv.
+- [editor()](https://sigil.ttylabs.dev/docs/components/editor.md): An editor prompt: write the answer in $VISUAL or $EDITOR, from a temporary file removed on every exit.
+- [group()](https://sigil.ttylabs.dev/docs/components/group.md): group() to run prompts as one flow, and intro, outro and cancel to frame the session.
+- [log](https://sigil.ttylabs.dev/docs/components/log.md): Leveled status lines: info, success, warn, error and step, above any live region.
+- [createSpinner()](https://sigil.ttylabs.dev/docs/components/spinner.md): An animated spinner that settles into a success or failure line.
+- [createProgress()](https://sigil.ttylabs.dev/docs/components/progress.md): A progress bar that falls back to a percentage where there is no terminal.
+- [createMultiProgress()](https://sigil.ttylabs.dev/docs/components/multi-progress.md): Several progress bars in one live region, each with a rate and a time remaining.
+- [tasks()](https://sigil.ttylabs.dev/docs/components/tasks.md): A list of work with a spinner on the running step and a line for each one done.
+- [taskLog()](https://sigil.ttylabs.dev/docs/components/task-log.md): A subprocess's output in a window under a spinner, cleared when it succeeds.
+- [table()](https://sigil.ttylabs.dev/docs/components/table.md): A table with measured column widths, alignment and truncation.
+- [badge()](https://sigil.ttylabs.dev/docs/components/badge.md): A short status label: PASS, FAIL or beta, in a state role colour, usable as a table cell.
+- [note()](https://sigil.ttylabs.dev/docs/components/note.md): A titled, bordered block that shrinks to its message, in a state role colour.
+- [rule()](https://sigil.ttylabs.dev/docs/components/rule.md): A horizontal divider across the terminal, with an optional label set into it.
+- [markdown()](https://sigil.ttylabs.dev/docs/components/markdown.md): Markdown drawn as styled text: headings, emphasis, code, lists, quotes, tables and OSC 8 links, wrapped to the terminal.
+- [diff()](https://sigil.ttylabs.dev/docs/components/diff.md): A diff view: unified or side by side, over two texts or a unified patch, with the edited words set apart.
+- [outline()](https://sigil.ttylabs.dev/docs/components/outline.md): Bulleted, numbered and nested lists, with a function for an enumerator and a hanging indent.
+- [tree()](https://sigil.ttylabs.dev/docs/components/tree.md): Nested data printed with ├── and └── guides, the way `tree` prints a folder.
+- [calendar()](https://sigil.ttylabs.dev/docs/components/calendar.md): A month as a grid, with today, a selected day and highlighted days marked.
+- [sparkline()](https://sigil.ttylabs.dev/docs/components/sparkline.md): A row of numbers as one line of block characters, or a live element fed from a Series and sized by the layout.
+- [barChart()](https://sigil.ttylabs.dev/docs/components/bar-chart.md): Labelled values as horizontal or vertical bars, printed or live.
+- [lineChart()](https://sigil.ttylabs.dev/docs/components/line-chart.md): Series drawn in braille dots, with an axis and a legend, printed or live.
+- [gauge()](https://sigil.ttylabs.dev/docs/components/gauge.md): One value against its range, coloured by the threshold it is past, printed or live.
+- [pageIndicator()](https://sigil.ttylabs.dev/docs/components/page-indicator.md): Which page of several this is, as dots or as numbers.
+- [stopwatch()](https://sigil.ttylabs.dev/docs/components/stopwatch.md): Time since a start, as a readout that ticks where it can draw.
+- [timer()](https://sigil.ttylabs.dev/docs/components/timer.md): A countdown that resolves when it reaches zero, or says it was stopped.
+- [createTypewriter()](https://sigil.ttylabs.dev/docs/components/typewriter.md): A typewriter that reveals text a grapheme, word or line at a time.
+- [decrypt()](https://sigil.ttylabs.dev/docs/components/decrypt.md): A decrypt effect: text that jumbles and then resolves into itself.
+- [largeText()](https://sigil.ttylabs.dev/docs/components/large-text.md): Banner text: a FIGlet renderer and the .flf format.
+- [qrcode()](https://sigil.ttylabs.dev/docs/components/qrcode.md): A QR code, encoded here and drawn in half blocks or in full cells.
+- [image()](https://sigil.ttylabs.dev/docs/components/image.md): An image: a picture resampled to the box layout gave it and drawn in half blocks, alpha mixed over what is under it.
+- [Tabs](https://sigil.ttylabs.dev/docs/components/tabs.md): Tabs: a row of labels with one active, and the panels it switches.
+- [ListView](https://sigil.ttylabs.dev/docs/components/list-view.md): A list view: a focusable, virtualized list of rows with a current row and single or multiple selection by key.
+- [TreeListView](https://sigil.ttylabs.dev/docs/components/tree-list-view.md): A tree list view: a focusable tree that opens and closes, selects by value, and reads children lazily.
+- [DiffView](https://sigil.ttylabs.dev/docs/components/diff-view.md): A diff view that scrolls: sized by the layout, with a cursor on each hunk and prose between the diffs.
+- [MarkdownViewer](https://sigil.ttylabs.dev/docs/components/markdown-viewer.md): A Markdown document in a scrolling pane that builds only the part in view, so a long one costs a screenful.
+- [codeView()](https://sigil.ttylabs.dev/docs/components/code-view.md): A code view: highlighted lines with an optional gutter of line numbers, cut or folded to a width.
+- [Treemap](https://sigil.ttylabs.dev/docs/components/treemap.md): A treemap: a tree of sized items as squarified rectangles in half blocks, coloured by a callback, with the current item outlined.
+- [TerminalView](https://sigil.ttylabs.dev/docs/components/terminal-view.md): Another program's screen in a box: what a terminal would draw of its output.
+- [DataTable](https://sigil.ttylabs.dev/docs/components/data-table.md): A data table: a list view with a sortable heading, columns fitted to the width, and live rows that keep the selection.
+- [ScrollBox](https://sigil.ttylabs.dev/docs/components/scroll-box.md): A scrolling viewport with a scrollbar, keyboard, wheel and a draggable thumb.
+- [Collapsible](https://sigil.ttylabs.dev/docs/components/collapsible.md): A collapsible section: a focusable title that opens and closes its body, alone or as an accordion.
+- [Panel](https://sigil.ttylabs.dev/docs/components/panel.md): A panel: a bordered region with a title, an annotation, a footer and a footer annotation set into its border, fitted to its width.
+- [Pane](https://sigil.ttylabs.dev/docs/components/pane.md): A pane: a region sized in cells, with an edge to drag, nudge from the keyboard, or double-click to collapse.
+- [TextField](https://sigil.ttylabs.dev/docs/components/text-field.md): A text field: one editable line as an element, for a form or a dialog.
+- [Button](https://sigil.ttylabs.dev/docs/components/button.md): A button: a label that Enter, Space or a click presses, bracketed while it has the focus.
+- [Checkbox](https://sigil.ttylabs.dev/docs/components/checkbox.md): A checkbox: [x] or [ ] beside a label, ticked with Space or a click, for a form.
+- [RadioSet](https://sigil.ttylabs.dev/docs/components/radio-set.md): A radio set: one of several options as one focus stop, the arrows selecting inside it.
+- [Slider](https://sigil.ttylabs.dev/docs/components/slider.md): A slider: a value on a track, moved a step or a page by the keys and dragged by the pointer, with an optional readout.
+- [Switch](https://sigil.ttylabs.dev/docs/components/switch.md): A switch: two named states, moved with Left, Right, Space or a click, for a form.
+- [TextArea](https://sigil.ttylabs.dev/docs/components/text-area.md): A text area: several editable lines as an element, scrolled both ways, with line numbers, a selection and a highlight seam.
+- [openModal()](https://sigil.ttylabs.dev/docs/components/modal.md): A modal: a dialog over the screen with a focus trap, Escape to dismiss, and a yes-or-no helper.
+- [showToast()](https://sigil.ttylabs.dev/docs/components/toast.md): A toast: a timed message in a corner of the screen that stacks, never takes the focus, and stays out of --quiet.
+- [attachTooltip()](https://sigil.ttylabs.dev/docs/components/tooltip.md): A tooltip: text anchored to an element, shown on hover or focus, flipped to stay on screen.
+- [openMenu()](https://sigil.ttylabs.dev/docs/components/menu.md): A menu anchored to an element or to the pointer, with submenus, disabled items and separators, and a context menu on right click or Shift-F10.
+- [Menubar](https://sigil.ttylabs.dev/docs/components/menubar.md): A menubar: titles across the top that open menus, from F10, an Alt-letter or the pointer.
+- [Dropdown](https://sigil.ttylabs.dev/docs/components/dropdown.md): A dropdown select: a field showing one choice that opens a list of the others.
+- [keyHelp()](https://sigil.ttylabs.dev/docs/components/key-help.md): A key-help footer generated from the key bindings that are live.
+- [page()](https://sigil.ttylabs.dev/docs/components/pager.md): A pager over a scroll box: less keys, line numbers, and / search with highlighted matches.
+- [enableDebugOverlay()](https://sigil.ttylabs.dev/docs/components/debug-overlay.md): A debug overlay: captured console output and frame stats, inside the app.
+
+## Modules
+
+- [All modules](https://sigil.ttylabs.dev/docs/modules.md): The parts of @ttylabs/sigil that are not components, one page each: import them by subpath, and use only what an app needs.
+- [ansi](https://sigil.ttylabs.dev/docs/modules/ansi.md): Chainable ANSI styling, stripping, and color and hyperlink support detection, with no dependency.
+- [wrap](https://sigil.ttylabs.dev/docs/modules/wrap.md): Wrap, indent and truncate text that holds ANSI styles, keeping the styles right across the break.
+- [width](https://sigil.ttylabs.dev/docs/modules/width.md): How many columns a string takes on a terminal: grapheme clusters and East Asian Width.
+- [element](https://sigil.ttylabs.dev/docs/modules/element.md): The element tree a full-screen app and every component are built from: box, text and raw.
+- [template](https://sigil.ttylabs.dev/docs/modules/template.md): The ui tag, which needs no build step, and the JSX runtimes: two syntaxes for one element tree.
+- [style](https://sigil.ttylabs.dev/docs/modules/style.md): Style properties, selectors, the cascade, transitions and animations, and color degradation.
+- [theme](https://sigil.ttylabs.dev/docs/modules/theme.md): The framework stylesheet, what a theme is, and the themes sigil ships.
+- [layout](https://sigil.ttylabs.dev/docs/modules/layout.md): A flexbox subset over whole terminal cells, runnable with no terminal at all.
+- [canvas](https://sigil.ttylabs.dev/docs/modules/canvas.md): A cell buffer and the diff that paints it: Pixels, Dots, styles and selection.
+- [signals](https://sigil.ttylabs.dev/docs/modules/signals.md): The reactive core, shaped like the TC39 Signals proposal: state, computed, watcher and effect.
+- [png](https://sigil.ttylabs.dev/docs/modules/png.md): Decode and encode PNG files with nothing beyond node:zlib.
+- [app](https://sigil.ttylabs.dev/docs/modules/app.md): runApp(): from a component to a running full-screen program, put back on the way out.
+- [renderer](https://sigil.ttylabs.dev/docs/modules/renderer.md): Components, effects and the frame loop: where signals, elements, style, layout and the canvas become one thing.
+- [terminal](https://sigil.ttylabs.dev/docs/modules/terminal.md): The terminal's global state: its streams and size, the cursor, raw mode and a live region.
+- [input](https://sigil.ttylabs.dev/docs/modules/input.md): One owner of stdin: key decoding, focus, the mouse, selection and the clipboard.
+- [form](https://sigil.ttylabs.dev/docs/modules/form.md): A form's state with no elements in it: the values being edited, what was saved, each field's error, and whether it has been shown.
+- [vt](https://sigil.ttylabs.dev/docs/modules/vt.md): A terminal emulator: run a program, keep its screen as a grid of cells, and send it keys, pastes and the mouse.
+- [help](https://sigil.ttylabs.dev/docs/modules/help.md): The generated help screen: render it for a command chain, and hook into it.
+- [output](https://sigil.ttylabs.dev/docs/modules/output.md): Write to standard output without being killed by the reader leaving, and know that it landed.
+- [error-handler](https://sigil.ttylabs.dev/docs/modules/error-handler.md): Escape a value a message quotes, and tell a Node system error from a crash. The error classes and handler are on the root.
+- [extensions](https://sigil.ttylabs.dev/docs/modules/extensions.md): Mount another program as a command: a sigil app in process, a script or a binary as a child that owns the terminal.
+- [reference](https://sigil.ttylabs.dev/docs/modules/reference.md): An app's command surface as data (every command, option and argument), and as a JSON Schema for each command's input.
+- [coerce](https://sigil.ttylabs.dev/docs/modules/coerce.md): The parser's coercion on its own: a string into a value of a declared data type.
+- [suggest](https://sigil.ttylabs.dev/docs/modules/suggest.md): The parser's "did you mean" rule: the nearest candidate to what was typed.
+- [i18n](https://sigil.ttylabs.dev/docs/modules/i18n.md): Translation: the __ tag, plurals, the locale chain and catalogs, with the English as the key.
+- [testing](https://sigil.ttylabs.dev/docs/modules/testing.md): Run a command or a full-screen app in a test: a faked terminal, keys and screen assertions.
+- [config](https://sigil.ttylabs.dev/docs/modules/config.md): Layered config files: one merged, typed view over defaults, files and the environment, written back safely.
+- [paths](https://sigil.ttylabs.dev/docs/modules/paths.md): XDG base directories on every platform, with ~ expanded.
+- [which](https://sigil.ttylabs.dev/docs/modules/which.md): Resolve an executable name against PATH, the way the which command does.
+- [trash](https://sigil.ttylabs.dev/docs/modules/trash.md): Move a file or directory to the trash on any platform, where the user can take it back, and list or restore what is there.
+- [updates](https://sigil.ttylabs.dev/docs/modules/updates.md): Check npm, GitHub or a URL for a newer version in a spawned worker that never blocks the CLI.
+
+## About
+
+- [What is sigil?](https://sigil.ttylabs.dev/docs/about.md): sigil is a batteries-included CLI framework that provides everything you need to build the best command line application.
+
+## Optional
+
+- [Full text, by area](https://sigil.ttylabs.dev/llms-full.txt): the corpora below, and when to read each.
+- [Command-line apps](https://sigil.ttylabs.dev/llms-full/cli.txt): Writing a command-line app: getting started, the parser (commands, options, arguments, hooks, routing), errors and exit codes, writing for agents, About, and the modules a parsed command line is made of (help, output, errors, i18n, coercion, suggestions). Every page of it, as one file.
+- [Prompts and output components](https://sigil.ttylabs.dev/llms-full/components.txt): Asking questions and reporting progress in a command: the prompts, spinner, progress bar, table and the other output components, each with its options and its captured output. The index here also lists the full-screen components, which are in the full-screen file. Every page of it, as one file.
+- [Full-screen apps](https://sigil.ttylabs.dev/llms-full/full-screen.txt): Building an app that owns the whole terminal: the full-screen guide, the full-screen components, and the runner, renderer, terminal, input, form and vt (terminal emulator) modules under them. Every page of it, as one file.
+- [Drawing and styling](https://sigil.ttylabs.dev/llms-full/drawing.txt): The layers a full-screen app is painted with: elements, templates, styles, themes, layout, the canvas, signals, images (png), and terminal text (ANSI, wrapping, width). Every page of it, as one file.
+- [Toolchain, testing and extensions](https://sigil.ttylabs.dev/llms-full/toolchain.txt): Testing, shipping and extending an app: the testing guide, telemetry, mounting and installing extensions, native addons under `sigil build` and `sigil package`, the `sigil` command reference, and the API modules for testing, extensions and `sigil reference`. Every page of it, as one file.
+- [Settings, files and updates](https://sigil.ttylabs.dev/llms-full/system.txt): What an app does on the machine it runs on: keeping settings in a config file, telling users about a new version, and the config, paths, which, trash and updates modules. Every page of it, as one file.
+- [Source](https://github.com/ttylabs/sigil): the repository, and where to file an issue.
+- [@ttylabs/sigil on npm](https://www.npmjs.com/package/@ttylabs/sigil): The terminal framework built for humans and AI agents.

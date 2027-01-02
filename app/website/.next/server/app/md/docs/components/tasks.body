@@ -1,0 +1,71 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/tasks -->
+
+# tasks()
+
+A list of work with a spinner on the running step and a line for each one done.
+
+- Family: Output
+- Exports: `tasks`, `skip`, from `@ttylabs/sigil/components/tasks`
+- Copy it into your app with `sigil add tasks`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/tasks.ts
+
+## Example
+
+```js title="tasks.mjs"
+import { tasks } from '@ttylabs/sigil/components/tasks';
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+await tasks([
+  { title: 'Install', task: () => wait(500).then(() => 'Resolved 12 packages') },
+  { title: 'Build', task: () => wait(700).then(() => 'Built 10 modules') },
+  { title: 'Upload assets', task: () => wait(5_000) },
+  { title: 'Invalidate the cache', task: () => wait(300) },
+]);
+```
+
+### Rendered
+
+The example as it draws in a terminal 80 columns wide.
+
+```console
+✔ Resolved 12 packages
+✔ Built 10 modules
+⠇ Upload assets
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+✔ Resolved 12 packages
+✔ Built 10 modules
+⠇ Upload assets
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function tasks(list: readonly Task[], opts?: TasksOptions): Promise<TaskOutcome[]>
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `ascii` | `boolean` | what `unicodeSupported()` says of `env` and `platform` | Draw the ASCII frames, `LINE`, when no `frames` are given. Defaults to what `unicodeSupported()` says of `env` and `platform`, since a terminal that cannot draw box drawing cannot draw braille either. Explicit `frames` win. |
+| `concurrency` | `number` | 1 | How many tasks run at once. Defaults to 1, which is one after another. `Infinity` runs them all. Each running task has a row of its own. |
+| `env` | `Record<string, string \| undefined>` | `process.env` | The environment to read the terminal from. Defaults to `process.env`. |
+| `failFast` | `boolean` | true | Whether the first failure stops the list. Defaults to true. |
+| `frames` | `readonly string[] \| SpinnerFrames` | `DOTS` | The frames to cycle: a set such as `ARC`, or an array of your own. Defaults to `DOTS`, or to `LINE` where the terminal cannot be trusted with braille. A frame holding a control character is refused with a `TypeError` where the spinner is created. |
+| `interval` | `number` | the set's own interval | How long each frame lasts, in milliseconds. Defaults to the set's own interval, or 80 for a bare array. |
+| `platform` | `string` | `process.platform` | The platform to detect for. Defaults to `process.platform`. |
+
+It also takes the options every mounted component does: `ansi`, `backend`, `colorLevel`, `colorScheme`, `frameMs`, `onError`, `quiet`, `reducedMotion`, `sheets`, `terminal`, `theme`.
+
+## Related
+
+- [taskLog()](https://sigil.ttylabs.dev/docs/components/task-log.md): A subprocess's output in a window under a spinner, cleared when it succeeds.
+- [table()](https://sigil.ttylabs.dev/docs/components/table.md): A table with measured column widths, alignment and truncation.
+- [badge()](https://sigil.ttylabs.dev/docs/components/badge.md): A short status label: PASS, FAIL or beta, in a state role colour, usable as a table cell.

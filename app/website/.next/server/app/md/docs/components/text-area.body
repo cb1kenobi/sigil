@@ -1,0 +1,95 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/text-area -->
+
+# TextArea
+
+A text area: several editable lines as an element, scrolled both ways, with line numbers, a selection and a highlight seam.
+
+- Family: Full-screen
+- Exports: `TextArea`, from `@ttylabs/sigil/components/text-area`
+- Copy it into your app with `sigil add text-area`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/text-area.ts
+
+## Example
+
+```js title="text-area.mjs"
+import { runApp } from '@ttylabs/sigil/app';
+import { TextArea } from '@ttylabs/sigil/components/text-area';
+import { box, text } from '@ttylabs/sigil/element';
+
+const app = runApp(() =>
+  box(
+    { 'flex-direction': 'column' },
+    text('Commit message', { class: 'sigil-heading' }),
+    TextArea({ lineNumbers: true, placeholder: 'A summary on the first line', rows: 4 }),
+    text('Shift-arrows select · Ctrl-C quits', { class: 'sigil-muted' })
+  )
+);
+
+process.exitCode = await app.exited;
+```
+
+### Rendered
+
+The example as it draws in a terminal 80 columns wide.
+
+```console
+Commit message
+ 1 Fix the parser
+ 2
+ 3 A value may start with - 
+Shift-arrows select · Ctrl-C quits
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+Commit message
+ 1 Fix the parser
+ 2
+ 3 A value may start with - 
+Shift-arrows select · Ctrl-C quits
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function TextArea(props?: TextAreaProps): Element
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `caret` | `TextAreaCaret \| State<TextAreaCaret>` | the end of the value | Where the caret is. |
+| `disabled` | `ControlCondition` | `false` | Whether the area refuses input. |
+| `gutter` | `string` | none | A mark drawn at the start of every row, after the line number when there is one -- `'│ '` or `'> '`. Drawn muted, and never part of the value. |
+| `highlight` | `Highlighter` | none | Says which stretches of the value are which tokens, for syntax highlighting. |
+| `lang` | `string` | none | The language the value is in, handed to `highlight` as its second argument -- `'ts'`, `'json'`, `'md'`. Nothing reads it but the highlighter. |
+| `lineNumbers` | `boolean` | none | Numbers each line down the left. Two digits at the least, so the area does not move a column right at the tenth line; the caret's line is the one not muted. |
+| `onChange` | `(value: string) => void` | none | Called with the value after every edit that changed it. Not called for a write the app made. |
+| `onCopy` | `(text: string) => void` | none | Called with the selected text on a copy or a cut, which is where an app puts it on the clipboard -- `copyToClipboard(app.terminal, text)`. |
+| `placeholder` | `string` | none | Shown, muted, while the value is empty. |
+| `props` | `ElementPropsWithout<"onFocusChange" \| "onKey" \| "onMouse" \| "onPaste">` | none | The host box's own props: a class, a margin, a `flex-grow`. Geometry only, never a colour. |
+| `rows` | `number` | none | The most rows the area asks for before it scrolls, growing into it as lines are added. Ten by default. A `flex-grow` or a `height` in `props` gives it more, and a column too short for it takes rows away. |
+| `selection` | `TextAreaSelection \| State<TextAreaSelection>` | none | What is selected: the place it began, and the place it ends, where the caret is. |
+| `tab` | `string` | none | What Tab types -- `' '`, or `'\t'`, which draws as one column the way it does everywhere else in this library. |
+| `value` | `string \| State<string>` | empty | The value. |
+| `width` | `number` | what the layout gives it -- the whole width in a column | How many columns the area takes, gutter included. Defaults to what the layout gives it -- the whole width in a column, and forty columns of text in a row, shrinking to its share where the row is short. |
+
+## Keys
+
+| Keys | What they do |
+| --- | --- |
+| ↑, ←, Home, PgUp | Move, or scroll |
+| Tab, Shift Tab, Space, Backspace, Enter | Move the focus, or act on what has it |
+| Ctrl C | Quit the app |
+
+TextArea draws no hint line, so these were found by pressing each key on the running example and seeing what it did.
+
+## Related
+
+- [openModal()](https://sigil.ttylabs.dev/docs/components/modal.md): A modal: a dialog over the screen with a focus trap, Escape to dismiss, and a yes-or-no helper.
+- [showToast()](https://sigil.ttylabs.dev/docs/components/toast.md): A toast: a timed message in a corner of the screen that stacks, never takes the focus, and stays out of --quiet.
+- [attachTooltip()](https://sigil.ttylabs.dev/docs/components/tooltip.md): A tooltip: text anchored to an element, shown on hover or focus, flipped to stay on screen.

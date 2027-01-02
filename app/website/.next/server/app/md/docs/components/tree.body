@@ -1,0 +1,86 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/tree -->
+
+# tree()
+
+Nested data printed with ├── and └── guides, the way `tree` prints a folder.
+
+- Family: Output
+- Exports: `tree`, `treeView`, from `@ttylabs/sigil/components/tree`
+- Copy it into your app with `sigil add tree`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/tree.ts
+
+## Example
+
+```js title="tree.mjs"
+import { tree } from '@ttylabs/sigil/components/tree';
+
+console.log(
+  tree({
+    text: 'my-app',
+    items: [
+      'package.json',
+      { text: 'src', items: ['index.ts', { text: 'commands', items: ['build.ts', 'deploy.ts'] }] },
+      { text: 'test', items: ['build.test.ts'] },
+    ],
+  })
+);
+```
+
+### Rendered
+
+The example as it draws in a terminal 80 columns wide.
+
+```console
+my-app
+├── package.json
+├── src
+│   ├── index.ts
+│   └── commands
+│       ├── build.ts
+│       └── deploy.ts
+└── test
+    └── build.test.ts
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+my-app
+├── package.json
+├── src
+│   ├── index.ts
+│   └── commands
+│       ├── build.ts
+│       └── deploy.ts
+└── test
+    └── build.test.ts
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function tree(items: readonly OutlineItem[] | TreeRoot, opts?: TreeOptions): string
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `ascii` | `boolean` | what `unicodeSupported()` says of `env` and `platform` | Draw with ASCII only. Defaults to what `unicodeSupported()` says of `env` and `platform`. |
+| `enumerator` | `OutlineEnumerator \| readonly OutlineEnumerator[]` | `'none'` | A marker drawn after the guide, as `outline()` draws one: a style name, a function of `{ index, depth, count, item }`, or an array of either read by depth. Defaults to `'none'`, which is a tree with no numbering. |
+| `env` | `Record<string, string \| undefined>` | `process.env` | The environment to read the terminal from. Defaults to `process.env`. |
+| `guide` | `TreeGuide` | `plain` | The lines between items. Defaults to `plain`. |
+| `indent` | `number` | 0 | How far the whole block is indented. Defaults to 0. |
+| `platform` | `string` | `process.platform` | The platform to detect for. Defaults to `process.platform`. |
+| `start` | `number` | 1 | The number a counting enumerator starts from. Defaults to 1. |
+| `width` | `number` | `terminalWidth()` | The widest the block may be. Defaults to `terminalWidth()`. |
+
+It also takes the options every mounted component does: `ansi`, `colorLevel`, `colorScheme`, `reducedMotion`, `sheets`, `theme`.
+
+## Related
+
+- [calendar()](https://sigil.ttylabs.dev/docs/components/calendar.md): A month as a grid, with today, a selected day and highlighted days marked.
+- [sparkline()](https://sigil.ttylabs.dev/docs/components/sparkline.md): A row of numbers as one line of block characters, or a live element fed from a Series and sized by the layout.
+- [barChart()](https://sigil.ttylabs.dev/docs/components/bar-chart.md): Labelled values as horizontal or vertical bars, printed or live.

@@ -1,0 +1,4 @@
+{
+  "code": 0,
+  "screen": "{\n  target: \u001b[32m'cjs'\u001b[0m,\n  verbose: \u001b[33m2\u001b[0m,\n  define: [ \u001b[32m'A=1'\u001b[0m ],\n  minify: \u001b[33mfalse\u001b[0m,\n  port: \u001b[33m8080\u001b[0m,\n  color: \u001b[33mtrue\u001b[0m\n}"
+}

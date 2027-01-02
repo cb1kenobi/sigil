@@ -1,0 +1,1 @@
+export{t as borderLabel,n as borderLabelProps,r as borderLabelText,i as fitBorder}from"../border-label-00401fc6.mjs";

@@ -1,0 +1,4 @@
+{
+  "code": 0,
+  "screen": "\u001b[1mdependencies\u001b[0m\n\n  \u001b[4;34mchalk\u001b[0m         \u001b[90m5.6.2\u001b[0m\n  \u001b[4;34mpicocolors\u001b[0m    \u001b[90m1.1.1\u001b[0m\n  \u001b[4;34mkleur\u001b[0m         \u001b[90m4.1.5\u001b[0m\n\n\u001b[90mdeclared in\u001b[0m \u001b[4;34mdemos/canvas/03-links.js\u001b[0m\n\n\n\n\n\n\n\n\n\nthis line is not a link\n\nwith links      869 bytes\nwithout them    656 bytes\n\na link with a control character is refused:\n  Invalid style link: control characters would end the sequence early"
+}

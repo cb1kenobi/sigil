@@ -1,0 +1,125 @@
+{
+  "api": {
+    "interface": "LineChartOptions",
+    "options": [
+      {
+        "description": "Draw with ASCII only. Defaults to what `unicodeSupported()` says of `env` and `platform`, since block elements and braille are not safe where box drawing is not. A label cut short then ends in `...` rather than `…`.",
+        "default": "what `unicodeSupported()` says of `env` and `platform`",
+        "name": "ascii",
+        "optional": true,
+        "type": "boolean"
+      },
+      {
+        "description": "Whether to draw the value labels and the axes. Defaults to true.",
+        "default": "true",
+        "name": "axis",
+        "optional": true,
+        "type": "boolean"
+      },
+      {
+        "description": "The environment to read the terminal from. Defaults to `process.env`.",
+        "default": "`process.env`",
+        "name": "env",
+        "optional": true,
+        "type": "Record<string, string | undefined>"
+      },
+      {
+        "description": "Whether to shade the plot under each line, down to the bottom of the scale, in the line's role -- an area chart. A series' own `fill` overrides it. Defaults to false.",
+        "default": "false",
+        "name": "fill",
+        "optional": true,
+        "type": "boolean"
+      },
+      {
+        "description": "How a number is written. Defaults to at most two decimals. A style in what it returns is dropped, and the value is drawn as plain text: a chart is coloured by its role, not by a string.",
+        "default": "at most two decimals",
+        "name": "format",
+        "optional": true,
+        "type": "(value: number) => string"
+      },
+      {
+        "description": "How tall the plot is, in rows. Defaults to 8.",
+        "default": "8",
+        "name": "height",
+        "optional": true,
+        "type": "number"
+      },
+      {
+        "description": "Whether to write each labelled series under the chart. Defaults to whether any has a label.",
+        "default": "whether any has a label",
+        "name": "legend",
+        "optional": true,
+        "type": "boolean"
+      },
+      {
+        "description": "The value drawn as the top. Defaults to the largest value.",
+        "default": "the largest value",
+        "name": "max",
+        "optional": true,
+        "type": "number"
+      },
+      {
+        "description": "The value drawn as the bottom. Defaults to the smallest value.",
+        "default": "the smallest value",
+        "name": "min",
+        "optional": true,
+        "type": "number"
+      },
+      {
+        "description": "The platform to detect for. Defaults to `process.platform`.",
+        "default": "`process.platform`",
+        "name": "platform",
+        "optional": true,
+        "type": "string"
+      },
+      {
+        "description": "Which role colours the data. Defaults to `accent`.",
+        "default": "`accent`",
+        "name": "role",
+        "optional": true,
+        "type": "ChartRole"
+      },
+      {
+        "description": "How far apart two samples are, in braille dot columns -- two to a cell -- with the latest at the right edge and what does not fit cut from the left; or `fit`, which spreads every sample across the width. `LineChart`'s is `1`, since a printed chart is a whole series and a live one is a window onto one. Defaults to `fit`.",
+        "default": "`fit`",
+        "name": "step",
+        "optional": true,
+        "type": "number | \"fit\""
+      },
+      {
+        "description": "The widest the whole chart may be. Defaults to `terminalWidth()`.",
+        "default": "`terminalWidth()`",
+        "name": "width",
+        "optional": true,
+        "type": "number"
+      },
+      {
+        "description": "What the first and last points are, set under the axis.",
+        "name": "xLabels",
+        "optional": true,
+        "type": "readonly [string, string]"
+      }
+    ],
+    "shared": [
+      "ansi",
+      "colorLevel",
+      "colorScheme",
+      "reducedMotion",
+      "sheets",
+      "theme"
+    ],
+    "signature": "function lineChart(values: readonly number[] | readonly LineChartSeries[], opts?: LineChartOptions): string"
+  },
+  "registryDescription": "Charts: a sparkline, bars, a braille line chart and a gauge, printed or live -- fed from signals and sized by the layout -- and the Series ring buffer that feeds them",
+  "source": "packages/sigil/src/components/chart.ts",
+  "views": {
+    "narrow": {
+      "columns": 40,
+      "output": "26 ┤                               \u001b[36m⡔⠉⠒⠤⡀\u001b[0m\n   │                             \u001b[36m⡠⠊    ⠘\u001b[0m\n\u001b[36m⢄\u001b[0m\n   │            \u001b[36m⡠⠊⠉⠒⠒⠤⣀        ⡠⠊       \u001b[0m\n\u001b[36m ⠑⢄\u001b[0m\n   │          \u001b[36m⡠⠊       ⠑⠢⢄⡀⢀⡠⠔⠉         \u001b[0m\n\u001b[36m   ⠑⡄\u001b[0m\n   │       \u001b[36m⢀⠤⠊            ⠈⠁            \u001b[0m\n\u001b[36m    ⠈⠢⢄⡀\u001b[0m\n 3 ┤\u001b[36m⣀⡠⠤⠤⠤⠔⠊⠁                            \u001b[0m\n\u001b[36m       ⠈\u001b[0m\n   └────────────────────────────────────\n────────"
+    },
+    "rendered": {
+      "columns": 80,
+      "output": "26 ┤                               \u001b[36m⡔⠉⠒⠤⡀\u001b[0m\n   │                             \u001b[36m⡠⠊    ⠘⢄\u001b[0m\n   │            \u001b[36m⡠⠊⠉⠒⠒⠤⣀        ⡠⠊        ⠑⢄\u001b[0m\n   │          \u001b[36m⡠⠊       ⠑⠢⢄⡀⢀⡠⠔⠉            ⠑⡄\u001b[0m\n   │       \u001b[36m⢀⠤⠊            ⠈⠁                ⠈⠢⢄⡀\u001b[0m\n 3 ┤\u001b[36m⣀⡠⠤⠤⠤⠔⠊⠁                                   ⠈\u001b[0m\n   └────────────────────────────────────────────"
+    }
+  }
+}

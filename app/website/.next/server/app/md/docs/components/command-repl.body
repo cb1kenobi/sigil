@@ -1,0 +1,120 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/command-repl -->
+
+# commandRepl()
+
+An app's own commands as a REPL, completed from the parser, with the usage in the footer. Each line is split as a shell would and run through `main()`, so a mistake is the parser's message and the prompt comes back; `help`, `exit` and `history` are commands too.
+
+- Family: Prompts
+- Exports: `commandRepl`, `commandLine`, from `@ttylabs/sigil/components/command-repl`
+- Accessible: asks on plain lines a screen reader reads, with `SIGIL_ACCESSIBLE=1`
+- Takes an `AbortSignal`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/command-repl.ts
+
+## Example
+
+```js title="command-repl.mjs"
+import { commandRepl } from '@ttylabs/sigil/components/command-repl';
+
+await commandRepl({
+  schema: {
+    name: 'ops',
+    commands: {
+      deploy: {
+        desc: 'Ship a build',
+        args: [{ name: '<env>', choices: ['dev', 'staging', 'prod'], desc: 'Where to ship it' }],
+        options: { '--dry-run': { desc: 'Say what would happen' } },
+        run: ({ argv }) => console.log(`deploying to ${argv.env}`),
+      },
+      status: { desc: 'What is running', run: () => console.log('2 services running') },
+    },
+  },
+});
+```
+
+### Rendered
+
+The prompt as it draws in a terminal 80 columns wide.
+
+```console
+ops> deploy  
+            dev
+            staging
+            prod
+deploy [options] <env>
+Ship a build
+<env> Where to ship it
+```
+
+### Accessible
+
+With accessible mode on (SIGIL_ACCESSIBLE=1), the same prompt asks on plain lines that a screen reader reads in order, and nothing on them is redrawn.
+
+```console
+ops> 2 services running
+ops>
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+ops> deploy  
+            dev
+            staging
+            prod
+deploy [options] <env>
+Ship a build
+<env> Where to ship it
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function commandRepl(opts: CommandReplOptions): Promise<CommandReplResult>
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `schema` | `Schema` | required | The app's schema. It is not written to: the REPL's own commands go on a copy, and each line is a fresh `main()` over that copy. |
+| `accessible` | `boolean` | none | Asks with plain lines in and lines out rather than a region that redraws, for a screen reader: the question is written once, what is typed is echoed where it is typed, and nothing already written is ever moved or erased. |
+| `completer` | `AutocompleteRangeSource` | none | What is on offer for the word at the caret. |
+| `continuation` | `string` | `'... '` | Where the line goes on from when it is cut at the end of a row. Defaults to `'... '`, which is `node`'s. |
+| `footer` | `(line: string, cursor: number) => ReplFooter` | none | A line under the prompt, worked out from what is typed. |
+| `help` | `boolean` | `false` | Whether to list the keys under the line, as the prompts' footer does. Defaults to `false`. |
+| `highlight` | `Highlighter` | none | Says which stretches of the line are which tokens, so that it is drawn as code as it is typed: `highlightCode()` from `@ttylabs/sigil/components/highlight` is one. |
+| `history` | `History` | none | Where earlier lines are kept. A `History` is shared with whoever else holds it; without one the REPL keeps its own in memory. |
+| `historyFile` | `string` | none | The file lines are kept in, shared with every REPL that names it. See `replHistoryFile()` for where an app's belongs, and for the environment variable that lets the person running the app turn it off -- which it does not read for a path you pass yourself. Without one, history lasts as long as this call. |
+| `historySearch` | `boolean` | `true` | Whether Ctrl-R and Ctrl-S search the history. Defaults to `true`. |
+| `historySize` | `number` | 1,000 | How many lines of history are kept. Defaults to 1,000. |
+| `importModule` | `(url: string) => Promise<unknown>` | none | Imports a module the app declared, in place of node's own `import()`. |
+| `isContinued` | `(line: string) => boolean \| Promise<boolean>` | none | Whether a line is not finished, so Enter starts another instead of submitting. |
+| `lang` | `string` | none | The language, handed to `highlight` as its second argument. |
+| `locale` | `string` | none | The locale to render the framework's own messages in, which outranks every environment variable. |
+| `maxItems` | `number` | 8 | How many completions the popup lists at once. Defaults to 8. |
+| `newline` | `readonly string[] \| string` | none | A key that puts a line break in the line, where Enter would submit it: `'alt+enter'`, spelled as `input.bind()` spells a key, and one key rather than a sequence -- or a list of them, `['shift+enter', 'alt+enter']`, each answering the same way (SIG-859). Without it the line has no key for one, and a line is several rows only by way of `isContinued()` (SIG-855). |
+| `onChange` | `(line: string) => void` | none | Called with the line after every edit that changed it. |
+| `onError` | `(error: unknown) => void` | `console.error` | Called with what `completer` or an async `onSubmit` threw. Defaults to `console.error`, which an inline REPL writes above its region. |
+| `prompt` | `string` | `'> '` | What is drawn before the line. Defaults to `'> '`. |
+| `settings` | `Settings` | none | Parser and runtime settings for this call; see `Settings`. |
+| `signal` | `AbortSignal` | none | Ends the REPL, rejecting with the signal's reason, when it aborts. |
+| `stdin` | `InputStream` | the terminal's input | Where keys come from. Defaults to the terminal's input. |
+| `suggest` | `boolean` | `true` | Whether what Tab would insert is shown dim after the caret, for Right or End to take: the one word that begins with what is typed, or as far as several agree, and nothing where they agree on nothing more. Defaults to `true`. |
+
+It also takes the options every mounted component does: `ansi`, `backend`, `colorLevel`, `colorScheme`, `frameMs`, `quiet`, `reducedMotion`, `sheets`, `terminal`, `theme`.
+
+## Keys
+
+| Keys | What they do |
+| --- | --- |
+| ↓, ←, Home | Move the cursor |
+| Tab, Space, Backspace, Enter, Esc, Ctrl C | Change the answer |
+| Ctrl D | Answer |
+
+commandRepl() draws no hint line, so these were found by pressing each key on the running example and seeing what it did.
+
+## Related
+
+- [repl()](https://sigil.ttylabs.dev/docs/components/repl.md): A REPL: a prompt line that comes back, with history, a completion popup anchored at the word, a dim suggestion and a footer.

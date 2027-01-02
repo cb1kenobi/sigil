@@ -1,0 +1,13 @@
+var R=require("../../../../chunks/[turbopack]_runtime.js")("server/app/docs/components/opengraph-image/route.js")
+R.c("server/chunks/[externals]_next_dist_compiled_@vercel_og_index_node_1qv9g7i6_vcn8.js")
+R.c("server/chunks/[root-of-the-server]__150eu-p3jgo20._.js")
+R.c("server/chunks/website_src_lib_1ym_kv8pcgcny._.js")
+R.c("server/chunks/[root-of-the-server]__089ldk3r8d4pm._.js")
+R.c("server/chunks/_091x517w60mtx._.js")
+R.c("server/chunks/[root-of-the-server]__0sykggmn9o-1z._.js")
+R.c("server/chunks/website_src_lib_components_ts_0mq07xrkx3wdi._.js")
+R.c("server/chunks/12eu_next_19_nixzokxvp5._.js")
+R.c("server/chunks/_0igr692d2c-0z._.js")
+R.c("server/chunks/1aho_server_app_docs_components_opengraph-image_route_actions_mjs_0mroew4h3-mc-._.js")
+R.m(50386)
+module.exports=R.m(50386).exports

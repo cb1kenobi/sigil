@@ -1,0 +1,1 @@
+import{t}from"./i18n-8beed278.mjs";var e=class extends Error{constructor(e=t`Went back`){super(e),this.name=`PromptBack`}};export{e as t};

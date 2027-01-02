@@ -1,0 +1,1 @@
+import{rmSync as e}from"node:fs";function t(t,n={}){try{return e(t,{force:!0,maxRetries:n.retry===!1?0:5,recursive:!0,retryDelay:100}),!1}catch{return!0}}export{t};

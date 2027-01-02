@@ -1,0 +1,69 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/gauge -->
+
+# gauge()
+
+One value against its range, coloured by the threshold it is past, printed or live.
+
+- Family: Output
+- Exports: `gauge`, `gaugeView`, `Gauge`, from `@ttylabs/sigil/components/chart`
+- Copy it into your app with `sigil add chart`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/chart.ts
+
+## Example
+
+```js title="gauge.mjs"
+import { gauge } from '@ttylabs/sigil/components/chart';
+
+console.log(gauge(0.72, { label: 'disk', width: 40 }));
+console.log(gauge(0.94, { label: 'memory', width: 40 }));
+```
+
+### Rendered
+
+The example as it draws in a terminal 80 columns wide.
+
+```console
+disk ████████████████████████████░░░░░░░░░░░░ 72%
+memory █████████████████████████████████████░░░ 94%
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+disk ████████████████████████████░░░░░░░
+░░░░░ 72%
+memory █████████████████████████████████
+████░░░ 94%
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function gauge(value: number, opts?: GaugeOptions): string
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `ascii` | `boolean` | what `unicodeSupported()` says of `env` and `platform` | Draw with ASCII only. Defaults to what `unicodeSupported()` says of `env` and `platform`, since block elements and braille are not safe where box drawing is not. A label cut short then ends in `...` rather than `…`. |
+| `detail` | `string` | none | A figure to write in place of the percentage, such as `512 MiB / 1 GiB`. |
+| `env` | `Record<string, string \| undefined>` | `process.env` | The environment to read the terminal from. Defaults to `process.env`. |
+| `label` | `string` | none | A label before the bar. |
+| `max` | `number` | the largest value | The value drawn as the top. Defaults to the largest value. |
+| `min` | `number` | the smallest value | The value drawn as the bottom. Defaults to the smallest value. |
+| `platform` | `string` | `process.platform` | The platform to detect for. Defaults to `process.platform`. |
+| `role` | `ChartRole` | `accent` | Which role colours the data. Defaults to `accent`. |
+| `style` | `"block" \| "line"` | `block` | `block` is a bar like `progress()`'s; `line` is a thin one. Defaults to `block`. |
+| `thresholds` | `{ error?: number; warn?: number; }` | none | The ratios at which the bar changes role. A ratio at or over `warn` is drawn in `warn` and at or over `error` in `error`; neither is set by default. |
+| `width` | `number` | 20 | How wide the bar itself is. Defaults to 20. |
+
+It also takes the options every mounted component does: `ansi`, `colorLevel`, `colorScheme`, `reducedMotion`, `sheets`, `theme`.
+
+## Related
+
+- [pageIndicator()](https://sigil.ttylabs.dev/docs/components/page-indicator.md): Which page of several this is, as dots or as numbers.
+- [stopwatch()](https://sigil.ttylabs.dev/docs/components/stopwatch.md): Time since a start, as a readout that ticks where it can draw.
+- [timer()](https://sigil.ttylabs.dev/docs/components/timer.md): A countdown that resolves when it reaches zero, or says it was stopped.

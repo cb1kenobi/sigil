@@ -1,0 +1,1 @@
+const e=2**31-1;function t(t){return Number.isFinite(t)&&t<=e}export{t as n,e as t};

@@ -1,0 +1,5 @@
+{
+  "code": 0,
+  "screen": "\n--- tool clean --yes --json\n    the option answers the question, so it goes ahead\n{\n  \"deleted\": [\n    \"dist/a.mjs\",\n    \"dist/b.mjs\",\n    \"dist/c.mjs\"\n  ]\n}\n\n--- tool clean\n    no option and no terminal: refused, with exit code 2\n    (exit code 2)\n\n--- tool schema clean\n    what an agent reads before it decides to ask first\n{\n  \"commands\": [\n    {\n      \"annotations\": {\n        \"destructiveHint\": true,\n        \"idempotentHint\": true\n      },\n      \"description\": \"Delete the build output\",\n      \"inputSchema\": {\n        \"$schema\": \"https://json-schema.org/draft/2020-12/schema\",\n        \"additionalProperties\": false,\n        \"properties\": {\n          \"yes\": {\n            \"type\": \"boolean\",\n            \"description\": \"Do not ask first\",\n            \"default\": false\n          }\n        },\n        \"type\": \"object\"\n      },\n      \"path\": [\n        \"clean\"\n      ]\n    }\n  ],\n  \"program\": \"tool\"\n}",
+  "stderr": "Error: Cannot ask \"Delete 3 files?\" without a terminal; pass --yes"
+}

@@ -1,0 +1,2 @@
+import { a as TabsDescriber, c as describeTabs, i as Tabs, l as tabRowView, n as TabLabels, o as TabsLive, r as TabRowProps, s as TabsProps, t as Tab, u as tabsActive } from "../tabs-3354c43b.mjs";
+export { type Tab, type TabLabels, type TabRowProps, Tabs, type TabsDescriber, type TabsLive, type TabsProps, describeTabs, tabRowView, tabsActive };

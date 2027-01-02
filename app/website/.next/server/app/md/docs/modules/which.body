@@ -1,0 +1,79 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/modules/which -->
+
+# @ttylabs/sigil/which
+
+Resolve an executable name against PATH, the way the which command does.
+
+Resolves an executable name against `PATH`, the way the `which` command does.
+
+```js
+import { which, whichAll, whichAllSync, whichSync } from '@ttylabs/sigil/which';
+
+await which('pnpm'); // '/opt/homebrew/bin/pnpm', or undefined
+whichSync('pnpm'); // the same, without the await
+await whichAll('node'); // every match, in PATH order
+await which('./build.sh'); // a path resolves directly rather than searching
+```
+
+`undefined` rather than a throw, because the ordinary use is "is this
+installed". On Windows the name is tried against each `PATHEXT` extension in
+order, a name that already carries one is tried as-is first, and the working
+directory is searched ahead of `PATH`. On POSIX a match has to be a file the
+process may actually execute, so a directory of the right name is not one.
+
+Pass `path`, `pathExt` or `cwd` to ask about somewhere other than the
+environment.
+
+`candidates(name, opts)` is the list both walks try, as a generator that never
+touches the file system: every path that could be the answer, in the order to try
+them, with `PATHEXT` and the quoted and relative `PATH` entries already applied. It
+takes the same options and is what to read for the order itself -- a test can assert
+on it with no file on disk -- or to run the first candidate that passes a test of
+your own.
+
+```js
+import { candidates } from '@ttylabs/sigil/which';
+
+[...candidates('pnpm', { path: '/a:/b' })]; // ['/a/pnpm', '/b/pnpm']
+```
+
+`processIsGone(pid)` asks the other question about a program, whether one that
+was started has ended:
+
+```js
+import { processIsGone } from '@ttylabs/sigil/which';
+
+processIsGone(child.pid); // true once there is no such process
+```
+
+It sends nothing: `process.kill(pid, 0)` answering `ESRCH` is `true`, and any
+other answer, `EPERM` for somebody else's process included, is `false`. A
+number the system has given out again reads as a process still running.
+
+`which()`, `whichSync()`, `whichAll()` and `whichAllSync()` each take `WhichOptions`:
+`{ cwd?, excludeCwd?, path?, pathExt? }`.
+
+Pass `excludeCwd: true` when you are going to **run** what is found. Without it
+the answer is what `cmd.exe` would run, and on Windows that looks in the working
+directory first, so a `git.exe` in a repository the user cloned would be chosen.
+It also skips every empty or relative `PATH` entry, on every platform. A name
+that is a path, such as `./build`, still resolves against `cwd`.
+
+`system32('tar.exe')` is where a program that ships with Windows is, for running
+one without a lookup, and `comspec()` is `cmd.exe`'s path.
+
+## Exports
+
+9 exports from `@ttylabs/sigil/which`, types included.
+
+| Export | What it is |
+| --- | --- |
+| `WhichOptions` | Where to look, when the environment is not the answer. |
+| `candidates` | Every path that could be the answer, in the order to try them. |
+| `whichSync` | Resolves an executable name against `PATH`, synchronously. |
+| `which` | Resolves an executable name against `PATH`. |
+| `whichAllSync` | Every match, which is what `which -a` is for. |
+| `whichAll` | Every match, which is what `which -a` is for. |
+| `system32` | Where a program that ships with Windows is, under `%SystemRoot%\System32`. |
+| `comspec` | Windows's command interpreter, by its path. |
+| `processIsGone` | Whether there is known to be no process with this number, which `process.kill(pid, 0)` asks without sending anything. |

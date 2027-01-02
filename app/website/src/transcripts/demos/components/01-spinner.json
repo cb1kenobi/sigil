@@ -1,0 +1,4 @@
+{
+  "code": 0,
+  "screen": "Resolving dependencies\nCompiling\ncompiled src/index.js\ncompiled src/cli.js\n✔ Compiled 2 files\nUploading\n✖ Upload failed: connection reset\nChecking for updates\n⚠ Version 2.0.0 is available\nCache\nℹ Nothing to do"
+}

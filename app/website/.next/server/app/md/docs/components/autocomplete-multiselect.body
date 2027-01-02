@@ -1,0 +1,113 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/autocomplete-multiselect -->
+
+# autocompleteMultiselect()
+
+Several choices from a list you filter by typing, ticks kept across filters.
+
+- Family: Prompts
+- Exports: `autocompleteMultiselect`, from `@ttylabs/sigil/components/autocomplete`
+- Accessible: asks on plain lines a screen reader reads, with `SIGIL_ACCESSIBLE=1`
+- Takes an `AbortSignal`
+- Copy it into your app with `sigil add autocomplete`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/autocomplete.ts
+
+## Example
+
+```js title="autocomplete-multiselect.mjs"
+import { autocompleteMultiselect } from '@ttylabs/sigil/components/autocomplete';
+
+const packages = await autocompleteMultiselect({
+  message: 'Packages',
+  choices: ['react', 'react-dom', 'redux', 'express', 'axios', 'lodash', 'chalk'],
+});
+
+console.log(`Installing ${packages.join(', ')}`);
+```
+
+### Rendered
+
+The prompt as it draws in a terminal 80 columns wide.
+
+```console
+? Packages re 
+    ◉ react
+  ❯ ◉ redux
+    ◯ react-dom
+    ◯ express
+  Selected: 2
+  space select · enter confirm
+```
+
+### Accessible
+
+With accessible mode on (SIGIL_ACCESSIBLE=1), the same prompt asks on plain lines that a screen reader reads in order, and nothing on them is redrawn.
+
+```console
+Packages re
+  1. react
+  2. redux
+  3. react-dom
+  4. express
+Choose numbers from 1 to 4, separated by commas (default: none)
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+? Packages re 
+    ◉ react
+  ❯ ◉ redux
+    ◯ react-dom
+    ◯ express
+  Selected: 2
+  space select · enter confirm
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function autocompleteMultiselect<T = string>(opts: AutocompleteMultiselectOptions<T>): Promise<T[]>
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `message` | `string` | required | What is being asked. |
+| `accessible` | `boolean` | none | Asks with plain lines in and lines out rather than a region that redraws, for a screen reader: the question is written once, what is typed is echoed where it is typed, and nothing already written is ever moved or erased. |
+| `back` | `boolean` | `false` | Whether Escape leaves the prompt to go back a step. Defaults to `false`, where Escape does nothing, as it always has. |
+| `choices` | `readonly (Choice<T> \| string)[]` | none | What to offer, filtered by what is typed. Give this or `source`, not both. A choice marked `disabled` is left out, and a list of nothing else is refused the way an empty one is. |
+| `initial` | `string` | nothing | The text the field starts with. Defaults to nothing. |
+| `max` | `number` | none | Refuse more than this many. Unlimited if omitted. |
+| `min` | `number` | 0 | Refuse fewer than this many. Defaults to 0, or 1 when `required`. |
+| `placeholder` | `string` | none | Shown dimmed when nothing has been typed. |
+| `required` | `boolean` | `false` | Refuse an empty selection. Defaults to `false`. Same as `min: 1`. |
+| `router` | `InputRouter` | none | The input router to read keys through. One is built if not given. |
+| `rows` | `number` | what the terminal has left under the question | How many rows the list may take. Defaults to what the terminal has left under the question. |
+| `signal` | `AbortSignal` | none | Gives the prompt up when this aborts, the way Ctrl-C does. |
+| `source` | `AutocompleteSource<T>` | none | Looks the choices up instead of filtering a list. The result is shown as it is: the source is the filter, so nothing is re-ranked here. |
+| `stdin` | `InputStream` | the terminal's input | Where keys come from. Defaults to the terminal's input. |
+| `validate` | `(values: T[]) => string \| undefined \| false \| Promise<string \| undefined \| false>` | none | Checks the chosen values, in the order they will be returned. Return a string to refuse them with that message, or anything falsy to accept. |
+| `value` | `readonly T[]` | none | An answer to start from: these values start ticked, and every `selected` is ignored. From `choices`, a value no choice holds is dropped. From a source, which has no list to check against until it is asked, each is ticked as it is -- shown by its own `String()` until the source hands back the choice that holds it, which then takes its place. |
+
+It also takes the options every mounted component does: `ansi`, `backend`, `colorLevel`, `colorScheme`, `frameMs`, `onError`, `quiet`, `reducedMotion`, `sheets`, `terminal`, `theme`.
+
+## Keys
+
+| Keys | What they do |
+| --- | --- |
+| Space | Select |
+| Enter | Confirm |
+| ↑, ↓, ←, Home, PgUp, PgDn | Move the cursor |
+| Tab, Shift Tab, Backspace | Change the answer |
+| Ctrl C, Ctrl D | Cancel. The prompt rejects with a `PromptError`. |
+
+The hint line under the prompt is generated from these bindings, so it always lists what they do; the words above are its own. The rest were found by pressing each key on the running example.
+
+## Related
+
+- [path()](https://sigil.ttylabs.dev/docs/components/path.md): A path prompt: a text field that completes against the file system.
+- [filePicker()](https://sigil.ttylabs.dev/docs/components/file-picker.md): A file picker: browse a directory tree with the arrows, and answer the entry you land on.
+- [date()](https://sigil.ttylabs.dev/docs/components/date.md): A date prompt: year, month and day segments, with min and max.

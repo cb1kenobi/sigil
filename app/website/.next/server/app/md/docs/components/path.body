@@ -1,0 +1,98 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/path -->
+
+# path()
+
+A path prompt: a text field that completes against the file system.
+
+- Family: Prompts
+- Exports: `path`, from `@ttylabs/sigil/components/path`
+- Accessible: asks on plain lines a screen reader reads, with `SIGIL_ACCESSIBLE=1`
+- Takes an `AbortSignal`
+- Copy it into your app with `sigil add path`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/path.ts
+
+## Example
+
+```js title="path.mjs"
+import { path } from '@ttylabs/sigil/components/path';
+
+const config = await path({ message: 'Config file', extensions: ['.ts', '.json'] });
+
+console.log(`Reading ${config}`);
+```
+
+### Rendered
+
+The prompt as it draws in a terminal 80 columns wide.
+
+```console
+? Config file src/co 
+    commands/
+    config.json
+    config.ts
+```
+
+### Accessible
+
+With accessible mode on (SIGIL_ACCESSIBLE=1), the same prompt asks on plain lines that a screen reader reads in order, and nothing on them is redrawn.
+
+```console
+Config file src/config.ts
+Reading src/config.ts
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+? Config file src/co 
+    commands/
+    config.json
+    config.ts
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function path(opts: PathOptions): Promise<string>
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `message` | `string` | required | What is being asked. |
+| `accessible` | `boolean` | none | Asks with plain lines in and lines out rather than a region that redraws, for a screen reader: the question is written once, what is typed is echoed where it is typed, and nothing already written is ever moved or erased. |
+| `back` | `boolean` | `false` | Whether Escape leaves the prompt to go back a step. Defaults to `false`, where Escape does nothing, as it always has. |
+| `directory` | `boolean` | `false` | Candidates and answers are directories only. Defaults to `false`. |
+| `extensions` | `readonly string[]` | none | Which files are offered, by extension, with or without the dot. Directories are always offered, because the way to a file is through one. |
+| `hidden` | `boolean` | `false` | Offer dotfiles. Defaults to `false`; a segment that starts with `.` asks for them. |
+| `initial` | `string` | none | What the field starts with. |
+| `placeholder` | `string` | none | Shown dimmed when nothing has been typed. |
+| `root` | `string` | the working directory | Where a relative path starts. Defaults to the working directory. |
+| `router` | `InputRouter` | none | The input router to read keys through. One is built if not given. |
+| `rows` | `number` | what the terminal has left | How many rows the list may take. Defaults to what the terminal has left. |
+| `signal` | `AbortSignal` | none | Gives the prompt up when this aborts, the way Ctrl-C does. |
+| `stdin` | `InputStream` | the terminal's input | Where keys come from. Defaults to the terminal's input. |
+| `validate` | `(value: string) => string \| undefined \| false \| Promise<string \| undefined \| false>` | none | Checks the answer. Return a string to reject it with that message, or anything falsy to accept. Receives the answer in the form it will be returned in -- `~` expanded, resolved against `root` if one was given. |
+| `value` | `string` | none | An answer to start from: the field opens holding it, as it does `initial`, which it beats. An answer is absolute when `root` was given, and a field that starts with an absolute path completes from there like any other. |
+
+It also takes the options every mounted component does: `ansi`, `backend`, `colorLevel`, `colorScheme`, `frameMs`, `onError`, `quiet`, `reducedMotion`, `sheets`, `terminal`, `theme`.
+
+## Keys
+
+| Keys | What they do |
+| --- | --- |
+| ↑, ↓, ←, Home | Move the cursor |
+| Space, Backspace | Change the answer |
+| Enter | Answer |
+| Ctrl C, Ctrl D | Cancel. The prompt rejects with a `PromptError`. |
+
+path() draws no hint line, so these were found by pressing each key on the running example and seeing what it did.
+
+## Related
+
+- [filePicker()](https://sigil.ttylabs.dev/docs/components/file-picker.md): A file picker: browse a directory tree with the arrows, and answer the entry you land on.
+- [date()](https://sigil.ttylabs.dev/docs/components/date.md): A date prompt: year, month and day segments, with min and max.
+- [pickDate()](https://sigil.ttylabs.dev/docs/components/pick-date.md): A day picked from a month drawn as a calendar, with the arrows.

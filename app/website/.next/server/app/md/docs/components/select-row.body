@@ -1,0 +1,123 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/select-row -->
+
+# selectRow()
+
+A table prompt: a cursor over rows, a sticky heading, and a sort by column.
+
+- Family: Prompts
+- Exports: `selectRow`, from `@ttylabs/sigil/components/select-row`
+- Accessible: asks on plain lines a screen reader reads, with `SIGIL_ACCESSIBLE=1`
+- Takes an `AbortSignal`
+- Copy it into your app with `sigil add select-row`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/select-row.ts
+
+## Example
+
+```js title="select-row.mjs"
+import { selectRow } from '@ttylabs/sigil/components/select-row';
+
+const deployment = await selectRow({
+  message: 'Which deployment?',
+  rows: [
+    { name: 'web', region: 'eu-west', status: 'running', age: 12 },
+    { name: 'api', region: 'us-east', status: 'running', age: 3 },
+    { name: 'worker', region: 'ap-south', status: 'failed', age: 40 },
+    { name: 'cron', region: 'eu-west', status: 'stopped', age: 90 },
+  ],
+  columns: [
+    { header: 'Name', key: 'name' },
+    { header: 'Region', key: 'region' },
+    { header: 'Status', key: 'status' },
+    { header: 'Age (d)', key: 'age', align: 'right' },
+  ],
+  short: (row) => row.name,
+});
+
+console.log(`Restarting ${deployment.name}`);
+```
+
+### Rendered
+
+The prompt as it draws in a terminal 80 columns wide.
+
+```console
+? Which deployment?
+  Name    Region    Status      Age (d)
+  web     eu-west   running          12
+  api     us-east   running           3
+❯ worker  ap-south  failed           40
+  cron    eu-west   stopped          90
+  enter pick · 1/2/3/4 sort
+```
+
+### Accessible
+
+With accessible mode on (SIGIL_ACCESSIBLE=1), the same prompt asks on plain lines that a screen reader reads in order, and nothing on them is redrawn.
+
+```console
+Which deployment?
+  1. Name: web, Region: eu-west, Status: running, Age (d): 12
+  2. Name: api, Region: us-east, Status: running, Age (d): 3
+  3. Name: worker, Region: ap-south, Status: failed, Age (d): 40
+  4. Name: cron, Region: eu-west, Status: stopped, Age (d): 90
+Choose a number from 1 to 4 (default: 1)
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+? Which deployment?
+  Name    Region    Status      Age (d)
+  web     eu-west   running          12
+  api     us-east   running           3
+❯ worker  ap-south  failed           40
+  cron    eu-west   stopped          90
+  enter pick · 1/2/3/4 sort
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function selectRow<R extends object = TableRow>(opts: SelectRowOptions<R>): Promise<R>
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `message` | `string` | required | What is being asked. |
+| `rows` | `readonly R[]` | required | What to pick from, as objects or as arrays of cells. Never changed. |
+| `accessible` | `boolean` | none | Asks with plain lines in and lines out rather than a region that redraws, for a screen reader: the question is written once, what is typed is echoed where it is typed, and nothing already written is ever moved or erased. |
+| `back` | `boolean` | `false` | Whether Escape leaves the prompt to go back a step. Defaults to `false`, where Escape does nothing, as it always has. |
+| `columns` | `(SelectRowColumn \| string)[]` | none | The columns, as for `table()`. Inferred from the first row's keys when not given. |
+| `gap` | `number` | 2 | The columns between one column and the next. Defaults to 2. |
+| `head` | `boolean` | `true` when any column has one | Whether to draw the heading row. Defaults to `true` when any column has one. |
+| `height` | `number` | what the terminal has left under the question and the heading | How many body rows the table may take. Defaults to what the terminal has left under the question and the heading. Named for the height rather than `rows`, which is what the other list prompts call it, because here `rows` is the data -- as it is for `table()`. |
+| `initial` | `number` | 0 | Which row starts under the cursor, by index into `rows`. Defaults to 0. |
+| `loop` | `boolean` | `true` | Whether the cursor wraps from one end of the table to the other. Defaults to `true`. |
+| `router` | `InputRouter` | none | The input router to read keys through. One is built if not given. |
+| `short` | `(row: R) => string` | none | What is shown once answered, for a row whose cells joined with commas are too long a line to leave behind. A `TableCellView` cell has no text to join, so the default leaves it out; a row whose view is the point of it says so here. |
+| `signal` | `AbortSignal` | none | Gives the prompt up when this aborts, the way Ctrl-C does. |
+| `stdin` | `InputStream` | the terminal's input | Where keys come from. Defaults to the terminal's input. |
+| `value` | `R` | none | An answer to start from: the row that is this one starts under the cursor, and beats `initial`. The row itself, compared the way a `Map` compares keys -- so it is found when `rows` is the same objects it was answered from, and dropped, leaving `initial` to decide, when it is not. |
+
+It also takes the options every mounted component does: `ansi`, `backend`, `colorLevel`, `colorScheme`, `frameMs`, `onError`, `quiet`, `reducedMotion`, `sheets`, `terminal`, `theme`.
+
+## Keys
+
+| Keys | What they do |
+| --- | --- |
+| Enter | Pick |
+| 1, 2, 3, 4 | Sort |
+| ↑, ↓, Home, End, PgUp, PgDn | Move the cursor |
+| Ctrl C, Ctrl D | Cancel. The prompt rejects with a `PromptError`. |
+
+The hint line under the prompt is generated from these bindings, so it always lists what they do; the words above are its own. The rest were found by pressing each key on the running example.
+
+## Related
+
+- [sort()](https://sigil.ttylabs.dev/docs/components/sort.md): A sort prompt: pick a row up and move it to put a list in order.
+- [list()](https://sigil.ttylabs.dev/docs/components/list.md): A list prompt: one line split on a separator and returned as an array.
+- [selectTree()](https://sigil.ttylabs.dev/docs/components/select-tree.md): One item from a nested list whose branches open and close.

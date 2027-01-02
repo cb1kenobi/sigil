@@ -1,0 +1,113 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/multiselect -->
+
+# multiselect()
+
+Any number of choices from a list, ticked with Space.
+
+- Family: Prompts
+- Exports: `multiselect`, from `@ttylabs/sigil/components/prompt`
+- Accessible: asks on plain lines a screen reader reads, with `SIGIL_ACCESSIBLE=1`
+- Takes an `AbortSignal`
+- Copy it into your app with `sigil add prompt`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/prompt.ts
+
+## Example
+
+```js title="multiselect.mjs"
+import { multiselect } from '@ttylabs/sigil/components/prompt';
+
+const features = await multiselect({
+  message: 'Features',
+  choices: ['TypeScript', 'Linting', 'Testing', 'Shell completion'],
+});
+
+console.log(`Adding ${features.join(', ')}`);
+```
+
+### Rendered
+
+The prompt as it draws in a terminal 80 columns wide.
+
+```console
+? Features
+  ◉ TypeScript
+  ◯ Linting
+❯ ◉ Testing
+  ◯ Shell completion
+  space select · a all · i invert · enter confirm
+```
+
+### Accessible
+
+With accessible mode on (SIGIL_ACCESSIBLE=1), the same prompt asks on plain lines that a screen reader reads in order, and nothing on them is redrawn.
+
+```console
+Features
+  1. TypeScript
+  2. Linting
+  3. Testing
+  4. Shell completion
+Choose numbers from 1 to 4, separated by commas (default: none) 1, 3
+Chosen: TypeScript, Testing
+Adding TypeScript, Testing
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+? Features
+  ◉ TypeScript
+  ◯ Linting
+❯ ◉ Testing
+  ◯ Shell completion
+  space select · a all · enter confirm …
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function multiselect<T = string>(opts: MultiselectOptions<T>): Promise<T[]>
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `choices` | `readonly ChoiceEntry<T>[]` | required | What to offer. |
+| `message` | `string` | required | What is being asked. |
+| `accessible` | `boolean` | none | Asks with plain lines in and lines out rather than a region that redraws, for a screen reader: the question is written once, what is typed is echoed where it is typed, and nothing already written is ever moved or erased. |
+| `back` | `boolean` | `false` | Whether Escape leaves the prompt to go back a step. Defaults to `false`, where Escape does nothing, as it always has. |
+| `initial` | `number` | 0 | Which one starts highlighted, by index into `choices`. Defaults to 0. A separator or a disabled choice is passed over for the next one on offer. |
+| `loop` | `boolean` | `true` | Whether the cursor wraps from one end of the list to the other. Defaults to `true`; `false` stops it at the first and last choice on offer. |
+| `max` | `number` | none | Refuse more than this many. Unlimited if omitted. |
+| `min` | `number` | 0 | Refuse fewer than this many. Defaults to 0, or 1 when `required`. |
+| `option` | `string` | none | The option or argument whose value answers this prompt: an option's spelling, `--region` or `-r`, or an argument's name, `target`. Looked up in `state` the way argv would reach it, so an ancestor's option answers too. One the command does not declare is refused with a `PromptError`, as is one with no `state`. |
+| `required` | `boolean` | `false` | Refuse an empty selection. Defaults to `false`. Same as `min: 1`. |
+| `router` | `InputRouter` | none | The input router to read keys through. One is built if not given. |
+| `signal` | `AbortSignal` | none | Gives the prompt up when this aborts, the way Ctrl-C does. |
+| `state` | `ParseState` | none | The parse state of the command that is asking, which `option` is read from. |
+| `stdin` | `InputStream` | the terminal's input | Where keys come from. Defaults to the terminal's input. |
+| `value` | `readonly T[]` | none | An answer to start from: exactly the choices on offer whose `value` is in it start ticked, and every `selected` is ignored. Compared the way a `Map` compares keys; a value no choice on offer holds is dropped. An empty array is an answer of nothing, so nothing starts ticked. |
+
+It also takes the options every mounted component does: `ansi`, `backend`, `colorLevel`, `colorScheme`, `frameMs`, `onError`, `quiet`, `reducedMotion`, `sheets`, `terminal`, `theme`.
+
+## Keys
+
+| Keys | What they do |
+| --- | --- |
+| Space | Select |
+| A | All |
+| I | Invert |
+| Enter | Confirm |
+| ↑, ↓ | Move the cursor |
+| Ctrl C, Ctrl D | Cancel. The prompt rejects with a `PromptError`. |
+
+The hint line under the prompt is generated from these bindings, so it always lists what they do; the words above are its own. The rest were found by pressing each key on the running example.
+
+## Related
+
+- [gridMultiselect()](https://sigil.ttylabs.dev/docs/components/grid-multiselect.md): A grid of checkboxes: columns across the top, rows down the side, and a pair for every cell.
+- [groupMultiselect()](https://sigil.ttylabs.dev/docs/components/group-multiselect.md): A multiselect with its choices under named groups, where a group ticks its children.
+- [selectKey()](https://sigil.ttylabs.dev/docs/components/select-key.md): A select-by-key prompt: press a choice's key, number the choices, or expand a compact line.

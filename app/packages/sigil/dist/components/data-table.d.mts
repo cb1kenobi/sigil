@@ -1,0 +1,2 @@
+import { a as DataTableDescriber, c as dataTableControl, i as DataTableControl, l as describeDataTable, n as DataTableColumn, o as DataTableProps, r as DataTableColumns, s as DataTableSort, t as DataTable } from "../data-table-a04bd694.mjs";
+export { DataTable, type DataTableColumn, type DataTableColumns, type DataTableControl, type DataTableDescriber, type DataTableProps, type DataTableSort, dataTableControl, describeDataTable };

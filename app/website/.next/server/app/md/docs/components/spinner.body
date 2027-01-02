@@ -1,0 +1,62 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/spinner -->
+
+# createSpinner()
+
+An animated spinner that settles into a success or failure line. `sigil add spinner` copies it into your app, and `sigil add spinner-frames` copies in more sets for its `frames` option: dots variants, a star, a triangle, sand and the rest.
+
+- Family: Output
+- Exports: `createSpinner`, `spinnerView`, `spinnerState`, from `@ttylabs/sigil/components/spinner`
+- Copy it into your app with `sigil add spinner`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/spinner.ts
+
+## Example
+
+```js title="spinner.mjs"
+import { createSpinner } from '@ttylabs/sigil/components/spinner';
+
+const spinner = createSpinner({ text: 'Resolving dependencies' }).start();
+
+await new Promise((resolve) => setTimeout(resolve, 2_000));
+spinner.succeed('Resolved 42 packages');
+```
+
+### Rendered
+
+The example as it draws in a terminal 80 columns wide.
+
+```console
+⠴ Resolving dependencies
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+⠴ Resolving dependencies
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function createSpinner(opts?: SpinnerOptions): Spinner
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `ascii` | `boolean` | what `unicodeSupported()` says of `env` and `platform` | Draw the ASCII frames, `LINE`, when no `frames` are given. Defaults to what `unicodeSupported()` says of `env` and `platform`, since a terminal that cannot draw box drawing cannot draw braille either. Explicit `frames` win. |
+| `env` | `Record<string, string \| undefined>` | `process.env` | The environment to read the terminal from. Defaults to `process.env`. |
+| `frames` | `readonly string[] \| SpinnerFrames` | `DOTS` | The frames to cycle: a set such as `ARC`, or an array of your own. Defaults to `DOTS`, or to `LINE` where the terminal cannot be trusted with braille. A frame holding a control character is refused with a `TypeError` where the spinner is created. |
+| `interval` | `number` | the set's own interval | How long each frame lasts, in milliseconds. Defaults to the set's own interval, or 80 for a bare array. |
+| `platform` | `string` | `process.platform` | The platform to detect for. Defaults to `process.platform`. |
+| `text` | `string` | none | What it is doing, shown after the spinner. |
+
+It also takes the options every mounted component does: `ansi`, `backend`, `colorLevel`, `colorScheme`, `frameMs`, `onError`, `quiet`, `reducedMotion`, `sheets`, `terminal`, `theme`.
+
+## Related
+
+- [createProgress()](https://sigil.ttylabs.dev/docs/components/progress.md): A progress bar that falls back to a percentage where there is no terminal.
+- [createMultiProgress()](https://sigil.ttylabs.dev/docs/components/multi-progress.md): Several progress bars in one live region, each with a rate and a time remaining.
+- [tasks()](https://sigil.ttylabs.dev/docs/components/tasks.md): A list of work with a spinner on the running step and a line for each one done.

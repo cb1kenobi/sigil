@@ -1,0 +1,2 @@
+import { a as BadgeVariant, i as BadgeSource, n as BadgeOptions, o as badge, r as BadgeProps, s as badgeView, t as Badge } from "../badge-4496f3c9.mjs";
+export { Badge, type BadgeOptions, type BadgeProps, type BadgeSource, type BadgeVariant, badge, badgeView };

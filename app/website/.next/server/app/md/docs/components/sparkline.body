@@ -1,0 +1,62 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/sparkline -->
+
+# sparkline()
+
+A row of numbers as one line of block characters, or a live element fed from a Series and sized by the layout.
+
+- Family: Output
+- Exports: `sparkline`, `sparklineView`, `Sparkline`, `Series`, from `@ttylabs/sigil/components/chart`
+- Copy it into your app with `sigil add chart`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/chart.ts
+
+## Example
+
+```js title="sparkline.mjs"
+import { sparkline } from '@ttylabs/sigil/components/chart';
+
+const latency = [12, 14, 13, 18, 25, 22, 19, 31, 44, 38, 29, 21, 17, 15, 16, 24, 33, 47, 52, 41];
+
+console.log(`latency ${sparkline(latency)}  ${latency.at(-1)}ms`);
+```
+
+### Rendered
+
+The example as it draws in a terminal 80 columns wide.
+
+```console
+latency ▁▁▁▂▃▃▂▄▇▆▄▃▂▂▂▃▅▇█▆  41ms
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+latency ▁▁▁▂▃▃▂▄▇▆▄▃▂▂▂▃▅▇█▆  41ms
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function sparkline(values: readonly number[], opts?: SparklineOptions): string
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `ascii` | `boolean` | what `unicodeSupported()` says of `env` and `platform` | Draw with ASCII only. Defaults to what `unicodeSupported()` says of `env` and `platform`, since block elements and braille are not safe where box drawing is not. A label cut short then ends in `...` rather than `…`. |
+| `env` | `Record<string, string \| undefined>` | `process.env` | The environment to read the terminal from. Defaults to `process.env`. |
+| `max` | `number` | the largest value | The value drawn as the top. Defaults to the largest value. |
+| `min` | `number` | the smallest value | The value drawn as the bottom. Defaults to the smallest value. |
+| `platform` | `string` | `process.platform` | The platform to detect for. Defaults to `process.platform`. |
+| `role` | `ChartRole` | `accent` | Which role colours the data. Defaults to `accent`. |
+| `width` | `number` | none | The most columns to draw. A longer series is cut to its **latest** values, since a sparkline is a trend and the end of it is the part that is news. |
+
+It also takes the options every mounted component does: `ansi`, `colorLevel`, `colorScheme`, `reducedMotion`, `sheets`, `theme`.
+
+## Related
+
+- [barChart()](https://sigil.ttylabs.dev/docs/components/bar-chart.md): Labelled values as horizontal or vertical bars, printed or live.
+- [lineChart()](https://sigil.ttylabs.dev/docs/components/line-chart.md): Series drawn in braille dots, with an axis and a legend, printed or live.
+- [gauge()](https://sigil.ttylabs.dev/docs/components/gauge.md): One value against its range, coloured by the threshold it is past, printed or live.

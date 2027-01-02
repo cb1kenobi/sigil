@@ -1,0 +1,910 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/modules/config -->
+
+# @ttylabs/sigil/config
+
+Layered config files: one merged, typed view over defaults, files and the environment, written back safely.
+
+`createConfig()`, `createConfigSync()`, the stores and the `ConfigStore`
+interface — one merged view over an ordered stack of layers. See
+[Config files](#config-files) for the whole of it.
+
+The whole surface, since an exported type is API an app can write into its own
+signatures: `createConfig`, `createConfigSync`, `Config`, `isWritableStore`,
+`object`, `json`, and the types `ConfigOptions`, `ConfigLayer`,
+`ConfigLayerInfo`, `ConfigSchema`, `ConfigSetting`, `ConfigMerge`,
+`ConfigDocument`, `ConfigStore`, `WritableConfigStore`, `WriteOptions`,
+`WatchOptions`, `WatchSource`, `ConfigChange`, `ConfigChangeHandler`,
+`ConfigPathHandler` and `Loss`.
+
+Plus the **store kit** — `writeAtomic`, `writeAtomicSync`, `isMissing`,
+`overlay`, `segments` and `isPlainObject` — which is what a store somebody else
+wrote needs in order to be _correct_ rather than merely to compile. Each was
+deliberately unpublished until something outside asked, and
+[`@ttylabs/config-xml`](https://github.com/ttylabs/sigil/tree/main/packages/config-xml)
+is that caller. What they share is that a sibling reimplementing one would not
+merely duplicate it, it would **disagree**: `writeAtomic` is the temp-plus-rename
+with the mode, the owner, the symlink chain and the five flush failures it
+swallows, `isMissing` is `ENOENT` and nothing else, `overlay` is the whole of
+`WriteOptions.paths`, `segments` carries the prototype-pollution guard, and
+`isPlainObject` is where the boundary between structure and a leaf is. Every one
+of those is a recorded review finding, and it costs 102 bytes, because `json()`
+already uses four of the six and what is added is the export statements.
+
+`renameWithRetry(from, to)` and `renameWithRetrySync(from, to)` are `rename()`
+over a destination that may be briefly held: on Windows an `EPERM`, `EBUSY` or
+`EACCES` — what an antivirus scanner or an indexer holding the file answers with
+— is tried again after 10, 20, 40, 80, 160, 320 and 370 ms, which is a second in
+all, and every other error and every other platform fails on the first refusal.
+What is thrown is the last attempt's own error, code and all, and the sync one
+waits by blocking. It is what `writeAtomic` renames through, and what
+`sigil package` moves a verified runtime into place with. A destination that is
+held for good — read-only, or an executable that is running — answers with the
+same codes and costs the whole second before it fails. It was added without
+being reproduced on Windows.
+
+`writeAtomicSync(path, text, check)` and `renameWithRetrySync(from, to, check)`
+take an optional `check`, called right before the file is replaced and again
+before every retry. If it throws, the file is left as it was and the error is
+passed on. It is for a caller that holds a lock others may take over: check that
+the lock is still yours, and throw if it is not.
+
+`physicalPath(path)` is the path the kernel would resolve `path` to -- every
+symlink on the way followed, a `..` after a symlinked directory read the way
+the kernel reads it rather than collapsed lexically -- for a path that need not
+exist yet: the deepest ancestor that does is resolved and the rest is joined
+back on. It is what `writeAtomic` asks about its own target, and what
+`sigil build` asks before it empties or writes an output directory. A
+resolution that fails for any reason but something not being there throws.
+
+`realPathOf(path)` is where a write to `path` lands, with a symlink at it
+followed to what it points at -- and, where the link points at nothing, **the
+whole chain** of them followed to the path they end at, which is the file to
+create. A relative target is read from the directory that holds the link. A
+chain the file system cannot resolve, a loop or a permission failure, throws
+rather than answering somewhere else. It is what `writeAtomic` asks, and what
+`sigil build` asks of each file it is about to write.
+
+And the kit's **text half**, which is those six put together the way every file
+store needs them: `readText(source)` and `readTextSync(source)` are what a file
+holds, or `undefined` where it is not there -- and they refuse a file that is not
+UTF-8, naming it and the offset of the first bad byte, rather than reading every
+such byte as U+FFFD for a write to put back; a UTF-8 byte order mark is kept as
+U+FEFF, and a UTF-16 one is refused by name; `claim(theirs, value, paths,
+source)` is what a write with `WriteOptions.paths` should leave in the file, and
+refuses a `value` that is not a plain object, or has a `toJSON` method; and
+`rewrite(source, render, value, opts)` and `rewriteSync()` read the file, hand
+its text to your store's `render` -- a `RenderText` -- and write the result back
+only where it changed, so a write that changes nothing fires no watcher.
+`json()`, `@ttylabs/config-xml` and `@ttylabs/config-yaml` are all three written
+over them, which leaves a store its parse and its render and nothing else.
+`atPath(answer, where)` is how a `canRepresent()` refusal names the path it
+found the trouble at, and `isArrayIndex(key)` is whether a key is one an array
+writes as an element -- which `-1`, `1.5` and `4294967295` are not.
+
+```js
+import { createConfigSync, json, object } from '@ttylabs/sigil/config';
+```
+
+It imports no parser module at all, which makes it usable from an app that does
+not use sigil's parser. The subpath is about 53 kB over seventeen modules — `paths`,
+the type coercion, i18n, the debug logger, the environment-variable rule the
+parser shares, the directory creation the update cache shares, the atomic write
+the completion installer shares, the array-index rule the output formats share,
+the JSONC reader a routed directory's `commands.json` shares, the timer limit
+the input router shares, `errorMessage()`, `escapeControls()`, the blocking `sleepSync()` the renderer's exit path and the REPL history
+lock share, `CLIError`, the check on a `choices` list and the coded error it
+raises, which the parser shares, and the module itself — which is a module
+rather than anything like `sigil/components`.
+
+## Config files
+
+`@ttylabs/sigil/config` presents **one merged view over an ordered stack of
+layers**. `get()` reads the merged view; `set()` and `delete()` mutate one
+layer, because a merged value has no single home to write to.
+
+```js
+import { createConfig, json, object } from '@ttylabs/sigil/config';
+import { configHome } from '@ttylabs/sigil/paths';
+
+const config = await createConfig({
+  schema: {
+    'server.port': { type: 'int', default: 8080, env: 'PORT' },
+    'editor.theme': { type: 'string', choices: ['light', 'dark'] },
+    plugins: { type: 'string', multiple: true, merge: 'concat' },
+  },
+  layers: [
+    { name: 'system', readOnly: true, store: json('/etc/myapp/config.json') },
+    { name: 'user', store: json(configHome('myapp', 'config.json')) },
+    { name: 'runtime', store: object() },
+  ],
+});
+
+config.get('server.port'); // 8080, unless a layer or PORT said otherwise
+config.get('server'); // { port: 8080 } — the merged subtree
+config.has('editor.theme'); // false where nothing configured it
+config.set('editor.theme', 'dark'); // into 'runtime', the topmost writable layer
+config.set('editor.theme', 'dark', 'runtime'); // or into a named one
+config.push('plugins', 'mine');
+config.delete('editor.theme');
+await config.save(); // and `saveSync()` for an exit handler
+```
+
+`createConfigSync()` is the same thing without awaiting, which is the **read-in**
+half of what an exit or signal handler needs — `saveSync()` above is the write-out
+half, and neither can await. Every accessor is synchronous either way: the layers
+are read once, at construction, so `get()` is a lookup in an object already in
+memory rather than a promise per read.
+
+`set()` mutates a layer in memory and `save()` persists it. **An app that sets
+and exits without saving loses the write** — `config.layers[n].dirty` is there
+so an app that wants to warn can.
+
+### Core does not load config, and does not accept one either
+
+Nothing in `main()` or `parse()` calls any of this or takes one. **Options and
+config settings are separate, and your app decides how to mix them** — an option
+is something a user types for one run, and a config setting is something that
+persists, so coupling them means every option wants a config key and every
+config key wants an option. Neither is true.
+
+The mixing is one line, in either of two spellings:
+
+```js
+// in run(), the explicit version
+const port = argv.port ?? config.get('server.port');
+
+// or at schema-build time, which gives argv → env → config through the chain
+// that already exists
+options: { '--port [n]': { type: 'int', default: config.get('server.port') } }
+```
+
+The second works because you load config before you build your schema. What
+that gives up, plainly: there is no automatic "this option falls back to this
+config key."
+
+It also means there is no `--config` flag in your namespace, and no convention
+for what it would be called — the ecosystem does not agree either (`--config` in
+eslint, prettier, webpack, rollup and vite; `--config-file` in babel; a
+_directory_ in docker; a path **or** a JSON blob in jest). Declare whichever one
+your app wants and hand it in as a layer. A file and an inline blob are then not
+a conflict at all but two layers, with the inline one on top for the same reason
+argv beats the environment.
+
+### The layers
+
+Array order, bottom first, so **later layers win** — the last entry is on top.
+
+A layer is a name, a store, and optionally `readOnly`:
+
+| store           | what it is                                                                        |
+| --------------- | --------------------------------------------------------------------------------- |
+| `json(path)`    | a JSON file, read as JSONC: `//` and `/* */` comments and trailing commas         |
+| `object(value)` | a value your app already has                                                      |
+| `object()`      | the in-memory override layer: a run that overrides a setting for its own duration |
+
+Both write. `json()` writes by **editing spans**, so a `save()` changes the
+bytes it was asked to and nothing else; `object()` replaces the value it holds,
+so a layer over one persists nothing.
+
+A file that is not there reads as an empty layer, which is the ordinary state of
+a config file. A file that holds nothing but whitespace reads the same way.
+Every other reason a read can fail — a directory where a file was named, a
+permission error — is reported.
+
+`readOnly: true` says _this one is not mine to write_, which is a different
+statement from a store that cannot be written at all. Both are real: an `/etc`
+file your app reads and must not touch is the first, and a format with no writer
+is the second. `isWritableStore(store)` is the type guard for the second.
+
+Both are refusals a named mutator or a named `save()` reports, and `save()` with
+no name skips a read-only layer rather than refusing it — because "save what
+changed" over a stack that holds an `/etc` file is an ordinary thing to ask.
+
+### There is no `.js` layer
+
+Reading one cannot be done synchronously — `import()` is async and there is no
+synchronous ESM loader — and one store kind like that forces the whole interface
+to carry optional methods and every caller to branch on which half a store
+speaks. So an **object layer** takes its place:
+
+```js
+const mod = await import('./app.config.js');
+
+const config = await createConfig({
+  schema,
+  layers: [
+    { name: 'defaults', store: object(mod.default) },
+    { name: 'user', store: json(configHome('myapp', 'config.json')) },
+  ],
+});
+```
+
+Nothing is lost in capability, only in convenience — and what you gain is control
+over _how_ your module is loaded: TypeScript, with arguments, conditionally, or
+not at all. It also puts the ESM module cache where the only party that knows
+whether it matters can see it: a `.js` layer could never be reloaded, because the
+loader caches a module for the life of the process and a cache-busting query
+string leaks one per reload. Re-import with a buster if you want to; that is your
+leak and your decision.
+
+### `apply()` is how a reload works
+
+```js
+config.apply('user', await readMyConfigAgain());
+```
+
+**Replace, not merge.** A merge _inside_ a layer would be a second merge
+semantics sitting beside the cross-layer one, and the two would then have to
+agree about depth and about arrays. Two objects that should merge are two
+layers: the stack _is_ the merge.
+
+It works on a read-only layer, because re-reading one is not writing it.
+
+### Watching a config file
+
+A long-running CLI — a dev server, a TUI, a watch mode — wants to know when its
+config changed. `config.watch()` is that, in two forms:
+
+```js
+// one setting, which is almost always what "reload when config changes" means
+const stop = config.watch('server.port', ({ previous, value }) => restart(value));
+
+// or everything that moved
+const stopAll = config.watch((changes) => {
+  for (const { path, previous, value } of changes) {
+    log(`${path}: ${previous} -> ${value}`);
+  }
+});
+```
+
+Each returns a disposer, safe to call more than once. The file watchers start
+when the **first** handler registers and stop when the last one goes, so a
+config nobody watches opens no file descriptor — and under `fs.watch` it is one
+watcher per directory, so two layers in one directory share it. Under `poll` it
+is one `watchFile` per file, because that is the whole of what polling has to do.
+
+What a handler is handed is a **diff rather than the fact of a change**, which is
+the half that makes this worth having over `fs.watch` plus a re-read of your own.
+`config.get(change.path)` always equals `change.value`. And because the merge is
+layered, a change in a lower-precedence layer that a higher one **shadows
+publishes nothing** — which is the one thing a per-file watcher can never tell
+you:
+
+```js
+// a system file and a user file, and the user's wins
+config.watch('theme', ({ value }) => repaint(value));
+// somebody edits the system file's `theme`: nothing fires, because nothing
+// an app can see has changed
+```
+
+Every layer whose store reports a `source` the watcher can read as a file path
+is watched. An **object layer** has no file, so it is not watched — and `apply()`
+is how it participates in the diff, which makes `config.watch()` worth calling on
+a config of nothing but object layers. A layer whose source is a **URL** is not
+watched either, and says so through `onError`.
+
+A **symlinked** config is watched through the link, because that is where the
+writer writes: the directory watched is the real file's rather than the link's,
+which is what makes a `stow`-style layout work. What that gives up is the link
+itself being re-pointed while the app is running.
+
+#### It survives an atomic write, which is the whole point
+
+`fs.watch(file)` is the obvious implementation and it is a feature that works
+until the first save and then stops, silently, for the life of the process. A
+rename swaps the inode, so a watch registered on the path is watching a file
+nothing will ever write to again — which is why an editor that saves atomically
+is the known case that breaks `fs.watch`, and `save()` is one. Measured on
+macOS over a real temp-plus-rename:
+
+| what was watched             | first rename | second rename |
+| ---------------------------- | ------------ | ------------- |
+| the **file**                 | one event    | **nothing**   |
+| the **directory** holding it | three events | three events  |
+
+So the directory is watched and the event itself is never read — not
+`eventType`, not `filename`, both of which differ by platform. Any event means
+re-read and compare, which is what makes those differences stop mattering.
+
+Four more things fall out of that, and each is a way a naive watcher fails:
+
+- **A file that does not exist yet** is the ordinary case on a fresh install, and
+  `fs.watch` on a missing path throws. So the watcher climbs to the deepest
+  existing ancestor and re-targets downward as the directories appear.
+- **One logical save is two to five events** — vim writes a backup, truncates and
+  renames — so a reload per event reads a truncated file and clobbers a good
+  config with nothing. Reloads are debounced (50ms), and more importantly
+  **compared**: a reload that produces the value already held publishes nothing.
+- **A read that fails mid-write is expected**, so it retries and only a failure
+  that persists past another window is reported — with the last good value kept.
+- **Your own `save()` fires the watcher**, and the compare handles it: the value
+  read back is the one just written, so nothing is published. Which is better
+  than suppressing events for a window after a write, because that also swallows
+  somebody else's write that landed in the same window.
+
+#### A reload overwrites an unsaved `set()`
+
+**A reload is a reload.** An unsaved `delete()` is restored by one, so an unsaved
+`set()` is overwritten by one — two rules there would mean a reloaded layer is
+neither what the file says nor what you set. An app that wants its writes to
+survive a reload calls `save()` first. The compare means the ordinary case never
+arises, and when it does arise the change is dispatched, so an app holding
+unsaved values is told.
+
+#### Where a failure goes, and polling
+
+```js
+const config = await createConfig({
+  layers: [...],
+  watch: {
+    debounce: 50, // how long to wait for a write to settle
+    interval: 1000, // how often to stat, under `poll` and during a climb
+    onError: (e) => myLog.error(e), // a handler that threw, or a read that kept failing
+    poll: false, // stat instead of using filesystem events
+  },
+});
+```
+
+There is no default for `onError` that can be right — `console.error` from a
+library corrupts a full-screen app's screen, and throwing from a timer callback
+is an uncaught exception — so the floor is the `sigil:config` debug log, which is
+silent unless somebody asked. **An app that watches config should pass
+`onError`**, because a config file the user broke is exactly the thing they need
+telling about.
+
+`poll: true` is the answer for a **network filesystem or a container bind
+mount**, where inotify does not propagate and `fs.watch` silently never fires —
+works in dev, dead in Docker, nothing to point at. It is opt-in rather than
+guessed at, because nothing in a process can tell a filesystem that will deliver
+events from one that will not.
+
+Two limits worth knowing, both named rather than guarded. A change that lands
+between the config's own read and your `watch()` call is not delivered **on its
+own** under `poll` or a custom source, because nothing was watching yet — it is
+not lost, though: the next event diffs against the value the config is still
+holding, so that earlier change arrives merged into the next publish. Under
+`fs.watch` the watcher re-reads once, about 150ms after it starts, so the change
+is published then (a layer holding an unsaved `set()` is left alone by that
+read, where an event would overwrite it). And a filesystem event can be **dropped** —
+measured at about 3% for a watcher written to immediately after it is created,
+under heavy parallel load — which in the steady state costs latency and recovers
+on the next write. During a climb it would be permanent, so while the watcher is
+not on the directory it wants it re-checks every `interval`. (`interval` has two
+jobs: that re-check under `fs.watch`, and how often the file is stat'd under
+`poll`. A debounce `setTimeout` runs on every event, a one-shot re-read follows each `fs.watch` the source opens or closes, and under `poll` a
+`watchFile` runs for as long as you are watching; all of them are unref'd, so
+none holds the process open.)
+
+#### A watcher of your own: `config.recheck()`
+
+On macOS every `fs.watch` in an event loop (a worker thread has its own) is served by
+one stream, which Node restarts whenever **any** watcher is added or closed, and an event that was in
+flight under every other watcher at that moment is dropped — measured at about
+-5 to +10 ms around the change, and never delivered late. The watcher re-reads
+after the watches **it** opens and closes, so that is a delay rather than a
+loss. One your app opens — a file-tree pane, a log tail, a dev reload, or another
+`Config` — it cannot see, so tell it:
+
+```js
+const tail = fs.watch(logFile, onLog);
+config.recheck(); // after the fs.watch() ...
+
+tail.close();
+config.recheck(); // ... and after the close()
+```
+
+`recheck()` schedules what the watcher's own restarts schedule, through the same
+timer: one re-read of each watched layer, asked about 100ms after the last call and
+read one debounce later, so calls close together are one read. It is the quiet kind of re-read — a layer holding an
+unsaved `set()` keeps it, and a read that fails says nothing — and it does
+nothing at all while nothing is being watched, under `poll: true` (a poll stats
+the file on a timer and loses nothing to a restart) or over a custom `source`
+without a `recheck()` of its own. **The limit, plainly:** it narrows the window
+for watchers you tell it about and does nothing for ones you do not. Calls
+that keep arriving closer than 100ms apart keep postponing the read, but never
+past half a second from the first of them: it is read then, and the next call
+starts a new wait. An app that
+cannot accept a lost edit while it churns watchers it cannot name passes
+`poll: true`.
+
+A custom `source` takes part by carrying a `recheck()` property, a function that
+does what it does after changing what it watches: `onEvent(true)` for each
+listener, once, a moment from now.
+
+### The schema
+
+Config's own schema, declared by dotted path, in the parser's own type
+vocabulary:
+
+```js
+{
+  'server.port': { type: 'int', default: 8080, env: 'PORT' },
+  'editor.theme': { type: 'string', choices: ['light', 'dark'] },
+  plugins: { type: 'string', multiple: true, merge: 'concat' },
+}
+```
+
+| property   | what it does                                                                                         |
+| ---------- | ---------------------------------------------------------------------------------------------------- |
+| `type`     | one of `auto`, `bool`, `date`, `int`, `json`, `number`, `string`, `yesno`. `string` when omitted     |
+| `choices`  | the values it accepts, of its `type`; one the type cannot produce is refused when the schema is read |
+| `default`  | what `get()` answers when no layer and no variable did                                               |
+| `desc`     | a one-line description, for an app that lists its own settings                                       |
+| `env`      | environment variables that fill it, tried in order                                                   |
+| `merge`    | `'replace'` (the default) or `'concat'`                                                              |
+| `multiple` | whether it holds a list                                                                              |
+
+Both declarations mean the same thing by `int`, by `bool` and by a `choices`
+list, because both go through the same `transformValue()` and `assertChoices()`
+the parser uses. So a config setting and an option that happen to cover the same
+thing cannot come to disagree about what `on` means.
+
+What it does not give is nested object shapes, whole-subtree requiredness or
+`oneOf`. For CLI config that is probably not missed, and saying so is better than
+a half-built JSON Schema. A path the schema does not declare is readable and
+untouched — a config file legitimately holds things your schema has nothing to
+say about, so the schema is a partial typing over a free-form document.
+
+### The one precedence chain
+
+**A setting's environment variable, then the layers from last to first, then the
+setting's `default`.**
+
+The environment is on top because a variable is a statement about one run and a
+file is a persistent one. The default is underneath everything because it is what
+your app ships rather than what anybody configured. Both are materialized into
+the merge, so `get('server')` holds a defaulted `server.port`.
+
+A variable is read by the same rule an option's `env` is: `PORT=` is **unset**,
+while `PORT=0` and `PORT=' '` are values, because only the empty string is falsy
+among the values a variable can hold. A `multiple` setting's variable is wrapped
+into a one-element list, because a variable can only hand over one value at a
+time.
+
+The file's own version of that rule: **a key absent and a key set to `null` are
+both "not configured"; a key set to `""` is an empty string.** A `null` is
+removed rather than kept, so writing `"theme": null` falls back to the layer
+under it rather than shadowing it to `null`. `undefined` goes with it — no
+text format can write one, and `config.set('x', argv.x)` with no `--x` is the
+ordinary way an app reaches it, so `set()` of either removes the key from that
+layer. Where that layer has nothing there it does nothing at all — it never
+throws the way `delete()` does over a value that lives in a read-only layer, so
+the ordinary spelling is safe over system defaults under a user file. A `null`
+_inside_ an array is data and is kept.
+
+### Values arrive already typed, and a string is still coerced
+
+A JSON or YAML file hands back `true`, `8080` and `{...}` already typed, so
+`transformValue()` — which turns a _string_ into a value — is the wrong function
+for it. `checkValue(value, type)`, which the package keeps to itself, sits beside it and
+reads the same vocabulary: a string goes straight to `transformValue()`, and anything else is validated
+against the type.
+
+Coercing the string is what makes a format with no scalar kind but a string work
+at all, and it is what stops `--shake=off`, `SHAKE=off` and `"shake": "off"`
+meaning three different things. The vocabulary is strict and symmetric, so
+`"nope"` throws rather than becoming a setting nobody chose.
+
+### Arrays
+
+**Replace by default.** A user writing `exclude: [...]` in their own file means
+"this is my list", not "append mine to whatever shipped". And `concat` has no
+ordering or de-duplication story without further decisions, so defaulting to it
+would import those decisions silently.
+
+`merge: 'concat'` is opt-in per key and concatenates in stack order, bottom
+first, without de-duplicating.
+
+`push`, `pop`, `unshift` and `shift` exist because `get('x')` hands back a
+_merged_ array: mutating it in place would be writing to a computed value rather
+than to a store — and the merged view is frozen, so the attempt is loud rather
+than silent.
+
+```js
+config.push('plugins', 'mine'); // into the topmost writable layer
+config.push('plugins', 'mine', 'user'); // or a named one
+config.pop('plugins'); // the value removed
+```
+
+They append to **that layer's** array rather than to the merged one. With
+`merge: 'concat'` that reads as appending to the merged list; with the default
+`replace` it appends to that layer's own list, which then replaces what is
+underneath. Seeding from the merged value instead would copy a lower layer's
+values into this one, after which a change to your defaults never reaches the
+user again.
+
+One value per call, so that every mutator has one shape — a path, maybe a value,
+maybe a layer. A trailing layer name and a trailing string value cannot be told
+apart.
+
+A dotted path does not reach into a list: `get('items.0')` is `undefined`, and
+`set('items.0', 9)` throws rather than writing an element — whichever layer the
+list is in. Writing the element would mean copying the whole merged list into
+your layer to change one entry, which is the seeding `push` refuses. Set the
+whole list, or use the array methods.
+
+### What `get()` hands back is frozen
+
+It is a computed value you hold a live reference to, so mutating it would change
+what a later `get()` answers while changing no layer. `structuredClone()` is how
+to take a mutable copy.
+
+Only the structure is frozen, and only the structure is copied on the way in: a
+`Date`, a class instance, a `Map` and a function are carried by reference, which
+is what lets an object layer hold a plugin.
+
+### Deleting a value that lives in a read-only layer
+
+An explicit `delete()` throws, and the message names the layer and both ways
+out:
+
+```
+Cannot delete "editor.theme": it is set in <system defaults>, which is read-only.
+  Set it in ~/.config/app/config.json to override the value, or
+  remove it from /etc/app/config.json.
+```
+
+Not a tombstone. TOML cannot represent one, it is a new value concept every store
+must support, and it needs a sentinel that can collide with a `null` the user
+wrote. The useful half already works without it: `set()` on a writable layer
+**shadows** a read-only value. What cannot be expressed is shadowing to _absent_.
+
+`set(path, undefined)` and `set(path, null)` do not throw here: they remove what
+the writable layer holds, and where it holds nothing they do nothing, because
+"this layer does not configure it" is already true.
+
+### Dotted paths and prototype pollution
+
+`__proto__`, `constructor` and `prototype` are refused as path segments and as
+keys anywhere in a document. A dotted path is a _string_, and a string can arrive
+from a file in a repository somebody cloned — `set('__proto__.x', 1)` on a plain
+object goes through `Object.prototype`'s own accessor and changes the target's
+prototype rather than writing a property.
+
+`JSON.parse` puts `__proto__` on an object as an own property rather than through
+the accessor, so a file holding one is read without incident — and then the first
+`Object.assign({}, config.get('x'))` triggers the setter. A file that holds one is
+either a mistake or an attack, and in both cases your app should not start
+quietly.
+
+### Writing a file back without destroying it
+
+```js
+config.set('server.port', 9090);
+config.push('plugins', 'mine');
+
+await config.save(); // every layer that changed
+await config.save('user'); // or one of them
+config.saveSync(); // which is what an exit handler needs
+```
+
+`save()` answers with the layers it wrote, in stack order, and writes nothing
+for a layer nothing touched. A write whose text comes out identical touches no
+file at all, so the mtime a watcher is reading survives a save that changed
+nothing.
+
+**It edits spans rather than reprinting.** To change a value it replaces the
+span that value occupies; to add a key it splices one in after the last. So a
+comment, a trailing comma, your indentation style, your key order, your line
+endings and a missing final newline all survive — not because each is handled
+but because the bytes holding them are never rewritten:
+
+```jsonc
+// what this app is configured with
+{
+  "server": {
+    "port": 9090, // not 80, which needs root
+  },
+}
+```
+
+That file went through a `set('server.port', 9090)` and `8080` is the only thing
+in it that moved.
+
+What it cannot keep is a comment nobody can attach to anything: delete the key a
+comment sits above and the comment stays where it was, orphaned, because the
+alternative is guessing which comments are about which key.
+
+### The write is atomic, and it keeps what the file was
+
+A temp file beside the target, flushed, and `rename()`d over it — so a crash
+mid-write leaves the old file rather than half of either. The temp file goes in
+the target's **own directory**, because `rename()` is only atomic within one
+filesystem.
+
+The target's permission bits are preserved, or a `600` config comes back `644`.
+Its setuid, setgid and sticky bits are not, because re-creating one on a file
+this just wrote is a privilege decision a config writer has no business making.
+Under `sudo` the file is chowned to the target's own owner, or to the containing
+directory's where the file is new — so `sudo mycli config set` does not leave a
+root-owned config in somebody's home directory. Both are set on the open file
+rather than on its path, so a link swapped in at the temporary name is not
+followed. A config file that is **itself** a symlink is followed, as it is
+without `sudo`: whoever controls that directory can have a `sudo` run write the
+config over the file the link names. Under `sudo`, a save also fails with
+`ESTALE`, writing nothing, where the directory is moved or re-linked while it is
+being written. On Linux, where `/proc` is mounted, that save holds the directory
+open, so what it writes and renames stays in the directory it took the owner
+from whatever the path leads to meanwhile.
+
+The directory is created if it is not there, with the same
+parent-directory-owner rule.
+
+### It re-reads before it writes
+
+Each layer's store is read again and **your changes are applied over what it
+finds**, so two invocations setting two _different_ keys both survive where a
+blind write loses one of them. The paths you changed are what the store is told
+are yours — every other key in the file is left exactly as the file has it, even
+one another process wrote while the save was running.
+
+The residual race is **last-writer-wins on the same key**, documented rather
+than guarded: a lock is the only real fix, nothing has asked for one, and a
+half-guard here would read as safety and not be.
+
+A store you write to directly gets the same thing through `WriteOptions.paths`:
+
+```ts
+await store.write({ port: 9000 }, { paths: ['port'] });
+```
+
+Without it a write is total, which is the only thing `write(value)` can mean on
+its own. `apply()` passes nothing for that reason — it replaces a layer rather
+than merging into it, so the file is written wholesale.
+
+What follows is worth knowing: a layer the save re-read may come back holding
+keys it did not hold before, so `get()` can answer differently after a `save()`
+than before it. That is the file being right about itself.
+
+The layer is what **you** read plus what you changed, which is not quite the
+bytes: the file is what the store read plus the same changes, so the two differ
+for exactly the keys another process wrote in the window — `get('b')` can answer
+`1` over a file that says `99`. Closing that needs a third read to re-stage from,
+and a third read only moves the window; the next run is where the file is read
+again.
+
+### There is no `autoSave`
+
+A `set()` that schedules a write is a `set()` that cannot say the write failed,
+which is the silent-loss class every other decision here refuses. `set()` is
+synchronous and a store's `write()` may not be, so the two cannot be one call.
+
+What you get instead: a run that sets five keys writes once, and the
+temp-plus-rename and the re-read are one operation rather than five.
+
+### A write that would lose something refuses
+
+The thing to guard is not comments, it is **loss** — key order, an anchor, an
+indentation style, an XML attribute that was spelled as an attribute. Each is
+silent in exactly the same way, and a guard that greps for comments protects
+the one people notice and leaves the rest. So:
+
+**A write either preserves everything it was not asked to change, or it names
+what it would lose and refuses.**
+
+```
+Refusing to write user: comment:4, comment:11, anchor:22 (&defaults) would be lost.
+  Pass lossy: true to write anyway, or use a store that can keep what is there.
+```
+
+It is asked of the **document** rather than of the store, which matters: a
+reprinting store writing a file that has no comments in it loses nothing, and
+refusing that write would be a guard firing on correct code. A span store
+answers for free because it already parsed the file.
+
+So the file stores in here never trip it — the guard is mostly for a store that
+reprints, which a YAML or XML sibling is. `lossy` is per call and per layer and
+deliberately never global:
+
+```js
+await config.save({ lossy: true }); // this call
+layers: [{ name: 'generated', lossy: true, store: reprinting(path) }]; // this layer
+```
+
+`reprinting(path)` stands for a store that reprints — the two file stores in
+here answer with no loss at all, so `lossy` on a `json()` layer is a flag
+nothing ever reads.
+
+Per layer is the legitimate case — this file is generated, so clobber it freely.
+A global "allow clobbering" is set once in a scaffold and never thought about
+again, which defeats it.
+
+### A value JSON cannot hold is refused where it was written
+
+```js
+config.set('server.retries', Infinity);
+// user cannot hold the value at "server.retries": JSON has no Infinity
+```
+
+`JSON.stringify` has three answers for a value it cannot represent and only one
+is loud: it throws for a `BigInt`, answers `undefined` for a function or a
+symbol, and **silently rewrites** `NaN` and `Infinity` as `null`, a `Map` or a
+`Set` as `{}`, and a class instance as whatever its own enumerable keys happen
+to be. The third is why `canRepresent()` exists.
+
+A `Date` passes, and so does anything else with a `toJSON` — `JSON.stringify`
+calls that first and never looks at the rest, so an object that said what it is
+in JSON has said it.
+
+### `.json` and `.jsonc` are read the same way
+
+```js
+json('config.json'); // comments and trailing commas: fine
+json('config.jsonc'); // the same reader, the same answer
+```
+
+One reader rather than one per extension, so you never have to rename a config
+file to put a comment in it. `tsconfig.json` is JSONC under a `.json` name and
+so are VS Code's own settings: an extension is a file name rather than a
+declaration about the bytes, and a config file is the file people most want to
+annotate.
+
+What that gives up is a `Comments are not allowed in ...` message naming the
+line. It bought strictness nobody asked for — `json()` never _writes_ a comment,
+so reading one strictly could only refuse a file every other tool accepts. If a
+file has to stay strict JSON, the thing that says so is whatever consumes it.
+
+### Writing your own store
+
+`ConfigStore` is public API rather than an internal seam, which is why it is
+drawn whole:
+
+```ts
+interface ConfigStore {
+  readonly format: string;
+  readonly source?: string;
+  read(): Promise<ConfigDocument>;
+  readSync(): ConfigDocument;
+  canRepresent?(value: unknown, path: string): true | string;
+}
+
+interface WritableConfigStore extends ConfigStore {
+  write(value: unknown, opts?: WriteOptions): Promise<void>;
+  writeSync(value: unknown, opts?: WriteOptions): void;
+}
+
+interface ConfigDocument {
+  value: unknown;
+  wouldLose?: readonly Loss[];
+}
+
+interface Loss {
+  kind: 'comment' | 'anchor' | 'formatting' | 'declaration' | (string & {});
+  line?: number;
+  detail?: string;
+}
+
+interface WriteOptions {
+  lossy?: boolean;
+  paths?: readonly string[];
+}
+```
+
+A `write()` is handed the **whole** value the layer should hold rather than a
+list of changes, which is what lets a store choose how to get there: the JSON
+stores diff it against the bytes they already hold and splice, where a store
+with no editing model reprints and says so through `wouldLose`.
+
+`WriteOptions.paths` is what says which of that value is the caller's. A store
+may ignore it and be total, which is a coarser answer rather than a wrong one —
+and a store that honours it leaves every key the caller did not claim exactly as
+it found it, which is the only way a `save()` can re-read the file and not revert
+what another process wrote in the window. `WriteOptions` is in the fence above
+for that reason: a store copied from it that stopped at `lossy` would have that
+defect back.
+
+`Loss.kind` is open rather than a closed union, because a format this package
+has never heard of has trivia this package cannot enumerate.
+
+Both read halves are **required**, and they are two real implementations over one
+shared parse rather than one wrapping the other:
+
+```ts
+async read() { return this.#parse(await readFile(this.#path, 'utf8')); }
+readSync()   { return this.#parse(readFileSync(this.#path, 'utf8')); }
+```
+
+A store that genuinely cannot do sync — a remote one — throws from `readSync()`
+with its own message saying so. That is strictly better than an optional method:
+the failure is localized to the store that has it and worded by the author who
+knows why, and no caller branches.
+
+A store has **two refusals and they are different shapes**. _Will not write_ is
+the separate interface, so TypeScript enforces it and a type guard narrows.
+_Cannot represent this value_ is `canRepresent()`, and it is synchronous because
+`set()` is — so a value the format cannot hold is refused at the call that wrote
+it rather than discovered by a `save()` in an exit handler. TOML and `null` is
+the case it exists for.
+
+For a store whose format follows `toJSON`, `resolveToJson(value, path, { json,
+maxDepth })` asks every one in a value once and answers with `{ value }`, to be
+checked and written, or `{ refusal }` for a cycle or a method that throws. The
+`ResolveOptions` say whose calls to make: `json: true` as `JSON.stringify`
+does, otherwise as `yaml` does, with no key. A stack overflow is thrown rather
+than answered, one out of a `toJSON` included. The value in a `Resolved` is the
+one handed over where nothing in it has a `toJSON`. A check that recurses goes
+inside `answerWithinStack()`, which answers that a value too deep to walk is
+nested too deeply, and `isStackOverflow()` says whether an error is that one.
+`rewrite()` and `rewriteSync()` already name the file where a render runs out
+of stack.
+A store that finds a file too deeply nested to read throws what
+`readTooDeeply()` answers, given the file's escaped path. `Config` refuses a
+layer its own walks cannot finish in the same words, naming the layer where the
+store has no file.
+
+`wouldLose` is what this store could not carry through a write. It is **absent**
+where nothing would be lost — the field is optional, so a store that edits spans
+omits it even over a comment-rich file rather than answering `[]` — and populated
+by one that reprints. So read it as `layer.wouldLose?.length`, not
+`layer.wouldLose.length`. It reads back on `config.layers`, and `save()` is what
+refuses over it.
+
+### JSONC, and what it is not
+
+`//` and `/* */` comments and trailing commas. The flavour `tsconfig.json` and
+VS Code's settings are written in -- which is also why `json()` reads a `.json`
+this way: those two are JSONC under a `.json` name.
+
+Not JSON5: no single-quoted strings, no unquoted keys, no `+1`, no hex, no `NaN`.
+Widening it would be inventing a dialect other tools cannot read.
+
+It strips rather than parses — each comment and trailing comma is replaced with a
+space, every newline is kept, and the result goes to `JSON.parse`. So the JSON
+value grammar is the reference implementation's rather than a second one here,
+and a parse error still points at the character it was about.
+
+A `.json` holding a comment is _reported_ as a comment, naming the line, rather
+than reaching `JSON.parse` as `Unexpected token /`.
+
+## Exports
+
+46 exports from `@ttylabs/sigil/config`, types included.
+
+| Export | What it is |
+| --- | --- |
+| `ConfigChange` | One dotted path whose merged value moved. |
+| `ConfigChangeHandler` | What `watch(handler)` is handed: every path that moved, in walk order. |
+| `ConfigDocument` | What a store hands back, and what a layer is built from. |
+| `ConfigLayer` | One layer of the stack. |
+| `ConfigLayerInfo` | What a layer looks like from outside, for diagnostics. |
+| `ConfigMerge` | How a key's values combine across layers. |
+| `ConfigOptions` | What `createConfig()` takes. |
+| `ConfigPathHandler` | What `watch(path, handler)` is handed: that path's own change. |
+| `ConfigSchema` | A config schema: settings keyed by dotted path. |
+| `ConfigSetting` | One setting, declared by dotted path. |
+| `ConfigStore` | A layer's backing store: a codec plus I/O, holding nothing but whatever source text it needs in order to edit. |
+| `Loss` | Trivia a document holds that **this store** could not carry through a write. |
+| `RenderText` | The text a file should hold, given what it holds now. |
+| `ResolveOptions` | How `resolveToJson()` calls a `toJSON`, and how far it follows one. |
+| `Resolved` | A value with every `toJSON` in it already asked, or why it cannot be. |
+| `WatchOptions` | How to watch. |
+| `WatchSource` | Where a change comes from: something told us a file may have moved. |
+| `WritableConfigStore` | A store that will write. |
+| `WriteOptions` | How to write. |
+| `isPlainObject` | Whether a value is a plain object: one a config merges into, and walks through rather than treat as a leaf. |
+| `physicalPath` | The physical path a file names, which it does not have to exist to have. |
+| `isMissing` | Whether a failed read or stat means the path is simply not there. |
+| `realPathOf` | The path a write should land on, with a symlink followed to what it points at. |
+| `renameWithRetry` | `rename()` over the target, retried while Windows says the target is busy (SIG-415, SIG-723). |
+| `renameWithRetrySync` | `renameWithRetry()` for a caller that cannot await, which waits by blocking. |
+| `writeAtomic` | Writes a file atomically. |
+| `writeAtomicSync` | Writes a file atomically without awaiting anything. |
+| `isWritableStore` | Whether a store will write. |
+| `Config` | One merged view over an ordered stack of layers. |
+| `createConfig` | Builds a config from an ordered stack of layers. |
+| `createConfigSync` | Builds a config without awaiting anything. |
+| `segments` | Splits a dotted path into its segments, refusing one that names an unsafe key or that has an empty segment in it. |
+| `overlay` | Writes the values at a set of dotted paths from one document into another. |
+| `atPath` | A refusal, with the path it was found at when that is not the value itself. |
+| `isStackOverflow` | Whether an error is the runtime running out of stack, on V8 or JavaScriptCore. |
+| `readTooDeeply` | The refusal of a file whose nesting runs the stack out on the way in. |
+| `answerWithinStack` | A store's `canRepresent()` answer, with a stack overflow read as a refusal of the value (SIG-1520): every check walks by recursion. |
+| `resolveToJson` | A value with each `toJSON` in it asked **once** and replaced by its answer, so that what a store checks is what it writes (SIG-1523) and an answer that leads back to its own object is refused rather than recursed into (SIG-1503, SIG-1519). |
+| `isArrayIndex` | Whether a key is an **array index** rather than merely a canonical number: the only kind of key `JSON.stringify` writes when it writes an array, and the only kind a YAML sequence holds. |
+| `object` | A store over a plain value the app already has. |
+| `json` | A JSON config file, read as JSONC whatever it is called. |
+| `readText` | What a file holds, or nothing where it is not there. |
+| `readTextSync` | `readText()`, without awaiting. |
+| `claim` | What a file should hold: whatever it holds now, with the claimed paths of `value` written over it. |
+| `rewrite` | Writes a store's file, reading what is there first. |
+| `rewriteSync` | `rewrite()`, without awaiting. |

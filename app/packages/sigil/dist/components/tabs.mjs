@@ -1,0 +1,1 @@
+export{t as Tabs,n as describeTabs,r as tabRowView,i as tabsActive}from"../tabs-6be66a56.mjs";

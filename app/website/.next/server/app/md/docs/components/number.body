@@ -1,0 +1,92 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/number -->
+
+# number()
+
+A number prompt: min, max, step, and arrows that change the value.
+
+- Family: Prompts
+- Exports: `number`, from `@ttylabs/sigil/components/number`
+- Accessible: asks on plain lines a screen reader reads, with `SIGIL_ACCESSIBLE=1`
+- Takes an `AbortSignal`
+- Copy it into your app with `sigil add number`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/number.ts
+
+## Example
+
+```js title="number.mjs"
+import { number } from '@ttylabs/sigil/components/number';
+
+const retries = await number({ message: 'Retries', initial: 3, min: 0, max: 10 });
+
+console.log(`Retrying up to ${retries} times`);
+```
+
+### Rendered
+
+The prompt as it draws in a terminal 80 columns wide.
+
+```console
+? Retries 5
+```
+
+### Accessible
+
+With accessible mode on (SIGIL_ACCESSIBLE=1), the same prompt asks on plain lines that a screen reader reads in order, and nothing on them is redrawn.
+
+```console
+Retries 5
+Retrying up to 5 times
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+? Retries 5
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function number(opts: NumberOptions): Promise<number>
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `message` | `string` | required | What is being asked. |
+| `accessible` | `boolean` | none | Asks with plain lines in and lines out rather than a region that redraws, for a screen reader: the question is written once, what is typed is echoed where it is typed, and nothing already written is ever moved or erased. |
+| `back` | `boolean` | `false` | Whether Escape leaves the prompt to go back a step. Defaults to `false`, where Escape does nothing, as it always has. |
+| `default` | `number` | none | Returned when the answer is empty. Shown dimmed in the empty field. |
+| `float` | `boolean` | `false` | Accept fractions. Defaults to `false`, so the answer is an `int` by the parser's own rules and no decimal point can be typed. |
+| `initial` | `number` | none | What the field starts with, editable. Unlike `default`, it is not a fallback. |
+| `max` | `number` | none | The largest answer. Up stops here, and Enter above it is an error. |
+| `min` | `number` | none | The smallest answer. Down stops here, and Enter below it is an error. A `min` of zero or more is also what stops a `-` being typed. |
+| `placeholder` | `string` | none | Shown dimmed when nothing has been typed, in place of `default`. |
+| `router` | `InputRouter` | none | The input router to read keys through. One is built if not given. |
+| `signal` | `AbortSignal` | none | Gives the prompt up when this aborts, the way Ctrl-C does. |
+| `stdin` | `InputStream` | the terminal's input | Where keys come from. Defaults to the terminal's input. |
+| `step` | `number` | `1` | How far Up and Down move. Defaults to `1`. |
+| `validate` | `(value: number) => string \| undefined \| false \| Promise<string \| undefined \| false>` | none | Checks the answer, after the range has. Return a string to reject it with that message, or anything falsy to accept. |
+| `value` | `number` | none | An answer to start from: the field opens holding it, as it does `initial`, which it beats. One the field could not hold -- not finite, or a fraction without `float` -- is dropped rather than refused, leaving `initial`. One out of range is kept, and Enter says so, as it does for an `initial`. |
+
+It also takes the options every mounted component does: `ansi`, `backend`, `colorLevel`, `colorScheme`, `frameMs`, `onError`, `quiet`, `reducedMotion`, `sheets`, `terminal`, `theme`.
+
+## Keys
+
+| Keys | What they do |
+| --- | --- |
+| ↑, ↓, ←, Home | Move the cursor |
+| Backspace | Change the answer |
+| Enter | Answer |
+| Ctrl C, Ctrl D | Cancel. The prompt rejects with a `PromptError`. |
+
+number() draws no hint line, so these were found by pressing each key on the running example and seeing what it did.
+
+## Related
+
+- [maskedText()](https://sigil.ttylabs.dev/docs/components/masked-text.md): A masked text prompt: a line that follows a template, with fixed characters skipped.
+- [multiline()](https://sigil.ttylabs.dev/docs/components/multiline.md): Several lines of text, for a commit message or anything longer than a line.
+- [autocomplete()](https://sigil.ttylabs.dev/docs/components/autocomplete.md): Type to narrow a list, or to search a source that answers as you type.

@@ -1,0 +1,71 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/switch -->
+
+# Switch
+
+A switch: two named states, moved with Left, Right, Space or a click, for a form.
+
+- Family: Full-screen
+- Exports: `Switch`, `describeSwitch`, from `@ttylabs/sigil/components/switch`
+- Copy it into your app with `sigil add switch`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/switch.ts
+
+## Example
+
+```js title="switch.mjs"
+import { runApp } from '@ttylabs/sigil/app';
+import { Switch } from '@ttylabs/sigil/components/switch';
+
+const app = runApp(() => Switch({ label: 'Notifications' }));
+
+process.exitCode = await app.exited;
+```
+
+### Rendered
+
+The example as it draws in a terminal 80 columns wide.
+
+```console
+❯ Notifications  ◯ off  ◉ on
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+❯ Notifications  ◯ off  ◉ on
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function Switch(props?: SwitchProps): Element
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `active` | `string` | `on` | What the `true` state is called. Defaults to `on`, the `toggle()` prompt's word. |
+| `disabled` | `ControlCondition` | `false` | Whether it refuses to change. |
+| `inactive` | `string` | `off` | What the `false` state is called. Defaults to `off`. |
+| `label` | `string` | none | What it says, before the two states. One line of plain text. Without one the current state's name carries the focus role. |
+| `onChange` | `(value: boolean) => void` | none | Called with the new value after a key or a click changed it. Not called for a write the app made. |
+| `props` | `ElementPropsWithout<"onFocusChange" \| "onKey" \| "onMouse">` | none | The host box's own props: a class, a margin. Geometry only, never a colour. |
+| `value` | `boolean \| State<boolean>` | `false` | Which state it is in: `true` for the active one. |
+
+## Keys
+
+| Keys | What they do |
+| --- | --- |
+| ← | Move, or scroll |
+| Tab, Shift Tab, Space | Move the focus, or act on what has it |
+| Ctrl C | Quit the app |
+
+Switch draws no hint line, so these were found by pressing each key on the running example and seeing what it did.
+
+## Related
+
+- [TextArea](https://sigil.ttylabs.dev/docs/components/text-area.md): A text area: several editable lines as an element, scrolled both ways, with line numbers, a selection and a highlight seam.
+- [openModal()](https://sigil.ttylabs.dev/docs/components/modal.md): A modal: a dialog over the screen with a focus trap, Escape to dismiss, and a yes-or-no helper.
+- [showToast()](https://sigil.ttylabs.dev/docs/components/toast.md): A toast: a timed message in a corner of the screen that stacks, never takes the focus, and stays out of --quiet.

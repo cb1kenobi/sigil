@@ -1,0 +1,1 @@
+export{t as attachContextMenu,n as checkMenuEntries,r as checkMenuInitial,i as labelParts,a as menuClasses,o as menuInitial,s as openMenu,c as openMenuSession,l as parseMnemonic}from"../menu-dc0c4421.mjs";

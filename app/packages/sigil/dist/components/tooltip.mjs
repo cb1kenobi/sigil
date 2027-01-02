@@ -1,0 +1,1 @@
+export{t as attachTooltip,n as placeTooltip}from"../tooltip-2011fd16.mjs";

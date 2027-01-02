@@ -1,0 +1,79 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/text-field -->
+
+# TextField
+
+A text field: one editable line as an element, for a form or a dialog.
+
+- Family: Full-screen
+- Exports: `TextField`, from `@ttylabs/sigil/components/text-field`
+- Copy it into your app with `sigil add text-field`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/text-field.ts
+
+## Example
+
+```js title="text-field.mjs"
+import { runApp } from '@ttylabs/sigil/app';
+import { TextField } from '@ttylabs/sigil/components/text-field';
+import { box, text } from '@ttylabs/sigil/element';
+
+const app = runApp(() =>
+  box(
+    { 'flex-direction': 'row' },
+    text('Name', { 'margin-right': 1 }),
+    TextField({ placeholder: 'my-app', width: 24, onSubmit: (value) => app.exit(value ? 0 : 1) })
+  )
+);
+
+process.exitCode = await app.exited;
+```
+
+### Rendered
+
+The example as it draws in a terminal 80 columns wide.
+
+```console
+Name ledger
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+Name ledger
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function TextField(props?: TextFieldProps): Element
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `disabled` | `ControlCondition` | `false` | Whether the field refuses input. |
+| `mask` | `string` | none | What is drawn in place of each column of the value, for a password. |
+| `onChange` | `(value: string) => void` | none | Called with the value after every edit that changed it. Not called for a write the app made. |
+| `onSubmit` | `(value: string) => void` | none | Called with the value when Enter is pressed. |
+| `placeholder` | `string` | none | Shown, muted, while the value is empty. |
+| `props` | `ElementPropsWithout<"onFocusChange" \| "onKey" \| "onPaste" \| "onResize">` | none | The host box's own props: a class, a margin, a `flex-grow`. Geometry only, never a colour. |
+| `value` | `string \| State<string>` | empty | The value. |
+| `width` | `number` | what the layout gives it -- the whole width in a column | How many columns the field takes. Defaults to what the layout gives it -- the whole width in a column, and in a row its whole value and the caret, or the placeholder while it is empty, shrinking to its share where the row is short. A `flex-grow` gives it the rest of a row instead. |
+
+## Keys
+
+| Keys | What they do |
+| --- | --- |
+| ←, Home | Move, or scroll |
+| Tab, Shift Tab, Space, Backspace | Move the focus, or act on what has it |
+| Enter, Ctrl C | Quit the app |
+
+TextField draws no hint line, so these were found by pressing each key on the running example and seeing what it did.
+
+## Related
+
+- [Button](https://sigil.ttylabs.dev/docs/components/button.md): A button: a label that Enter, Space or a click presses, bracketed while it has the focus.
+- [Checkbox](https://sigil.ttylabs.dev/docs/components/checkbox.md): A checkbox: [x] or [ ] beside a label, ticked with Space or a click, for a form.
+- [RadioSet](https://sigil.ttylabs.dev/docs/components/radio-set.md): A radio set: one of several options as one focus stop, the arrows selecting inside it.

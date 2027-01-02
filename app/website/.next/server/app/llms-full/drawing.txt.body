@@ -1,0 +1,2712 @@
+# sigil: drawing and styling
+
+> The layers a full-screen app is painted with: elements, templates, styles, themes, layout, the canvas, signals, images (png), and terminal text (ANSI, wrapping, width).
+>
+> sigil v0.0.3. The other areas are listed at https://sigil.ttylabs.dev/llms-full.txt and every page is indexed at https://sigil.ttylabs.dev/llms.txt.
+
+---
+
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/modules/ansi -->
+
+# @ttylabs/sigil/ansi
+
+Chainable ANSI styling, stripping, and color and hyperlink support detection, with no dependency.
+
+```js
+import {
+  ansi,
+  createAnsi,
+  strip,
+  hasAnsi,
+  hasIntroducer,
+  stripWellFormed,
+  supportsColor,
+} from '@ttylabs/sigil/ansi';
+
+ansi.bold.red('error'); // chainable, cached
+ansi.hex('#ff8800')('warn');
+ansi.bgRgb(0, 0, 255).white(' info ');
+ansi.blue(`a ${ansi.red('b')} c`); // nesting restores the outer style
+
+strip(ansi.bold.red('error')); // 'error'
+hasAnsi('x'); // false
+hasIntroducer('a\tb'); // false: strip() leaves it, and every slice of it, alone
+stripWellFormed('caf\x9f rest', '?'); // 'caf? rest': strip() would answer 'caf'
+stripWellFormed('\x9dquoted\x9c rest', '?', { c1: 'text' }); // '?quoted? rest'
+
+ansi.level; // 0-3, detected from the terminal
+const forced = createAnsi({ level: 3 });
+```
+
+Color support is detected from `TERM`, `COLORTERM`, `FORCE_COLOR`, `NO_COLOR`,
+CI variables, and whether the stream is a TTY. `strip()` removes SGR, OSC, DCS,
+and CSI sequences, not just colors. `CSI` is the single-byte form of `ESC [`,
+the C1 character U+009B. `hasIntroducer()` asks whether a string
+holds an `ESC` or a C1 character, which every sequence starts with: unlike
+`hasAnsi()`, a `false` holds for every slice of the string too, which is what
+code measuring a string piece by piece needs. `stripWellFormed(str, mark)` is
+`strip()` for text a person wrote: it removes only a sequence that is whole -- a CSI with its
+final byte, an OSC, DCS, SOS, PM or APC with its terminator, an `ESC` and the byte it
+escapes -- and replaces a lone `ESC` or C1 character, or a sequence cut off before its end, with
+`mark`, keeping the text after it. `strip()` reads a lone introducer the way a terminal does,
+as the start of a sequence that never ends, and takes the rest of the string with it.
+A C1 introducer that something later ends is still a whole sequence there, so Latin-1 text with
+a pair of curly quotes (U+009D, U+009C) loses the words between them. `{ c1: 'text' }` reads
+only the `ESC` form as a sequence and replaces every C1 character, U+0080 to U+009F, that is not inside one of those with
+`mark`, so no C1 character takes text and an `ESC ]` string is closed by `BEL` or `ESC \`
+alone. The default is unchanged.
+
+`ansiMatcher()` is the pattern `strip()` removes, for code that has to find the
+sequences rather than drop them -- to keep them out of a column count, or out of the
+middle of a word it is cutting. It returns a new global `RegExp` each time, because
+a `g` flag carries `lastIndex` and a shared one answers `test()` differently
+depending on what ran before it.
+
+```js
+import { ansiMatcher } from '@ttylabs/sigil/ansi';
+
+[...'\x1b[31merror\x1b[39m'.matchAll(ansiMatcher())].map((match) => match[0]);
+// ['\x1b[31m', '\x1b[39m']
+```
+
+`hexChannels(digits)` is the hex reader `ansi.hex()` is built on, without the
+`#` and without the throw: three or six hex digits in either case become
+`[r, g, b]` on 0-255, with `abc` read as `aabbcc`, and anything else is
+`undefined`. Four and eight digits are not hex here, since nothing in the
+package has an alpha channel to put the fourth in. Whether a `#` is required,
+whether the text is trimmed, and what to say when it is wrong are the caller's:
+`ansi.hex()` takes the `#` or not, while a stylesheet colour requires it.
+
+```js
+import { hexChannels } from '@ttylabs/sigil/ansi';
+
+hexChannels('5f87af'); // [95, 135, 175]
+hexChannels('#5f87af'.slice(1)); // the same
+hexChannels('f00'); // [255, 0, 0]
+hexChannels('ff00'); // undefined
+```
+
+**Style names and the level.** The properties of a chain are the modifiers (`reset`, `bold`,
+`dim`, `italic`, `underline`, `inverse`, `hidden`, `strikethrough`, `overline`), the eight
+colors `black` to `white`, their `Bright` forms (`redBright`, with `gray` and `grey` for
+`blackBright`), and a `bg` form of each of those (`bgRed`, `bgRedBright`, `bgGray`). `hex()`
+and `bgHex()` take `#rgb` or `#rrggbb`, with or without the `#`, and throw
+`Invalid hex color "zz"` for anything else. `ansi.level` is `0` for no sequences at all, `1`
+for the basic 16 colors, `2` for the 256-color palette and `3` for truecolor. It is read
+when text is rendered, so a color written at a level the terminal cannot show is downsampled
+rather than written: `rgb(255, 0, 0)` is `ESC[38;2;255;0;0m` at level 3, `ESC[38;5;196m` at 2
+and `ESC[91m` at 1, and at 0 the text comes back unchanged. Assigning a level overrides
+detection, assigning `undefined` restores it, and any other value than 0 to 3 throws
+`Invalid color level "7"; expected 0, 1, 2, or 3`. `ansi` is bound to `process.stdout`; for
+output going to `process.stderr` build a styler of its own with `createAnsi({ stream })`.
+
+`ESC` and `CSI` are the two introducer characters as strings: `ESC` is U+001B and `CSI` is
+the single-byte C1 form of `ESC [`, U+009B. `supportsHyperlinks()` is `supportsColor()`'s
+counterpart for OSC 8 links, and takes the same options. This module only detects: a link is
+written by a `text()` element's `href` (see `sigil/element`) or by `markdown()`.
+`FORCE_HYPERLINK` decides it
+outright (`0` or `false` is no, anything else is yes); otherwise it is no for a stream that
+is not a TTY, under `TERM=dumb`, inside tmux or screen and in CI, and yes only for a
+terminal known to draw them, such as iTerm2 3.1 and later, WezTerm, Ghostty, kitty, Windows
+Terminal, VS Code 1.72 and later, foot and the VTE family. An unknown terminal is a no.
+
+```js
+import { supportsHyperlinks } from '@ttylabs/sigil/ansi';
+
+supportsHyperlinks({ env: { FORCE_HYPERLINK: '1' } }); // true
+supportsHyperlinks({ env: { TERM_PROGRAM: 'ghostty' }, isTTY: true }); // true
+supportsHyperlinks({ env: {}, isTTY: true }); // false: an unknown terminal
+```
+
+**The types.** `Styler` is what `ansi` and every link of a chain is: callable with the text
+to style, with a method for each color that takes arguments (`hex()`, `rgb()`, `ansi256()` and
+their `bg` forms) and a property for every `StyleName`, each of them another `Styler`; `Styles` is that map of
+properties on its own. `StyleName` is the union of those names, `'bold' | 'red' |
+'bgBlue' | ...`, for a function that takes a style by name and wants the compiler to check
+it. `createAnsi()` takes `CreateAnsiOptions`, which is `ColorSupportOptions` -- `env`,
+`isTTY`, `platform` and `stream`, the same four `supportsColor()` and `supportsHyperlinks()`
+read, so a test can ask about a destination it does not have -- and a `level` to render at in
+place of detecting one. `stripWellFormed()` takes `StripWellFormedOptions` as its third
+argument, which is `{ c1?: 'sequence' | 'text' }`.
+
+```ts
+import {
+  createAnsi,
+  type CreateAnsiOptions,
+  type StyleName,
+  type Styler,
+} from '@ttylabs/sigil/ansi';
+
+const options: CreateAnsiOptions = { level: 1, stream: process.stderr };
+const name: StyleName = 'bold';
+const err: Styler = createAnsi(options)[name];
+```
+
+## Exports
+
+20 exports from `@ttylabs/sigil/ansi`, types included.
+
+| Export | What it is |
+| --- | --- |
+| `Ansi` | The styler, plus the handful of things that are about the module rather than about one chain. |
+| `CSI` | The single-byte C1 form of `ESC [`. |
+| `ColorLevel` | How much color the destination can render. |
+| `ColorSupportOptions` | What colour detection reads: the environment, the platform, and the stream the output is bound for. |
+| `CreateAnsiOptions` | What `createAnsi()` takes: the detection options, plus a level to render at in place of detecting one. |
+| `ESC` | The escape character, built rather than written as a literal: the formatter normalizes `\u001B` into the raw control character, and a raw control character in source is invisible in an editor and in a diff. |
+| `StripWellFormedOptions` | What `stripWellFormed()` takes as its third argument. |
+| `StyleName` | Every style name the styler chain accepts. |
+| `Styler` | A callable style. |
+| `Styles` | Every style name as a property that is itself a styler, which is what lets `ansi.bold.red()` chain. |
+| `ansi` | Styles terminal output, and takes the styling back out again. |
+| `ansiMatcher` | Matches one escape sequence, and nothing else. |
+| `createAnsi` | Builds a styler with a color level of its own. |
+| `hasAnsi` | Whether a string contains an escape sequence. |
+| `hasIntroducer` | Whether a string holds anything `strip()` might act on: an `ESC`, or a single-byte C1 character (U+0080 to U+009F). |
+| `hexChannels` | Hex digits as channels. |
+| `strip` | Removes every escape sequence from a string. |
+| `stripWellFormed` | Removes every escape sequence that is whole, and marks what is not (SIG-710). |
+| `supportsColor` | Detects the color level of a stream. |
+| `supportsHyperlinks` | Whether a stream's terminal turns an OSC 8 sequence into a link. |
+
+---
+
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/modules/wrap -->
+
+# @ttylabs/sigil/wrap
+
+Wrap, indent and truncate text that holds ANSI styles, keeping the styles right across the break.
+
+```js
+import { wrap, terminalWidth, DEFAULT_WIDTH, MAX_WIDTH } from '@ttylabs/sigil/wrap';
+
+wrap('The quick brown fox jumps over the lazy dog and keeps on going', 24);
+// The quick brown fox
+// jumps over the lazy dog
+// and keeps on going
+
+wrap('one two three four five six', { width: 16, indent: '> ' });
+// > one two three
+// > four five six
+
+terminalWidth(); // COLUMNS, then stream columns, then 80
+terminalWidth({ env: { COLUMNS: '72' } }); // 72
+```
+
+`COLUMNS` is read first, since it is how a caller states a width the stream
+cannot be asked for. The result is capped at `MAX_WIDTH` (100) — long lines are
+harder to read than narrow ones — and `opts.max`, `opts.fallback`, `opts.env`,
+and `opts.stream` each override a step. `opts.streamFirst` swaps the first two
+for a stream that is a live terminal: its width is read before `COLUMNS`, which
+is then only what is used when it reports none. `Terminal.width` does that for
+a TTY, so an exported `COLUMNS` cannot freeze a full-screen app at a width the
+window has since left.
+
+**The types.** `wrap()` and `wrapRows()` take `WrapOptions`, or a bare width:
+`{ width, indent, hangingIndent, hard, continued }`. `wrapRows()` answers with
+`WrappedRows`, `{ rows, ends }`. `terminalWidth()` takes `TerminalWidthOptions`, which
+is the `env`, `fallback`, `max`, `stream` and `streamFirst` described above.
+`truncate()` takes `TruncateOptions`, `{ ascii?: boolean }`, as does `cutAt()`, which
+answers with a `Cut`: `{ head, marker, tail }`, the columns kept from each end of a line and
+what goes between them, for a caller that draws by cell and cannot hand `truncate()` a string.
+`tokenize()` returns a list of `Token`, `{ text, type, width }`, and `createSgrState()` returns the
+state the styling is kept in, an `SgrState`: `apply(sequence)`, `open()`, `close()`, `reset()`
+and `active`.
+
+Wrapping is ANSI-aware and grapheme-aware: a style open at a line break is
+closed and reopened, so a background color never bleeds into the margin.
+
+A few rules the options leave implicit. `indent` goes in front of every line and counts
+against `width`; `hangingIndent` is added to every line after the first line of the output
+(not of each paragraph), which is what a term and its wrapped definition need. A word too
+long for a line is broken across lines unless `hard: false`, which lets it overflow a line of
+its own. Newlines already in the text are kept and each line is wrapped on its own, a tab is
+treated as one space, and trailing blanks are dropped from every line while leading ones are
+kept as indentation. A width that is `NaN`, zero or negative holds nothing and gives `''`, and
+`Infinity` wraps nothing.
+
+```js
+wrap('see /very/long/path/name/here ok', { width: 10, hard: false });
+// see
+// /very/long/path/name/here
+// ok
+wrap('term: some definition words here', { width: 14, hangingIndent: 2 });
+// term: some
+//   definition
+//   words here
+```
+
+`isBreakSpace(text)` says where `wrap()` breaks, for code that lays out cells of
+its own. A line breaks at U+0020 and a tab and nowhere else, so
+a no-break, figure, narrow no-break or ideographic space belongs to the word beside
+it:
+
+```js
+import { isBreakSpace } from '@ttylabs/sigil/wrap';
+
+isBreakSpace(' '); // true
+isBreakSpace('\u00a0'); // false
+```
+
+`wrapRows(text, opts)` is `wrap()` that also says where each row ended, for text
+that arrives in pieces. It returns the rows, which join to what `wrap()` returns,
+and `ends`: for each row, the offset where the next one's text begins, past the
+blanks the break dropped. Every row but the last is final however much follows
+it, so what is before its end can be dropped and the rest wrapped as the rest of
+the same wrap, with `continued: true` and the styling the dropped text left in
+effect put back in front:
+
+```js
+import { wrapRows } from '@ttylabs/sigil/wrap';
+
+const { rows, ends } = wrapRows('aaa bbb ccc ddd', 7);
+// rows: ['aaa bbb', 'ccc ddd']; ends: [8, 15]
+// the rest is 'ccc ddd', from ends[0]
+```
+
+An end can be started again from, with two exceptions. A row after a newline is a
+paragraph of its own: its leading blanks are indentation, so wrap it without
+`continued` -- which is exact when there is no `hangingIndent` (apart from a
+line of only blanks, or nothing, while a style is open, which comes out as the
+style), and with one neither spelling is, so wrap the whole text or cut inside a paragraph. And a row
+that begins with a sequence in the middle of a word can only be made by a
+character wider than the room (`日` where there is one column), and starting there
+reads the sequence as indentation. See `createStreamWrapper()`, from `sigil/components`, for the caller this
+is written for.
+
+`truncate(text, width, mode, { ascii })` cuts a line to a width and marks the cut with
+`ELLIPSIS`, `…`, or with `ASCII_ELLIPSIS`, `...`, when `ascii` is set, for a component
+drawing where `…` cannot be trusted. The three dots are kept back from the width the way
+the one column of `…` is, so a width of three is the dots alone and a narrower one is
+clipped. `mode` is where the mark goes -- `'ellipsis'` (the default), `'ellipsis-start'`,
+`'ellipsis-middle'`, or `'clip'`, which cuts and marks nothing -- and the result is never
+wider than `width`, though a wide character that would straddle the edge is dropped, so it
+may be a column narrower.
+
+```js
+import { ASCII_ELLIPSIS, truncate } from '@ttylabs/sigil/wrap';
+
+truncate('a long file name', 8); // 'a long …'
+truncate('a long file name', 8, 'ellipsis', { ascii: true }); // 'a lon...'
+ASCII_ELLIPSIS; // '...'
+```
+
+The pieces `wrap()` and `truncate()` are made of are exported for code that has to do the
+same to styled text. `tokenize(text)` splits it into tokens that nothing may break
+inside: a `sequence` takes no columns and has to survive whole, and a `cluster` is one
+thing the terminal draws, of a known `width` and the smallest piece a line can be broken
+between. Segmenting the raw text would count the `[`, `3`, `1` and `m` of a color as
+characters, and stripping first would lose the styling the output is meant to keep.
+`createSgrState()` and `isSgr()` are the other half, for putting the styling back after a
+break. A state holds what a stream of SGR sequences leaves in effect -- one entry per
+slot, because `ESC[31m` followed by `ESC[32m` leaves green and not both -- and
+`isSgr(sequence)` says whether a sequence is one the state models, so that a caller
+dropping text knows which sequences are safe to drop with it and which survive only by
+being written out.
+
+```js
+import { createSgrState, isSgr, tokenize } from '@ttylabs/sigil/wrap';
+
+tokenize('a\x1b[31m日');
+// [{ text: 'a', type: 'cluster', width: 1 },
+//  { text: '\x1b[31m', type: 'sequence', width: 0 },
+//  { text: '日', type: 'cluster', width: 2 }]
+
+const state = createSgrState();
+for (const token of tokenize('\x1b[1m\x1b[31mhello')) {
+  if (token.type === 'sequence' && isSgr(token.text)) state.apply(token.text);
+}
+state.open(); // '\x1b[1;31m': what the next line starts with
+state.close(); // '\x1b[22;39m': what this one ends with
+```
+
+## Exports
+
+21 exports from `@ttylabs/sigil/wrap`, types included.
+
+| Export | What it is |
+| --- | --- |
+| `SgrState` | What a wrapped line has to put back. |
+| `Token` | One piece of styled text that nothing is allowed to break inside. |
+| `isBreakSpace` | Whether a cluster is where a line may break. |
+| `isSgr` | Whether a sequence is one this state models. |
+| `createSgrState` | Tracks what a stream of SGR sequences leaves in effect. |
+| `tokenize` | Splits styled text into the pieces a wrapper may reorder and the pieces it may not touch. |
+| `DEFAULT_WIDTH` | What a terminal is assumed to be when there is no terminal to ask. |
+| `MAX_WIDTH` | How wide generated output is allowed to get. |
+| `TerminalWidthOptions` | What `terminalWidth()` reads to say how wide the terminal is: the stream, `COLUMNS`, a fallback, and a cap. |
+| `terminalWidth` | How many columns there are to write into. |
+| `WrapOptions` | How `wrap()` breaks a text: the width, the indentation, and whether a word too long for a line is broken. |
+| `wrap` | Wraps text to a column count, keeping the styling and the characters intact. |
+| `WrappedRows` | The rows of a wrap, and where in the text each one stopped. |
+| `wrapRows` | Wraps text like `wrap()` and says where in the text each row stopped. |
+| `TruncateMode` | Where the ellipsis goes when a line does not fit. |
+| `ELLIPSIS` | The character a cut line is marked with. |
+| `ASCII_ELLIPSIS` | What a cut line is marked with where only ASCII may be drawn: three columns, for a terminal that `unicodeSupported()` says cannot be trusted with `…`. |
+| `TruncateOptions` | How a line is cut, beyond where the mark goes. |
+| `truncate` | Cuts text down to a width, in columns, marking where it was cut. |
+| `Cut` | How the columns of a line too wide for its box are divided. |
+| `cutAt` | Where a line too wide for its box is cut, and what marks the cut. |
+
+---
+
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/modules/width -->
+
+# @ttylabs/sigil/width
+
+How many columns a string takes on a terminal: grapheme clusters and East Asian Width.
+
+```js
+import { stringWidth, graphemes, graphemeWidth, unicodeVersion } from '@ttylabs/sigil/width';
+
+stringWidth('日本語'); // 6  — East Asian Wide
+stringWidth('á'); // 1  — combining mark
+stringWidth('🇯🇵'); // 2  — regional indicator pair
+stringWidth('👨‍👩‍👧‍👦'); // 2  — one ZWJ cluster
+graphemes('á日🇯🇵'); // ['á', '日', '🇯🇵']
+unicodeVersion; // '17.0.0'
+```
+
+`stringWidth()` strips escape sequences before measuring, so styled text measures as its
+visible text, and it counts a tab and a newline as zero: they have an effect rather than a
+width, so measure one line at a time and expand tabs first. `graphemeWidth(cluster)` measures
+one cluster as `graphemes()` splits it, and pass it exactly one: a string of several is read as
+a whole, so `'ab'` is 2 and a joiner and a pictograph anywhere in it make it an emoji. An emoji
+cluster is two columns however many characters it holds; anything else is the sum of its parts,
+so a spacing vowel sign takes a column of its own and `का` is two columns.
+
+`charWidth(codePoint)` is the lookup under `stringWidth()`: how many columns one
+code point takes on its own, 0, 1 or 2. It knows nothing about the cluster the code
+point may belong to -- each part of a joined emoji measures by itself, and
+`graphemeWidth()` is the one that sees the whole -- so measure text with
+`stringWidth()` and reach for this only to classify a single code point, as a
+terminal emulator does for each character it is written.
+
+```js
+import { charWidth } from '@ttylabs/sigil/width';
+
+charWidth('e'.codePointAt(0)); // 1
+charWidth('日'.codePointAt(0)); // 2
+charWidth(0x0301); // 0: a combining acute accent
+```
+
+`maxOf(values, floor)` and `minOf(values, ceiling)` are the largest and the
+smallest of a list of numbers, for a list of any length. `Math.max(...values)`
+puts every element on the call stack, so past about 124,000 of them it throws
+`RangeError: Maximum call stack size exceeded`; these walk the list instead. The
+answer is exactly `Math.max(floor, ...values)` and `Math.min(ceiling, ...values)`,
+`NaN` and an empty list included, and `floor` and `ceiling` default to
+`-Infinity` and `Infinity`. Components that `sigil add` copies into an app
+import both, so they are API like the rest of the subpath.
+
+```js
+import { maxOf, minOf, stringWidth } from '@ttylabs/sigil/width';
+
+maxOf(
+  lines.map((line) => stringWidth(line)),
+  0
+); // the widest line, or 0 for none
+minOf(values); // Infinity for an empty list, as Math.min() is
+```
+
+## Exports
+
+7 exports from `@ttylabs/sigil/width`, types included.
+
+| Export | What it is |
+| --- | --- |
+| `unicodeVersion` | The Unicode version the ranges below were generated from. |
+| `maxOf` | The largest of a list of numbers, for a list of any length. |
+| `minOf` | The smallest of a list of numbers, for a list of any length. |
+| `stringWidth` | How many columns a string occupies in a terminal. |
+| `graphemes` | Splits a string into grapheme clusters -- what a reader would call a character, and what a terminal draws as one. |
+| `graphemeWidth` | How many columns one grapheme cluster occupies. |
+| `charWidth` | How many columns one code point occupies on its own. |
+
+---
+
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/modules/element -->
+
+# @ttylabs/sigil/element
+
+The element tree a full-screen app and every component are built from: box, text and raw.
+
+The element tree the components and the help screen are built from -- `box()`,
+`text()`, `raw()` and `renderToString()`. Two of its functions are worth
+reaching for on their own when you lay text out by hand: `toDisplayText(s)` is
+what a `text` element will draw for a string, which is what to measure, since a
+tab measures nothing and draws a space; and `toDisplayLine(s)` is the same on
+one line, each line break a space, which is what a table cell or a prefix
+beside a message wants -- a cell two lines tall pushes every row after it down
+by one.
+
+`renderToString(root, { width })` lays a tree out and reads it back as one string of styled
+lines, joined by newlines with no trailing one; `renderToLines()` takes the same options and
+answers with the array. It needs no terminal, so it is how to draw an element tree into a
+log, a file or a test. `width` is required and `height` defaults to what the tree measures.
+`colorLevel` defaults to truecolor, so pass `0` when writing to something that is not a
+terminal, and `cascade` and `colorScheme` bring stylesheets and a light or dark background
+(with none, only props and inheritance apply).
+
+```js
+import { box, renderToString, text } from '@ttylabs/sigil/element';
+
+renderToString(box({ border: 'round' }, text('hi')), { colorLevel: 0, width: 8 });
+// ╭──────╮
+// │hi    │
+// ╰──────╯
+```
+
+For a clipping box (`overflow: scroll`), `scrollRange(viewport)` is the largest `{ x, y }`
+offset it may take, read off the arranged tree, so it is `{ x: 0, y: 0 }` until something has
+been laid out. `scrollBy(viewport, dx, dy)` scrolls by a relative amount clamped to that range
+and answers whether the offset moved. `scrollIntoView(element, { margin })` scrolls every
+clipping ancestor until the element is on screen, keeping `margin` cells visible past it, and
+answers whether anything scrolled right then; it reads where the element is from the last
+arrange, so it also asks the frame to look again after the next layout.
+`noSize()` is the `measure` of a `raw` element that takes no room of its own.
+`finiteSize(size)` answers the size if it is finite and `undefined` if it is not, so a
+component's default answers for `Infinity` and `NaN`.
+
+`paragraph(runs, props?)` is one block of prose. A `text` wears one style, so
+three of them in a row wrap as three boxes; a paragraph is a wrapping row of
+words, and each word may carry its own class. A string in `runs` is an unstyled
+run. A newline in a run is a break that stays where it was written.
+
+`printable(s, keep?)` draws every control character in a string as `�` (U+FFFD)
+instead. A `text` element drops one before it paints, so none reaches the
+terminal either way -- but dropped, a file named `bad<ESC>[31mname` is drawn as
+`bad[31mname`, which is not the name on disk. Each character is replaced by one,
+so an offset into the result is the same offset into the original, which is what
+a highlighter reads. The set is the one a `text` decides about: C0, `DEL` and
+C1, all of which it drops but the newline and the tab. It also marks a short list
+of invisible format characters, which a `text` draws as nothing, so two names
+that differ only by one would look identical: the bidi controls (U+061C, U+200E,
+U+200F, U+202A to U+202E, U+2066 to U+2069), the zero-width space and the no-break
+marks (U+200B, U+2060, U+FEFF), the invisible operators (U+2061 to U+2064), the deprecated
+format controls (U+206A to U+206F) and the unassigned U+2065, the soft hyphen (U+00AD), the Hangul
+fillers U+3164 and U+FFA0, the interlinear annotation characters (U+FFF9 to U+FFFB) and the unassigned U+FFF0 to U+FFF8,
+the Khmer inherent vowels (U+17B4, U+17B5), the musical beams, ties, slurs and phrases (U+1D173 to U+1D17A),
+and the tag block (U+E0000 to U+E007F) with the unassigned code points around it (U+E0080 to
+U+E00FF, U+E01F0 to U+E0FFF). The tag characters are left where they spell the England,
+Scotland or Wales flag (a black flag, the tag letters `gbeng`, `gbsct` or `gbwls` and the cancel
+tag), so those draw as they always did, and a made-up subdivision is marked. The braille blank
+(U+2800) is left, since a file of braille art holds it for every empty cell. U+034F, U+115F and U+1160 are marked only
+when nothing that draws shares their grapheme cluster, so they stay inside a letter or a Hangul
+syllable. A character above U+FFFF takes two code units, so it is marked with two `�`.
+The joiners U+200D and U+200C, which emoji sequences and Persian words need, the
+variation selectors and U+180E are left alone, so an emoji or a Persian word
+passes unchanged. `keep` names characters to leave alone, such as `'\n\t'` for a
+file's contents, which a `text` lays out in lines and draws a tab of as a space.
+
+```js
+import { printable, text } from '@ttylabs/sigil/element';
+
+printable('bad\u001b[31mname'); // 'bad�[31mname'
+printable('one\ntwo\tthree', '\n'); // 'one\ntwo�three'
+printable('file\u200B.txt'); // 'file�.txt', not the same name as 'file.txt'
+text(printable(entry.name)); // a name, as it is on disk
+```
+
+A `raw` paints its own cells, and neither its paint nor its measure is
+**tracked**: a signal either reads is not a reason to paint or measure again.
+`trackedRaw(options, props)`, from `@ttylabs/sigil/renderer`, takes what `raw()` takes and repaints the
+element whenever a signal its last paint read changes, and lays it out again
+whenever a signal its measure read changes, with nothing to list twice and no
+effect beside it. Build it in a component: the listening is let go with the owner
+it was built under, which is what a `Show` closing or a `For` row leaving
+disposes. A tracked paint or measure may not write a signal -- it is a derivation
+of what it read.
+
+```js
+import { trackedRaw } from '@ttylabs/sigil/renderer';
+
+// a component, so the owner it runs under lets the meter's listening go
+function Meter(props) {
+  return trackedRaw(
+    {
+      measure: () => ({ height: 1, width: 10 }),
+      paint: (painter, at) => painter.text(at.x, at.y, '#'.repeat(props.level.get())),
+    },
+    { height: 1, width: 10 }
+  );
+}
+```
+
+A hook is a prop too. `onKey`, `onMouse`, `onPaste`, `onFocusChange`, `onScroll`,
+`onResize` and `onLayout` can be given to `box()`, `text()` and `raw()` as well as
+assigned afterwards -- `box({ onKey: (event) => ... })` -- and a template writes
+them the same way. `HANDLER_PROPS` is the list, `isHandlerProp(name)` asks it,
+`HandlerProp` is the name of one, `HandlerProps` is the object of them typed by
+the fields they set, and `HandlerValue` is what any one may be (a function, or
+`undefined` to clear it). `isReservedProp(name)` asks whether a name is one an
+element takes that is not a style property: `class`, `href`, `id`, `key`, the focus
+props and the hooks. `ElementPropsWithout<'onKey'>` is `ElementProps` with
+some hooks pinned to `undefined`, which is the type of a built-in component's
+`props` where the component sets that hook itself: a component refuses a handler
+for a hook it owns, at run time as well as in the type, rather than replace it
+without a word. `TextField` owns `onKey`, `onPaste`, `onFocusChange` and
+`onResize`; `TextArea` `onKey`, `onMouse`, `onPaste` and `onFocusChange`; `ScrollBox` `onKey` and `onMouse`; `createPager` `onKey`;
+`tabRowView` `onKey`, `onFocusChange` and `onResize`; `openModal` `onPaste`;
+`showToast` `onMouse`; `attachTooltip` `onLayout`; `LineChart` with a `crosshair` `onKey`; `Dropdown` `onKey`, `onMouse`
+and `onFocusChange`. Put a handler for those on an
+element around the component -- except `onFocusChange`, which is told only to
+the element whose own focus changed, so one around the component never hears
+it; style on `:focus-within` there instead. A wrapper that forwards `props` types them as
+`ElementPropsWithout<...>` with the same hooks: a value typed plain `ElementProps`
+no longer fits, because it may carry a handler the component would replace.
+`refuseOwnedHooks(who, props, hooks)` from
+`@ttylabs/sigil/components/owned-hooks` is the check they share, for an ejected or a
+hand-written component that spreads `props` into its host and sets a hook there.
+
+`holdsControl(value)`, `controlFault(what, value)` and `refuseControl(what, value)`
+from `@ttylabs/sigil/components/control-character` are the check every configured glyph shares: a
+spinner frame, a progress bar's `filled` and `empty`, a page indicator's dots, an
+outline marker, a toggle's state names and a text area's `gutter`. A control
+character is `\p{Cc}`, and a glyph that holds one is refused where it is configured
+rather than drawn one column short. Call it from a component of your own that
+takes a glyph.
+
+## The tree, and the passes that draw it
+
+This is the layer above [`sigil/style`](https://sigil.ttylabs.dev/docs/modules/style.md) and [`sigil/layout`](https://sigil.ttylabs.dev/docs/modules/layout.md) and
+below the frame loop: see [The layers](https://github.com/ttylabs/sigil/blob/main/packages/sigil/README.md#the-layers-under-the-renderer). An element is the one object each of them
+reads, and four functions are the whole of putting a tree on a canvas by hand.
+
+`createTree(root, onMark?)` wraps a root so that mutations are recorded, and returns a `Tree`:
+its `root`, the `marks` of what has changed, and `take()`, which drains them. A frame does that
+before it settles, so that a mutation made _while_ it is settling lands in the next set. The
+marks are sets of elements -- `children`, `classes`, `layout`, `paint`, `props`, `removed`,
+`scrolled` and `within` -- and `onMark` is called whenever one is added to, which is how a
+frame loop learns it has work. An element that is not in a tree records nothing, so a subtree
+built up before it is attached costs nothing, and the first frame is handed one root rather than
+a mark for every `append()`.
+
+`resolveStyles(root, restyler?)` runs the cascade over the tree and writes each element's
+resolved style onto it, in document order, since a child inherits from its parent's _resolved_
+style. It returns the `Restyler` so a caller can keep it for the next frame (see
+[Restyling a tree](https://github.com/ttylabs/sigil/blob/main/packages/sigil/README.md#restyling-a-tree-restyler)); with none given it builds one over no
+stylesheets, which is props and inheritance and nothing matched, and is why
+`box({ padding: '1' })` lays out padded with nobody having written a sheet.
+`arrange(root, { width, height? })` runs the layout engine and writes each box back onto its
+element, and `paint(root, painter)` walks the result in paint order (`z-index`, then document
+order) and draws it through a canvas's `Painter`. `cellStyle(style)` is the one step between: the
+cell style a resolved style paints with.
+
+```js
+import { createCanvas } from '@ttylabs/sigil/canvas';
+import { arrange, box, createTree, paint, resolveStyles, text } from '@ttylabs/sigil/element';
+
+const root = box({ border: 'round', padding: '0 1' }, text('hello'));
+const tree = createTree(root);
+resolveStyles(root);
+arrange(root, { width: 11 });
+
+const canvas = createCanvas({ width: 11, height: 3 });
+canvas.paint((painter) => paint(root, painter));
+canvas.toString(); // the box, drawn
+
+root.children[0].setText('goodbye');
+tree.take().layout.size; // 1: the text is marked, and taking the marks empties them
+```
+
+`arrange()` also takes two collectors a frame loop passes -- the elements to tell they were
+resized, and the viewports that moved. A caller drawing once leaves them out.
+
+## The types
+
+Each shape above is exported as a type.
+
+- `ElementType` is the three host types an element is made as: `'box'`, `'text'` and `'raw'`.
+  Everything else a template names, a component included, resolves to one of them.
+- `PropValue` is what a style prop or an attribute may be set to: a `boolean`, a `number`, a
+  `string` or `undefined`. `setProp()` takes one, and `element.props` holds them.
+- `TextRun` is `{ text, class? }`, one run of a `paragraph()`: the words, and the class they wear.
+  A bare string in `runs` is a run with no class.
+- `WrappedText` is what `element.wrapped(width)` returns: the `lines` a text wraps to at that
+  width, each line's display `widths`, and the `measurement` they add up to.
+- `RawOptions` is what `raw()` takes before its props: `measure(availableWidth)` to say how big
+  it is, `paint(painter, box, element)` to draw into the cells the layout gave it, and
+  `drawsText`, which says whether those cells are text and so may be selected.
+- The hooks an element carries are one function each, and each has a type. `ScrollHandler` is
+  `onScroll`, `(viewport) => void`; `FocusChangeHandler` is `onFocusChange`,
+  `(element, focused) => void`; `ResizeHandler` is `onResize` and `LayoutHandler` is `onLayout`,
+  both `(element) => boolean`, where the boolean is whether the handler changed the tree -- `false`
+  is what keeps a frame at one layout.
+- `Marks` is what a `Tree` records between frames: eight sets of elements, by the question each
+  one answers -- `classes`, `within`, `children`, `layout`, `paint`, `props`, `scrolled` and
+  `removed`. `tree.marks` reads them and `tree.take()` returns them and empties them, as above. A `setText()` that every width a layout
+  asked about measures the same is marked `paint` and not `layout`, and what `take()` returns for
+  a tree nothing was marked on is one shared empty answer whose sets refuse `add()`: read it, do
+  not write to it.
+- `Placed` is `{ box, clip }`, where a viewport was before a layout moved it: the type of the
+  `shifted` map that `arrange()` fills in.
+- `RenderStringOptions` is what `renderToString()` and `renderToLines()` take: `width`, which is
+  required, and the optional `height`, `cascade`, `colorLevel` and `colorScheme`.
+- `ScrollIntoViewOptions` is `{ margin? }`, how many cells `scrollIntoView()` keeps visible past
+  the element on every side.
+
+## Exports
+
+44 exports from `@ttylabs/sigil/element`, types included.
+
+| Export | What it is |
+| --- | --- |
+| `Element` | One node of the element tree: its type, props and children, the style the cascade resolved for it, and the text it measures and draws. |
+| `ElementProps` | What an element is built with: style props, plus the reserved names. |
+| `ElementPropsWithout` | Element props without some of the hooks, for a component that owns them. |
+| `ElementType` | The host types. |
+| `FocusChangeHandler` | What an element does when it gains or loses the focus. |
+| `HANDLER_PROPS` | The seven hooks an element carries, which are props as well as properties. |
+| `HandlerProp` | The name of one of the seven hooks. |
+| `HandlerProps` | The hooks as an element is built with them, each typed by the field it sets. |
+| `HandlerValue` | What any one of the seven may be set to: a function, or nothing to clear it. |
+| `LayoutHandler` | What an element does after a layout that reached it. |
+| `Marks` | Everything an element records for the layers above, in one place so that a frame can drain it and know what to do. |
+| `Placed` | Where a viewport was before a layout moved it. |
+| `PropValue` | What a style prop or an attribute on an element may be set to. |
+| `RawOptions` | What `raw()` takes besides its props: how it measures and how it paints, and whether the cells it paints are text, which decides if they can be selected. |
+| `RawPaint` | What a `raw` element does with the cells it was given. |
+| `RawPainter` | What a `raw` element is handed to paint with. |
+| `RenderStringOptions` | What `renderToString()` takes: the width to lay out in, the stylesheets, the colour depth, and the colour scheme. |
+| `ResizeHandler` | What an element does when the layout gave it a size it had not been told about. |
+| `ScrollHandler` | What an element does when its scroll offset moved. |
+| `ScrollIntoViewOptions` | What `scrollIntoView()` takes: how many cells to keep visible past the element on every side. |
+| `TextRun` | A run of text inside a paragraph, and the class its words carry. |
+| `Tree` | An element tree: its root, and the marks of what has changed since a frame last drained them. |
+| `WrappedText` | A text wrapped at one width: the lines, each line's display width, and the measurement they add up to. |
+| `arrange` | Lays a tree out and writes every box back onto the element it belongs to. |
+| `box` | Builds a box, which lays its children out. |
+| `cellStyle` | The cell style a resolved style paints with. |
+| `createTree` | Puts a tree around a root, so that mutations are recorded. |
+| `finiteSize` | A size option that is a number of cells, or `undefined` for one that is not finite, so that the component's own default answers for it (SIG-1479). |
+| `isHandlerProp` | Whether a prop name is one of the seven hooks. |
+| `isReservedProp` | Whether a prop name is one of the ones that are not style properties. |
+| `noSize` | A `raw` element's measure, for one that takes no room of its own. |
+| `paint` | Walks a laid-out tree and draws it. |
+| `paragraph` | A paragraph: styled runs that wrap as one block of prose. |
+| `printable` | Text with every control character, and a set of invisible format characters, drawn as `�` (U+FFFD), one for one. |
+| `raw` | Builds a `raw` element, which paints its own cells. |
+| `renderToLines` | Lays a tree out and reads it back as styled lines. |
+| `renderToString` | Lays a tree out and reads it back as one string. |
+| `resolveStyles` | Resolves a tree's styles and writes each one onto the element it belongs to. |
+| `scrollBy` | Scrolls a clipping box by a relative amount, clamped to what it has. |
+| `scrollIntoView` | Scrolls every clipping ancestor until an element is on screen, and asks the next layout to check it. |
+| `scrollRange` | How far a clipping box can be scrolled on each axis. |
+| `text` | Builds a text, which measures a string. |
+| `toDisplayLine` | What a `text` element will draw for a string, on one line. |
+| `toDisplayText` | What a `text` element will draw for a string. |
+
+---
+
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/modules/template -->
+
+# @ttylabs/sigil/template
+
+The ui tag, which needs no build step, and the JSX runtimes: two syntaxes for one element tree.
+
+The `ui` tag: a template written as a tagged string, which builds the same element tree the JSX
+frontend does and needs no build step. It is what `sigil new --tui --syntax ui` writes;
+`--syntax` defaults to `jsx`.
+
+```js
+import { ui } from '@ttylabs/sigil/template';
+
+const view = ui`<box class="row"><text>${() => count.get()} items</text></box>`;
+```
+
+The syntax is the JSX one, with `${}` as the only interpolation. A **function** under a prop or
+as a child is reactive and a value is static: `${() => count.get() * 2}` follows `count`,
+`${count.get()}` is a snapshot, and a `State` itself is neither (it is an object, and is written
+out as `[object Object]`). A host element is written bare, `<box>`, `<text>`, `<raw>`; a
+component is interpolated, `<${Panel} title="hi" />`, because a tag function has no scope to
+look a name up in. Whitespace follows JSX: each line loses the indentation that is only there
+because the template spans lines, blank lines go, and what is left joins with one space, so
+`hello` and `world` on two lines read `hello world`. In a `<text>`, `false`, `true`, `null` and
+`undefined` draw nothing and `0` draws `0`, so `${ready && 'ready'}` is empty when it is false.
+An element inside a `<text>` and any child of a `<raw>` are refused with `SIGIL_NO_CHILDREN`.
+JSX is the canonical syntax, since an editor can check its props; the tag exists because Node's
+type stripping does not read JSX, so a command module can use it with no build step.
+
+`sigil build` compiles these templates ahead of time, and the compiled code calls seven helpers
+that this entry also exports. They are listed [at the end](#used-by-compiled-output) and an app
+never calls one. What only the build emitter reads -- `parse()`, the IR types and the rules the
+two emitters share -- is the toolchain's own and an app gets no promise about it.
+
+A host element takes the seven hooks as props -- `onKey`, `onMouse`, `onPaste`,
+`onFocusChange`, `onScroll`, `onResize` and `onLayout` -- in JSX and in the tag,
+spelled the same way (`onKey={fn}`, `onKey=${fn}`) and typed as the `Element`
+fields they set, so a handler with the wrong signature is a type error. A
+function under one of those names is **the handler**, never a reactive thunk: it
+is assigned once, and is not called while the template builds. Swapping a
+handler through a signal is not supported; a handler reads the state it needs
+when it runs. A value that is not a function (`onKey="x"`) is a template error.
+`box({ onKey })` and a template are one path.
+
+```jsx
+let list;
+<box onKey={(event) => event.key.name === 'q' && app.exit()} ref={(el) => (list = el)}>
+  <text>press q</text>
+</box>;
+```
+
+A `<text>` takes `href`, a link over the words it draws, written as an OSC 8
+hyperlink -- in JSX, in the tag and in what `sigil build` compiles, and in
+`text('docs', { href })` and `setProp('href', url)` on the element. A function
+under it is reactive like `id`, and `undefined`, `false`, `null` and `''` take
+the link off, so `href={cond && url}` toggles one. Any other value is written as
+a string, as `id` is. It is the
+`<text>`'s own and is not inherited, so a `<box>` or a `<raw>` refuses it, in the
+type and when the template is built. A URL holding a control character is
+refused with a `TypeError`, because it would end the sequence early and let the
+rest reach the terminal as commands. Whether the terminal draws a link is
+`supportsHyperlinks()`'s question, and a string rendered at colour level 0
+leaves the link out with the colour.
+
+```jsx
+const url = new State('https://example.com/docs');
+<text href={() => url.get()}>documentation</text>;
+```
+
+A `<raw>` takes `measure` and `paint` as props, and builds a plain `raw()`: a
+signal its paint reads is not a reason to paint again. Write `tracked` on it to
+build it with `trackedRaw()` instead, so the element repaints when a signal its
+paint read changes and lays out again when one its measure read does -- in the
+`ui` tag, in JSX and in what `sigil build` compiles, with no effect beside it.
+`tracked` is a flag read once, when the element is built: bare is `true`,
+`tracked={false}` is plain, and a string or a function is a template error. Build
+it in a component, so the listening is let go with the owner.
+A prop a `<raw>` does not take -- `<raw Tracked>`, `<raw trackd>` -- is a template error that names it, in the tag, in JSX and at `sigil build`, rather than a plain `raw` with the option quietly missing. The same goes for a `<box>` or a `<text>`: `<box padddding>` is refused with its name where it is built, in the tag, in JSX and at `sigil build` and `sigil check`, rather than as a style error on the first frame.
+
+```jsx
+const level = new State(3);
+<raw
+  tracked
+  measure={() => ({ height: 1, width: 10 })}
+  paint={(painter, at) => painter.text(at.x, at.y, '#'.repeat(level.get()))}
+/>;
+// level.set(5) repaints it on the next frame, and nothing else has to change
+```
+
+`ref` is a callback and nothing else, `ref={(el) => ...}`. It is called once with
+the element, after its props and children are built and before it is attached
+to its parent -- so layout has not run (`onLayout` is the hook for sizes). It is
+not called again on removal; cleanup goes through the owner (`onCleanup()`). A
+`State` holds an element as `ref={(el) => node.set(el)}`. Like a handler, a
+function under `ref` is never a thunk. `RefProps` is its type, which `HostProps`
+(from `@ttylabs/sigil/jsx-runtime`) already includes.
+
+`ref` and the hooks are props of a **host element**, `<box>`, `<text>` and
+`<raw>`. On a component, `<${Panel} ref=${fn} />`, they are props like any other:
+the template hands them to the component and does nothing with them, so a
+`ref` is called only if the component reads it and forwards it to a host. That is
+deliberate -- a component may take a `ref` on purpose -- and it means a `ref` on a
+component that ignores it is silently unused.
+
+A name that nearly spells a hook is refused rather than treated as a style
+property: `on-key`, `onkey` and the like say which name to write, and any other
+`on`-prefixed name given a function (`onClick=${fn}`) is "not an event this
+element has". No style property starts with `on`.
+
+## `sigil/jsx-runtime` and `sigil/jsx-dev-runtime`
+
+The JSX frontend, which is a module name rather than something you call. Set
+`"jsx": "react-jsx"` and `"jsxImportSource": "@ttylabs/sigil"` in the app's
+tsconfig (see [Building a full-screen app](https://sigil.ttylabs.dev/docs/full-screen-apps.md)) and any
+TypeScript-aware compiler imports `jsx()`, `jsxs()` and `Fragment` from
+`@ttylabs/sigil/jsx-runtime` for every element; `"jsx": "react-jsxdev"` imports
+`jsxDEV()` from `@ttylabs/sigil/jsx-dev-runtime`, which exports `Fragment` and the
+`JSX` types as well, because that is where the compiler looks them up.
+
+`jsx(type, props, key)` builds one element from a host name or a component, and
+`jsxs()` is the same call for an element with more than one child. They differ in
+what `props.children` is -- a list in `jsxs()`, a single child in `jsx()`, so an
+array that reaches `jsx()` is one child that happens to be an array.
+`jsxDEV()` from `jsx-dev-runtime` does what `jsx()` or `jsxs()` does, by its
+`isStaticChildren` argument, and keeps the source position the development transform
+passes, so a template error can point at the line. `jsx-runtime` exports a `jsxDEV()` too,
+an alias of `jsx()` that keeps no position, for a transform that asks the production
+entry for it. All three build what
+the `ui` tag builds, which is why a template and its JSX cannot disagree.
+
+`Fragment` is exported because the compiler imports it for `<>...</>`, and **it
+throws**: a component produces exactly one node, so the group takes a `<box>` and
+the layout it would have had. The error is `SIGIL_TEMPLATE_ROOT`, and says so.
+
+### The types
+
+`Children`, `HostProps` and `Reactive` are exported by both runtimes, and `JsxFactory` by `jsx-runtime`
+alone. `Children` is what may appear as a child: an element, a string, a number, a boolean, `null` or
+`undefined` (the last three draw nothing), an array of children, or a function, which is reactive
+text. `HostProps` is what a host element takes: its `children`, `ref`, the reserved props (`class`,
+`id`, `key`, `href`, the event hooks) and every style property in both spellings, with no index
+signature, so a misspelled name is a type error. `Reactive<T>` is `T | (() => T)`: a prop typed with
+it may be a value or a thunk, and a thunk is what makes it reactive. `JsxFactory` is the signature of
+`jsx()` and `jsxs()`, `(type, props, key?) => Element`, where `type` is a host name or a component.
+
+## Exports
+
+### `@ttylabs/sigil/template`
+
+2 exports from `@ttylabs/sigil/template`, types included. The 7 that compiled output calls are under [Used by compiled output](#used-by-compiled-output), after this table.
+
+| Export | What it is |
+| --- | --- |
+| `SourceLocation` | Where in the source a node was written. |
+| `ui` | Builds an element tree from a template literal. |
+
+### `@ttylabs/sigil/jsx-runtime`
+
+The automatic JSX runtime: `@ttylabs/sigil/jsx-runtime`.
+
+Set `"jsx": "react-jsx"` and `"jsxImportSource":
+"@ttylabs/sigil"` and any TypeScript-aware toolchain -- tsc, oxc, esbuild,
+vite, tsdown -- compiles a `.tsx` against this. There is no sigil-specific
+compiler in that path and deliberately so: `sigil build` becomes an optimizer
+an app may skip rather than a transform it depends on.
+
+The cost this pays for is written down in `ir.ts`: a thunk is the reactive
+thing, in every frontend, so `{count}` is reactive and `{count()}` is a
+snapshot. Solid gets `{count() * 2}` by compiling it into a getter, and pays
+for it by having JSX mean different things compiled and uncompiled.
+
+#### Why JSX is worth having beside the tag
+
+Node's type stripping does not handle JSX and will not -- stripping is
+erasure and JSX is a transform -- so a `.tsx` command module cannot run
+under the rule AGENTS.md already records, that a command module may be
+TypeScript and nothing compiles it. That is what the `x` tag in `tag.ts` is
+for. What JSX buys in exchange is the thing a tagged template cannot: type
+checking of props, completion, go-to-definition and rename, in every editor,
+with no extension installed.
+
+10 exports from `@ttylabs/sigil/jsx-runtime`, types included.
+
+| Export | What it is |
+| --- | --- |
+| `Children` | What may appear as a child. |
+| `Fragment` | There is no fragment, and that is a recorded decision rather than a gap. |
+| `HostProps` | What a host element accepts: its children, and every style property. |
+| `JSX` | What TypeScript looks up to check a `.tsx` against. |
+| `JsxFactory` | What the transform calls, whichever of the three names it picks. |
+| `Reactive` | A prop may be a value or a thunk, and a thunk is what makes it reactive. |
+| `RefProps` | The one prop that is the template's rather than the element's. |
+| `jsx` | Builds one element from what the JSX transform passed. |
+| `jsxDEV` | The transform calls this in development builds; the extra arguments are ignored. |
+| `jsxs` | The transform calls this where the element has more than one child. |
+
+### `@ttylabs/sigil/jsx-dev-runtime`
+
+The development JSX runtime: `@ttylabs/sigil/jsx-dev-runtime`.
+
+A separate module because the transform imports a
+separate module: `"jsx": "react-jsxdev"`, which is what vite and esbuild's
+`--jsx=automatic --jsx-dev` use in development, emits
+`import { jsxDEV } from "<source>/jsx-dev-runtime"`. Exporting `jsxDEV` from
+`jsx-runtime` and stopping there -- which is what this did -- left every dev
+build resolving a subpath the package does not have, so the toolchain
+`runtime.ts` claims to support failed at import with
+`ERR_PACKAGE_PATH_NOT_EXPORTED`. Missed because the tests compile with
+`"jsx": "react-jsx"`, which only ever reaches the production entry.
+
+Two of the extra arguments the dev transform passes are read rather than
+ignored. `isStaticChildren` says whether `children` is a list, which is the
+distinction `jsxs` exists for. `source` is a file, line and column, and it is
+the **only** way a JSX frontend can carry a position: the production
+transform passes none, so a compiled template's errors point at the template
+in a dev build and not in a release one. That asymmetry is the transform's
+rather than ours, and it is why `IRNode.loc` is optional. `self` is ignored,
+since what it carries is for a warning this runtime does not emit.
+
+6 exports from `@ttylabs/sigil/jsx-dev-runtime`, types included.
+
+| Export | What it is |
+| --- | --- |
+| `Children` | What may appear as a child. |
+| `Fragment` | There is no fragment, and that is a recorded decision rather than a gap. |
+| `HostProps` | What a host element accepts: its children, and every style property. |
+| `JSX` | What TypeScript looks up to check a `.tsx` against. |
+| `Reactive` | A prop may be a value or a thunk, and a thunk is what makes it reactive. |
+| `jsxDEV` | What the development transform calls for every element. |
+
+## Used by compiled output
+
+`sigil build` writes calls to these seven into an app, and **an app never calls one**. A compiled
+template is a call to each of them wherever the compiler could not settle the answer at build time,
+so they are in the app's built code and in an older `sigil build`'s output. They stay exported
+exactly as they are, and they are covered by semver ([What semver covers](https://github.com/ttylabs/sigil/blob/main/packages/sigil/README.md#what-semver-covers)):
+the signature and the meaning of each is the contract between a toolchain and the runtime an app
+installs, so a change to one is a major release of both packages, and an app that upgrades the
+runtime does not have to rebuild to keep working.
+
+| Export                                               | What the generated code asks it                                                                                                   |
+| ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `rootElement(value, loc?)`                           | whether what a template's root slot produced is an element; throws `SIGIL_TEMPLATE_ROOT` when it is not                           |
+| `applyProp(element, name, value, loc?)`              | write one prop: a function is a reactive thunk and gets an effect of its own, except the seven hooks, which are assigned once     |
+| `applyRef(element, value, loc?)`                     | call a `ref` with the element, after its props and children are built and untracked                                               |
+| `applyText(element, parts, loc?)`                    | set a `<text>`'s content from its pieces, reactive if any one of them is a thunk                                                  |
+| `appendValue(parent, value)`                         | append what an interpolated child produced: an element, text, an array of either, or nothing for `null`, `undefined` and booleans |
+| `rawElement(measure, paint, loc?, props?, tracked?)` | build a `<raw>`, plain or tracked                                                                                                 |
+| `runComponent(component, props)`                     | call a component under an owner of its own that records its name, which is what an error's `in <App> > <Item>` path is made of    |
+
+`loc` is the `SourceLocation` of where the template was written, `{ line, column, file? }`,
+which is what a template error points at. It is the one type this entry exports, because it is in
+the signature of six of the seven. These are written from `@ttylabs/sigil/template`, with
+`box` and `text` from `@ttylabs/sigil/element`; from the root, `main`,
+`errorHandler` and `CLIError`; from `@ttylabs/sigil/i18n`, `loadMountedCatalog`
+and the `__` tag; and three keys, `Symbol.for('@ttylabs/sigil.builtCrashes')`,
+`Symbol.for('@ttylabs/sigil.bundledExtension')` and
+`Symbol.for('@ttylabs/sigil.walkedCommands')`, which a build writes on the schema,
+on a bundled extension's declaration and on a routed directory's command to say
+how an app crashes, what was bundled into it and that its commands were walked. That list is the whole of the protocol, and a new import in what a
+build writes is a new entry on it.
+
+---
+
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/modules/style -->
+
+# @ttylabs/sigil/style
+
+Style properties, selectors, the cascade, transitions and animations, and color degradation.
+
+CSS over a grid of cells: a stylesheet, the cascade that resolves it against an element, what a
+change restyles, how a colour degrades to what the terminal can show, gradients, light and dark,
+and `--quiet`.
+
+```js
+import { declare } from '@ttylabs/sigil/style';
+
+const style = declare({ padding: '1 2', color: 'red', 'flex-grow': '1' });
+style.paddingLeft; // 2
+style.flexGrow; // 1
+style.color; // 1, the palette's red
+```
+
+`declare(declarations, parent?)` is a complete style -- every property at its initial value, with
+those declarations applied over the top -- and it is what a single block of declarations means on its
+own. It is not the cascade: there is no origin, no specificity and no source order, and the parent
+it inherits from is the one you pass. A bad value is a `StyleError`, and a cascade keyword
+(`inherit`, `initial` or `unset`) is taken, which is something only a call with a parent can answer.
+
+This is the layer above [`sigil/canvas`](https://sigil.ttylabs.dev/docs/modules/canvas.md) and under [`sigil/layout`](https://sigil.ttylabs.dev/docs/modules/layout.md)
+and [`sigil/element`](https://sigil.ttylabs.dev/docs/modules/element.md): see [The layers](https://github.com/ttylabs/sigil/blob/main/packages/sigil/README.md#the-layers-under-the-renderer). Nothing in it needs an
+element, a renderer or a terminal -- a selector is matched against a plain object -- so
+everything it exports can be called on its own, and the sections after the gradients say what
+each name is for.
+
+**The stylesheet engine is not exported.** What a stylesheet is read with -- the selector and
+declaration parsers, the value readers, the property tables, the origin and layer tables, and the
+easing and interpolation helpers -- is the runtime's own, and nothing in a component, an example, a
+demo or another package imported any of it, so an app has `parseStylesheet()` and writes CSS (SIG-1272).
+What only the toolchain reads of it is the toolchain's own, and an app gets no promise about that. The types stay, because a `Stylesheet`, a `Style` and a `Rule` are made of them.
+
+## What is in, and what a terminal cannot have
+
+Watering CSS down means dropping what a grid of character cells cannot express,
+not dropping the model. Out permanently: `font-family` and `font-size` (the cell
+size is the user's, set in their terminal, and not ours to ask about),
+`border-radius`, `box-shadow`, transforms, and any fractional length.
+
+The nearest analogues survive under their own names. Weight is `bold`, and its
+opposite is `dim` — a terminal attribute rather than a point on an axis, which is
+why `font-weight: 600` is an error and `font-weight: bold` is not.
+
+In: the flex properties, the box model, `position`/`top`/`right`/`bottom`/`left`/
+`z-index`/`overflow`, and the text properties. Plus one that is terminal-shaped
+rather than CSS-shaped — `border-style` names a box-drawing set (`single`,
+`double`, `round`, `bold`, `ascii`) rather than a rendering mode, because which
+characters to draw with is the only question a terminal border has.
+
+`position` takes `static`, `relative`, `absolute` and `fixed`; `sticky` is an error rather than
+a keyword that parses and lays out in flow anyway. A `relative` box is offset by
+its insets from where the flow put it, without moving anything else. An `absolute` box is
+taken out of the flow and takes no space, and is placed by its insets inside the padding box of
+the nearest positioned ancestor; a `fixed` box is placed against the root, which is the screen.
+An inset on a `static` box does nothing, which is CSS and is why `position` starts at `static`.
+
+## One unit, and it is a cell
+
+```css
+.a {
+  width: 3; /* three cells -- a bare number needs no unit */
+}
+.b {
+  width: 4ch; /* the same, for people used to writing it */
+}
+.c {
+  width: 50%; /* a share of the parent */
+}
+.d {
+  width: auto;
+}
+.e {
+  width: 1.5; /* an error: a terminal cannot draw half a cell */
+}
+```
+
+A fractional length is refused rather than rounded. Rounding silently is how a
+layout ends up a column out with nobody able to say which declaration did it.
+`none` is no limit, which is what `max-width` and `max-height` start as, and it
+is a different answer from `auto`: a width of `auto` sizes to the content, and a
+maximum of `none` is unbounded.
+
+## Colours
+
+```css
+.a {
+  color: red; /* palette index 1 */
+}
+.b {
+  color: #ff8800; /* 24-bit */
+}
+.c {
+  color: rgb(255, 136, 0);
+}
+.d {
+  color: ansi(208);
+}
+.e {
+  color: default; /* the terminal's own */
+}
+```
+
+A named colour stays a **palette index** rather than becoming an RGB value: the
+basic sixteen are whatever the user's terminal theme says they are, and resolving
+`red` to a specific RGB overrides a choice they already made.
+
+## Inheritance
+
+The CSS rule, because it is the one people already know: text properties inherit,
+box and layout properties do not.
+
+```js
+const parent = declare({ color: 'red', padding: '4' });
+const child = declare({}, parent);
+
+child.color; // 1, red -- inherited
+child.paddingTop; // 0 -- a box is not
+```
+
+Setting `color` on a container and having the text inside pick it up is the
+single most common thing anyone wants, and it is most of why a cascade beats
+styling through props.
+
+## Shorthands
+
+`padding`, `margin`, `inset`, `gap`, `border`, `flex`, and `flex-flow`, filled
+the way CSS fills them — one value for every edge, two for vertical then
+horizontal, three leaving the left to match the right.
+
+```js
+declare({ padding: '1 2' }).paddingLeft; // 2
+declare({ flex: '1' }).flexGrow; // 1, shrink 1, basis 0 -- as in CSS
+declare({ flex: '0 0 10' }).flexBasis; // 10 cells: a third number is a basis in cells, which CSS refuses
+declare({ border: 'red' }).borderStyle; // 'single'
+```
+
+That last one is a deliberate divergence too: in CSS a `border-color` with no
+style draws nothing, which surprises everyone. Here a border given only a colour
+is still a border.
+
+A bad value inside a shorthand is reported against the longhand that could not
+take it — `padding: 1 nonsense` fails at `padding-right`, which is more use than
+saying the shorthand failed.
+
+`transition` and `animation` are shorthands too, and they are the one place a
+time needs its unit — see below.
+
+## Transitions and animations
+
+A terminal is a frame loop, so CSS animation works here. A `transition` animates
+a style change caused by anything at all — a class, a theme, a resize, a
+`:focus` that just matched — and `@keyframes` plus `animation` runs a named
+sequence.
+
+```css
+.bar {
+  width: 4;
+  transition: width 300ms ease-out;
+}
+.bar.wide {
+  width: 30;
+}
+
+@keyframes march {
+  from {
+    left: 0;
+  }
+  to {
+    left: 20;
+  }
+}
+.runner {
+  position: relative;
+  animation: march 1600ms ease-in-out infinite alternate;
+}
+```
+
+Nothing in the component changes: adding `wide` is an ordinary class write and
+the frame loop does the rest.
+
+**Geometry interpolates in whole cells.** A bar going from 4 to 30 columns has
+twenty-seven visible states however long it takes, so the timing function decides
+which frames land on which integer — and the frame loop does not wake for a frame
+that would paint what is already on screen.
+
+**Colours interpolate in Oklab**, which keeps the perceived lightness two
+endpoints average to rather than dipping dark in the middle. Only two 24-bit
+colours interpolate: a palette colour is whatever the user's terminal theme says
+it is, so there is no honest path between two of them and the value snaps at the
+midpoint — which is what CSS does with anything it cannot interpolate. So do
+`bold`, `border-style` and `display`.
+
+**A time carries its unit in a shorthand** and may leave it off in a longhand,
+because a bare number in `animation` is CSS's iteration count:
+
+```js
+declare({ transition: 'width 300ms linear' });
+declare({ 'transition-duration': '300' }); // milliseconds, like every time here
+declare({ animation: 'march 1s linear 0s infinite alternate' });
+```
+
+The timing functions are `linear`, `ease`, `ease-in`, `ease-out`, `ease-in-out`,
+`step-start`, `step-end`, `steps(n, position)` and `cubic-bezier(a, b, c, d)` —
+whose y coordinates must stay in `[0, 1]`, because an overshoot resolves to a
+value no declaration could have written.
+
+One transition and one animation per element: `transition-property` takes a list,
+so several properties at one duration is `transition-property: width, height`,
+and a comma-separated list of whole transitions is refused rather than read as
+its first entry.
+
+## Nothing moves where there is nothing to move on
+
+`@media (prefers-reduced-motion: reduce)` is an ordinary media query, and the
+answer comes from `RenderOptions.reducedMotion`, then `SIGIL_REDUCED_MOTION`,
+then whether there is a terminal at all. A pipe, a file and a CI log have no
+frames, so every animation there collapses to the state it would have ended on
+rather than writing a line per tick.
+
+```sh
+SIGIL_REDUCED_MOTION=1 mycli    # or just: mycli | cat
+```
+
+`Renderer.animating` says whether anything is in flight. There is no `onfinish`
+yet.
+
+## `--quiet`: nothing is drawn at all
+
+That axis has a third state. Reduced motion means an animation that has
+**already finished** — the spinner draws its final frame, the bar prints its
+percentage, the typewriter prints the whole string — which is what a CI log
+wants. `--quiet` means **nothing at all**, so the three are ordered by how much
+reaches the screen: `live`, `reduce`, `quiet`.
+
+Every app gets `-q, --quiet` on its root for free, the way it gets `--help` and
+`--version`, and nothing is added over a declaration: an app whose `-q` means
+something else keeps it and gets the long form alone, and one that declares
+`--quiet` itself owns what quiet means. `schema.quiet: false` turns it off.
+
+```sh
+mycli build --quiet > out.json     # the data, and no progress beside it
+```
+
+**A result is not a progress report**, and that is the line the flag is drawn
+along. What a command _says_ survives: diagnostics, an error, `--help`, a
+`table()`, and a prompt — a dialogue is not progress, and silencing one would
+hang the program waiting for an answer to a question nobody was shown. What it
+says _while working_ does not: a spinner, a bar, a typewriter, a decrypt, and the
+notes and summaries the toolchain writes.
+
+Nothing is wired by hand. The flag reaches one fold, `resolveOutput()`, and every
+built-in reads its answer — so a spinner an app never told anything about goes
+quiet too. There is deliberately **no environment variable**: the other two are
+the user's override of a _detection_, and quiet is a request, which argv already
+has a spelling for.
+
+```js
+import { setQuiet, resolveOutput } from '@ttylabs/sigil/style';
+
+setQuiet(true); // the programmatic door, which is what `main()` uses
+resolveOutput({ live: process.stdout.isTTY === true }); // 'quiet'
+```
+
+A component that is the answer rather than the progress says so where it mounts,
+with `quiet: false` on its `MountOptions` — which is what `textPrompt()` and the other
+prompts do.
+
+It is `mountLive()`'s rule and never `render()`'s, which is the line on the
+drawing side: a full-screen app **is** the program, so quiet does not blank one.
+So a `ScrollBox` reads nothing — it is a view of content, on `table()`'s side —
+and `table()`, `largeText()` and `qrcode()` are results by their own shape, since
+each hands a string back and the caller does the writing. An app that wants a
+quiet view of its own gives `render()` a `createSinkCanvas()` backend, which is
+the spelling that exists.
+
+`sigil` itself is the acceptance test: `sigil check --quiet` prints its
+diagnostics and nothing else, and `sigil build --quiet` prints neither its
+summary nor the two tables of what it produced. `sigil new --quiet` deliberately
+does nothing beyond reaching its prompts — the install it runs writes through
+`stdio: 'inherit'`, so suppressing our one progress line while the package
+manager went on writing its own would be worse than leaving both.
+
+## Gradients: a colour ramp across a string, and around a box
+
+`gradient()` returns its text coloured along a list of stops, and `gradientBox()`
+draws a border whose cells are coloured the same way. They are helpers that hand
+a string back, not a `color: linear-gradient(...)` — a property would be a new
+value type the cascade, the animator and the canvas would each have to learn, for
+an effect whose use is a banner.
+
+```js
+import { gradient, gradientBox, gradientColors } from '@ttylabs/sigil/style';
+
+const stops = ['#ff5f6d', '#ffc371', '#47e1c8'];
+
+console.log(gradient('Sigil builds command line apps', stops));
+console.log(gradientBox('Deployed in 4.2 seconds', stops, { border: 'round' }));
+
+gradient('abc', stops, { level: 2 }); // pinned to a depth, for a test or another stream
+gradientColors(stops, 12); // twelve colours, for something painting its own cells
+```
+
+Stops are hex or `rgb()` colours (or a value built with `rgb()`), evenly spaced,
+and mixed in Oklab — the mix a transition uses, so a red-to-blue ramp does not
+dip through grey. A stop has to be a 24-bit colour: a palette colour such as
+`red` is whatever the user's theme says, has no channels to blend, and is refused
+at every level rather than only on the terminals where it would show.
+
+A string is ramped per grapheme cluster and by display column, so an emoji or a
+wide character is never split and takes two columns of the ramp. Several lines
+share one ramp across the widest of them, so a column is one colour. Escape
+sequences already in the text are kept and take no column; the ramp owns the
+foreground of what it covers.
+
+The depth is the one the cascade degrades to, and it is an option rather than a
+global: `level` defaults to `ansi.level`, the level detected for stdout.
+
+| level | what comes back                                                        |
+| ----- | ---------------------------------------------------------------------- |
+| 3     | a colour per cell                                                      |
+| 2     | the same ramp, each cell quantized to the xterm cube like any colour   |
+| 1     | **one** colour: the first stop's nearest of the sixteen, never banding |
+| 0     | the text, unchanged — which is a pipe, and `NO_COLOR`                  |
+
+`gradientBox()` takes `border` (`round` by default; `single`, `double`, `bold`,
+`ascii`) and `padding`. The ramp runs across the columns of the whole box, so the
+top and bottom edges blend from the first stop to the last, the left edge is the
+first stop and the right edge the last, and the text inside is untouched. It does
+not wrap, so wrap to the width wanted first.
+
+Neither reads `--quiet`: each returns a string and the caller does the writing,
+which puts them on `table()`'s side of the line.
+
+## Stylesheets, selectors and the cascade
+
+`parseStylesheet(source, { origin, layer })` reads a stylesheet and `new Cascade(sheets, media)`
+holds them. A sheet's **origin** (`app` by default) is where it came from, and the origins are in
+cascade order, with the later beating the earlier: `framework`, `theme` and `app`. Its **layer**
+is where a rule that is not inside an `@layer` block sits, and the layers are in the same order:
+`base`, `components` and `utilities`. Three layers, fixed: an author cannot declare a fourth. A rule
+inside `@media` applies when its lists all hold for a `MediaContext` (`width`, `height`,
+`colorLevel`, `colorScheme` and `reducedMotion`, which `DEFAULT_MEDIA` fills in as an 80 by 24
+truecolour dark terminal with no preference), and a media query is comma-separated alternatives of
+`(feature: value)` tests joined by `and`, with no media types, `not` or `only`.
+
+A selector is a compound of a type, `.class`, `#id`, `:first-child`, `:last-child`,
+`:nth-child()`, `:not()` and the state pseudo-classes an element can carry (`:checked`,
+`:disabled`, `:focus`, `:focus-within` and `:hover`), joined by the child, descendant and
+sibling combinators. The cascade resolves anything with a `type`, and optionally
+`classes`, `id`, `states`, `parent` and `children`, which a literal does as well as an element:
+
+```js
+import { Cascade, parseStylesheet } from '@ttylabs/sigil/style';
+
+const cascade = new Cascade([parseStylesheet('.warn { color: yellow } text { padding: 0 1 }')]);
+
+const style = cascade.resolve({ type: 'text', classes: ['warn'] });
+style.color; // 3, the palette's yellow
+style.paddingLeft; // 1
+```
+
+`applyProps(result, props, parent?)` is what an element's own props do to what the sheets
+resolved to, without matching a selector again: props override the sheet for each property, so
+writing one cannot change what any other element matches. It is the fast path under a prop
+write, and it does not modify the `CascadeResult` it is given, so one kept result answers for any number
+of writes.
+
+## Restyling a tree: `Restyler`
+
+`new Restyler(cascade, { incremental })` holds each element's resolved style and works out what
+a change implies. `update(root)` settles everything marked since the last call, in one walk in
+document order, and says what it found:
+
+```js
+import { Cascade, parseStylesheet, Restyler } from '@ttylabs/sigil/style';
+
+// anything with a type will do; an element tree satisfies this
+const root = { type: 'box', classes: [], children: [] };
+const item = { type: 'text', classes: [], parent: root };
+root.children.push(item);
+
+const restyler = new Restyler(new Cascade([parseStylesheet('text.on { color: green }')]));
+
+restyler.update(root); // the first call resolves everything
+restyler.styleOf(item).color; // -1: the terminal's own, nothing matched yet
+
+item.classes = ['on'];
+restyler.touchClasses(item);
+const next = restyler.update(root);
+restyler.styleOf(item).color; // 2: green
+next.paint.has(item); // true: its cells may differ
+next.layout.size; // 0: no box moved
+next.restyled; // 1: how many were resolved again
+```
+
+An `Update` is `layout` and `paint`, each a set of elements; `restyled`, a count; and `settled`,
+every element whose `styleOf()` or `levelOf()` may now answer differently, which is wider than
+`paint`, since an element can re-resolve to an equal style at a different colour depth.
+Which of those a change is, is decided by comparing the properties two styles disagree about by
+value, since two resolutions of `width: 4` are two equal objects.
+`Dirty` names the three kinds of work, `style`, `layout` and `paint`, each implying the ones
+after it: a change to a style can move a box, and a moved box changes what is on screen.
+
+By default an update walks every element, so one that was added and never reported is still
+resolved the first time -- which is what a caller that appends to the tree and updates again
+relies on. A change to an element that has already been resolved is seen only when it is
+reported with one of the calls below. Pass `incremental: true` and promise to report **every**
+change, and an update visits only what the reports lead to:
+
+| Call                      | When                                                                                   |
+| ------------------------- | -------------------------------------------------------------------------------------- |
+| `touchProps(node)`        | A prop was written. Skips the cascade: no selector can match differently               |
+| `touchClasses(node)`      | A class or an id changed. Restyles the subtree, and the siblings if a sheet reads them |
+| `touchState(node, state)` | A state changed. Reaches as far as a selector reading that state does, and no further  |
+| `touchChildren(parent)`   | A child was added or removed or moved. Its siblings' `:nth-child()` may have changed   |
+| `touchSheets()`           | The stylesheets changed. Everything is stale                                           |
+| `touchMedia()`            | What a media query is asked changed, as a resize does. Everything is stale             |
+| `forget(node)`            | An element left the tree. Drops what the restyler kept for it and its descendants      |
+
+`forget()` is not optional in a long-running program: the restyler keys what it keeps by element,
+so a panel that is shown and hidden is a leak without it. `StyleTarget` is what `update()`
+reads, a `StyleNode` that also carries `props`. The renderer is the one caller that can make the
+promise, since it drains the tree's marks before every update.
+
+## The error a stylesheet throws
+
+A value, a property or a stylesheet that cannot be read throws a **`StyleError`**, and an app
+that takes a stylesheet from somewhere else catches it:
+
+```js
+import { parseStylesheet, StyleError } from '@ttylabs/sigil/style';
+
+try {
+  parseStylesheet(source);
+} catch (error) {
+  if (!(error instanceof StyleError)) throw error;
+  console.error(error.sentence); // Invalid stylesheet (line 1): Invalid colour "nonsense"
+}
+```
+
+`error.message` starts with a code in square brackets and ends with a link to
+[docs/errors.md](https://sigil.ttylabs.dev/docs/errors.md), where `SIGIL_STYLE_VALUE`, `SIGIL_STYLE_UNKNOWN_PROPERTY`,
+`SIGIL_STYLESHEET_SYNTAX` and `SIGIL_SELECTOR_SYNTAX` say what each means and how to fix it.
+`error.sentence` is what it said without either, which is what to print where the code and the
+link are noise. The code is on the error as `error.code` at run time, and the class does not
+declare it: read it as `(error as { code?: string }).code`. A stylesheet that says which line
+a fault was on builds a new error around the value parser's, with the same code and a sentence
+that holds the line. A `StyleError` you throw yourself has no code, and its `sentence` is its
+message. It is a developer's error rather than a user's: nothing a person running the program
+types reaches one, so it is not a `CLIError` and `main()` treats it as a crash.
+
+## Colour depth
+
+A declared colour degrades to what the terminal can show, and the renderer does it: truecolour goes
+to the xterm cube and grey ramp at level 2, to the nearest of the sixteen in Oklab at level 1, and to
+no colour at level 0. A colour _declared_ as one of the sixteen passes through at levels 1 and 2,
+since it is the user's theme's to decide. Nothing but the colours changes: a meaning carried by
+colour alone is lost at level 0, which is a reason to write `error` beside a red.
+
+`quantizeColor(color, level)` is that ladder worked out each time and remembered nowhere, for colours
+you computed: a picture is a few thousand colours nobody declared, and a memo of them would never be
+let go. `colorRgb(color)` is the channels a colour stands for, whichever kind it is, and
+`paletteRgb(index)` is the channels of a palette index: the cube and the grey ramp are fixed by the
+xterm spec, and the basic sixteen are read off the xterm defaults, which a user's theme may not
+match. A transition between two colours mixes 24-bit ones in Oklab and snaps at the midpoint for
+anything with no channels of its own (a palette colour is whatever the theme says, and the
+terminal's default has no RGB at all).
+
+## Light and dark, motion, and quiet
+
+Three questions a stylesheet's `@media` asks, each answered from the most specific source that
+has an answer. The two about light and dark are exported so that a program that is not a sigil
+renderer, or a tool that describes what one would do, reads the same answers; motion is
+`SIGIL_REDUCED_MOTION`, under [Nothing moves where there is nothing to move on](#nothing-moves-where-there-is-nothing-to-move-on),
+and quiet is `setQuiet()` and `resolveOutput()`, under [`--quiet`](#--quiet-nothing-is-drawn-at-all).
+
+| Call                         | What it answers                                                                                              |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `forcedScheme(env)`          | `light` or `dark` from `SIGIL_COLOR_SCHEME`, the one answer nothing overrules; `undefined` for anything else |
+| `schemeFromTerminalEnv(env)` | The scheme `COLORFGBG` implies, which is a hint: often stale, and wrong under tmux                           |
+| `schemeFromEnv(env)`         | Both in that order: what `SIGIL_COLOR_SCHEME` said, else what `COLORFGBG` implies, else `undefined`          |
+
+All three take the environment to read, which is `process.env` by default, so a test never reads the
+machine's.
+
+## The utility sheet
+
+`utilitySheet()` is the utility classes (`p-2`, `flex-col`, and the rest), parsed once, and
+`UTILITY_CSS` is the source it parses. Opt in by putting it in the sheets: `render(App, { sheets: [utilitySheet()] })`.
+It is ordinary CSS in the `utilities` layer, which is the last of the three, so a `p-2` beats an app's own
+`.panel { padding: 4 }` without a contest over specificity. It is not on by default because
+it is hundreds of rules most apps will never name, and a call to `utilitySheet()` in your own
+source is what lets `sigil build` keep only the rules your source could name.
+
+## The types
+
+**The property values.** `Style` is the resolved style: one field for every property. Each keyword property has a type of its own, and a field that holds
+a number or a `Length` has none beyond those.
+
+| Type                 | Property             | Values                                                                                          |
+| -------------------- | -------------------- | ----------------------------------------------------------------------------------------------- |
+| `Display`            | `display`            | `'flex'`, `'none'`                                                                              |
+| `FlexDirection`      | `flexDirection`      | `'row'`, `'row-reverse'`, `'column'`, `'column-reverse'`                                        |
+| `FlexWrap`           | `flexWrap`           | `'nowrap'`, `'wrap'`, `'wrap-reverse'`                                                          |
+| `JustifyContent`     | `justifyContent`     | `'flex-start'`, `'flex-end'`, `'center'`, `'space-between'`, `'space-around'`, `'space-evenly'` |
+| `AlignItems`         | `alignItems`         | `'flex-start'`, `'flex-end'`, `'center'`, `'stretch'`                                           |
+| `AlignSelf`          | `alignSelf`          | an `AlignItems` value, or `'auto'` to take the container's                                      |
+| `AlignContent`       | `alignContent`       | `'flex-start'`, `'flex-end'`, `'center'`, `'stretch'`, `'space-between'`, `'space-around'`      |
+| `BoxSizing`          | `boxSizing`          | `'border-box'` (the default here), `'content-box'`                                              |
+| `BorderStyle`        | `borderStyle`        | `'none'`, `'single'`, `'double'`, `'round'`, `'bold'`, `'ascii'`                                |
+| `Position`           | `position`           | `'static'`, `'relative'`, `'absolute'`, `'fixed'`                                               |
+| `Overflow`           | `overflow`           | `'visible'`, `'hidden'`, `'scroll'`, `'auto'`                                                   |
+| `Visibility`         | `visibility`         | `'visible'`, `'hidden'`                                                                         |
+| `TextAlign`          | `textAlign`          | `'left'`, `'center'`, `'right'`                                                                 |
+| `TextTransform`      | `textTransform`      | `'none'`, `'uppercase'`, `'lowercase'`, `'capitalize'`                                          |
+| `TextOverflow`       | `textOverflow`       | `'clip'`, `'ellipsis'`, `'ellipsis-start'`, `'ellipsis-middle'`                                 |
+| `WhiteSpace`         | `whiteSpace`         | `'normal'`, `'pre'`, `'nowrap'`                                                                 |
+| `AnimationDirection` | `animationDirection` | `'normal'`, `'reverse'`, `'alternate'`, `'alternate-reverse'`                                   |
+| `AnimationFillMode`  | `animationFillMode`  | `'none'`, `'forwards'`, `'backwards'`, `'both'`                                                 |
+| `TransitionProperty` | `transitionProperty` | a list of `PropertyName`, or `'all'`                                                            |
+
+`PropertyName` is `keyof Style`, a longhand as the interface spells it (`paddingLeft`).
+`ShorthandName` is the nine shorthands -- `padding`, `margin`, `inset`, `gap`, `border`, `flex`,
+`flex-flow`, `transition` and `animation` -- and `AliasName` is the three spellings that stand for a
+longhand's own -- `font-style`, `font-weight` and `text-decoration`. Both are written out as
+unions rather than read off their tables, so that a misspelled JSX prop is a type error.
+`Interpolation` is the six ways a property moves between two values:
+`'color'`, `'length'`, `'integer'`, `'number'`, `'discrete'` and `'none'`, which is not
+animatable and is a different answer from `discrete`, which flips at the midpoint.
+
+**Lengths and declarations.** `Length` is a length as the cascade holds it: `{ type: 'cells', value }`,
+`{ type: 'percent', value }`, `{ type: 'auto' }` or `{ type: 'none' }`, which is what a width of `3`,
+`50%`, `auto` and `none` are read as. `Declarations` is `Record<string, string>`, one property or
+shorthand to its value as written, which `declare()` takes. `PropValues` is the same for props -- `Record<string, boolean | number | string | undefined>`, read
+as source text, so `width={10}` and `width="10"` are one declaration -- and an `undefined` is a
+prop nobody set, which is skipped.
+
+**Easing.** `Easing` is a timing function as the stylesheet reader holds it, with
+the `source` it was written as: `{ kind: 'linear' }`, `{ kind: 'cubic', points }` for the four
+numbers of a `cubic-bezier()`, or `{ kind: 'steps', count, position }`, where `StepPosition` is
+`'jump-start'`, `'jump-end'`, `'jump-none'` or `'jump-both'`.
+
+**Stylesheets.** `Stylesheet` is what `parseStylesheet()` returns: its `rules`, its `keyframes`
+by name, and its `origin`. `StylesheetOptions` is the second argument, `{ origin?, layer? }`.
+`Origin` is `'framework'`, `'theme'` or `'app'`, in cascade order, and `Layer` is
+`'base'`, `'components'` or `'utilities'`, in the same order. A `Rule` is `{ selectors,
+declarations, layer, media, order }`, and each `RuleDeclaration` is one longhand with whether it
+was `!important`. `Keyframes` is a named animation's `Keyframe[]`, each `{ offset, declarations }`,
+in offset order.
+
+**Media queries.** `MediaQueryList` is what a rule's `@media` is read into: the comma-separated
+alternatives, any of which may hold. Each `MediaQuery` is the tests joined by `and`, all of which
+must, and each `MediaCondition` is `{ feature, kind, value }` with a `keyword` where the feature
+takes one. `kind` is `'boolean'` for a bare `(color-level)`, `'exact'`, `'min'` or `'max'`, and
+`MediaFeature` is `'width'`, `'height'`, `'color-level'`, `'prefers-color-scheme'` or
+`'prefers-reduced-motion'`. `ColorScheme` is `'light'` or `'dark'` and `ReducedMotion` is
+`'no-preference'` or `'reduce'`, the two vocabularies those last two features take.
+
+**Selectors.** `Selector` is one parsed selector of a rule: its `source`, its `specificity`, the
+`steps` it is matched in, and the `key` it is filed under. A `Step` is a `Compound` -- the
+`simples` that must all match one element -- and the `Combinator` that relates it to the compound
+on its left: `'child'`, `'descendant'`, `'next-sibling'` or `'later-sibling'`. A `Simple` is
+one of `universal`, `type`, `id`, `class`, `state`, `first-child`, `last-child`, `nth-child` and
+`not`, discriminated by its `kind`, and a `state` names a `StyleState`: `checked`, `disabled`,
+`focus`, `focus-within` or `hover`. `Specificity` is the triple `[ids, classes, types]` the cascade orders by.
+
+**The cascade.** `ResolveOptions` is what `cascade.resolve()` takes after the node: the `parent`'s
+resolved `Style` to inherit from, and the element's own `props`. `Matched` is a rule that matched
+a node, with the `specificity` of the selector that did, its `origin` and its source `order`: what
+the cascade sorts.
+
+**Output.** `OutputLevel` is what `resolveOutput()` answers: `'live'`, `'reduce'` or `'quiet'`.
+
+**Gradients.** `GradientOptions` is `{ level? }`, the color level to render for, and
+`GradientBoxOptions` adds `border` and `padding`. `GradientBorder` is the border sets a box takes,
+`'round'`, `'single'`, `'double'`, `'bold'` or `'ascii'`, and `GradientStop` is a stop: a hex or
+`rgb()` string, or a color built with `rgb()`.
+
+## Exports
+
+83 exports from `@ttylabs/sigil/style`, types included.
+
+| Export | What it is |
+| --- | --- |
+| `AliasName` | Every alias name. |
+| `AlignContent` | How a wrapping flex container distributes its lines along the cross axis. |
+| `AlignItems` | How a flex container places its children on the cross axis. |
+| `AlignSelf` | One child's own `align-items`, or `auto` to take its container's. |
+| `AnimationDirection` | Which way an animation plays through its keyframes, and whether it turns around on each iteration. |
+| `AnimationFillMode` | Whether an animation's first or last keyframe applies outside the time it runs. |
+| `BorderStyle` | A border's character set, rather than a rendering mode. |
+| `BoxSizing` | Whether `width` and `height` count the padding and border (`border-box`, the default here) or only the content. |
+| `Cascade` | The cascade: a set of stylesheets, and the answer for any one element. |
+| `CascadeResult` | A style resolved from the sheets alone, and what a prop may not overwrite. |
+| `ColorScheme` | A light background or a dark one. |
+| `Combinator` | How one compound selector relates to the one on its left: child, descendant, or one of the two sibling combinators. |
+| `Compound` | Simple selectors with no combinator between them: all must match one element. |
+| `DEFAULT_MEDIA` | What a query is asked about when nobody said. |
+| `Declarations` | One declaration, as written: a property or shorthand, and its value. |
+| `Dirty` | The three dirty bits, each implying the ones after it. |
+| `Display` | The property set: every property, what it means, what it starts as, and whether it inherits. |
+| `Easing` | A timing function. |
+| `FlexDirection` | Which way a flex container lays its children out: along a row or down a column, either one reversed. |
+| `FlexWrap` | Whether a flex container keeps its children on one line or wraps them onto more. |
+| `GradientBorder` | The character sets a box may be drawn with, as `border-style` spells them. |
+| `GradientBoxOptions` | What `gradientBox()` takes besides the gradient options: the border set and the padding. |
+| `GradientOptions` | What the gradient helpers take: the colour level to render for. |
+| `GradientStop` | One stop of a ramp: a hex or `rgb()` colour as the stylesheet reads it, or a colour already built with `rgb()`. |
+| `Interpolation` | How a property's value is interpolated between two of itself. |
+| `JustifyContent` | How a flex container distributes its children along the main axis. |
+| `Keyframe` | One `@keyframes` stop: how far through, and what it sets there. |
+| `Keyframes` | A named animation: its stops, in offset order. |
+| `Layer` | Which layer a rule sits in, within its origin. |
+| `Length` | A length: whole cells, a share of the parent, "work it out", or "no limit". |
+| `Matched` | A rule that matched, with the specificity of the selector that did it. |
+| `MediaCondition` | One feature test. |
+| `MediaContext` | What the media queries are asked about. |
+| `MediaFeature` | A media feature, of which there are three. |
+| `MediaQuery` | Conditions joined by `and`: all must hold. |
+| `MediaQueryList` | Queries separated by a comma: any may hold. |
+| `Origin` | Where a rule came from. |
+| `OutputLevel` | How much of what a built-in draws reaches the screen. |
+| `Overflow` | Whether a box clips what its children draw, and so may be scrolled, which every value but `visible` does. |
+| `Position` | How an element is placed, where `static` stays in the flow, `relative` is offset from where the flow put it, and `absolute` and `fixed` leave the flow. |
+| `PropValues` | Props, as a component writes them. |
+| `PropertyName` | The name of any style property, as the `Style` interface spells it. |
+| `ReducedMotion` | Whether animations run, in `prefers-reduced-motion`'s own vocabulary. |
+| `ResolveOptions` | What `Cascade.resolve()` takes: the parent's resolved style to inherit from, and the element's own props. |
+| `Restyler` | Holds each element's resolved style, and works out what a change implies. |
+| `Rule` | One style rule: what it matches, what it sets, and where it sits. |
+| `RuleDeclaration` | One longhand a rule sets, and whether it was marked `!important`. |
+| `Selector` | A parsed selector: its steps, its specificity, and the bucket it is filed under. |
+| `ShorthandName` | Every shorthand name. |
+| `Simple` | One simple selector, the pieces a compound selector is built from. |
+| `Specificity` | The usual triple: ids, then classes, then types. |
+| `Step` | One compound, and how it relates to the compound on its left. |
+| `StepPosition` | Where a step function jumps, in CSS Easing 1's vocabulary. |
+| `Style` | Every property, in the order they are documented. |
+| `StyleError` | Thrown when a declaration cannot be read. |
+| `StyleNode` | What the selector engine needs from an element, and nothing more. |
+| `StyleState` | The states an element can report being in, as pseudo-classes. |
+| `StyleTarget` | An element, as the invalidator needs it: a `StyleNode` that also carries its props and its children. |
+| `Stylesheet` | A parsed stylesheet: its rules, its `@keyframes`, and the origin it cascades from. |
+| `StylesheetOptions` | What `parseStylesheet()` takes: the origin a sheet cascades from, and the layer its unlayered rules go in. |
+| `TextAlign` | Where a text's lines sit inside the box that holds it. |
+| `TextOverflow` | How a line too wide for its box is cut: clipped, or marked with an ellipsis at its end, start or middle. |
+| `TextTransform` | A change of case applied to a text as it is drawn. |
+| `TransitionProperty` | Which properties a transition watches: a list, or every animatable one. |
+| `UTILITY_CSS` | The utility stylesheet: 383 single-purpose classes over the property set. |
+| `Update` | What one `update()` decided. |
+| `Visibility` | Whether an element is drawn; a hidden one still takes up its space. |
+| `WhiteSpace` | Whether a text wraps, where `normal` does and `pre` and `nowrap` keep every space and break only at a newline. |
+| `applyProps` | Applies an element's props over a style the cascade already resolved. |
+| `colorRgb` | The RGB a colour stands for, whichever kind it is. |
+| `declare` | A complete style: every property at its initial value, with these declarations applied over the top. |
+| `forcedScheme` | What the *user* said, which is the one answer nothing else may overrule. |
+| `gradient` | Colours a string along a ramp, one grapheme cluster at a time. |
+| `gradientBox` | Draws a border around some text with the border coloured along a ramp. |
+| `gradientColors` | The colours of a ramp across some cells. |
+| `paletteRgb` | The RGB an xterm palette index stands for. |
+| `parseStylesheet` | Reads a stylesheet. |
+| `quantizeColor` | `degradeColor()`'s answer, worked out every time rather than remembered. |
+| `resolveOutput` | The level, from the most specific source that has an answer. |
+| `schemeFromEnv` | The whole synchronous answer: what the user said, else what the terminal said. |
+| `schemeFromTerminalEnv` | What the terminal put in the environment, which is a hint and not an answer. |
+| `setQuiet` | Records that this process was asked to be quiet, or that it was not. |
+| `utilitySheet` | The utility stylesheet, parsed once. |
+
+---
+
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/modules/theme -->
+
+# @ttylabs/sigil/theme
+
+The framework stylesheet, what a theme is, and the themes sigil ships.
+
+The framework's own stylesheet, and the cascade an app's built-ins are drawn with.
+
+```js
+import { Cascade, parseStylesheet } from '@ttylabs/sigil/style';
+import { FRAMEWORK_CSS, frameworkSheet, themedCascade } from '@ttylabs/sigil/theme';
+
+const mine = parseStylesheet('.sigil-spinner-frame { color: magenta }');
+
+new Cascade([frameworkSheet(), mine]); // the built-ins' defaults, then an app's own sheet
+FRAMEWORK_CSS.includes('.sigil-accent'); // true: the CSS those defaults are written in
+```
+
+`FRAMEWORK_CSS` is that sheet as text, which reads as the list of class names a theme
+may restyle. It sets colors and attributes and never a layout property a component did
+not ask for. `frameworkSheet()` is the same text parsed once, at origin `framework`: the
+origin of a browser's user-agent sheet, below every sheet the app writes, which is why a
+plain rule in an app's own sheet beats a default with no `!important`. Reach for
+`frameworkSheet()` to build a `Cascade` of your own under the defaults, and for
+`themedCascade({ theme })` when what you want is the defaults with a theme between them
+and the app; `FRAMEWORK_CSS` is for showing or checking the defaults.
+
+`themedCascade()` takes `StyledOptions`, which is `ThemeOptions` plus how the output is read:
+`colorScheme` (`light` or `dark`, defaulting to `SIGIL_COLOR_SCHEME`, then `COLORFGBG`, then
+dark), `colorLevel` (defaulting to the level of `ansi`, or of the styler passed as `ansi`) and
+`reducedMotion` (defaulting to `SIGIL_REDUCED_MOTION`). `parseTheme(css)` reads a theme's source
+into a `Stylesheet` at origin `theme`, which is what `theme: string` does for you.
+`TOKEN_ROLE` is the `ReadonlyMap` from a syntax token name to the role it draws in, which is how
+a theme colours highlighted code without the highlighter knowing a colour: a component puts
+`sigil-token-<token>` on the cells and, for the tokens in the map, the role beside it, so
+`keyword` is `sigil-accent`, `comment` is `sigil-muted` and `string` is `sigil-success`. Recolor the
+role to move every token that wears it, or write a rule on `.sigil-token-keyword` for that token
+alone.
+
+```js
+import { themedCascade, TOKEN_ROLE } from '@ttylabs/sigil/theme';
+
+TOKEN_ROLE.get('keyword'); // 'sigil-accent'
+themedCascade({ colorLevel: 1, colorScheme: 'light' }); // the defaults, resolved for a light 16-colour terminal
+```
+
+## `sigil/theme/presets`
+
+Themes sigil ships, as the CSS an app hands to `themedCascade({ theme })`.
+
+```js
+import { themedCascade } from '@ttylabs/sigil/theme';
+import { VIOLET } from '@ttylabs/sigil/theme/presets';
+
+const cascade = themedCascade({ theme: VIOLET });
+```
+
+| Theme      | What it is                                                 |
+| ---------- | ---------------------------------------------------------- |
+| `MONO`     | No colour at all — the seven roles told apart by attribute |
+| `VIOLET`   | Magenta where the defaults are cyan                        |
+| `PHOSPHOR` | Green on black, the way a monochrome monitor did it        |
+| `AMBER`    | Yellow and red, for a surface that reads warm              |
+| `NEON`     | Magenta and cyan, for a build log that reads at a glance   |
+
+Each is a value for every one of the seven roles — `.sigil-accent`,
+`.sigil-muted`, `.sigil-heading`, `.sigil-success`, `.sigil-error`, `.sigil-warn`,
+`.sigil-info` — which is the whole of what the role layer is for: seven
+declarations restyle a surface wearing a dozen component classes.
+
+**`.sigil-focus` is the eighth role, and no shipped theme restates it.** It is on
+the part of a control that shows its focus — a collapsible's title, the active
+tab of a focused row, a focused text field's caret, a button's, a checkbox's or a
+switch's label, a radio set's highlighted option — and it is `inverse`, the
+terminal's own two colours swapped, which is the same under any palette. A theme
+or an app restyles every control's focus with one rule:
+
+```css
+.sigil-focus {
+  inverse: false;
+  text-decoration: underline;
+}
+```
+
+A component sets it from the element's `onFocusChange`, which is called whenever
+the `focus` state flips, so a control knows its own focus without being handed
+the router. A move through the router is committed whole -- both ends and
+`input.focus.current` -- before either handler runs, so a handler may move the
+focus again with `input.focus.focus()`, to trap it or pass it on, and once the
+handlers settle the last call each element gets is the state it ends in. A
+`setState('focus')` from a
+handler, or from anything else while the focus is moving, throws: the router is
+the one writer of the focus. A handler that throws does not stop the others
+being told, and the error is rethrown from the outermost focus change once they
+all have been -- the handlers run in one queue per process, so a `focus()` on a
+second router made from inside a handler returns before that router's handlers
+run, and what they throw comes out of the outer call.
+
+**Each colour theme carries two palettes.** The basic sixteen first, then a richer
+set inside `@media (min-color-level: 2)`, written per scheme. So a 16-colour
+terminal gets the user's own palette, a 256-colour one gets the shade the theme
+actually wanted, and a light background gets a value picked for white — with no
+`if` anywhere in your app, because the cascade already answers all three questions.
+
+`MONO` is the one without a second palette, and that is what it is: it names no
+colour at all, so there is no shade for a richer terminal to improve on. Its own
+`@media (prefers-color-scheme: light)` half is about `dim` rather than about a
+palette, for the reason the framework sheet's is.
+
+That is why there is no `VIOLET_256` beside `VIOLET`. A pair of exports makes the
+app choose, which means reading `ansi.level` and the scheme at startup and getting
+it wrong on a terminal it did not anticipate; one theme carrying both cannot be
+chosen wrongly, and the two halves are one string so it costs nothing extra to
+ship.
+
+**Import them by name.** They are separate exports of their own subpath so that a
+bundler drops the ones you did not take, which is measured rather than hoped for:
+an app importing `VIOLET` alone bundles `VIOLET` and shakes the rest out.
+The subpath is separate from `sigil/theme` for the other half of the same reason —
+`theme` is on the path of every app that draws a built-in, and these are not.
+
+There is deliberately **no map of them**, because an enumeration references every
+theme and so nothing is unreachable: with one, the same app bundled every one. An
+app offering a `--theme` option writes its own map of the themes it chose to
+offer, which is the honest version anyway.
+
+**Every colour in the base half is a palette index rather than a hex value**, and
+that is what makes a shipped theme safe on a background it cannot see. The tension is
+arithmetic: a colour bright enough to read on black is usually too light to read
+on white, and measured with WCAG contrast against both `#000` and `#fff`, every
+truecolor palette anybody reaches for has entries below 3:1 on one side. An index
+delegates the choice to the only actor that knows the background — the user's own
+terminal theme. The richer half may name a value precisely _because_ it is written
+per scheme — it knows which background it is for.
+
+Your own theme may use truecolor freely, since it knows its audience. What it owes
+in exchange is a `@media (prefers-color-scheme: light)` half, because a hex value
+picked against one background is a bet on that background. `dim` is the same
+question: SGR 2 blends the foreground _towards_ the background, so it is grey on
+black one way and grey on white the other. `MONO` is the only theme here that uses
+it, and it carries that half.
+
+Switching at runtime **replaces** the theme sheet rather than adding another over
+it, so a property the new theme does not mention is back to the framework's
+default and nothing has to be restated. In `runApp()` that is `app.setTheme(AMBER)`,
+and `app.setTheme(undefined)` is the framework's own colours. Anywhere else a
+`Cascade` takes the same three moves — `add(sheet)`, `remove(sheet)` and
+`replace(old, next)`, which puts `next` in `old`'s turn in source order — and a
+renderer mounted on it restyles on its own: it subscribes with
+`cascade.onChange()`, so nobody reaches into `view.restyler`. A theme is its own
+origin, which is what sits it between the framework's sheet and the app's wherever
+it was added; `parseTheme()` is what makes one. `demos/style/04-theme-switcher.js`
+is both: a theme switcher whose whole switch is one `replace()`.
+
+`ThemeOptions` is `{ theme?, sheets? }` from `@ttylabs/sigil/theme`: the two ways to restyle a
+built-in, which the options of `themedCascade()` extend. `theme` is a `Stylesheet` or its source
+text, whose rules sit at origin `theme`, over the framework's defaults and under the app's own;
+`sheets` are extra ones, read at origin `app`, which beat both.
+
+## Exports
+
+### `@ttylabs/sigil/theme`
+
+7 exports from `@ttylabs/sigil/theme`, types included.
+
+| Export | What it is |
+| --- | --- |
+| `FRAMEWORK_CSS` | The classes every built-in is drawn with, and nothing else. |
+| `StyledOptions` | What everything that draws a built-in accepts, for restyling it and for saying how much colour the destination can render. |
+| `TOKEN_ROLE` | The role a syntax token draws in, which is how a theme colours code without a highlighter knowing a single colour. |
+| `ThemeOptions` | What everything that draws a built-in accepts, for restyling it. |
+| `frameworkSheet` | The stylesheet every built-in is drawn with. |
+| `parseTheme` | A theme, from its source. |
+| `themedCascade` | The cascade a built-in draws itself through. |
+
+### `@ttylabs/sigil/theme/presets`
+
+5 exports from `@ttylabs/sigil/theme/presets`, types included.
+
+| Export | What it is |
+| --- | --- |
+| `MONO` | No colour at all: the seven roles told apart by attribute. |
+| `PHOSPHOR` | Green on black, the way a monochrome monitor did it. |
+| `VIOLET` | Magenta where the defaults are cyan. |
+| `AMBER` | Amber on black, the other colour a monochrome monitor came in -- with the rest of the roles warmed to match. |
+| `NEON` | Magenta and cyan, which is what a build log looks like when it is having fun. |
+
+---
+
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/modules/layout -->
+
+# @ttylabs/sigil/layout
+
+A flexbox subset over whole terminal cells, runnable with no terminal at all.
+
+The flexbox subset the renderer lays a tree out with, over whole cells, on its own.
+It takes a `LayoutNode` -- a `style`, optional `children`, and an optional `measure`
+for content that is not made of children, text almost always -- and not an element,
+so it runs with no terminal, no renderer and no signals: lay a tree out, read the
+boxes back. The element tree satisfies `LayoutNode`, and so does an object literal.
+
+```js
+import { layoutTree } from '@ttylabs/sigil/layout';
+import { declare } from '@ttylabs/sigil/style';
+
+const tree = {
+  style: declare({ 'flex-direction': 'row', gap: '1' }),
+  children: [{ style: declare({ width: '10' }) }, { style: declare({ 'flex-grow': '1' }) }],
+};
+
+const result = layoutTree(tree, { width: 40, height: 3 });
+result.children[1].box; // { x: 11, y: 0, width: 29, height: 3 }
+```
+
+| Export                                                   | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `layoutTree(root, { width, height? })`                   | Lays the tree out and returns a `LayoutResult`: for each node its border `box`, the `content` area inside padding and border, and its `children`. Omit `height` to let the tree be as tall as it needs. A size is a whole number of cells, `0` or more: anything else (`-1`, `NaN`, `Infinity`, `10.5`) throws a `RangeError` coded `SIGIL_LAYOUT_SIZE` that names `opts.width` or `opts.height`                                                                                                                                                                                             |
+| `measureSubtree(node, availableWidth, availableHeight?)` | What a subtree would ask for if it could have whatever it wanted -- `{ width, height }`, plus `minWidth` and `minHeight`, the narrowest and shortest it can be without overflowing. Nothing is placed. Give `availableHeight` to measure in a room of that height, which a wrapping column wraps against and a percentage `height` on the node itself is a share of, as it is of the `height` `layoutTree()` is given; left out there is none. Both sizes are whole numbers of cells, `0` or more, and anything else throws `SIGIL_LAYOUT_SIZE` naming `availableWidth` or `availableHeight` |
+| `distributeCells(total, weights)`                        | Splits `total` cells across `weights` into whole numbers that add up to exactly `total`. The same weights give the same integers every time, so a layout does not shimmer between frames                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `resolveLength(length, available)`                       | A style `Length` as a number of cells: `cells` as they are, `percent` of `available` rounded to the nearest cell, `auto` -- and a percentage of an unknown size -- as `undefined`                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `clampSize(value, min, max)`                             | A size held between its minimum and maximum, the minimum winning where they conflict, as in CSS, and never negative                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `borderCells(style)`                                     | How many cells a border takes on each edge: one, or none                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+
+`Box`, `LayoutNode`, `LayoutOptions`, `LayoutResult` and `Measurement` are the types. A
+`LayoutResult` is `{ box, content, children, node }`: `box` is the border box, `content` the
+area inside padding and border where the children were placed, and `node` the `LayoutNode` it
+was made from. `resolveLength()` takes the `Length` a style holds, `{ type: 'cells' | 'percent'
+| 'auto', value }`. A size to `measureSubtree()` is a whole number, so for "as wide as it
+likes" pass a large one and not `Infinity`, which is a `SIGIL_LAYOUT_SIZE` error; a tree
+nested too deeply for the call stack is a `RangeError` as well. Which style properties the
+engine reads (`flex-direction`, `flex-wrap`, `gap`, `justify-content`, `position`, `order` and
+the rest) is the property table under [`sigil/style`](https://sigil.ttylabs.dev/docs/modules/style.md).
+
+A `measure` is called with the width on offer and returns `{ width, height }`, with
+`minWidth` and `minHeight` for the narrowest and shortest the content can be without
+overflowing -- the longest word, for text. Wrapping makes height a function of width,
+which is why it is asked a width. Measuring is the most repeated work in a pass, so
+keep it cheap: one call to `layoutTree()` measures each node a handful of times at most
+and remembers the answers for the length of that call only.
+
+Everything is an integer. Seven spare columns across three children cannot be split
+evenly, and the rule for who gets the extra one is the stable one `distributeCells()`
+keeps: the remainder moves forward, so `[2, 2, 3]`, always.
+
+## Exports
+
+11 exports from `@ttylabs/sigil/layout`, types included.
+
+| Export | What it is |
+| --- | --- |
+| `Box` | Where a node ended up, in cells, relative to the canvas origin. |
+| `LayoutNode` | What the layout engine needs from a node, and nothing more. |
+| `LayoutOptions` | What `layoutTree()` takes: the width available, and the height where there is a limit. |
+| `LayoutResult` | A laid-out node: the box, the content area inside it, and its children. |
+| `Measurement` | How much room a node's content wants: its width and height, and the least it can shrink to. |
+| `borderCells` | How many cells a border takes on each edge. |
+| `clampSize` | Clamps a size to its min and max, min winning where they conflict -- which is the CSS rule and the one that keeps a box from collapsing below its content. |
+| `distributeCells` | Distributes `total` cells across `weights` so that the parts are whole numbers and add up to exactly `total`. |
+| `layoutTree` | Lays out a tree. |
+| `measureSubtree` | Measures a node's content without placing anything: what it would ask for if it could have whatever it wanted. |
+| `resolveLength` | Resolves a length against what is available. |
+
+---
+
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/modules/canvas -->
+
+# @ttylabs/sigil/canvas
+
+A cell buffer and the diff that paints it: Pixels, Dots, styles and selection.
+
+A cell-addressable drawing surface, and the diff that puts it on screen.
+
+```js
+import { createCanvas, palette, ATTR } from '@ttylabs/sigil/canvas';
+
+const canvas = createCanvas({ width: 20, height: 1 });
+
+canvas.paint((p) => {
+  p.text(0, 0, 'Loading', { fg: palette(4), bg: -1, attrs: ATTR.bold });
+});
+
+process.stdout.write(canvas.present().output);
+```
+
+A canvas is a rect of cells plus a way to reconcile it with what the terminal is
+already showing. It is deliberately **not** a rect plus a position: where the
+rect sits is a backend's business — inline at the bottom of a scrolling log, or
+the whole alternate screen — and nothing above the canvas should know which.
+Every coordinate here is relative to the canvas's own top-left, and every
+movement the diff emits is relative to where the cursor started.
+
+This is the bottom layer. It knows nothing about styles, elements or layout, and the layers above
+draw onto it: see [The layers](https://github.com/ttylabs/sigil/blob/main/packages/sigil/README.md#the-layers-under-the-renderer).
+
+## The diff is the point
+
+Redrawing every cell on every frame flickers locally and is unusable over ssh. A
+terminal is the one display where the wire between the renderer and the screen is
+narrow enough to be the bottleneck, so `present()` compares the frame you painted
+against the frame before it and emits only what differs:
+
+```js
+canvas.paint((p) => p.text(0, 0, 'hello'));
+canvas.present().output; // the first frame is always full: "hello" and the blanks after it
+
+canvas.paint((p) => p.text(0, 0, 'hallo'));
+canvas.present().output; // moves the cursor and writes "a"
+```
+
+Unchanged runs shorter than a cursor move are painted through rather than
+skipped, because a move costs bytes too. A style is emitted only where it
+changes, and the frame always ends by resetting — the next thing written is the
+app's own output, and it did not ask to be coloured.
+
+## Cells and wide characters
+
+A cell holds one grapheme cluster. A cluster two columns wide — most CJK, most
+emoji — occupies its own cell and leaves a **continuation** in the next one, so
+the grid stays addressable by column even where the text is not.
+`cellWidth(cluster)` is how many cells one grapheme takes: zero, one, or two.
+
+```js
+import { CellBuffer, StyleTable } from '@ttylabs/sigil/canvas';
+
+const styles = new StyleTable();
+const buffer = new CellBuffer(10, 1);
+
+buffer.put(0, 0, '漢', styles.intern({}));
+buffer.charAt(0, 0); // '漢'
+buffer.charAt(1, 0); // '' — the continuation
+```
+
+`Painter.text()` takes **plain text**, one row per call. A cell grid expresses
+styling as a style per cell, so a string carrying its own escape sequences has
+nowhere to put them — they are stripped rather than painted, because painting
+them writes `[31m` on the screen as visible text.
+
+A control character is refused rather than dropped. A newline has no cell, so
+dropping it painted a wrapped paragraph as one concatenated line; the caller has
+to say which row each line goes on.
+
+Overwriting either half takes the other with it. Left alone, the survivor is
+half a glyph and every column after it on that row is shifted. A zero-width
+cluster — a lone combining mark — is refused rather than given a cell, since
+`graphemes()` has already attached it to whatever it modifies.
+
+A cell that nothing has been painted into holds `BLANK`, a space, and the second column of a
+wide cluster holds `CONTINUATION`, the empty string -- which is what `charAt(1, 0)` returned
+above. `DEFAULT_STYLE` is the style of a cell nothing has styled: no colour of either kind, no
+attributes and no link. It is frozen, and it is what a `StyleTable` holds at index `0`, so
+`styles.intern({})` is always `0`.
+
+A `paint()` callback is handed a `Painter`, whose calls are:
+
+| Call                                          | What it does                                                                                                                                          |
+| --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `text(x, y, text, style?)`                    | Paints one row of plain text and returns the columns it used. A glyph with a `DEFAULT_COLOR` background keeps the background already in that cell     |
+| `fill(x, y, width, height, style?, cluster?)` | Fills a rectangle, with a blank unless `cluster` says otherwise. Unlike `text()`, a fill is a background, so it replaces what was under it            |
+| `overlay(x, y, length, transform)`            | Restyles a run of cells already painted: `transform(style, x, y)` returns the style to leave, or `undefined` to leave a cell alone. Selection uses it |
+| `clip(box, draw)`                             | Runs `draw` with every cell outside `{ x, y, width, height }` left alone. Clips nest by intersection                                                  |
+| `inside(x, y)`                                | Whether a write there would land: on the grid and inside the clip                                                                                     |
+| `backgroundAt(x, y)`                          | The background already in a cell, `DEFAULT_COLOR` where there is none, for something blending over it                                                 |
+| `cursor(x, y, { shape?, blink? })`            | Asks for the terminal's own cursor at a cell once the frame is on screen: `shape` is `'block'` (the default), `'bar'` or `'underline'`. The last wins |
+
+`ATTR` is the attribute bitmask: `bold` 1, `dim` 2, `italic` 4, `underline` 8, `inverse` 16,
+`hidden` 32, `strikethrough` 64 and `overline` 128, with `none` 0, so `ATTR.bold | ATTR.italic`
+is both. `selectedStyle(style)` is the style a selected cell is shown in, which is reverse video
+**toggled** rather than set, so a cell already drawn inverse comes out un-inverted and the
+highlight is visible on every cell. `seeded(seed)` is a small deterministic generator of
+fractions in `[0, 1)` (a `Random`), which `dissolveMask()` and the other mask generators accept
+in place of `Math.random` so a run can be reproduced. It starts small: the first draw is nearly
+linear in the seed, so one generator across a loop is the shape to copy, not a fresh one per
+round.
+
+## Styles
+
+A cell's style is a foreground, a background, and a bitmask of attributes.
+Colours are one number whatever their kind, so any two compare with `===`:
+
+| Builder         | What it is                                                |
+| --------------- | --------------------------------------------------------- |
+| `DEFAULT_COLOR` | the terminal's own, whatever the user set                 |
+| `palette(n)`    | `0`–`7` basic, `8`–`15` bright, `16`–`255` the xterm cube |
+| `rgb(r, g, b)`  | 24-bit                                                    |
+
+Styles are interned: a cell holds an index into a `StyleTable` rather than an
+object, because a grid repeats a handful of styles across thousands of cells and
+the diff asks "same style?" once per cell. `transition(from, to)` is the SGR
+sequence that turns one cell style into the other, or nothing when they already
+agree. A layer dissolving into the next is a mask and a threshold, below, not this.
+
+Extended colours are emitted in the semicolon form (`38;2;255;128;0`), matching
+`sigil/ansi`. That is the spelling every terminal that does 256 or 24-bit colour
+accepts; the colon form the specification actually describes is implemented by a
+strict subset.
+
+Degrading a colour a terminal cannot show is not this module's job — what it is
+handed is what it emits.
+
+## Reading a frame
+
+`canvas.toString()` and `CellBuffer.toLines()` give the frame as plain text, with
+no styling and with continuations contributing nothing — so a line reads the way
+it renders. That is what snapshots want, and what makes a failing layout test
+readable as a picture. `toString()` trims trailing blanks; `toLines()` does not,
+for when the exact width matters.
+
+## Layers, masks, and transitions
+
+A frame may have **layers** composited over it: a second grid plus where its
+top-left sits relative to the canvas's, with an optional mask saying which of its
+cells show. The screen position a canvas refuses to know is a backend's; a
+layer's origin is canvas-relative, so it is a number the canvas may have.
+
+```js
+import { maskThreshold, wipeMask } from '@ttylabs/sigil/canvas';
+
+const mask = wipeMask(canvas.width, canvas.height);
+canvas.layers.push({ cells: canvas.snapshot(), mask, x: 0, y: 0 });
+
+for (let frame = 30; frame >= 0; frame--) {
+  mask.threshold = maskThreshold(frame / 30); // 1 reveals all of it, 0 none
+  canvas.paint(drawTheNewState);
+  process.stdout.write(canvas.present().output);
+}
+canvas.layers.length = 0;
+```
+
+`snapshot()` is the point. A dissolve can be faked in the `paint()` callback by
+painting conditionally; what cannot is that a transition needs the **previous
+screen's content**, and by the time anybody wants one the state that produced it
+is gone. That snapshot is the only thing here a caller could not write for
+themselves — the rest is `layers`, which is an ordinary array, and the last entry
+is on top.
+
+A mask is one byte per cell saying _when_ that cell shows, plus a threshold: a
+cell is in when `values[i] <= threshold`. `masked(mask, x, y)` is that question
+for one cell, and a cell outside the mask's rectangle is not in it.
+`dissolveMask()` is a shuffled even
+ramp, `blueNoiseMask()` is the same ramp spread so no step of it clumps (a
+repeating 64x32 tile of blue noise, built once per process, so a mask costs about
+a millisecond at any terminal size), `wipeMask()` is a hard edge, and
+`irisMask()` is a circle opening out. Generate one **once** and ramp the
+threshold; a per-frame random flickers. `maskThreshold()` is the arithmetic
+between a fraction and a threshold, and it exists because both ends are off by
+one.
+
+`MASK_MAX` is the largest value a mask holds, `255`, and the threshold at which every cell
+shows. `openMask(width, height)` is a mask that shows everything, for a slot that needs a mask to
+exist before there is a ramp to put in it, and it is the start of one of your own: a mask's
+`values` is a `Uint8Array` that can be filled with `values.set()` from whatever a spiral or a
+Bayer matrix comes to, each value being that cell's position in the reveal, `0` to `MASK_MAX`.
+
+A layer is live for as long as it is in `layers` — its style indices are swept
+with the canvas's, so a buffer taken out and put back across a sweep holds
+indices that moved. Leave it in with `threshold: -1`, which composites nothing. A
+resize drops the stack, because a transition spanning one is undefined. And
+`canvas.painter(cells)` is how a layer gets painted: a cell holds a style
+_index_, so a grid painted through a table of its own means something else here.
+
+Into a pipe the whole thing collapses to the end state, with no special case: a
+backend with no terminal returns before `canvas.present()` -- `render()` does call
+`backend.present()`, which is the method that writes the text and skips the diff
+-- so there is nothing on screen
+to snapshot, the layer composites nothing, and each frame of the ramp is the new
+state.
+
+A snapshot also says what it looks like: `snapshot.cellStyle(x, y)` is the `Style`
+a cell is drawn in, read through the style table that painted it without the table
+being handed out. That is what [`@ttylabs/screenshot`](https://github.com/ttylabs/sigil/blob/main/packages/screenshot/README.md)
+reads to turn a frame into an SVG or a PNG, and `rgbChannels(color)` is the other
+half -- a 24-bit colour's channels, `rgb()` read backwards.
+
+## Finer than a cell: `Dots` and `Pixels`
+
+Two grids draw at finer than a cell by picking the character that looks like it.
+`Dots` is braille, two dots across and four down a cell in one colour, for shape:
+plots and sparklines. `Pixels` is half blocks, one pixel across and two down a
+cell with a colour each, for pictures. Both are sized in cells, ignore a point
+outside the grid, and leave a cell with nothing drawn in it alone, so either can
+sit on a background something else painted.
+
+```js
+import { palette, Pixels } from '@ttylabs/sigil/canvas';
+
+const pixels = new Pixels(20, 5); // 20 pixels across, 10 down
+pixels.set(3, 7, palette(2));
+canvas.paint((p) => pixels.blit(p, 0, 0, { colorLevel }));
+```
+
+`blit()` takes the colour level, and only 0 (or below) changes anything. With no
+colour to write, a picture is drawn as **shapes** with no colour of their own: a
+pixel set to anything but `DEFAULT_COLOR` is on, and a cell is `█`, `▀` or `▄` by
+which of its halves are on. A shape keeps the background under it, as any text
+does, which at level 0 is the terminal's own unless you filled one. So a caller
+that wants a picture to mean something in a pipe or under `NO_COLOR` decides
+there which pixels are on, setting the others to `DEFAULT_COLOR`. At every other
+level, and with no options, each half keeps its colour; `Pixels` does not
+quantize, so at 256 or 16 colours set colours already quantized.
+
+## A selection
+
+A selection is two cells and a mode -- `{ anchor, focus, mode }` -- over the **painted grid**
+rather than over the element tree, so it copies what is on screen, wrapped lines and columns
+included. `createSelection(anchor, focus, mode)` builds one: `focus` defaults to `anchor`, and
+`mode` to `'linear'`, which runs along the rows the way a terminal's own selection does, where
+`'block'` is the rectangle the two cells span. Both ends are inclusive, so an anchor and a focus
+on the same cell select that cell.
+
+```js
+import { createSelection } from '@ttylabs/sigil/canvas';
+
+const view = render(App);
+view.setSelection(createSelection({ x: 0, y: 2 }, { x: 11, y: 4 }, 'block'));
+view.selectionText(); // the cells under it, as laid out
+view.setSelection(undefined);
+```
+
+`Renderer.setSelection()` takes one and repaints, and `selectionText()` reads it back off the
+last frame. `enableSelection()` makes the same selection from a drag, and can copy it to the clipboard on
+release.
+
+## Where a canvas sits: a backend
+
+A canvas is a rect and a backend is where the rect is. `createInlineCanvas({ height, width,
+terminal })` anchors one to the last rows of the screen, so what it draws stays in the
+scrollback when it is done: `height` rows (one by default), as wide as the terminal unless
+`width` says otherwise, and following the terminal when it resizes.
+`createFullscreenCanvas()` takes the alternate screen instead and gives it back, and
+`createSinkCanvas()` draws nowhere, which is what a run asked to be quiet gets. Each returns a
+`CanvasBackend`:
+
+```js
+import { ATTR, createInlineCanvas, palette } from '@ttylabs/sigil/canvas';
+
+const backend = createInlineCanvas({ height: 2, width: 24 });
+
+backend.render((p) => p.text(0, 0, 'building', { fg: palette(2), bg: -1, attrs: ATTR.bold }));
+backend.write('a line that stays above the frame'); // a console.log() would land inside it
+backend.resize(24, 3); // inline only: how many rows it needs is the content's to say
+backend.done(); // leaves the last frame in the log and gives the cursor back
+```
+
+`render(draw)` paints and presents in one call. `canvas` is the grid underneath, for `paint()`
+and `present()` by hand; `stop()` erases the frame instead of leaving it; `isLive` is `false`
+for a pipe or a file, where each frame that differs is written once as plain text instead of
+being repainted in place; and `terminal` is what it draws through. `toCanvas(column, row)`
+turns a mouse report's one-based screen position into a canvas cell, and answers `undefined`
+until `locate()` has asked the terminal where the canvas sits.
+
+## What a backend owes it
+
+`present()` is `diffCells(previous, next, { styles, full })` over the grid on screen and
+the one just painted: it returns a `DiffResult` whose `output` is the sequence that turns
+one into the other, starting from the canvas's top-left, with `cells` drawn and the
+`column` and `row` it left the cursor on. `full: true` repaints every cell, which is what a
+resize needs, since the grid on screen described a terminal that no longer exists.
+
+Movement is relative, and downward movement never scrolls — so **every row of the
+canvas has to exist below the cursor before `present()`'s output is written.** A
+canvas rendered with the cursor on the last row of the screen paints all of its
+rows onto that one line. `DiffResult` also reports `wrapPending`, set when the
+last thing written was a row's final column and the terminal's deferred wrap is
+armed; any cursor movement clears it, so only a backend that writes immediately
+afterwards has to care.
+
+## The types
+
+Every shape the section above takes or hands back is exported as a type, and is covered by the
+package's semver as the functions are.
+
+- `CanvasOptions` is `{ height, width }`, the size of a canvas in cells: what `createCanvas()` takes.
+- `Canvas` is what `createCanvas()` returns: `paint()`, `present()`, `snapshot()`, `painter()`,
+  `clear()` and `resize()`, the `width` and `height`, the `layers` array, `toString()`, and `cells`, the grid the last frame
+  was painted into, for reading.
+- `CanvasStats` is `canvas.stats`: `bytes` the last `present()` wrote, `cells` it drew, how many
+  `styles` are interned and how many `sweeps` the table has had. Every number is one the canvas
+  already had, so reading it costs nothing.
+- `Clip` is a rectangle of cells, `{ height, width, x, y }`, which `painter.clip(box, draw)`
+  confines a draw to. It is the canvas's own four numbers rather than the layout engine's `Box`,
+  because the canvas sits below layout.
+- `CursorPlacement` is where a frame asked the terminal's own cursor to be -- `{ blink, shape, x, y }`
+  -- which `painter.cursor()` records on the grid and a backend reads after the frame.
+- `Layer` is one entry of `canvas.layers`: `{ cells, mask?, x, y }`, a grid, the canvas-relative
+  position of its top-left, and the mask that says which of its cells show.
+- `Mask` is `{ height, width, values, threshold }`: a byte per cell saying when that cell shows, and
+  the threshold a frame ramps. `IrisOptions` is what `irisMask()` takes, `{ aspect?, x?, y? }` --
+  where the circle opens from, and how many rows a column is worth -- and `WipeDirection` is which
+  edge `wipeMask()` starts from, `'up'`, `'down'`, `'left'` or `'right'`.
+- `DiffOptions` is `{ styles, full? }`, what `diffCells()` takes: the `StyleTable` both grids were
+  painted with, and whether to repaint every cell. `present()` builds one for you.
+- `Cell` is `{ x, y }` in the canvas's own zero-based coordinates, and `Selection` is
+  `{ anchor, focus, mode }` of two of them. `SelectionMode` is `'linear'` or `'block'`.
+- `PixelsBlitOptions` is `{ colorLevel? }`, what `pixels.blit()` takes as its fourth argument.
+- `ImageRect` is a rectangle of a picture in its own pixels, `{ height, width, x, y }`, fractional
+  where it needs to be: the `from` of `resampleImage()`.
+- `CanvasBackend` is documented above. Each backend is made from its own options:
+  `InlineCanvasOptions` is `{ height?, terminal?, width? }`, `FullscreenCanvasOptions` is
+  `{ terminal? }`, `Draw` is `(painter, canvas) => void`, the callback `render()` takes, and
+  `CursorProbe` is the `() => Promise<{ column, row } | undefined>` that `locate()` is handed to
+  ask the terminal where its cursor is.
+
+## Exports
+
+56 exports from `@ttylabs/sigil/canvas`, types included.
+
+| Export | What it is |
+| --- | --- |
+| `ATTR` | The text attributes, as bits, so a whole style compares as three numbers. |
+| `BLANK` | What a cell holds when nothing has been painted into it. |
+| `CONTINUATION` | The right-hand half of a wide cluster. |
+| `Canvas` | A grid of cells that frames are painted into, and diffed against the one before. |
+| `CanvasBackend` | A canvas bound to a terminal, which owns how a frame reaches the screen. |
+| `CanvasOptions` | The size of a canvas, in cells. |
+| `CanvasStats` | What the last frame cost, for anything reporting on the frame loop. |
+| `Cell` | A cell, in the canvas's own zero-based coordinates. |
+| `CellBuffer` | A grid of cells holding a grapheme cluster and a style for each, with a clip that limits what may be painted. |
+| `Clip` | A rectangle of cells, which is all a clip is. |
+| `Color` | A colour: the terminal's own, a palette index, or 24-bit. |
+| `CursorPlacement` | Where the hardware cursor should be, and what it should look like. |
+| `CursorProbe` | Asks the terminal where the cursor is. |
+| `DEFAULT_COLOR` | The terminal's own foreground or background, whatever the user set it to. |
+| `DEFAULT_STYLE` | What a cell looks like when nothing has styled it. |
+| `DiffOptions` | What the canvas diff takes: the style table both grids were painted with, and whether to repaint every cell. |
+| `DiffResult` | Where the cursor is left, so the caller can put it somewhere sensible. |
+| `Dots` | A grid of dots, two across and four down per cell, drawn in braille. |
+| `Draw` | What a backend is asked to draw: the same callback `Canvas.paint()` takes. |
+| `FullscreenCanvasOptions` | What `createFullscreenCanvas()` takes: the terminal to draw through. |
+| `ImageRect` | A rectangle of a picture, in its pixels. |
+| `InlineCanvasOptions` | What `createInlineCanvas()` takes: the terminal, and how many rows and columns the canvas occupies. |
+| `IrisOptions` | What `irisMask()` takes: where the iris opens from, and how many rows a column is worth. |
+| `Layer` | A grid composited over the frame. |
+| `MASK_MAX` | The largest value a field holds, and the threshold at which everything shows. |
+| `Mask` | Which cells of a rectangle show, and how far through. |
+| `Painter` | A painter over a buffer that takes styles as objects and interns them. |
+| `Pixels` | A grid of coloured pixels, one across and two down per cell. |
+| `PixelsBlitOptions` | How Pixels.blit draws. |
+| `Random` | A source of randomness, in `[0, 1)`. |
+| `Selection` | A selection over a canvas: where it was anchored, where it has been dragged to, and whether it runs in lines or as a block. |
+| `SelectionMode` | How the two cells are read. |
+| `Style` | What one cell is drawn with: its attributes, foreground and background colours, and hyperlink. |
+| `StyleTable` | Interns styles so a cell holds a number rather than an object. |
+| `WipeDirection` | Which edge a wipe starts from. |
+| `blueNoiseMask` | A dissolve whose every step is spatially even: blue noise. |
+| `cellWidth` | How many cells a cluster occupies, which is one or two and never more. |
+| `createCanvas` | Builds a canvas. |
+| `createFullscreenCanvas` | Returns a backend that draws on the alternate screen, taking it at the first frame and giving it back when it stops. |
+| `createInlineCanvas` | A canvas anchored to the last rows of the screen. |
+| `createSelection` | A selection over two cells. |
+| `createSinkCanvas` | A backend that draws nowhere, for a run that was asked to be quiet. |
+| `diffCells` | The sequence that turns `previous` into `next`. |
+| `dissolveMask` | A dissolve: every cell at its own moment, in a shuffled order. |
+| `irisMask` | An iris: a circle opening out from a point. |
+| `maskThreshold` | The threshold that reveals a given fraction of a mask. |
+| `masked` | Whether a cell of a mask shows. |
+| `openMask` | A field every cell of which shows at once, which is what no mask means. |
+| `palette` | A palette colour. |
+| `resampleImage` | Resamples a picture, or a rectangle of one, to a size, with a box filter. |
+| `rgb` | A 24-bit colour, packed above the palette range so that any two colours can be compared with `===` regardless of which kind they are. |
+| `rgbChannels` | The channels of a 24-bit colour, which is `rgb()` read backwards. |
+| `seeded` | A seeded generator, so that a run reproduces. |
+| `selectedStyle` | The style a selected cell is shown in. |
+| `transition` | The SGR sequence that turns `from` into `to`, or an empty string when they are already the same. |
+| `wipeMask` | A wipe: a hard edge travelling across the rectangle. |
+
+---
+
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/modules/signals -->
+
+# @ttylabs/sigil/signals
+
+The reactive core, shaped like the TC39 Signals proposal: state, computed, watcher and effect.
+
+The reactive core, shaped like the [TC39 Signals proposal][signals] (stage 1)
+rather than invented here — so `Signal.State` and `Signal.Computed` can be
+swapped for the native ones when they land, and anyone who has used signals
+anywhere already knows them. `effect()`, `flush()`, and the scheduler are sigil's
+own: the proposal deliberately leaves scheduling out.
+
+**Two families, and the difference is who ends them.** Inside a component, use the
+ones from `sigil/renderer`; outside one, the ones from here.
+
+| Call                                 | From                      | Lifetime                                                                                   |
+| ------------------------------------ | ------------------------- | ------------------------------------------------------------------------------------------ |
+| `createEffect()`, `createResource()` | `@ttylabs/sigil/renderer` | Owned by the component that created it, and disposed when that component goes              |
+| `effect()`, `resource()`             | `@ttylabs/sigil/signals`  | No owner: it lives until you call the disposer it returned, or a resource's dispose method |
+
+A bare `effect()` or `resource()` called while a component body runs throws
+[`SIGIL_BARE_EFFECT_IN_COMPONENT`](https://sigil.ttylabs.dev/docs/errors.md#sigil_bare_effect_in_component),
+because nothing would end it when the component goes: use `createEffect()` or
+`createResource()`, which do that for you. Where one should outlive the component,
+wrap it in `unowned()` and keep the disposer it returns: it is yours to call.
+
+```js
+import { Signal, effect } from '@ttylabs/sigil/signals';
+
+const count = new Signal.State(0);
+const doubled = new Signal.Computed(() => count.get() * 2);
+
+const stop = effect(() => console.log(doubled.get())); // logs 0 now
+count.set(21); // logs 42 on the next microtask
+stop();
+```
+
+[signals]: https://github.com/tc39/proposal-signals
+
+A `State` is a cell you write. A `Computed` derives from whatever it reads, and
+is **lazy** — it does not run until something reads it, and a computed nobody
+reads never runs however often its inputs change. Dependencies are recorded on
+every run, so a branch that stops reading a signal stops depending on it.
+
+An `effect()` runs immediately and again whenever something it read changed. It
+**may write signals** — reacting to a change by setting something else is most
+of what an effect is for — and a flush keeps draining until nothing is left
+dirty, so an effect that another effect's write dirtied still settles in the same
+pass.
+
+It may return a cleanup, which runs before each re-run and once more on dispose:
+
+```js
+const stop = effect(() => {
+  const off = terminal.onResize(redraw);
+  return off;
+});
+```
+
+Writes are coalesced: a burst settles into one run, on a microtask by default.
+`setScheduler()` replaces that — the renderer hands it the frame loop, because a
+terminal cannot absorb a repaint per microtask.
+
+```js
+import { setScheduler, flush } from '@ttylabs/sigil/signals';
+
+const previous = setScheduler((run) => setTimeout(run, 16));
+flush(); // or drive it by hand
+setScheduler(previous);
+```
+
+Coalescing is about how many times an effect runs, not whether it runs: a signal
+written to `1` and back to `0` before the flush re-runs its effects once, with
+the value it settled on.
+
+An effect created inside another effect's body belongs to it, and is disposed
+when the parent re-runs or is disposed. That is what keeps a component from
+leaking an effect per render.
+
+An error thrown by an effect goes to `setErrorHandler()` rather than out of the
+flush. Under the default scheduler a rethrow would land in a microtask nobody
+catches, which kills the process with a raw stack and skips every bit of error
+handling the framework has. The default handler writes the message and sets the
+exit code -- or, in a built app inside `main()`, the one generic line a crash is
+printed as there, with the whole error in `DEBUG=sigil:error`; the renderer
+replaces it with the real one. A handler that throws is
+skipped, and the default report writes both its throw and the error it was given.
+
+`setErrorHandler()` returns the handler that was in place, so an app can wrap it, and the
+default one it returns prints what the `main()` call the error came from says, whenever
+it is called: from inside the wrapper, or later from a timer, a promise or an event
+listener. It is the error that carries the call, so hand it on as it was given. A new
+error made from it is answered for by the delivery it is handed on inside; handed on
+later, it is answered for by whichever call is running then, which from a listener is none.
+
+**Throw `Error` objects from an effect.** The call is remembered against the error object,
+and a thrown string or number is not an object and has no identity to remember it by. One
+handed on later is answered for by whichever call is running then, so from a listener in a
+built app its whole message is printed where an `Error` would have printed the one generic
+line. Handed on inside the handler call, it is still covered. This is
+deliberate and the handler stays `(error: unknown) => void`: the alternative was a second
+argument carrying the call, which every wrapper written as `previous(error)` would have
+needed to pass on, and would have published the type of a call's setting for a hand-off
+nobody should write by hand.
+
+The first run is the one exception to that: it happens where `effect()` is called,
+so a throw in it reaches the caller rather than the handler. The effect is kept —
+watched, and run again when a signal it read before throwing changes — when
+something else will dispose it: the effect whose body it was created in, or a
+caller that took the disposer through the `adopt` option. A bare top-level
+`effect()` has neither, so it is torn down and the throw is the caller's to
+handle.
+
+`effect(fn, { adopt })` calls `adopt(dispose)` with the disposer **before** the
+first run, which is the only way to hold it through a first run that throws,
+since a throw returns nothing. Most apps never need it: the renderer's
+`createEffect()` and `onMount()` use it to hand the disposer to the component's
+owner, which disposes it when the component goes. Reach for it only when you
+have your own owner, and dispose what you adopt — an adopter that never does
+leaks the effect.
+
+## `resource()`
+
+A value that loads. `resource(key, load)` calls `load(key, signal)` whenever
+`key()` changes, and reads answer the last value a load produced while the next
+one runs, so a preview pane does not blank between two files:
+
+```js
+import { resource, State } from '@ttylabs/sigil/signals';
+import { readFile } from 'node:fs/promises';
+
+const path = new State('a.txt');
+const text = resource(
+  () => path.get(),
+  (path, signal) => readFile(path, { encoding: 'utf8', signal })
+);
+
+text.get(); // undefined, then the file, then the next one when `path` changes
+text.pending(); // true while a read is in flight
+text.error(); // what the last load threw, without the rethrow `get()` does
+text.latest(); // the last value a load produced, even while an error is held
+text.dispose();
+```
+
+`signal` fires when a newer load starts or the resource is disposed, which
+`fs`, `fetch` and `child_process` all take. What a superseded load answers is
+dropped whether it resolved, rejected, or ignored the signal, so no counter and
+no "am I still mounted" check is needed after an `await`. `get()` throws what the
+last load threw, as a `Computed` does, and goes on throwing until a later load
+succeeds and replaces it. `error()` is the way to read a failure without the
+throw; it notifies by `Object.is`, so two failures with one primitive reason do
+not notify twice. `latest()` is the matching read for the value: it never throws, so a
+view can go on showing the last good answer with the error beside it, and it
+tracks like `get()`. Pass `{ initial }` for something other than `undefined` before
+the first answer. `pending()` turns true when the effect starts the load, which
+under the renderer is the frame after the key changed; an answer for the old key
+that lands before then is dropped all the same.
+
+A key that recomputes to the same value starts nothing, and there is no
+`refetch()`. To load the same thing again -- a "refresh" key, or a file that
+changed on disk under the same path -- put a counter in the key and bump it:
+
+```js
+const reload = new State(0);
+const text = resource(
+  () => ({ path: path.get(), reload: reload.get() }),
+  ({ path }, signal) => readFile(path, { encoding: 'utf8', signal })
+);
+
+reload.set(reload.get() + 1); // aborts the load in flight and reads the file again
+```
+
+Tracking is the key's: only what `key()` reads starts a load, which is why there
+are two functions rather than one `async` body, where everything after the first
+`await` goes untracked. Under a component use `createResource()` from
+`@ttylabs/sigil/renderer`, which runs the load in the app's scope and aborts it
+when the component goes.
+
+`unowned(fn)` runs `fn` with no owner. An effect created inside a running effect's
+body is normally its child and is disposed when that body runs again; one created
+inside `unowned()` is not, so **what is created in there is yours to dispose** and
+nothing else will do it. It is for a lifetime something else already owns, the way the
+renderer's keyed list owns the rows it moved rather than rebuilt. Inside a component,
+reach for `runWithOwner()` from `@ttylabs/sigil/renderer` instead: it does this and
+hands the result to an owner, so the effect still dies with something.
+
+`sinkCount(signal)` is how many nodes still hold a reference to a `State` or a
+`Computed`, whether or not any of them is live. `hasSinks()` is the proposal's
+question and is about liveness; this one is for a leak test, because a source holds
+its sinks strongly and an edge that outlives its owner is a leak even when nothing
+is listening through it. `introspectSinks()` lists the live ones.
+
+`createEffects()` gives an independent scope — its own watcher, scheduler, queue,
+and error handler — for when one global is not enough: two canvases with
+different frame loops, or a test that wants isolation.
+
+## `Signal.subtle`
+
+The sharp edges, under the name the proposal gives them. Reaching for one is a
+signal in itself — ordinary code wants `State`, `Computed`, and `effect()`.
+
+| Export                                  | What it is                                                                 |
+| --------------------------------------- | -------------------------------------------------------------------------- |
+| `Watcher`                               | Notified that a watched signal may have changed. Never what to do about it |
+| `untrack(fn)`                           | Runs `fn` without recording what it reads                                  |
+| `currentComputed()`                     | The `Computed` being evaluated, if any                                     |
+| `watched` / `unwatched`                 | Option keys, called when a signal becomes live and stops being             |
+| `introspectSources` / `introspectSinks` | What a node reads, and what reads it                                       |
+| `hasSources` / `hasSinks`               | The same questions, answered cheaply                                       |
+
+`watched` and `unwatched` are about being **observed**, not about being read: a
+signal read only by a computed that nothing watches is not live, and its
+`watched` never fires. That is what makes them the right place to subscribe to
+something external — a `SIGWINCH` handler, a file watcher — since the
+subscription then lasts exactly as long as something is actually rendering.
+
+A `Watcher` fires at most once until `watch()` is called again, which is what
+turns a burst of writes into one notification. The holder schedules, drains with
+`getPending()`, and re-arms — which is all `effect()` is.
+
+```js
+const w = new Signal.subtle.Watcher(() => queueMicrotask(run));
+w.watch(someComputed);
+
+function run() {
+  for (const pending of w.getPending()) pending.get();
+  w.watch(); // re-arm
+}
+```
+
+## What it refuses
+
+A `Computed` may not write a signal, may not read itself, and a `Watcher`'s
+notify callback may not touch the graph at all. Each throws rather than being
+merely discouraged: all three make the result depend on evaluation order, and
+laziness is exactly what makes evaluation order unpredictable.
+
+An **effect** is exempt from the first of those. A derivation has an answer and a
+write would make that answer depend on who read it first; an effect has no
+answer. `untrack()` is not the escape hatch here — it hides a read, not a write.
+
+An effect may not be `async`. Tracking stops at the first `await`, so nothing
+read after it would be a dependency, and the returned promise would be stored as
+the cleanup and called on the next run. It throws rather than failing a run
+later.
+
+An error thrown by a `Computed` is cached the way a value is, rethrown on every
+read until something it depends on changes.
+
+## The types
+
+- `SignalNamespace` is the type of `Signal`: `State`, `Computed` and `subtle`. `SignalSubtle` is the
+  type of `Signal.subtle`, the table above: `Watcher`, `untrack`, `currentComputed`, `watched`,
+  `unwatched`, `hasSources`, `hasSinks` and the two introspection functions.
+- `SignalOptions<T>` is the second argument of `new State(value, options)` and of
+  `new Computed(fn, options)`: `equals(a, b)`, which decides whether a write is a change, and the
+  `watched` and `unwatched` keys, called when the signal gains its first watcher and loses its last.
+- `Scheduler` is `(flush) => void`, what `setScheduler()` takes: it asks for the queued work to be
+  run later, and it is called only when the queue goes from empty to not empty, so a burst of
+  writes asks once. `Flush` is the `() => void` it is handed, which runs the queue. A scheduler
+  may call it synchronously.
+- `EffectErrorHandler` is `(error) => void`, what `setErrorHandler()` takes and returns: where an
+  error an effect threw goes.
+- `EffectOptions` is the second argument of `effect()`: `adopt(dispose)`, which hands the disposer to
+  its caller before the first run. An effect whose first run throws is torn down, because nothing
+  could dispose it; one whose caller took the disposer here stays live instead.
+- `Effects` is what `createEffects()` returns, an independent scope: `effect()`, `flush()`,
+  `setScheduler()` and `setErrorHandler()`, each acting on that scope's own queue.
+- `Resource<V>` is what `resource()` returns: `get()`, `latest()`, `pending()`, `error()` and
+  `dispose()`, every one a closure, so `res.get` can be passed on bare. `ResourceOptions<K, V>`
+  is its third argument: `initial`, the value to hold before the first load settles; `equals`,
+  how two keys compare; and `effect`, a `MakeEffect`, the function the loads run from. Both
+  `effect()` and `createEffect()` from [`sigil/renderer`](https://sigil.ttylabs.dev/docs/modules/renderer.md) fit it, which is how
+  `createResource()` runs a load in the app's scope.
+
+## Exports
+
+31 exports from `@ttylabs/sigil/signals`, types included.
+
+| Export | What it is |
+| --- | --- |
+| `Computed` | A lazy, cached, automatically tracked derivation. |
+| `EffectErrorHandler` | Reports an error an effect threw. |
+| `EffectOptions` | What a caller may say about an effect it is creating. |
+| `Effects` | An independent set of effects: its own watcher, its own scheduler, its own queue. |
+| `Flush` | Runs the queued work. |
+| `MakeEffect` | Makes the effect a resource runs its loads from. |
+| `Resource` | What a resource answers. |
+| `ResourceOptions` | What `resource()` takes: the effect its loads run from, how two keys compare, and the value to hold before the first load settles. |
+| `Scheduler` | Asks for `flush` to be called later. |
+| `Signal` | The namespace object, so that code reads the way the proposal's examples do and so that switching to the native `Signal` is an import change. |
+| `SignalNamespace` | The shape of the `Signal` namespace, which holds `State`, `Computed` and the `subtle` functions. |
+| `SignalOptions` | What a signal is made with: how two values compare, and what to run when it gains its first watcher or loses its last. |
+| `SignalSubtle` | The parts of the API the proposal marks as sharp: introspection, the manual watcher, and the escape hatch out of tracking. |
+| `State` | A writable cell. |
+| `Watcher` | Watches signals and says when one of them may have changed. |
+| `createEffects` | Builds an independent set of effects. |
+| `currentComputed` | The `Computed` currently evaluating, if any. |
+| `effect` | Runs a function now and again whenever a signal it read changes, and returns a function that stops it. |
+| `flush` | Runs every effect that has gone stale, now. |
+| `hasSinks` | Whether anything is listening to this signal. |
+| `hasSources` | Whether this computed or watcher currently reads anything. |
+| `introspectSinks` | What currently reads a signal. |
+| `introspectSources` | What a computed or watcher currently reads. |
+| `resource` | A value loaded from a key, held across loads. |
+| `setErrorHandler` | Replaces where an error thrown by an effect goes. |
+| `setScheduler` | Replaces the scheduler that decides when pending effects run. |
+| `sinkCount` | How many edges point at this signal, live or not. |
+| `unowned` | Runs `fn` without whatever it creates belonging to the effect that is running. |
+| `untrack` | Runs a function without recording anything it reads. |
+| `unwatched` | Option key for the callback fired when a signal loses its last watcher. |
+| `watched` | Option key for the callback fired when a signal gains its first watcher. |
+
+---
+
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/modules/png -->
+
+# @ttylabs/sigil/png
+
+Decode and encode PNG files with nothing beyond node:zlib.
+
+Reads and writes PNG files, with nothing beyond `node:zlib`.
+
+```js
+import { decodePng, encodePng } from '@ttylabs/sigil/png';
+import { readFileSync, writeFileSync } from 'node:fs';
+
+const image = decodePng(readFileSync('logo.png'));
+image.width; // 32
+image.height; // 32
+image.data; // Uint8Array of width * height * 4: R, G, B, A for each pixel, row by row
+
+writeFileSync('copy.png', encodePng(image));
+```
+
+Both directions use one shape, `{ width, height, data }`, which is the `RgbaImage` type, where
+`data` is 8-bit RGBA with straight alpha. `decodePng()` takes the file's bytes and `encodePng()`
+returns a `Uint8Array`; both are synchronous. Pixel `(x, y)` starts at byte `(y * width + x) * 4`.
+Raw RGBA is also how any other format gets in: if you have a JPEG, decode it
+with something else and pass the pixels to `encodePng()`.
+
+`assertRgbaImage(image, { name, min })` is the check both use on that shape, and
+throws a `TypeError` that says what is wrong: a width or height that is not a
+whole number from `min` (0 unless given) to 2^31-1, `data` that is not a
+`Uint8Array` or a `Uint8ClampedArray`, or `data` that is not exactly
+`width * height * 4` bytes. Its second argument is `AssertRgbaImageOptions`, `{ name?, min? }`,
+and `name` opens the message, so a function taking
+pixels can check them in its own words:
+
+```js
+import { assertRgbaImage } from '@ttylabs/sigil/png';
+
+assertRgbaImage(pixels, { name: 'drawLogo()' });
+// TypeError: drawLogo() expects 64 bytes of data for 4x4 RGBA, got 60
+```
+
+`decodePng()` reads every colour type at every bit depth (1, 2, 4, 8 and 16),
+palettes and `tRNS` transparency, all five scanline filters, and Adam7
+interlacing. The output is always 8-bit RGBA. A 16-bit sample is rounded to the
+nearest 8-bit value, a low-depth greyscale sample is scaled up to the full
+range, and alpha is 255 wherever the file has none. Gamma, colour profiles and
+text are ancillary chunks, so they are skipped: the samples come back as
+stored.
+
+A file it cannot read in full throws an `Error` that says why, such as
+`Corrupt PNG: the CRC of the IDAT chunk does not match its data`, and you never
+get part of an image. The size in IHDR caps how much the image data may
+inflate to, so a small file cannot claim an image that fills the machine's
+memory. An image larger than `maxPixels` is refused before any work is done.
+The default is `MAX_PIXELS`, 2^26 pixels, an 8192 by 8192 image. That takes a
+4K or 8K screenshot and a 48-megapixel photo, and refuses a 100-megapixel one.
+Decoding holds about 8 bytes a pixel, and 12 for a 16-bit RGBA file, so an image
+at the default holds about 512 MiB, or 768 MiB. Pass a lower limit for a
+file you did not write:
+
+```js
+decodePng(bytes, { maxPixels: 4096 * 4096 });
+```
+
+That object is `DecodePngOptions`, and `maxPixels` is the one option it has.
+`image()` and `imageView()` take it too.
+
+`encodePng()` writes a palette when the image has 256 colours or fewer, using
+the smallest bit depth that fits, with a `tRNS` chunk when any of those colours
+has alpha. Otherwise it writes RGB, or RGBA when any pixel has alpha below 255.
+A terminal screenshot drawn without anti-aliasing nearly always fits a palette,
+and the file comes out much smaller. A truecolour row gets whichever filter
+gives the smallest sum of absolute values. A palette image is compressed both
+filtered and unfiltered, and the smaller result is kept. The encoder writes no
+timestamp and no ancillary chunks, so the same pixels always give the same
+bytes. That means a screenshot can be committed and diffed.
+
+## Exports
+
+7 exports from `@ttylabs/sigil/png`, types included.
+
+| Export | What it is |
+| --- | --- |
+| `AssertRgbaImageOptions` | What `assertRgbaImage()` checks beyond an image's shape: who is asking, and the smallest size allowed. |
+| `DecodePngOptions` | What `decodePng()` takes besides the bytes. |
+| `MAX_PIXELS` | The default `maxPixels`. |
+| `RgbaImage` | An image as the codec hands it over and takes it back: 8-bit RGBA, row-major, top row first, four bytes per pixel and no padding between rows -- so `data.length` is always `width * height * 4`, and pixel `(x, y)` starts at `(y * width +... |
+| `assertRgbaImage` | Throws a `TypeError` unless `image` is an RgbaImage: a width and a height that are whole numbers from `min` to 2^31-1, and `data` that is a `Uint8Array` -- or a `Uint8ClampedArray`, which is what a canvas hands back and is the same... |
+| `decodePng` | Decodes a PNG into 8-bit RGBA. |
+| `encodePng` | Encodes 8-bit RGBA as a PNG. |

@@ -1,0 +1,102 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/multiline -->
+
+# multiline()
+
+Several lines of text, for a commit message or anything longer than a line.
+
+- Family: Prompts
+- Exports: `multiline`, from `@ttylabs/sigil/components/prompt`
+- Accessible: asks on plain lines a screen reader reads, with `SIGIL_ACCESSIBLE=1`
+- Takes an `AbortSignal`
+- Copy it into your app with `sigil add prompt`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/prompt.ts
+
+## Example
+
+```js title="multiline.mjs"
+import { multiline } from '@ttylabs/sigil/components/prompt';
+
+const message = await multiline({ message: 'Commit message' });
+
+console.log(message);
+```
+
+### Rendered
+
+The prompt as it draws in a terminal 80 columns wide.
+
+```console
+? Commit message
+  Sort help by code unit
+  so it is stable 
+  ctrl-d submit
+```
+
+### Accessible
+
+With accessible mode on (SIGIL_ACCESSIBLE=1), the same prompt asks on plain lines that a screen reader reads in order, and nothing on them is redrawn.
+
+```console
+Commit message (ctrl-d to submit)
+Sort help by code unit
+
+Sort help by code unit
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+? Commit message
+  Sort help by code unit
+  so it is stable 
+  ctrl-d submit
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function multiline(opts: MultilineOptions): Promise<string>
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `message` | `string` | required | What is being asked. |
+| `accessible` | `boolean` | none | Asks with plain lines in and lines out rather than a region that redraws, for a screen reader: the question is written once, what is typed is echoed where it is typed, and nothing already written is ever moved or erased. |
+| `back` | `boolean` | `false` | Whether Escape leaves the prompt to go back a step. Defaults to `false`, where Escape does nothing, as it always has. |
+| `charLimit` | `number` | none | The most characters the answer may hold, counted as what the caret steps over -- grapheme clusters, with a line break as one. Typing at the limit inserts nothing, a paste is cut to what fits, and a count under the field says how many are left. A whole number of at least one. |
+| `gutter` | `string` | none | A mark drawn at the start of every row of the field, after the line number when there is one -- `'│ '` or `'> '`. Drawn muted, and never part of the value. |
+| `highlight` | `Highlighter` | none | Says which stretches of the value are which tokens, for syntax highlighting. Called with the whole value and `lang` whenever the value changes, and never when only the caret moved. Spans are clipped to the value; where two cover one character the later one wins. |
+| `initial` | `string` | none | What the field starts with, which the person can then edit. |
+| `lang` | `string` | none | The language the value is in, handed to `highlight` as its second argument -- `'ts'`, `'json'`, `'sh'`. Nothing reads it but the highlighter. |
+| `lineNumbers` | `boolean` | none | Numbers each line of the value down the left of the field. A line soft wrapped over several rows is numbered on its first, and the caret's line is drawn in the ordinary foreground while the rest are muted. |
+| `placeholder` | `string` | none | Shown dimmed when nothing has been typed. |
+| `router` | `InputRouter` | none | The input router to read keys through. One is built if not given. |
+| `rows` | `number` | none | The most rows the field takes before it scrolls. Ten by default, and capped by what the terminal has left under the question. |
+| `signal` | `AbortSignal` | none | Gives the prompt up when this aborts, the way Ctrl-C does. |
+| `stdin` | `InputStream` | the terminal's input | Where keys come from. Defaults to the terminal's input. |
+| `submit` | `SubmitKey` | none | What submits the answer. Ctrl-D by default. |
+| `validate` | `(value: string) => string \| undefined \| false \| Promise<string \| undefined \| false>` | none | Checks the answer. Return a string to reject it with that message, or anything falsy to accept. |
+| `value` | `string` | none | An answer to start from: the field opens holding it, editable, as it does `initial`. Beats `initial`, and is dropped for it when it holds more than `charLimit` allows. |
+
+It also takes the options every mounted component does: `ansi`, `backend`, `colorLevel`, `colorScheme`, `frameMs`, `onError`, `quiet`, `reducedMotion`, `sheets`, `terminal`, `theme`.
+
+## Keys
+
+| Keys | What they do |
+| --- | --- |
+| Ctrl D | Submit |
+| ↑, ←, Home, PgUp | Move the cursor |
+| Space, Backspace, Enter | Change the answer |
+| Ctrl C | Cancel. The prompt rejects with a `PromptError`. |
+
+The hint line under the prompt is generated from these bindings, so it always lists what they do; the words above are its own. The rest were found by pressing each key on the running example.
+
+## Related
+
+- [autocomplete()](https://sigil.ttylabs.dev/docs/components/autocomplete.md): Type to narrow a list, or to search a source that answers as you type.
+- [repl()](https://sigil.ttylabs.dev/docs/components/repl.md): A REPL: a prompt line that comes back, with history, a completion popup anchored at the word, a dim suggestion and a footer.
+- [commandRepl()](https://sigil.ttylabs.dev/docs/components/command-repl.md): An app's own commands as a REPL, completed from the parser, with the usage in the footer.

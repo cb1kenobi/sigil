@@ -1,0 +1,4 @@
+{
+  "code": 0,
+  "screen": "No terminal, so here is the catalog the palette reads:\n\n  build        Build the app  [<entry> --target <name>]\n  completion   Print a shell completion script  [[shell]]\n  db migrate   Run migrations  [<direction>]\n  db seed      Load fixtures  [[fixture]]\n  deploy       Ship it  [<host...>]\n  help         Show help for a command  [[command...]]\n  schema       Print each command's input as JSON Schema  [[command...]]\n\nEvery line of that came out of the registry the parser built."
+}

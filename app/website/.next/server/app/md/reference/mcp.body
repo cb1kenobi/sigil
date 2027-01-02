@@ -1,0 +1,46 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/reference/mcp -->
+
+# `sigil mcp`
+
+Serve a full-screen app to an agent over MCP: start it, press keys, read the screen
+
+An agent that writes a full-screen app can't see it run. `sigil mcp` is an MCP server that lets it: the agent starts the app in a real pseudo-terminal, presses keys, waits for text, resizes the window, and reads the screen back as text or as a PNG.
+
+You don't run it by hand. Your MCP client starts it and talks to it over standard input and output, so it prints nothing for a person to read. [Let an agent see a full-screen app](https://sigil.ttylabs.dev/docs/agent-friendly.md#let-an-agent-see-a-full-screen-app-sigil-mcp) lists its tools.
+
+By default it runs any program the client names. `--cwd` and `--allow` narrow that, but neither is a sandbox: a program that is allowed to start can still do whatever you can.
+
+To give an agent your app's own commands as tools, use [`@ttylabs/mcp`](https://sigil.ttylabs.dev/docs/agent-friendly.md) in the app instead.
+
+## Examples
+
+Give the server to Claude Code
+
+```sh cwd=""
+claude mcp add sigil -- npx -y @ttylabs/cli mcp
+```
+
+Let it run programs in this directory, and nowhere outside it
+
+```sh cwd=""
+claude mcp add sigil -- npx -y @ttylabs/cli mcp --cwd .
+```
+
+Let it start only the app you are working on
+
+```sh cwd=""
+claude mcp add sigil -- npx -y @ttylabs/cli mcp --allow ./dist/my-cli.mjs
+```
+
+## Usage
+
+```
+sigil mcp [options]
+```
+
+## Options
+
+| Option | Type | Description |
+| --- | --- | --- |
+| `--allow [command]` | `string` | Start only this command, as written or as PATH resolves it. It limits which program starts, not what the program does (may be repeated) |
+| `--cwd [dir]` | `string` | Run programs in this directory or inside it, and nowhere else |

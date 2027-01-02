@@ -1,0 +1,1 @@
+import{a as e}from"./escape-controls-08377acf.mjs";function t(t){return e(t.replaceAll(/\s+/gu,` `)).replaceAll(/\s+/gu,` `).trim()}export{t};

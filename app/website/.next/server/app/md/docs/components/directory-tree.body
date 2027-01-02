@@ -1,0 +1,119 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/directory-tree -->
+
+# directoryTree()
+
+A file or a folder, from a tree of the file system read as it opens.
+
+- Family: Prompts
+- Exports: `directoryTree`, `directoryRoot`, from `@ttylabs/sigil/components/tree`
+- Accessible: asks on plain lines a screen reader reads, with `SIGIL_ACCESSIBLE=1`
+- Takes an `AbortSignal`
+- Copy it into your app with `sigil add tree`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/tree.ts
+
+## Example
+
+```js title="directory-tree.mjs"
+import { directoryTree } from '@ttylabs/sigil/components/tree';
+
+const file = await directoryTree({ message: 'Open which file?' });
+
+console.log(`Opening ${file}`);
+```
+
+### Rendered
+
+The prompt as it draws in a terminal 80 columns wide.
+
+```console
+? Open which file?
+  ▾ my-app/
+  ├── ▾ src/
+❯ │   ├── ▸ commands/
+  │   ├──   config.json
+  │   ├──   config.ts
+  │   └──   index.ts
+  ├── ▸ test/
+  ├──   README.md
+  └──   package.json
+  space/enter toggle
+```
+
+### Accessible
+
+With accessible mode on (SIGIL_ACCESSIBLE=1), the same prompt asks on plain lines that a screen reader reads in order, and nothing on them is redrawn.
+
+```console
+Open which file?
+In my-app/
+  1. src/ (go in)
+  2. test/ (go in)
+  3. README.md
+  4. package.json
+Choose a number from 1 to 4 (default: 1)
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+? Open which file?
+  ▾ my-app/
+  ├── ▾ src/
+❯ │   ├── ▸ commands/
+  │   ├──   config.json
+  │   ├──   config.ts
+  │   └──   index.ts
+  ├── ▸ test/
+  ├──   README.md
+  └──   package.json
+  space/enter toggle
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function directoryTree(opts: DirectoryTreeOptions): Promise<string>
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `message` | `string` | required | What is being asked. |
+| `accessible` | `boolean` | none | Asks with plain lines in and lines out rather than a region that redraws, for a screen reader: the question is written once, what is typed is echoed where it is typed, and nothing already written is ever moved or erased. |
+| `ascii` | `boolean` | what `unicodeSupported()` says | Draw with ASCII only. Defaults to what `unicodeSupported()` says. |
+| `back` | `boolean` | `false` | Whether Escape leaves the prompt to go back a step. Defaults to `false`, where Escape does nothing, as it always has. |
+| `directory` | `boolean` | `false` | Pick a directory rather than a file. Defaults to `false`. |
+| `env` | `Record<string, string \| undefined>` | `process.env` | The environment to read the terminal from. Defaults to `process.env`. |
+| `extensions` | `readonly string[]` | none | Which files are offered, by extension, with or without the dot. Directories are always offered. The rule `path()` and `filePicker()` have. |
+| `guide` | `TreeGuide` | `plain` | The lines between nodes. Defaults to `plain`. |
+| `hidden` | `boolean` | `false` | List dotfiles. Defaults to `false`. |
+| `loop` | `boolean` | `true` | Whether the highlight wraps from one end to the other. Defaults to `true`. |
+| `platform` | `string` | `process.platform` | The platform to detect for. Defaults to `process.platform`. |
+| `root` | `string` | the working directory | The directory at the top of the tree. Defaults to the working directory. A `~` is expanded. |
+| `router` | `InputRouter` | none | The input router to read keys through. One is built if not given. |
+| `rows` | `number` | what the terminal has left | How many rows the tree may take. Defaults to what the terminal has left. |
+| `signal` | `AbortSignal` | none | Gives the prompt up when this aborts, the way Ctrl-C does. |
+| `stdin` | `InputStream` | the terminal's input | Where keys come from. Defaults to the terminal's input. |
+| `validate` | `(value: T) => string \| undefined \| false \| Promise<string \| undefined \| false>` | none | Checks the answer. Return a string to reject it with that message, or anything falsy to accept. |
+| `value` | `string` | none | An answer to start from: a path, which starts highlighted with every directory between it and `root` opened. Dropped when it is not under `root` or is not there any more. |
+
+It also takes the options every mounted component does: `ansi`, `backend`, `colorLevel`, `colorScheme`, `frameMs`, `onError`, `quiet`, `reducedMotion`, `sheets`, `terminal`, `theme`.
+
+## Keys
+
+| Keys | What they do |
+| --- | --- |
+| Space, Enter | Toggle |
+| ↑, ↓, ←, →, Home, End, PgUp, PgDn | Move the cursor |
+| Ctrl C, Ctrl D | Cancel. The prompt rejects with a `PromptError`. |
+
+The hint line under the prompt is generated from these bindings, so it always lists what they do; the words above are its own. The rest were found by pressing each key on the running example.
+
+## Related
+
+- [commandPalette()](https://sigil.ttylabs.dev/docs/components/command-palette.md): A command palette generated from the command registry, answering with an argv.
+- [editor()](https://sigil.ttylabs.dev/docs/components/editor.md): An editor prompt: write the answer in $VISUAL or $EDITOR, from a temporary file removed on every exit.
+- [group()](https://sigil.ttylabs.dev/docs/components/group.md): group() to run prompts as one flow, and intro, outro and cancel to frame the session.

@@ -1,0 +1,1 @@
+function e(e){if(!e)return!1;if(typeof e!=`object`||Array.isArray(e))return!0;let t=Object.getPrototypeOf(e);return t!==Object.prototype&&t!==null}export{e as t};

@@ -1,0 +1,1 @@
+const e=Symbol.for(`@ttylabs/sigil.CLIError`);var t=class extends Error{code;exitCode;constructor(e,t){super(e,t&&`cause`in t?{cause:t.cause}:void 0),this.name=`CLIError`,this.code=t?.code,this.exitCode=t?.exitCode??1}};Object.defineProperty(t.prototype,e,{value:!0});function n(t){try{return typeof t==`object`&&!!t&&t[e]===!0}catch{return!1}}export{n,t};

@@ -1,0 +1,26 @@
+{
+  "guide": "packages/sigil/docs/agent-friendly.md",
+  "columns": 80,
+  "runs": [
+    {
+      "command": "my-cli status --json",
+      "output": "{\n  \"eu\": \"1.3.2\",\n  \"us\": \"1.4.0\"\n}"
+    },
+    {
+      "command": "my-cli deploy --region eu --yes --json",
+      "output": "{\n  \"region\": \"eu\",\n  \"shipped\": true\n}"
+    },
+    {
+      "command": "my-cli deploy --yes < /dev/null",
+      "output": "Error: Cannot ask \"Which region?\" without a terminal; pass --region <us|eu>"
+    },
+    {
+      "command": "my-cli deploy --region eu --json < /dev/null",
+      "output": "{\n  \"error\": {\n    \"message\": \"Cannot ask \\\"Ship to eu?\\\" without a terminal; pass --yes\",\n    \"name\": \"UsageError\",\n    \"code\": \"missing-option\"\n  }\n}"
+    },
+    {
+      "command": "my-cli schema deploy",
+      "output": "{\n  \"commands\": [\n    {\n      \"annotations\": {\n        \"destructiveHint\": true\n      },\n      \"description\": \"Ship the current build to a region\",\n      \"inputSchema\": {\n        \"$schema\": \"https://json-schema.org/draft/2020-12/schema\",\n        \"additionalProperties\": false,\n        \"properties\": {\n          \"verbose\": {\n            \"type\": \"boolean\",\n            \"description\": \"Say more\",\n            \"default\": false\n          },\n          \"region\": {\n            \"type\": \"string\",\n            \"enum\": [\n              \"us\",\n              \"eu\"\n            ],\n            \"description\": \"Where to ship it\"\n          },\n          \"yes\": {\n            \"type\": \"boolean\",\n            \"description\": \"Skip the confirmation\",\n            \"default\": false\n          }\n        },\n        \"type\": \"object\"\n      },\n      \"path\": [\n        \"deploy\"\n      ]\n    }\n  ],\n  \"program\": \"my-cli\"\n}"
+    }
+  ]
+}

@@ -1,0 +1,4 @@
+{
+  "code": 0,
+  "screen": "Project name (default: my-app) My App\nLower case and dashes\nProject name (default: my-app) demo\nLayout\n  1. Single (one command)\n  2. Multi (a commands directory)\n  - Plugin host (not yet)\nChoose a number from 1 to 2 (default: 1) 2\nChosen: Multi\nExtras\n  1. TypeScript\n  2. Tests\n  3. Lint\n  4. CI\n  5. Docs\nChoose numbers from 1 to 5, separated by commas (default: none) 1-2, 5\nChosen: TypeScript, Tests, Docs\nCreate it? (Y/n)\n\n{\"extras\":[\"TypeScript\",\"Tests\",\"Docs\"],\"kind\":\"multi\",\"name\":\"demo\",\"ok\":true}"
+}

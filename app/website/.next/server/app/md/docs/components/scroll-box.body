@@ -1,0 +1,96 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/scroll-box -->
+
+# ScrollBox
+
+A scrolling viewport with a scrollbar, keyboard, wheel and a draggable thumb.
+
+- Family: Full-screen
+- Exports: `ScrollBox`, `scrollControl`, from `@ttylabs/sigil/components/scroll-box`
+- Copy it into your app with `sigil add scroll-box`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/scroll-box.ts
+
+## Example
+
+```js title="scroll-box.mjs"
+import { runApp } from '@ttylabs/sigil/app';
+import { ScrollBox } from '@ttylabs/sigil/components/scroll-box';
+import { box, text } from '@ttylabs/sigil/element';
+
+const lines = Array.from(
+  { length: 200 },
+  (_, i) => `line ${i + 1}: compiled src/module-${i + 1}.ts`
+);
+
+const app = runApp(() =>
+  ScrollBox({
+    props: { height: 8 },
+    children: () => box({ 'flex-direction': 'column' }, ...lines.map((line) => text(line))),
+  })
+);
+
+process.exitCode = await app.exited;
+```
+
+### Rendered
+
+The example as it draws in a terminal 80 columns wide.
+
+```console
+line 8: compiled src/module-8.ts                                               │
+line 9: compiled src/module-9.ts                                               █
+line 10: compiled src/module-10.ts                                             │
+line 11: compiled src/module-11.ts                                             │
+line 12: compiled src/module-12.ts                                             │
+line 13: compiled src/module-13.ts                                             │
+line 14: compiled src/module-14.ts                                             │
+line 15: compiled src/module-15.ts                                             │
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+line 8: compiled src/module-8.ts       │
+line 9: compiled src/module-9.ts       █
+line 10: compiled src/module-10.ts     │
+line 11: compiled src/module-11.ts     │
+line 12: compiled src/module-12.ts     │
+line 13: compiled src/module-13.ts     │
+line 14: compiled src/module-14.ts     │
+line 15: compiled src/module-15.ts     │
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function ScrollBox(props: ScrollBoxProps): Element
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `axis` | `ScrollAxis` | `vertical` | Which axes scroll. Defaults to `vertical`. |
+| `children` | `() => Element` | none | The content. Built once, like any component's children. |
+| `onResize` | `(control: ScrollControl) => boolean` | none | Called when a layout gave the viewport a size it had not been told about, **after** a windowed list has re-windowed for it. |
+| `onScroll` | `(control: ScrollControl) => void` | none | Called when the offset moved, **after** a windowed list has re-windowed for it. |
+| `props` | `ElementPropsWithout<"onKey" \| "onMouse">` | none | The host box's own props: the height it is given, a border, a class. |
+| `rows` | `ScrollRows` | none | A windowed list in place of `children`: only the visible rows are built. |
+| `scrollbar` | `boolean` | `true` | Whether to draw a scrollbar at all. Defaults to `true`. |
+| `tail` | `boolean \| State<boolean>` | none | Stay on the newest end of the content, the way `tail -f` does. |
+
+## Keys
+
+| Keys | What they do |
+| --- | --- |
+| ↑, ↓, Home, End, PgUp, PgDn | Move, or scroll |
+| Ctrl C | Quit the app |
+
+ScrollBox draws no hint line, so these were found by pressing each key on the running example and seeing what it did.
+
+## Related
+
+- [Collapsible](https://sigil.ttylabs.dev/docs/components/collapsible.md): A collapsible section: a focusable title that opens and closes its body, alone or as an accordion.
+- [Panel](https://sigil.ttylabs.dev/docs/components/panel.md): A panel: a bordered region with a title, an annotation, a footer and a footer annotation set into its border, fitted to its width.
+- [Pane](https://sigil.ttylabs.dev/docs/components/pane.md): A pane: a region sized in cells, with an edge to drag, nudge from the keyboard, or double-click to collapse.

@@ -1,0 +1,101 @@
+/**
+ * What the site calls itself and where it lives, in one file.
+ *
+ * `llms.txt`, the sitemap, `robots.txt`, the canonical URLs, the structured
+ * data and the README all read these, so that settling the domain is a
+ * one-line change here and nothing else.
+ */
+
+export const SITE_NAME = 'sigil';
+
+/**
+ * The production origin, with no trailing slash and no path.
+ *
+ * The subdomain leaves `ttylabs.dev` itself for TTY Labs (SIG-1541). It is also what
+ * makes `isIndexableHost()` say yes, so a deployment on any other host is treated
+ * as a preview: closed to crawlers, with no sitemap.
+ *
+ * `packages/cli/src/scaffold/agents.ts` has the same address, and ships it.
+ */
+export const SITE_URL = 'https://sigil.ttylabs.dev';
+
+/** The repository, for the structured data and anything else that links to the source. */
+export const REPO_URL = 'https://github.com/ttylabs/sigil';
+
+/** The branch every link into the repository points at. */
+export const REPO_BRANCH = 'main';
+
+/**
+ * A file in the repository, on `main`.
+ *
+ * What "Edit on GitHub" and a link out of a guide to the README it was written
+ * beside are built from, so the repository's address and its branch are spelled
+ * in this file and nowhere else.
+ *
+ * @param path - The file or directory, relative to the repository root, `/`-separated.
+ * @returns Its address on GitHub.
+ */
+export function repoFileUrl(path: string): string {
+  return `${REPO_URL}/blob/${REPO_BRANCH}/${path}`;
+}
+
+/** Where a reader reports a problem with a page. */
+export const REPO_NEW_ISSUE_URL = `${REPO_URL}/issues/new`;
+
+/** What sigil is in one line: the social cards' tagline and the site's description. */
+export const TAGLINE = 'The terminal framework built for humans and AI agents.';
+
+/** The home page's title, which is also the default for any route that sets none. */
+export const HOME_TITLE = 'sigil: the terminal framework for humans and AI agents';
+
+/** Every other page's title is its own, followed by the site's name. */
+export const TITLE_TEMPLATE = `%s · ${SITE_NAME}`;
+
+/**
+ * A page's title as the template renders it, for the places the template does
+ * not reach: Open Graph and Twitter fields are plain strings, not metadata that
+ * gets a template applied.
+ *
+ * @param title - The page's own title, or nothing for the home page.
+ * @returns What the tab, the card and the search result should all say.
+ */
+export function fullTitle(title?: string): string {
+  return title === undefined ? HOME_TITLE : TITLE_TEMPLATE.replace('%s', title);
+}
+
+/**
+ * The address of a path on the production site.
+ *
+ * Absolute on purpose: a sitemap and structured data cannot be relative, and
+ * resolving against the production origin rather than the request's is what
+ * keeps a preview's canonical pointing at the page that should rank.
+ *
+ * @param path - A path starting with `/`.
+ * @returns The URL. The home page has no trailing slash, as a canonical does.
+ */
+export function absoluteUrl(path: string): string {
+  return path === '/' ? SITE_URL : `${SITE_URL}${path}`;
+}
+
+/**
+ * Whether a request's `Host` header identifies the production site.
+ *
+ * Asked per request rather than of the build: a preview deployment, a `*.vercel.app`
+ * URL, the host's own temporary address and `localhost` can all serve the
+ * production build, and none of them may compete with the real site.
+ *
+ * Exactly one host is indexable, the one `SITE_URL` names. A `www.` or any other
+ * alias is not, since an alias that is crawlable is a second copy of the site.
+ *
+ * @param host - The `Host` header: a name and optionally a port.
+ * @returns Whether to let crawlers in.
+ */
+export function isIndexableHost(host: string | null | undefined): boolean {
+  if (!host) {
+    return false;
+  }
+
+  // a port is not part of the name, and a trailing dot is a legal spelling of it
+  const name = host.split(':')[0]?.toLowerCase().replace(/\.$/, '');
+  return name === new URL(SITE_URL).hostname;
+}

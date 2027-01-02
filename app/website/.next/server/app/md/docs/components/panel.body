@@ -1,0 +1,124 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/panel -->
+
+# Panel
+
+A panel: a bordered region with a title, an annotation, a footer and a footer annotation set into its border, fitted to its width.
+
+- Family: Full-screen
+- Exports: `Panel`, from `@ttylabs/sigil/components/panel`
+- Copy it into your app with `sigil add panel`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/panel.ts
+
+## Example
+
+```js title="panel.mjs"
+import { runApp } from '@ttylabs/sigil/app';
+import { Panel } from '@ttylabs/sigil/components/panel';
+import { text } from '@ttylabs/sigil/element';
+
+const app = runApp(() =>
+  Panel(
+    {
+      title: 'processes · 12 of 340',
+      annotation: 'sort: cpu',
+      footer: '↑↓ select · s sort',
+      footerAnnotation: '1–4 of 340',
+    },
+    text('  PID  NAME          CPU'),
+    text('  412  node          8.1'),
+    text('  977  postgres      2.4'),
+    text('    1  launchd       0.0')
+  )
+);
+
+process.exitCode = await app.exited;
+```
+
+### Rendered
+
+The example as it draws in a terminal 80 columns wide.
+
+```console
+╭─ processes · 12 of 340 ────────────────────────────────────────── sort: cpu ─╮
+│   PID  NAME          CPU                                                     │
+│   412  node          8.1                                                     │
+│   977  postgres      2.4                                                     │
+│     1  launchd       0.0                                                     │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+╰─ ↑↓ select · s sort ──────────────────────────────────────────── 1–4 of 340 ─╯
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+╭─ processes · 12 of 340 ── sort: cpu ─╮
+│   PID  NAME          CPU             │
+│   412  node          8.1             │
+│   977  postgres      2.4             │
+│     1  launchd       0.0             │
+│                                      │
+│                                      │
+│                                      │
+│                                      │
+│                                      │
+│                                      │
+│                                      │
+│                                      │
+│                                      │
+│                                      │
+│                                      │
+│                                      │
+│                                      │
+│                                      │
+│                                      │
+│                                      │
+│                                      │
+│                                      │
+╰─ ↑↓ select · s sort ──── 1–4 of 340 ─╯
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function Panel(props?: PanelProps, ...children: Element[]): Element
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `annotation` | `PanelLabel` | none | Set into the top border at its right end. Dropped first where the border is narrow. |
+| `ascii` | `boolean` | what `unicodeSupported()` says | Draw the border with ASCII only. Defaults to what `unicodeSupported()` says, which is the rule `note()` and the modal keep. |
+| `border` | `NoteBorder` | `round` | The border's character set. Defaults to `round`, or `ascii` where `ascii` says so. |
+| `children` | `Element \| readonly Element[]` | none | The content, for a template, which passes it here rather than as arguments. |
+| `class` | `string` | none | Extra classes for the panel, beside `sigil-panel`. |
+| `footer` | `PanelLabel` | none | Set into the bottom border at its left end. |
+| `footerAnnotation` | `PanelLabel` | none | Set into the bottom border at its right end. Dropped first where the border is narrow. |
+| `props` | `ElementProps` | none | The panel's own props: a size, a margin, a flex factor. They win over the defaults. |
+| `title` | `PanelLabel` | none | Set into the top border. |
+| `titleAlign` | `BorderAlign` | `left` | Where the title sits in the top border. Defaults to `left`. |
+
+## Related
+
+- [Pane](https://sigil.ttylabs.dev/docs/components/pane.md): A pane: a region sized in cells, with an edge to drag, nudge from the keyboard, or double-click to collapse.
+- [TextField](https://sigil.ttylabs.dev/docs/components/text-field.md): A text field: one editable line as an element, for a form or a dialog.
+- [Button](https://sigil.ttylabs.dev/docs/components/button.md): A button: a label that Enter, Space or a click presses, bracketed while it has the focus.

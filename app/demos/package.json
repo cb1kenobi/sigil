@@ -1,0 +1,16 @@
+{
+  "name": "@ttylabs/demos",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Runnable examples, a workspace member so that they import @ttylabs/sigil by name",
+  "type": "module",
+  "dependencies": {
+    "@ttylabs/config-xml": "workspace:*",
+    "@ttylabs/config-yaml": "workspace:*",
+    "@ttylabs/highlight-tree-sitter": "workspace:*",
+    "@ttylabs/mcp": "workspace:*",
+    "@ttylabs/pty": "workspace:*",
+    "@ttylabs/screenshot": "workspace:*",
+    "@ttylabs/sigil": "workspace:*"
+  }
+}

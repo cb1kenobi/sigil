@@ -1,0 +1,106 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/code-view -->
+
+# codeView()
+
+A code view: highlighted lines with an optional gutter of line numbers, cut or folded to a width.
+
+- Family: Full-screen
+- Exports: `codeView`, from `@ttylabs/sigil/components/code-view`
+- Copy it into your app with `sigil add code-view`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/code-view.ts
+
+## Example
+
+```js title="code-view.mjs"
+import { runApp } from '@ttylabs/sigil/app';
+import { codeView } from '@ttylabs/sigil/components/code-view';
+import { highlightCode } from '@ttylabs/sigil/components/highlight';
+
+const source = `export function retry(run) {
+  // try again, a few times
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      return run();
+    } catch (err) {
+      console.error(\`attempt \${attempt} failed\`);
+    }
+  }
+  throw new Error('gave up');
+}`;
+
+const app = runApp(() =>
+  codeView(source, {
+    gutter: true,
+    highlight: highlightCode,
+    lang: 'ts',
+    width: 80,
+    props: { 'flex-grow': 1 },
+  })
+);
+
+process.exitCode = await app.exited;
+```
+
+### Rendered
+
+The example as it draws in a terminal 80 columns wide.
+
+```console
+ 1 export function retry(run) {
+ 2   // try again, a few times
+ 3   for (let attempt = 1; attempt <= 3; attempt++) {
+ 4     try {
+ 5       return run();
+ 6     } catch (err) {
+ 7       console.error(`attempt ${attempt} failed`);
+ 8     }
+ 9   }
+10   throw new Error('gave up');
+11 }
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+ 1 export function retry(run) {
+ 2   // try again, a few times
+ 3   for (let attempt = 1; attempt <= 3;
+ 4     try {
+ 5       return run();
+ 6     } catch (err) {
+ 7       console.error(`attempt ${attemp
+ 8     }
+ 9   }
+10   throw new Error('gave up');
+11 }
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function codeView(code: string, opts: CodeViewOptions): Element
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `width` | `number` | required | The columns the view is drawn in, the gutter included. |
+| `class` | `string` | `sigil-code` | The class every part is named from: `<class>` on a run, `<class>-row` on a row, `<class>-gutter` on a gutter and `<class>-view` on the whole. Defaults to `sigil-code`. |
+| `firstLine` | `number` | 1 | The number of the first line, for an excerpt. Defaults to 1, and is never less: a number below 1 is 1. Only read where there is a gutter. |
+| `gutter` | `boolean` | `false` | Whether each line is numbered, in a gutter that is as wide as the last number. Defaults to `false`. |
+| `highlight` | `Highlighter` | none | Says which stretches of the code are which tokens: `highlightCode()` from `@ttylabs/sigil/components/highlight` is one. Called once, with the whole text, so a block comment that begins on one line and ends on another is one span. A hook that throws throws out of `codeView()`, a span out of range is clipped, and a token no class can carry is refused with a `PromptError` -- `diff()`'s three answers. |
+| `lang` | `string` | none | The language, handed to `highlight` as its second argument. |
+| `plain` | `string` | none: the plain foreground | The class a run with no token carries beside `class`, for an app that wants the code it did not highlight drawn in a role. Defaults to none: the plain foreground. |
+| `props` | `ElementProps` | none | Properties for the box the rows are in. A `class` here takes the place of `<class>-view` rather than joining it. |
+| `tabSize` | `number` | 4 | How many columns a tab goes to the next multiple of. Defaults to 4. A tab is drawn as spaces, since a terminal has no tab stops of its own to count on. |
+| `tokens` | `readonly (string \| undefined)[]` | none | The token of each code unit of the text, where the caller already has them. Takes the place of `highlight`. Each is spliced into a class name, so it is the caller's to keep to what a class can be called: `highlight`'s answer is checked and this is not. |
+| `wrap` | `"cut" \| "fold"` | `'cut'` | What a line too long for the width does. `'cut'` ends it at the edge, as a pager shows code; `'fold'` carries it onto the next row at a grapheme boundary. Defaults to `'cut'`. |
+
+## Related
+
+- [DiffView](https://sigil.ttylabs.dev/docs/components/diff-view.md): A diff view that scrolls: sized by the layout, with a cursor on each hunk and prose between the diffs.
+- [markdown()](https://sigil.ttylabs.dev/docs/components/markdown.md): Markdown drawn as styled text: headings, emphasis, code, lists, quotes, tables and OSC 8 links, wrapped to the terminal.
+- [ScrollBox](https://sigil.ttylabs.dev/docs/components/scroll-box.md): A scrolling viewport with a scrollbar, keyboard, wheel and a draggable thumb.

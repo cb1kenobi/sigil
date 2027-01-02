@@ -1,0 +1,4 @@
+{
+  "code": 0,
+  "screen": "source: a.txt\nrest:   [ \u001b[32m'b.txt'\u001b[0m, \u001b[32m'dist/'\u001b[0m ]\nall positionals: [ \u001b[32m'a.txt'\u001b[0m, \u001b[32m'b.txt'\u001b[0m, \u001b[32m'dist/'\u001b[0m ]"
+}

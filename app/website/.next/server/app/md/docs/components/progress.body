@@ -1,0 +1,72 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/progress -->
+
+# createProgress()
+
+A progress bar that falls back to a percentage where there is no terminal.
+
+- Family: Output
+- Exports: `createProgress`, `progressView`, `progressState`, `trackProgress`, from `@ttylabs/sigil/components/progress`
+- Copy it into your app with `sigil add progress`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/progress.ts
+
+## Example
+
+```js title="progress.mjs"
+import { createProgress } from '@ttylabs/sigil/components/progress';
+
+const files = Array.from({ length: 40 }, (_, i) => `src/file-${i + 1}.js`);
+const bar = createProgress({ text: 'Copying', total: files.length });
+
+for (const file of files) {
+  bar.text = `Copying ${file}`;
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  bar.tick();
+}
+bar.done(`Copied ${files.length} files`);
+```
+
+### Rendered
+
+The example as it draws in a terminal 80 columns wide.
+
+```console
+Copying src/file-25.js ███████████████░░░░░░░░░░░ 60%
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+Copying src/file-25.js ███████░░░░░░ 60%
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function createProgress(opts?: ProgressOptions): Progress
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `barWidth` | `number` | a third of the terminal | How wide the bar itself is. Defaults to a third of the terminal, 10-40. |
+| `empty` | `string` | a light block | The character drawn for the part still to do. Defaults to a light block. One holding a control character is refused with a `TypeError`. |
+| `eta` | `boolean` | false | Shows the time remaining beside the percentage. Defaults to false. |
+| `filled` | `string` | a full block | The character drawn for the part done. Defaults to a full block. One holding a control character is refused with a `TypeError`. |
+| `now` | `() => number` | `performance.now()` | Reads the clock, in milliseconds. Defaults to `performance.now()`; a test passes its own. |
+| `rate` | `boolean` | false | Shows how fast the work is going, in units a second. Defaults to false. |
+| `step` | `number` | 10 | How often a plain log line is written when there is no terminal, in percent. Defaults to 10. A whole number of percent: a fraction is rounded, and below 1 is every percent. |
+| `text` | `string` | none | A label shown before the bar. |
+| `total` | `number` | 100 | How many units of work there are. Defaults to 100. |
+| `unit` | `string` | none | What a unit of work is called, shown after the rate: `files` reads `3.2 files/s`. |
+| `window` | `number` | 5000 | The estimator's time constant, in milliseconds. Defaults to 5000. |
+
+It also takes the options every mounted component does: `ansi`, `backend`, `colorLevel`, `colorScheme`, `frameMs`, `onError`, `quiet`, `reducedMotion`, `sheets`, `terminal`, `theme`.
+
+## Related
+
+- [createMultiProgress()](https://sigil.ttylabs.dev/docs/components/multi-progress.md): Several progress bars in one live region, each with a rate and a time remaining.
+- [tasks()](https://sigil.ttylabs.dev/docs/components/tasks.md): A list of work with a spinner on the running step and a line for each one done.
+- [taskLog()](https://sigil.ttylabs.dev/docs/components/task-log.md): A subprocess's output in a window under a spinner, cleared when it succeeds.

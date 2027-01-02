@@ -1,0 +1,2 @@
+import { a as menubarControl, i as MenubarProps, n as MenubarControl, r as MenubarMenu, t as Menubar } from "../menubar-d76697b2.mjs";
+export { Menubar, type MenubarControl, type MenubarMenu, type MenubarProps, menubarControl };

@@ -1,0 +1,1 @@
+const e=`Unknown error`;function t(e,t){try{let n=e[t];return typeof n==`string`&&n?n:void 0}catch{}}function n(t){try{return String(t)||e}catch{return e}}function r(r){return typeof r==`string`?r||e:r==null?e:typeof r==`object`?t(r,`message`)??t(r,`name`)??n(r):n(r)}export{t as n,r as t};

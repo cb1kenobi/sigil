@@ -1,0 +1,77 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/checkbox -->
+
+# Checkbox
+
+A checkbox: [x] or [ ] beside a label, ticked with Space or a click, for a form.
+
+- Family: Full-screen
+- Exports: `Checkbox`, `describeCheckbox`, from `@ttylabs/sigil/components/checkbox`
+- Copy it into your app with `sigil add checkbox`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/checkbox.ts
+
+## Example
+
+```js title="checkbox.mjs"
+import { runApp } from '@ttylabs/sigil/app';
+import { Checkbox } from '@ttylabs/sigil/components/checkbox';
+import { box } from '@ttylabs/sigil/element';
+
+const app = runApp(() =>
+  box(
+    { 'flex-direction': 'column' },
+    Checkbox({ label: 'Run the tests first' }),
+    Checkbox({ label: 'Tag the release', checked: true })
+  )
+);
+
+process.exitCode = await app.exited;
+```
+
+### Rendered
+
+The example as it draws in a terminal 80 columns wide.
+
+```console
+❯ [x] Run the tests first
+  [x] Tag the release
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+❯ [x] Run the tests first
+  [x] Tag the release
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function Checkbox(props: CheckboxProps): Element
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `label` | `string` | required | What it says, beside the box. One line of plain text, which wraps under itself where it is too long. Empty is allowed, for a checkbox labelled by something around it, and then the box carries the focus role. |
+| `checked` | `boolean \| State<boolean>` | unticked | Whether it is ticked. |
+| `disabled` | `ControlCondition` | `false` | Whether it refuses to change. |
+| `onChange` | `(checked: boolean) => void` | none | Called with the new value after Space or a click changed it. Not called for a write the app made. |
+| `props` | `ElementPropsWithout<"onFocusChange" \| "onKey" \| "onMouse">` | none | The host box's own props: a class, a margin. Geometry only, never a colour. |
+
+## Keys
+
+| Keys | What they do |
+| --- | --- |
+| Tab, Shift Tab, Space | Move the focus, or act on what has it |
+| Ctrl C | Quit the app |
+
+Checkbox draws no hint line, so these were found by pressing each key on the running example and seeing what it did.
+
+## Related
+
+- [RadioSet](https://sigil.ttylabs.dev/docs/components/radio-set.md): A radio set: one of several options as one focus stop, the arrows selecting inside it.
+- [Slider](https://sigil.ttylabs.dev/docs/components/slider.md): A slider: a value on a track, moved a step or a page by the keys and dragged by the pointer, with an optional readout.
+- [Switch](https://sigil.ttylabs.dev/docs/components/switch.md): A switch: two named states, moved with Left, Right, Space or a click, for a form.

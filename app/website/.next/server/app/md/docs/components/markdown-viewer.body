@@ -1,0 +1,133 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/markdown-viewer -->
+
+# MarkdownViewer
+
+A Markdown document in a scrolling pane that builds only the part in view, so a long one costs a screenful.
+
+- Family: Full-screen
+- Exports: `MarkdownViewer`, from `@ttylabs/sigil/components/markdown-viewer`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/markdown-viewer.ts
+
+## Example
+
+```js title="markdown-viewer.mjs"
+import { runApp } from '@ttylabs/sigil/app';
+import { MarkdownViewer } from '@ttylabs/sigil/components/markdown-viewer';
+
+// a changelog of three hundred releases, one list under each heading: all of it
+// is read, and a screenful of it is built
+const source = Array.from({ length: 300 }, (_, i) => {
+  const release = `v1.${299 - i}.0`;
+  return [
+    `## ${release}`,
+    '',
+    '- **Fixed** a `--port` flag that read its value as a flag',
+    `- **Added** the \`build\` command's \`--watch\` option in ${release}`,
+    '- Wrapped help at the width of the terminal, and not at eighty columns',
+    '',
+  ].join('\n');
+}).join('\n');
+
+const app = runApp(() => MarkdownViewer({ source, props: { 'flex-grow': 1 } }));
+
+process.exitCode = await app.exited;
+```
+
+### Rendered
+
+The example as it draws in a terminal 80 columns wide.
+
+```console
+                                                                               │
+v1.295.0                                                                       █
+                                                                               │
+• Fixed a --port flag that read its value as a flag                            │
+• Added the build command's --watch option in v1.295.0                         │
+• Wrapped help at the width of the terminal, and not at eighty columns         │
+                                                                               │
+v1.294.0                                                                       │
+                                                                               │
+• Fixed a --port flag that read its value as a flag                            │
+• Added the build command's --watch option in v1.294.0                         │
+• Wrapped help at the width of the terminal, and not at eighty columns         │
+                                                                               │
+v1.293.0                                                                       │
+                                                                               │
+• Fixed a --port flag that read its value as a flag                            │
+• Added the build command's --watch option in v1.293.0                         │
+• Wrapped help at the width of the terminal, and not at eighty columns         │
+                                                                               │
+v1.292.0                                                                       │
+                                                                               │
+• Fixed a --port flag that read its value as a flag                            │
+• Added the build command's --watch option in v1.292.0                         │
+• Wrapped help at the width of the terminal, and not at eighty columns         │
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+  option in v1.297.0                   │
+• Wrapped help at the width of the     █
+  terminal, and not at eighty columns  │
+                                       │
+v1.296.0                               │
+                                       │
+• Fixed a --port flag that read its    │
+  value as a flag                      │
+• Added the build command's --watch    │
+  option in v1.296.0                   │
+• Wrapped help at the width of the     │
+  terminal, and not at eighty columns  │
+                                       │
+v1.295.0                               │
+                                       │
+• Fixed a --port flag that read its    │
+  value as a flag                      │
+• Added the build command's --watch    │
+  option in v1.295.0                   │
+• Wrapped help at the width of the     │
+  terminal, and not at eighty columns  │
+                                       │
+v1.294.0                               │
+                                       │
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function MarkdownViewer(props: MarkdownViewerProps): Element
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `source` | `string \| undefined \| { get(): string \| undefined; } \| (() => string \| undefined)` | required | The Markdown to draw, or `undefined` for nothing. |
+| `baseUrl` | `string` | none | What a relative link is resolved against, such as the repository a README came from. Without one a relative link is not a hyperlink -- a terminal has nothing to resolve it against -- and its path is shown beside its words. |
+| `env` | `Record<string, string \| undefined>` | `process.env` | The environment to read the terminal from. Defaults to `process.env`. |
+| `highlight` | `Highlighter` | none | Says which stretches of a code block are which tokens, for syntax highlighting -- the hook `diff()`, `multiline()` and `TextArea()` take, with the block's language beside the code. `highlightCode()` from `@ttylabs/sigil/components/highlight` is one, for the languages it names. |
+| `hyperlinks` | `boolean` | `supportsHyperlinks()` for `stream` | Whether a link is an OSC 8 hyperlink, with its URL out of sight, or its words with the URL after them. Defaults to `supportsHyperlinks()` for `stream`, and is always the second at colour level 0, which writes no escape sequence. |
+| `platform` | `string` | `process.platform` | The platform to detect for. Defaults to `process.platform`. |
+| `props` | `ElementPropsWithout<"onKey" \| "onMouse">` | none | The host box's own props: the height it is given, a border, a class. |
+| `scrollbar` | `boolean` | `true` | Whether to draw a scrollbar. Defaults to `true`. |
+| `tail` | `boolean \| State<boolean>` | none | Stay on the end of the document, the way `ScrollBox`'s `tail` does. |
+
+It also takes the options every mounted component does: `ansi`, `colorLevel`, `colorScheme`, `reducedMotion`, `sheets`, `theme`.
+
+## Keys
+
+| Keys | What they do |
+| --- | --- |
+| ↑, ↓, Home, End, PgUp, PgDn | Move, or scroll |
+| Ctrl C | Quit the app |
+
+MarkdownViewer draws no hint line, so these were found by pressing each key on the running example and seeing what it did.
+
+## Related
+
+- [markdown()](https://sigil.ttylabs.dev/docs/components/markdown.md): Markdown drawn as styled text: headings, emphasis, code, lists, quotes, tables and OSC 8 links, wrapped to the terminal.
+- [ScrollBox](https://sigil.ttylabs.dev/docs/components/scroll-box.md): A scrolling viewport with a scrollbar, keyboard, wheel and a draggable thumb.
+- [DiffView](https://sigil.ttylabs.dev/docs/components/diff-view.md): A diff view that scrolls: sized by the layout, with a cursor on each hunk and prose between the diffs.

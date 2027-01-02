@@ -1,0 +1,97 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/menu -->
+
+# openMenu()
+
+A menu anchored to an element or to the pointer, with submenus, disabled items and separators, and a context menu on right click or Shift-F10.
+
+- Family: Full-screen
+- Exports: `openMenu`, `attachContextMenu`, from `@ttylabs/sigil/components/menu`
+- Copy it into your app with `sigil add menu`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/menu.ts
+
+## Example
+
+```js title="menu.mjs"
+import { runApp } from '@ttylabs/sigil/app';
+import { openMenu } from '@ttylabs/sigil/components/menu';
+import { box, text } from '@ttylabs/sigil/element';
+
+const file = text('report.md', { focusable: true });
+const app = runApp(() => box({ 'flex-direction': 'column', height: 9 }, file));
+
+const chosen = await openMenu(app.view, {
+  at: file,
+  input: app.input,
+  items: [
+    { label: '&Open', hint: 'enter', value: 'open' },
+    { label: '&Rename...', value: 'rename' },
+    { separator: '' },
+    {
+      label: 'Copy &path',
+      items: [
+        { label: 'Absolute', value: 'abs' },
+        { label: 'Relative', value: 'rel' },
+      ],
+    },
+    { label: '&Delete', disabled: 'Read-only', value: 'delete' },
+  ],
+}).result;
+app.exit(chosen === undefined ? 1 : 0);
+```
+
+### Rendered
+
+The example as it draws in a terminal 80 columns wide.
+
+```console
+report.md
+╭────────────────────╮
+│  Open        enter │
+│❯ Rename...         │
+│────────────────────│
+│  Copy path       ▸ │
+│  Delete  Read-only │
+╰────────────────────╯
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+report.md
+╭────────────────────╮
+│  Open        enter │
+│❯ Rename...         │
+│────────────────────│
+│  Copy path       ▸ │
+│  Delete  Read-only │
+╰────────────────────╯
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function openMenu<T = unknown>(host: MenuHost, opts: MenuOptions<T>): MenuHandle<T>
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `at` | `MenuAnchor` | required | What it opens beside, or the cell it opens at. |
+| `input` | `InputRouter` | required | The router the keys come from. |
+| `items` | `readonly MenuEntry<T>[]` | required | What it offers. |
+| `ascii` | `boolean` | what `unicodeSupported()` says | Draw the border, the pointer, the arrows and the marks with ASCII only. Defaults to what `unicodeSupported()` says, the rule the modal and the tooltip keep. |
+| `initial` | `MenuInitial` | the first one on offer | Which entry is highlighted when it opens: a position, or a function asked for one as it opens, whose answer counts as none when it is not a position (see `MenuInitial`). Defaults to the first one on offer. A position that is a separator or disabled highlights nothing. A submenu takes its own `initial` on the item that opens it. |
+| `menuClass` | `string` | none | Classes put on the menu and on every submenu it opens, beside `sigil-menu`, so a theme can style these menus apart from every other: `.files-menu { background-color: blue }`. A menu is drawn on the root rather than inside whatever opened it, so a rule written under that element cannot reach it. Space-separated for several. |
+| `minWidth` | `number` | none | The narrowest the menu is, border included, in cells. A dropdown passes the width of its field, so the list is never narrower than what it opened from. |
+| `onSelect` | `(item: MenuItem<T>) => void` | none | Called with the item that was chosen, after the menu has closed. |
+| `side` | `TooltipSide` | `bottom` | The side of an element anchor it opens on when there is room. Defaults to `bottom`. Flipped to the other side when there is not, by `placeTooltip()`. |
+
+## Related
+
+- [Menubar](https://sigil.ttylabs.dev/docs/components/menubar.md): A menubar: titles across the top that open menus, from F10, an Alt-letter or the pointer.
+- [Dropdown](https://sigil.ttylabs.dev/docs/components/dropdown.md): A dropdown select: a field showing one choice that opens a list of the others.
+- [openModal()](https://sigil.ttylabs.dev/docs/components/modal.md): A modal: a dialog over the screen with a focus trap, Escape to dismiss, and a yes-or-no helper.
+- [attachTooltip()](https://sigil.ttylabs.dev/docs/components/tooltip.md): A tooltip: text anchored to an element, shown on hover or focus, flipped to stay on screen.

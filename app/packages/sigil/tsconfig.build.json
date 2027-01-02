@@ -1,0 +1,11 @@
+{
+  "compilerOptions": {
+    "module": "esnext",
+    "moduleResolution": "Bundler",
+    "rootDir": "./src",
+    "sourceMap": true,
+    "stripInternal": true
+  },
+  "extends": "./tsconfig.json",
+  "include": ["./src"]
+}

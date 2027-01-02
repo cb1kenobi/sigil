@@ -1,0 +1,1 @@
+function e(e){return e.replaceAll(/[\\^$.*+?()[\]{}|]/g,`\\$&`)}export{e as t};

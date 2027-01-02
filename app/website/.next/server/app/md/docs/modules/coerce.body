@@ -1,0 +1,80 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/modules/coerce -->
+
+# @ttylabs/sigil/coerce
+
+The parser's coercion on its own: a string into a value of a declared data type.
+
+Turns a string into a value of a declared data type, the way the parser does.
+
+```js
+import {
+  choiceToken,
+  daysInMonth,
+  envValue,
+  sameValue,
+  transformValue,
+} from '@ttylabs/sigil/coerce';
+
+transformValue('8080', 'int'); // 8080
+transformValue('yes', 'bool'); // true
+transformValue('2024-06-15', 'date'); // a Date
+transformValue('eight', 'int'); // throws: Invalid integer: eight
+daysInMonth(2024, 2); // 29
+envValue({ PORT: '', APP_PORT: '80' }, ['PORT', 'APP_PORT']); // '80': the first set and not empty
+sameValue(new Date(0), new Date(0)); // true: what `choices` is compared with
+choiceToken({ a: 1 }, 'json'); // '{"a":1}': what a choice is typed as
+```
+
+`sameValue()` is how the parser compares a value with `choices`: a `Date` by its
+time, a plain object or an array by what is in it, anything else by identity (with
+`NaN` equal to itself and `0` to `-0`). `choiceToken(choice, type)` is how a
+declared choice is spelled on a command line: a `Date` as its ISO string and a
+`json` choice as JSON.
+
+`transformValue()` is the function behind `--port 8080`, so whatever it accepts is what the
+command line accepts, and the sentence it throws is the parser's. That is what
+`number()`, `date()` and the command palette rely on, and why `sigil add` can
+copy them into an app: an ejected prompt asks the same function the parser does,
+rather than carrying a second opinion of what a date is. It is a subpath and not
+a name on the root so that a command which only answers `--version` never loads it.
+
+Its second argument is an `OptionDataType`, which `@ttylabs/sigil` exports, so a
+check of your own can take any type an option declares:
+
+```ts
+import type { OptionDataType } from '@ttylabs/sigil';
+import { transformValue } from '@ttylabs/sigil/coerce';
+
+/** Why an answer would be refused, or nothing when the parser takes it. */
+function refusal(value: string, type: OptionDataType): string | undefined {
+  try {
+    transformValue(value, type);
+  } catch (error) {
+    return (error as Error).message;
+  }
+}
+
+refusal('8080', 'int'); // undefined
+refusal('eight', 'int'); // 'Invalid integer: eight'
+```
+
+`daysInMonth(year, month)` is how many days a month has -- the last day of it, for
+a `month` of 1 to 12 and the full four-digit `year`. It is the Gregorian rule
+written out, proleptic, and it is **not** read off a `Date`: `Date.UTC` maps a
+year of 0 to 99 onto 1900 to 1999, which counted February of year 0, a leap year,
+with 1900's 28 days. It is what the parser checks a `date` against (`2024-02-30`
+is refused rather than read as March 1st), and it is exported so that a `date`
+prompt of your own, which steps a day against the month it is in, agrees with the
+parser about how long that month is.
+
+## Exports
+
+5 exports from `@ttylabs/sigil/coerce`, types included.
+
+| Export | What it is |
+| --- | --- |
+| `sameValue` | Whether two values are the same thing: what a config reload asks before it publishes a change, and what membership in `choices` is asked with (SIG-1463). |
+| `envValue` | The first of these variables that is set to something, by the one rule two readers in this library now share. |
+| `daysInMonth` | The number of days in a month, written out rather than asked of the engine. |
+| `transformValue` | Reads a string as the declared data type, throwing where the type cannot represent it. |
+| `choiceToken` | One declared choice as it has to be typed. |

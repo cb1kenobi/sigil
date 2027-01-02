@@ -1,0 +1,87 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/toggle -->
+
+# toggle()
+
+A toggle prompt: a setting with two named states, flipped with the arrows, Tab or Space.
+
+- Family: Prompts
+- Exports: `toggle`, from `@ttylabs/sigil/components/toggle`
+- Accessible: asks on plain lines a screen reader reads, with `SIGIL_ACCESSIBLE=1`
+- Takes an `AbortSignal`
+- Copy it into your app with `sigil add toggle`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/toggle.ts
+
+## Example
+
+```js title="toggle.mjs"
+import { toggle } from '@ttylabs/sigil/components/toggle';
+
+const telemetry = await toggle({ message: 'Telemetry', active: 'on', inactive: 'off' });
+
+console.log(`Telemetry is ${telemetry ? 'on' : 'off'}`);
+```
+
+### Rendered
+
+The prompt as it draws in a terminal 80 columns wide.
+
+```console
+? Telemetry ◯ off  ◉ on
+```
+
+### Accessible
+
+With accessible mode on (SIGIL_ACCESSIBLE=1), the same prompt asks on plain lines that a screen reader reads in order, and nothing on them is redrawn.
+
+```console
+Telemetry (off/on) (default: off) on
+Telemetry is on
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+? Telemetry ◯ off  ◉ on
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function toggle(opts: ToggleOptions): Promise<boolean>
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `message` | `string` | required | What is being asked. |
+| `accessible` | `boolean` | none | Asks with plain lines in and lines out rather than a region that redraws, for a screen reader: the question is written once, what is typed is echoed where it is typed, and nothing already written is ever moved or erased. |
+| `active` | `string` | `on` | What the `true` state is called. Defaults to `on`. |
+| `back` | `boolean` | `false` | Whether Escape leaves the prompt to go back a step. Defaults to `false`, where Escape does nothing, as it always has. |
+| `inactive` | `string` | `off` | What the `false` state is called. Defaults to `off`. |
+| `initial` | `boolean` | `false` | The state the prompt starts in. Defaults to `false`, which is the left-hand one. |
+| `router` | `InputRouter` | none | The input router to read keys through. One is built if not given. |
+| `signal` | `AbortSignal` | none | Gives the prompt up when this aborts, the way Ctrl-C does. |
+| `stdin` | `InputStream` | the terminal's input | Where keys come from. Defaults to the terminal's input. |
+| `value` | `boolean` | none | An answer to start from: the state the prompt opens in, which beats `initial`. A value that is not a boolean is dropped rather than refused, since it is an answer handed back rather than an option somebody wrote. |
+
+It also takes the options every mounted component does: `ansi`, `backend`, `colorLevel`, `colorScheme`, `frameMs`, `onError`, `quiet`, `reducedMotion`, `sheets`, `terminal`, `theme`.
+
+## Keys
+
+| Keys | What they do |
+| --- | --- |
+| ←, → | Move the cursor |
+| Tab, Shift Tab, Space | Change the answer |
+| Enter | Answer |
+| Ctrl C, Ctrl D | Cancel. The prompt rejects with a `PromptError`. |
+
+toggle() draws no hint line, so these were found by pressing each key on the running example and seeing what it did.
+
+## Related
+
+- [select()](https://sigil.ttylabs.dev/docs/components/select.md): One choice from a list, answered with the arrow keys and Enter.
+- [multiselect()](https://sigil.ttylabs.dev/docs/components/multiselect.md): Any number of choices from a list, ticked with Space.
+- [gridMultiselect()](https://sigil.ttylabs.dev/docs/components/grid-multiselect.md): A grid of checkboxes: columns across the top, rows down the side, and a pair for every cell.

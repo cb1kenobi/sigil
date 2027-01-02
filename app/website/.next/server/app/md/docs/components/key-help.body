@@ -1,0 +1,66 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/key-help -->
+
+# keyHelp()
+
+A key-help footer generated from the key bindings that are live.
+
+- Family: Full-screen
+- Exports: `keyHelp`, from `@ttylabs/sigil/components/key-help`
+- Copy it into your app with `sigil add key-help`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/key-help.ts
+
+## Example
+
+```js title="key-help.mjs"
+import { runApp, useApp } from '@ttylabs/sigil/app';
+import { keyHelp } from '@ttylabs/sigil/components/key-help';
+import { box, text } from '@ttylabs/sigil/element';
+
+const app = runApp(() => {
+  const { input } = useApp();
+  input.bind('r', () => {}, { description: 'refresh' });
+  input.bind('d', () => {}, { description: 'deploy' });
+  input.bind('?', () => {}, { description: 'help' });
+  return box({ 'flex-direction': 'column' }, text('3 services running'), keyHelp(input));
+});
+
+process.exitCode = await app.exited;
+```
+
+### Rendered
+
+The example as it draws in a terminal 80 columns wide.
+
+```console
+3 services running
+r refresh · d deploy · ? help · q quit
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+3 services running
+r refresh · d deploy · ? help · q quit
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function keyHelp(router: KeyHelpSource, opts?: KeyHelpOptions): Element
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `expanded` | `boolean \| State<boolean>` | none | Whether to list every binding under its group, one to a line. |
+| `terminal` | `{ readonly width: number; }` | none | The terminal whose width the short form is fitted to before the layout has said how wide its box is. A frame tells the footer after its layout and before it paints, so this is a guess no frame draws. |
+| `width` | `number \| (() => number)` | none | How many columns the short form may use, where the app would rather say than let the layout decide. |
+
+## Related
+
+- [page()](https://sigil.ttylabs.dev/docs/components/pager.md): A pager over a scroll box: less keys, line numbers, and / search with highlighted matches.
+- [enableDebugOverlay()](https://sigil.ttylabs.dev/docs/components/debug-overlay.md): A debug overlay: captured console output and frame stats, inside the app.
+- [Tabs](https://sigil.ttylabs.dev/docs/components/tabs.md): Tabs: a row of labels with one active, and the panels it switches.

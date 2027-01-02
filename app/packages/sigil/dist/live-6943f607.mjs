@@ -1,0 +1,1 @@
+import{openCommandLine as e}from"./command-line-36ba131c.mjs";import{o as t}from"./typed-49c39dbe.mjs";async function n(t,n){return(await e({pause:0,schema:t.schema})).values(n,n.length,new AbortController().signal)}export{n as answerLive,t as liveText};

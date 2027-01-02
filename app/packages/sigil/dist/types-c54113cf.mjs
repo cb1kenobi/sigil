@@ -1,0 +1,1 @@
+const e=Symbol(`sigil.internal`),t=Symbol(`sigil.errorState`);let n=/* @__PURE__ */ function(e){return e[e.OK=1]=`OK`,e[e.Dirty=2]=`Dirty`,e}({});export{e as n,n as r,t};

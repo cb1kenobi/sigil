@@ -1,0 +1,90 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/modules/png -->
+
+# @ttylabs/sigil/png
+
+Decode and encode PNG files with nothing beyond node:zlib.
+
+Reads and writes PNG files, with nothing beyond `node:zlib`.
+
+```js
+import { decodePng, encodePng } from '@ttylabs/sigil/png';
+import { readFileSync, writeFileSync } from 'node:fs';
+
+const image = decodePng(readFileSync('logo.png'));
+image.width; // 32
+image.height; // 32
+image.data; // Uint8Array of width * height * 4: R, G, B, A for each pixel, row by row
+
+writeFileSync('copy.png', encodePng(image));
+```
+
+Both directions use one shape, `{ width, height, data }`, which is the `RgbaImage` type, where
+`data` is 8-bit RGBA with straight alpha. `decodePng()` takes the file's bytes and `encodePng()`
+returns a `Uint8Array`; both are synchronous. Pixel `(x, y)` starts at byte `(y * width + x) * 4`.
+Raw RGBA is also how any other format gets in: if you have a JPEG, decode it
+with something else and pass the pixels to `encodePng()`.
+
+`assertRgbaImage(image, { name, min })` is the check both use on that shape, and
+throws a `TypeError` that says what is wrong: a width or height that is not a
+whole number from `min` (0 unless given) to 2^31-1, `data` that is not a
+`Uint8Array` or a `Uint8ClampedArray`, or `data` that is not exactly
+`width * height * 4` bytes. Its second argument is `AssertRgbaImageOptions`, `{ name?, min? }`,
+and `name` opens the message, so a function taking
+pixels can check them in its own words:
+
+```js
+import { assertRgbaImage } from '@ttylabs/sigil/png';
+
+assertRgbaImage(pixels, { name: 'drawLogo()' });
+// TypeError: drawLogo() expects 64 bytes of data for 4x4 RGBA, got 60
+```
+
+`decodePng()` reads every colour type at every bit depth (1, 2, 4, 8 and 16),
+palettes and `tRNS` transparency, all five scanline filters, and Adam7
+interlacing. The output is always 8-bit RGBA. A 16-bit sample is rounded to the
+nearest 8-bit value, a low-depth greyscale sample is scaled up to the full
+range, and alpha is 255 wherever the file has none. Gamma, colour profiles and
+text are ancillary chunks, so they are skipped: the samples come back as
+stored.
+
+A file it cannot read in full throws an `Error` that says why, such as
+`Corrupt PNG: the CRC of the IDAT chunk does not match its data`, and you never
+get part of an image. The size in IHDR caps how much the image data may
+inflate to, so a small file cannot claim an image that fills the machine's
+memory. An image larger than `maxPixels` is refused before any work is done.
+The default is `MAX_PIXELS`, 2^26 pixels, an 8192 by 8192 image. That takes a
+4K or 8K screenshot and a 48-megapixel photo, and refuses a 100-megapixel one.
+Decoding holds about 8 bytes a pixel, and 12 for a 16-bit RGBA file, so an image
+at the default holds about 512 MiB, or 768 MiB. Pass a lower limit for a
+file you did not write:
+
+```js
+decodePng(bytes, { maxPixels: 4096 * 4096 });
+```
+
+That object is `DecodePngOptions`, and `maxPixels` is the one option it has.
+`image()` and `imageView()` take it too.
+
+`encodePng()` writes a palette when the image has 256 colours or fewer, using
+the smallest bit depth that fits, with a `tRNS` chunk when any of those colours
+has alpha. Otherwise it writes RGB, or RGBA when any pixel has alpha below 255.
+A terminal screenshot drawn without anti-aliasing nearly always fits a palette,
+and the file comes out much smaller. A truecolour row gets whichever filter
+gives the smallest sum of absolute values. A palette image is compressed both
+filtered and unfiltered, and the smaller result is kept. The encoder writes no
+timestamp and no ancillary chunks, so the same pixels always give the same
+bytes. That means a screenshot can be committed and diffed.
+
+## Exports
+
+7 exports from `@ttylabs/sigil/png`, types included.
+
+| Export | What it is |
+| --- | --- |
+| `AssertRgbaImageOptions` | What `assertRgbaImage()` checks beyond an image's shape: who is asking, and the smallest size allowed. |
+| `DecodePngOptions` | What `decodePng()` takes besides the bytes. |
+| `MAX_PIXELS` | The default `maxPixels`. |
+| `RgbaImage` | An image as the codec hands it over and takes it back: 8-bit RGBA, row-major, top row first, four bytes per pixel and no padding between rows -- so `data.length` is always `width * height * 4`, and pixel `(x, y)` starts at `(y * width +... |
+| `assertRgbaImage` | Throws a `TypeError` unless `image` is an RgbaImage: a width and a height that are whole numbers from `min` to 2^31-1, and `data` that is a `Uint8Array` -- or a `Uint8ClampedArray`, which is what a canvas hands back and is the same... |
+| `decodePng` | Decodes a PNG into 8-bit RGBA. |
+| `encodePng` | Encodes 8-bit RGBA as a PNG. |

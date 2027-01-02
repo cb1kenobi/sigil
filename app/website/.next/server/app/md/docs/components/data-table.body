@@ -1,0 +1,114 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/data-table -->
+
+# DataTable
+
+A data table: a list view with a sortable heading, columns fitted to the width, and live rows that keep the selection.
+
+- Family: Full-screen
+- Exports: `DataTable`, `dataTableControl`, `describeDataTable`, from `@ttylabs/sigil/components/data-table`
+- Copy it into your app with `sigil add data-table`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/data-table.ts
+
+## Example
+
+```js title="data-table.mjs"
+import { runApp } from '@ttylabs/sigil/app';
+import { DataTable } from '@ttylabs/sigil/components/data-table';
+
+const app = runApp(() =>
+  DataTable({
+    rows: [
+      { pid: 1, user: 'root', cpu: 0.1, mem: 0.2, command: 'launchd' },
+      { pid: 412, user: 'chris', cpu: 12.5, mem: 3.1, command: 'node server.js' },
+      { pid: 907, user: 'postgres', cpu: 4.2, mem: 8.6, command: 'postgres: writer' },
+      { pid: 1180, user: '_windowserver', cpu: 31.2, mem: 2.4, command: 'WindowServer' },
+      { pid: 2216, user: 'chris', cpu: 0.3, mem: 0.1, command: 'zsh' },
+    ],
+    key: (p) => p.pid,
+    columns: [
+      { key: 'pid', header: 'PID', align: 'right' },
+      { key: 'user', header: 'USER', priority: -1 },
+      { key: 'cpu', header: 'CPU%', align: 'right', descendingFirst: true },
+      { key: 'mem', header: 'MEM%', align: 'right', descendingFirst: true },
+      { key: 'command', header: 'COMMAND', grow: 1, minWidth: 8 },
+    ],
+    sort: { column: 'cpu', descending: true },
+  })
+);
+
+process.exitCode = await app.exited;
+```
+
+### Rendered
+
+The example as it draws in a terminal 80 columns wide.
+
+```console
+    PID  USER             CPU%  MEM% ▼  COMMAND
+    907  postgres          4.2     8.6  postgres: writer                       █
+❯   412  chris            12.5     3.1  node server.js                         █
+   1180  _windowserver    31.2     2.4  WindowServer                           █
+      1  root              0.1     0.2  launchd                                █
+   2216  chris             0.3     0.1  zsh                                    █
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+    PID    CPU%  MEM% ▼  COMMAND
+    907     4.2     8.6  postgres: wri…█
+❯   412    12.5     3.1  node server.js█
+   1180    31.2     2.4  WindowServer  █
+      1     0.1     0.2  launchd       █
+   2216     0.3     0.1  zsh           █
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function DataTable<T, K = T>(props: DataTableProps<T, K>): Element
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `columns` | `DataTableColumns<T>` | required | The columns, in the order they are drawn. A string is a column whose heading and `key` are that string. A `State` or a `Computed` of them is followed, which is how an app hides a column, adds one or changes a width: replace the array. |
+| `rows` | `readonly T[] \| ListItems<T>` | required | The rows. An array is fixed; a `State` or a `Computed` is followed, keeping the cursor and the selection on their keys and writing a replaced row's text into the cells on screen (a row with a `TableCellView` is built again). Replace the array to change it, and replace a row to change that row. |
+| `ascii` | `boolean` | none | Draw the pointer, the marks and the sort arrow with ASCII only. |
+| `current` | `Written<K> \| State<K \| undefined>` | none | The current row, as its key, or the state that holds it, never a `Computed`: `ListView`'s `current`. |
+| `disabled` | `(row: T) => boolean` | none | Whether a row is disabled: drawn muted and passed over, as in a list. |
+| `empty` | `string \| (() => Element)` | "Nothing to show" | What to show under the heading when there are no rows. Defaults to "Nothing to show". |
+| `follow` | `boolean \| "first" \| State<boolean> \| State<boolean \| "first">` | `false`: the cursor stays where it is on screen and takes whichever row is there now | Whether the cursor follows its row when the rows re-sort or update. Defaults to `false`: the cursor stays where it is on screen and takes whichever row is there now, which is htop's default -- a table sorted by a live column re-sorts every tick, and a highlight that moved with its row would jump each second. `true` keeps it on the row's key wherever that row goes, `ListView`'s default, and `'first'` puts it on the first row, for rows ranked as the user types. A `State` can be toggled while the table is up, as htop's `F` does. |
+| `gap` | `number` | 2 | The columns between one column and the next. Defaults to 2, as for `table()`. |
+| `head` | `boolean` | `true` when any column has one | Whether to draw the heading. Defaults to `true` when any column has one. |
+| `key` | `(row: T) => K` | the row itself | What identifies a row, which the cursor and the selection hold. Defaults to the row itself, which is right for rows that are never replaced; rows fetched again every second -- a process list -- want their own id here, or the cursor loses its row on every update, and the table measures every one of them again. |
+| `multiple` | `boolean` | none | Whether more than one row can be selected, as in a list. |
+| `onActivate` | `(key: K, row: T) => void` | none | Called with the current row's key and the row on Enter or a double-click. |
+| `onSortChange` | `(sort: DataTableSort \| undefined) => void` | none | Called with the new sort after a click on a heading, a digit or the control's `sortBy()` moved it -- including the click that clears it, which passes `undefined`. It runs as the sort is written, before the next frame. Not called for the sort the table started with, nor for a write the app made to a `State` it passed as `sort`. |
+| `paginator` | `Paginator` | none | Shows the rows a page at a time, through what `createPaginator()` returned. Every row is sorted and then the paginator's page of them is shown, so page two carries on from page one; the app turns the page with the paginator's `next()` and `previous()`, and `paginatorView(paginator.state)` draws where it is. The table writes the paginator's `total`, as the rows come and go, and an app does not. The selection is by key and outlives a page turn, so a row ticked on one page is still ticked on the next; Ctrl-A ticks the rows on the page shown, and unticks them where they all are, leaving the other pages' ticks alone. Column widths are measured over every row the table meets, so a page turn moves no column; a row it already holds that is replaced by a wider one is measured once it is drawn, which is at most a flush late. |
+| `props` | `ElementPropsWithout<"onKey" \| "onResize">` | none | The host box's own props: a height, a border, a class. |
+| `rowClass` | `(row: T) => string \| readonly string[] \| undefined` | none | Classes for a row's box, beside `is-current` and `is-selected`: `ListView`'s `rowClass`. A role class colours the row across every column -- k9s's red for a crashing pod is `(pod) => pod.status === 'CrashLoopBackOff' ? 'sigil-error' : undefined` -- and an app's own class is reached as `.sigil-list-row.crashing`. Read when the row is built or updated: again when its row object is replaced, which is how a live table changes a row, and not when a signal it read changes. |
+| `scrollbar` | `boolean` | `true` | Whether to draw a scrollbar. Defaults to `true`. |
+| `selected` | `Iterable<K> \| State<ReadonlySet<K>>` | none | The selected rows, as keys, or the state that holds them: `ListView`'s `selected`. |
+| `sort` | `DataTableSort \| State<DataTableSort \| undefined>` | none | What the rows are sorted by, or the state that holds it: a value is where it starts, a `State` is the state itself, which a click on a heading and a digit write and an app may write. A `Computed` is refused, since a click could not write it. Left out, the rows are in the order they came. |
+| `tail` | `boolean \| State<boolean>` | none | Follow the last row as rows are added, as `tail -f` does: `ListView`'s `tail`, passed to the list the rows are drawn in. The last row is the last in the sorted order, so a table of events sorted by time follows the newest. With a `paginator`, it is the last row of the page shown. |
+| `vim` | `boolean` | none | `j`, `k`, `g` and `G`, as in a list. |
+
+## Keys
+
+| Keys | What they do |
+| --- | --- |
+| ↑, ↓, Home, End, PgUp, PgDn | Move, or scroll |
+| Tab, Shift Tab | Move the focus, or act on what has it |
+| Ctrl C | Quit the app |
+
+DataTable draws no hint line, so these were found by pressing each key on the running example and seeing what it did.
+
+## Related
+
+- [ScrollBox](https://sigil.ttylabs.dev/docs/components/scroll-box.md): A scrolling viewport with a scrollbar, keyboard, wheel and a draggable thumb.
+- [Collapsible](https://sigil.ttylabs.dev/docs/components/collapsible.md): A collapsible section: a focusable title that opens and closes its body, alone or as an accordion.
+- [Panel](https://sigil.ttylabs.dev/docs/components/panel.md): A panel: a bordered region with a title, an annotation, a footer and a footer annotation set into its border, fitted to its width.

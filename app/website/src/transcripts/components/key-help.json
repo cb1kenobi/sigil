@@ -1,0 +1,39 @@
+{
+  "api": {
+    "interface": "KeyHelpOptions",
+    "options": [
+      {
+        "description": "Whether to list every binding under its group, one to a line.",
+        "name": "expanded",
+        "optional": true,
+        "type": "boolean | State<boolean>"
+      },
+      {
+        "description": "The terminal whose width the short form is fitted to before the layout has said how wide its box is. A frame tells the footer after its layout and before it paints, so this is a guess no frame draws.",
+        "name": "terminal",
+        "optional": true,
+        "type": "{ readonly width: number; }"
+      },
+      {
+        "description": "How many columns the short form may use, where the app would rather say than let the layout decide.",
+        "name": "width",
+        "optional": true,
+        "type": "number | (() => number)"
+      }
+    ],
+    "shared": [],
+    "signature": "function keyHelp(router: KeyHelpSource, opts?: KeyHelpOptions): Element"
+  },
+  "registryDescription": "A key-help footer generated from the key bindings that are live",
+  "source": "packages/sigil/src/components/key-help.ts",
+  "views": {
+    "narrow": {
+      "columns": 40,
+      "output": "3 services running\n\u001b[36mr\u001b[0m \u001b[2mrefresh\u001b[0m \u001b[2m·\u001b[0m \u001b[36md\u001b[0m \u001b[2mdeploy\u001b[0m \u001b[2m·\u001b[0m \u001b[36m?\u001b[0m \u001b[2mhelp\u001b[0m \u001b[2m·\u001b[0m \u001b[36mq\u001b[0m \u001b[2mquit\u001b[0m"
+    },
+    "rendered": {
+      "columns": 80,
+      "output": "3 services running\n\u001b[36mr\u001b[0m \u001b[2mrefresh\u001b[0m \u001b[2m·\u001b[0m \u001b[36md\u001b[0m \u001b[2mdeploy\u001b[0m \u001b[2m·\u001b[0m \u001b[36m?\u001b[0m \u001b[2mhelp\u001b[0m \u001b[2m·\u001b[0m \u001b[36mq\u001b[0m \u001b[2mquit\u001b[0m"
+    }
+  }
+}

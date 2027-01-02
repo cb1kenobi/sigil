@@ -1,0 +1,3 @@
+module.exports=[62443,a=>{"use strict";let b="/recordings";a.s(["O",0,b,"R",0,"Recordings of the examples, complete apps built with sigil, and below them the demos: one idea per file, each with its source and what it prints.","g",0,function(a){return`${b}/${a}.cast`},"k",0,"/examples"])},91227,a=>{a.v(b=>Promise.all(["server/chunks/[externals]_next_dist_compiled_@vercel_og_index_node_01np1ap3ph7h4.js"].map(b=>a.l(b))).then(()=>b(21425)))}];
+
+//# sourceMappingURL=%5Broot-of-the-server%5D__07iv12f3pt89u._.js.map

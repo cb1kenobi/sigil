@@ -1,0 +1,336 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/modules/terminal -->
+
+# @ttylabs/sigil/terminal
+
+The terminal's global state: its streams and size, the cursor, raw mode and a live region.
+
+Owns the terminal's global state: the streams, its size, the cursor, raw mode,
+and putting all of it back however the process ends.
+
+```js
+import { terminal, createTerminal } from '@ttylabs/sigil/terminal';
+
+terminal.write('hello\n'); // never throws, even into a closed pipe
+terminal.isTTY; // whether repainting means anything
+terminal.width; // live, uncapped
+terminal.height;
+
+const off = terminal.onResize(({ width, height }) => redraw(width, height));
+
+terminal.hideCursor(); // shown again on exit, SIGINT, SIGTERM, or SIGHUP
+terminal.setRawMode(true); // left again the same way
+terminal.restore(); // or put it all back now
+```
+
+`write()` and `writeErr()` swallow the far end going away — `mycli --help |
+head -1` closes the pipe the instant `head` has its line, and an `EPIPE` with
+no listener is an uncaught exception. After that `terminal.closed` is `true`
+and writes are no-ops.
+
+A program that goes through `main()` already has a listener on `process.stdout`
+and `process.stderr`, and one that writes to them without it attaches
+[`guardOutput()`](https://sigil.ttylabs.dev/docs/modules/output.md). `isStreamGone()`, the question both ask, is
+`@ttylabs/sigil/output`'s and not this subpath's -- see there. The terminal's own
+listener swallows every error, since its output is best-effort, and leaves the exit code
+alone.
+
+`width` is deliberately **uncapped**, unlike `terminalWidth()`, which stops at
+`MAX_WIDTH`: that cap is a readability limit on generated prose, while this is
+the real screen, and cursor math needs the real number.
+
+Only one thing may repaint the bottom of the screen — a spinner still ticking
+underneath a prompt draws over it — so the live region is a lock:
+
+```js
+const claim = terminal.claimLive(() => clearWhatIDrew());
+
+claim.active; // false once something else claims it
+claim.release();
+```
+
+A holder that draws in place passes two more arguments: how to put a line above what it
+drew, and a `LiveSuspend` for a stop with Ctrl-Z, whose `suspend()` erases it and draws
+nothing more and whose `resume()` draws it again. `createLiveRegion()` and the canvases
+behind every built-in component do this.
+
+Nothing is installed on the process until there is something to put back, so
+importing this does not give every CLI a signal handler.
+
+A signal is handed to JavaScript on a turn of the event loop, so one that arrives
+during synchronous work is answered when the work ends. Where nothing else listens,
+the terminal stays listening for two turns after the last thing is put back, so
+that a Ctrl-C pressed before a spinner's `stop()` still ends the program.
+`process.exit()` leaves no turn, and a program that has a `beforeExit` listener
+and runs out of work right after `stop()` takes none either.
+
+`editor()`, `spawnInEmulator()` and a mounted extension stop listening the same way
+when their program ends. A listener of your own that is there only while something is
+held has the same need, and two functions answer it:
+
+```js
+import { raiseSignal, removeSignalListener } from '@ttylabs/sigil/terminal';
+
+const onTerm = () => {
+  release();
+  raiseSignal('SIGTERM'); // dies of it, unless somebody else is listening
+};
+function release() {
+  removeSignalListener('SIGTERM', onTerm); // instead of process.off()
+}
+process.on('SIGTERM', onTerm);
+```
+
+`removeSignalListener(signal, listener, proc?)` takes the listener off and, where it
+was the only one, leaves another for two turns that raises the signal again, so one
+that had already arrived is not dropped; a listener that is not on the signal is left
+alone. `raiseSignal(signal, proc?)` is for the
+listener that was just handed the signal, once it has come off. It also takes off a
+replacement still there, so a listener that ignores a signal calls it too, right after
+`process.on()`: nothing is raised while that listener is on, and a signal that arrives
+late is not raised once it has gone. `proc` is `process` unless given.
+
+**Ctrl-Z.** While a terminal holds something, a stop with `SIGTSTP` puts it all back
+first: the cursor, raw mode, the mouse, bracketed paste, the keyboard mode and the
+alternate screen. What was drawn in place is erased. `fg` takes them all again and
+draws below whatever the shell wrote, at the window's size then. That covers a
+spinner, a progress bar and anything else drawn outside raw mode, where Ctrl-Z
+sends the signal. A prompt or a full-screen app reads in raw mode, where Ctrl-Z is an
+ordinary key, and is stopped only by a signal from elsewhere, such as `kill -TSTP`.
+
+A spinner carries on from where it was. Its clock and an animation's are the wall's,
+so a time shown counts the stop. A listener of your own on `SIGTSTP` takes the whole
+of it over: sigil then gives nothing back and does not stop the process. A stop with
+`SIGSTOP` cannot be caught, and `bg` lets a program that is still drawing draw over
+the shell. Windows has no `SIGTSTP`.
+
+The other modes the terminal switches on are the same shape as `hideCursor()` and
+`setRawMode()`: `enterAltScreen()`, `enableBracketedPaste()`, `enableMouse({ motion? })`
+and `enableKeyboardProtocol()` each write their sequence, register its partner
+(`leaveAltScreen()`, `disableBracketedPaste()`, `disableMouse()`,
+`disableKeyboardProtocol()`) for `restore()` to run, and return whether **this call**
+did the work. `false` means something had already, or there is no terminal, and the
+caller owes no matching call -- so a prompt inside a full-screen app does not undo
+what the app turned on. `restore()` writes the partners in the reverse order and is
+idempotent. `writeStatus(line)` writes a line to stderr that stays above whatever
+holds the live region, and is `writeErr()` when nothing does. To a TTY, it and
+`createLiveRegion()` end each line with `\r\n`; a pipe or a file gets the `\n`.
+
+`Terminal` is the type of `terminal` and of what `createTerminal(options)` returns,
+and `TerminalOptions` is what that takes -- `stdout`, `stderr`, `stdin`, `env`,
+`proc`, `isTTY` and a `colorLevel` -- so a test hands it fakes. `OutputStream`, `InputStream` and `ProcessLike` are the
+narrow shapes of those.
+
+## The live region
+
+`createLiveRegion()` repaints the last few rows in place while everything above
+them keeps scrolling — what a spinner, a progress bar, or a prompt draws on.
+
+```js
+import { createLiveRegion } from '@ttylabs/sigil/terminal';
+
+const region = createLiveRegion();
+
+for (const frame of ['|', '/', '-', '\\']) {
+  region.render(`${frame} Building`, 'Building');
+}
+
+region.write('compiled foo.js'); // stays, and lands above the spinner
+region.done('✔ Built in 1.2s'); // last frame stays, region released
+```
+
+`render()` takes a second argument for what the frame _means_, used when the
+output is not a terminal. Piped into a file or a CI log there is no cursor to
+move, so frames are not repainted — one line is written per change instead of
+one per tick:
+
+```
+Building
+compiled foo.js
+Linking
+✔ Built in 1.2s
+```
+
+That is the whole of the non-TTY handling: a component animates into `render()`
+and does not have to know where it is running. `region.isLive` says which case
+it is, for anything that wants to skip the work.
+
+|                         |                                                               |
+| ----------------------- | ------------------------------------------------------------- |
+| `render(frame, plain?)` | draw, replacing the last frame                                |
+| `write(text)`           | output that stays, above the region                           |
+| `clear()`               | erase the region, keep the claim                              |
+| `done(final?)`          | leave a last frame, release                                   |
+| `stop()`                | erase and release                                             |
+| `active`, `isLive`      | whether it still holds the region, and whether it can repaint |
+
+A frame's height is measured in **displayed rows** — `stringWidth()` against
+the live width, not a count of newlines — so a wrapped line or a CJK label
+still walks the cursor up by the right amount. On a resize the previous
+frame's height is no longer knowable, so the next repaint cleans from the
+cursor down rather than walking up a number it cannot trust.
+
+Every frame drawn to a terminal is marked with **synchronized output** (`BEGIN_SYNC` and
+`END_SYNC`), by the live region and by the canvases behind the components and
+`runApp()`, so a terminal that supports the mode never shows half of one. The others ignore
+the markers. A line written above the region is part of the frame that draws the region
+again. Nothing is marked where the output is not a terminal, and a frame that changed
+nothing writes nothing. A frame that a failed write cut short is ended by `restore()`, so
+by an exit, a signal and Ctrl-Z. In iTerm2 and Cursor's terminal a frame that is never ended
+is shown after about a second.
+
+Creating a second region evicts the first, through the same claim the terminal
+hands out. `LiveRegion` and `LiveRegionOptions` are the types, and `LiveClaim` is what
+`terminal.claimLive()` hands back.
+
+The clipboard is OSC 52 — a write rather than a mode, so there is nothing for
+`restore()` to put back:
+
+```js
+import { terminal, copyToClipboard, CLIPBOARD_LIMIT } from '@ttylabs/sigil/terminal';
+
+const copy = copyToClipboard(terminal, 'text to copy');
+
+copy.written; // the bytes reached the stream -- NOT that the clipboard changed
+copy.bytes; // how many
+copy.refused; // 'empty' or 'too-large', else undefined
+copy.truncated; // only ever true with { truncate: true }
+```
+
+It works over ssh, which is the whole reason to prefer it to shelling out to
+`pbcopy` or `xclip`: the terminal holding the clipboard is the one in front of
+the user, not the one the process is running on.
+
+**There is no success to report, and `written` is named for what it can say.** A
+terminal does not answer an OSC 52 — no reply, no second query that says whether
+the first landed. Several refuse it by default; iTerm2's "Applications in
+terminal may access clipboard" is **off** out of the box, and tmux needs `set -g
+set-clipboard on` and may put the text in a tmux buffer rather than the system
+one. So `written` means the bytes went out, and an app that reports "copied!" is
+guessing. Tell the user what was sent and let them paste to find out.
+
+Over `CLIPBOARD_LIMIT` it refuses rather than truncating, because half a block
+copied silently is worse than a refusal — `{ truncate: true }` opts in and cuts
+on grapheme boundaries. An empty string is refused for a sharper reason: an empty
+OSC 52 payload _clears_ the clipboard on most terminals, and "copy nothing" is
+not a request to throw away what the user copied an hour ago.
+
+The types are `ClipboardOptions`, `ClipboardCopy` (what `copyToClipboard()` answers),
+`ClipboardSequence`, `ClipboardTarget` and `ClipboardRefusal` (`'empty'` or `'too-large'`).
+
+`clipboardSequence(text, options?)` is the same thing without the write: it
+returns `{ sequence, bytes, refused, truncated }`, the OSC 52 sequence as a
+string, for a program that writes to a stream of its own. It takes `limit` (the
+most UTF-8 bytes, `CLIPBOARD_LIMIT` by default and no limit at `0` or below),
+`target` (`'clipboard'` or `'primary'`) and `truncate`, and `copyToClipboard()` is
+this plus a write that cannot throw. The payload is base64, which is what keeps a
+control character in the text from ending the sequence early, and it is
+terminated with `ESC \` rather than BEL so that a terminal that does not know it
+does not beep.
+
+## Escape sequences
+
+The sequences a terminal wrapper writes are exported as constants and small
+functions, for a program that writes its own frames. They are CSI sequences (and
+`CURSOR_HOME`, a carriage return), the
+ones that move the cursor and change what is on the screen, where
+[`sigil/ansi`](https://sigil.ttylabs.dev/docs/modules/ansi.md) holds the SGR ones that change how text looks. Every
+one that **turns something on** has a partner that turns it off, and whatever
+wrote the first owes the terminal the second -- the rule the `Terminal`'s own
+restore list follows, and one a program that writes these directly has to keep
+itself. A program that dies with the mouse being reported, or with the cursor
+hidden, leaves somebody's shell that way.
+
+```js
+import {
+  ENTER_ALT_SCREEN,
+  HIDE_CURSOR,
+  CURSOR_TOP_LEFT,
+  LEAVE_ALT_SCREEN,
+  SHOW_CURSOR,
+} from '@ttylabs/sigil/terminal';
+
+process.stdout.write(ENTER_ALT_SCREEN + HIDE_CURSOR + CURSOR_TOP_LEFT);
+// ... draw ...
+process.stdout.write(SHOW_CURSOR + LEAVE_ALT_SCREEN);
+```
+
+| Name                                             | What it does                                                                                                                                                               |
+| ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `HIDE_CURSOR`, `SHOW_CURSOR`                     | hide the cursor, which a repaint with it visible flickers across the line, and show it again                                                                               |
+| `CURSOR_HOME`                                    | a carriage return: column one of the line the cursor is on                                                                                                                 |
+| `CURSOR_TOP_LEFT`                                | the top-left of the **screen**, which `CURSOR_HOME` is not; what a full-screen backend positions from                                                                      |
+| `cursorUp(n)`, `cursorDown(n)`, `cursorRight(n)` | move the cursor by `n` rows or columns, and write **nothing** for `n` of zero or less, because a terminal reads `ESC [ 0 A` as up one                                      |
+| `ERASE_LINE_END`, `ERASE_LINE`                   | erase from the cursor to the end of the line, and the whole line, leaving the cursor where it is                                                                           |
+| `ERASE_DOWN`                                     | erase from the cursor to the end of the screen; what a repaint of the live region clears with, in one sequence and whatever the last frame wrapped to                      |
+| `ENTER_ALT_SCREEN`, `LEAVE_ALT_SCREEN`           | switch to the alternate screen buffer, which has no scrollback, and back: the user's scrollback is left as it was found (`1049`: save the cursor, switch and clear in one) |
+| `BEGIN_SYNC`, `END_SYNC`                         | begin and end a frame (synchronized output, mode `2026`): a terminal that knows the mode shows what is between them all at once, and one that does not ignores both        |
+| `ENABLE_PASTE`, `DISABLE_PASTE`                  | ask the terminal to wrap a paste in markers, so a newline in it is content and not Enter                                                                                   |
+| `PASTE_START`, `PASTE_END`                       | the markers themselves, `ESC [ 200 ~` and `ESC [ 201 ~`                                                                                                                    |
+| `ENABLE_MOUSE_SGR`, `DISABLE_MOUSE_SGR`          | report the mouse in the SGR encoding (`1006`), whose coordinates do not run out at column 223; enable it **before** a tracking mode and disable it **after** one           |
+| `ENABLE_MOUSE_BUTTONS`, `DISABLE_MOUSE_BUTTONS`  | button-event tracking (`1002`): presses, releases and motion while a button is held                                                                                        |
+| `ENABLE_MOUSE_MOTION`, `DISABLE_MOUSE_MOTION`    | any-event tracking (`1003`): every cell the pointer crosses, which is what `:hover` needs and costs a report per cell                                                      |
+| `PUSH_KEYBOARD_FLAGS`, `POP_KEYBOARD_FLAGS`      | push the Kitty keyboard protocol's "disambiguate escape codes" flag onto the terminal's stack of modes, and pop it; a push and its pop have to be made on the same screen  |
+
+`frameHeight(frame, columns)` is how many rows a frame occupies once the terminal
+has wrapped it, which is what a repaint walks the cursor up by: counted with
+`stringWidth()` against `columns`, an empty line still taking a row. Counting
+newlines is not it, and counting too few writes the next frame under the last
+while counting too many walks up into the log above. `DEFAULT_HEIGHT` (24) is
+what `terminal.height` answers when there is no terminal to ask.
+
+## Exports
+
+50 exports from `@ttylabs/sigil/terminal`, types included.
+
+| Export | What it is |
+| --- | --- |
+| `BEGIN_SYNC` | Begins a frame of synchronized output (DECSET 2026): a terminal that knows the mode keeps showing what it had until `END_SYNC`, so that nobody sees half a frame. |
+| `CLIPBOARD_LIMIT` | How many UTF-8 bytes of text a terminal is assumed to accept. |
+| `CURSOR_HOME` | Moves the cursor to column one of the line it is on. |
+| `CURSOR_TOP_LEFT` | Moves the cursor to the top-left of the screen. |
+| `ClipboardCopy` | What copying to the clipboard did: the sequence it built, and whether its bytes reached the output stream. |
+| `ClipboardOptions` | What a clipboard write takes: the most bytes to send, which selection to write, and whether to truncate a text that is over. |
+| `ClipboardRefusal` | Why nothing was written. |
+| `ClipboardSequence` | An OSC 52 sequence for the clipboard, with how many bytes it holds and why it is empty if it is. |
+| `ClipboardTarget` | Which selection to write. |
+| `DEFAULT_HEIGHT` | What a terminal is assumed to be tall when there is no terminal to ask. |
+| `DISABLE_MOUSE_BUTTONS` | Stops button-event tracking. |
+| `DISABLE_MOUSE_MOTION` | Stops any-event tracking. |
+| `DISABLE_MOUSE_SGR` | Stops the SGR encoding. |
+| `DISABLE_PASTE` | Stops the markers. |
+| `ENABLE_MOUSE_BUTTONS` | Button-event tracking: presses, releases, and motion while a button is held. |
+| `ENABLE_MOUSE_MOTION` | Any-event tracking: every cell the pointer crosses, held or not. |
+| `ENABLE_MOUSE_SGR` | Asks the terminal to report the mouse in the SGR encoding. |
+| `ENABLE_PASTE` | Asks the terminal to wrap a paste in markers. |
+| `END_SYNC` | Ends the frame, which the terminal then shows. |
+| `ENTER_ALT_SCREEN` | Switches to the alternate screen buffer, which has no scrollback of its own. |
+| `ERASE_DOWN` | Erases from the cursor to the end of the screen. |
+| `ERASE_LINE` | Erases the whole line the cursor is on, leaving the cursor put. |
+| `ERASE_LINE_END` | Erases from the cursor to the end of the line, leaving the cursor put. |
+| `HIDE_CURSOR` | Hides the cursor. |
+| `InputStream` | Only what a terminal actually asks of an input stream. |
+| `LEAVE_ALT_SCREEN` | Returns to the main screen. |
+| `LiveClaim` | A hold on the one region of the screen that may be repainted in place. |
+| `LiveRegion` | A region of the screen that is repainted in place, such as a spinner or a progress bar. |
+| `LiveRegionOptions` | What `createLiveRegion()` takes: the terminal to draw through. |
+| `LiveSuspend` | What the holder of the live region does about a stop with `SIGTSTP`, which it has to take part in because only it knows what it drew. |
+| `OutputStream` | Only what a terminal actually asks of an output stream. |
+| `PASTE_END` | What a bracketed paste ends with. |
+| `PASTE_START` | What a bracketed paste starts with. |
+| `POP_KEYBOARD_FLAGS` | Pops the mode `PUSH_KEYBOARD_FLAGS` pushed. |
+| `PUSH_KEYBOARD_FLAGS` | Asks the terminal to report keys the legacy encoding cannot spell, in the Kitty keyboard protocol's own words: push the "disambiguate escape codes" flag, `1`, onto the terminal's stack of keyboard modes. |
+| `ProcessLike` | Only what a terminal actually asks of the process. |
+| `SHOW_CURSOR` | Shows the cursor. |
+| `Terminal` | The terminal a program writes to: its size, its streams, the cursor, and the modes it has switched on, which it puts back on exit. |
+| `TerminalOptions` | What `createTerminal()` takes: the streams, the environment, and the process to attach handlers to, each the real one by default. |
+| `clipboardSequence` | The OSC 52 sequence that puts `text` on the clipboard. |
+| `copyToClipboard` | Writes `text` to the terminal's clipboard, and says what it did. |
+| `createLiveRegion` | Claims the bottom of the screen and repaints it in place. |
+| `createTerminal` | Builds a terminal over a set of streams. |
+| `cursorDown` | Moves the cursor down. |
+| `cursorRight` | Moves the cursor right. |
+| `cursorUp` | Moves the cursor up. |
+| `frameHeight` | How many rows a frame occupies once the terminal has wrapped it. |
+| `raiseSignal` | Raises a signal again from the listener that was just handed it, once that listener has tidied up and come off. |
+| `removeSignalListener` | Takes a signal listener off a process without losing a signal that has already arrived. |
+| `terminal` | The terminal bound to this process's streams. |

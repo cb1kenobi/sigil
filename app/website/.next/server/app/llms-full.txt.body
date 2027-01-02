@@ -1,0 +1,15 @@
+# sigil: the docs as full text, by area
+
+> The Markdown of every sigil docs page, in 6 files by area, sigil v0.0.3. All of it would be too large to take in one fetch, so read the one that matches the task. The index of every page is https://sigil.ttylabs.dev/llms.txt.
+
+- Each file is a corpus: its pages in the order the site lists them, each starting with the version it describes. A file is under 320,000 bytes, and a size below is an estimate.
+- Working in a sigil app? Paste the agent instructions into the project's AGENTS.md or CLAUDE.md first: [Use sigil with an agent](https://sigil.ttylabs.dev/docs/getting-started.md#agents).
+
+## Corpora
+
+- [Command-line apps](https://sigil.ttylabs.dev/llms-full/cli.txt): Writing a command-line app: getting started, the parser (commands, options, arguments, hooks, routing), errors and exit codes, writing for agents, About, and the modules a parsed command line is made of (help, output, errors, i18n, coercion, suggestions). About 76k tokens, 15 pages.
+- [Prompts and output components](https://sigil.ttylabs.dev/llms-full/components.txt): Asking questions and reporting progress in a command: the prompts, spinner, progress bar, table and the other output components, each with its options and its captured output. The index here also lists the full-screen components, which are in the full-screen file. About 60k tokens, 56 pages.
+- [Full-screen apps](https://sigil.ttylabs.dev/llms-full/full-screen.txt): Building an app that owns the whole terminal: the full-screen guide, the full-screen components, and the runner, renderer, terminal, input, form and vt (terminal emulator) modules under them. About 77k tokens, 39 pages.
+- [Drawing and styling](https://sigil.ttylabs.dev/llms-full/drawing.txt): The layers a full-screen app is painted with: elements, templates, styles, themes, layout, the canvas, signals, images (png), and terminal text (ANSI, wrapping, width). About 41k tokens, 11 pages.
+- [Toolchain, testing and extensions](https://sigil.ttylabs.dev/llms-full/toolchain.txt): Testing, shipping and extending an app: the testing guide, telemetry, mounting and installing extensions, native addons under `sigil build` and `sigil package`, the `sigil` command reference, and the API modules for testing, extensions and `sigil reference`. About 64k tokens, 20 pages.
+- [Settings, files and updates](https://sigil.ttylabs.dev/llms-full/system.txt): What an app does on the machine it runs on: keeping settings in a config file, telling users about a new version, and the config, paths, which, trash and updates modules. About 22k tokens, 7 pages.

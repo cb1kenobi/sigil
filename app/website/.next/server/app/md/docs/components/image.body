@@ -1,0 +1,110 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/image -->
+
+# image()
+
+An image: a picture resampled to the box layout gave it and drawn in half blocks, alpha mixed over what is under it.
+
+- Family: Output
+- Exports: `image`, `imageView`, from `@ttylabs/sigil/components/image`
+- Copy it into your app with `sigil add image`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/image.ts
+
+## Example
+
+```js title="image.mjs"
+import { image } from '@ttylabs/sigil/components/image';
+import { readFileSync } from 'node:fs';
+
+console.log(image(readFileSync('macaw.png'), { width: 40 }));
+```
+
+### Rendered
+
+The example as it draws in a terminal 80 columns wide.
+
+```console
+███████████████████████▀██████▀▀███████▀
+███████████▀▀▀▀▀▀▀███▀▀▀██▀▀█▀███████▀█▀
+███████▀▀▀███▀███▀▀▀▀███▀▀▀▀▀▀██████████
+▀██████▀▀▀█▀▀▀▀█▀██▀▀██▀▀██▀▀▀▀███▀▀▀▀██
+██████▀▀▀██████████████▀▀███▀██▀█▀▀█▀███
+████████████████████████▀▀███████▀▀▀▀██▀
+████████▀▀▀▀▀▀██████▀▀▀████▀███▀█▀▀█▀███
+███████▀▀▀█▀▀▀▀▀▀▀██████▀▀██▀▀█▀█▀██▀███
+▀▀▀██▀▀▀█▀█▀▀▀▀▀██████████▀▀█▀██▀▀███▀▀▀
+██▀█▀▀█▀█▀▀▀█████▀▀███▀▀█▀▀▀▀▀██████▀██▀
+▀▀▀▀▀▀█▀▀█████████████████▀▀█████████▀▀█
+██▀▀▀█▀█▀███████▀████████▀▀▀███████▀████
+▀▀▀██▀█▀████████▀██████████████▀█▀██████
+▀██▀█▀█▀█▀█▀█████████▀▀██████▀▀▀████████
+▀▀███████▀████▀█████████████████████████
+█▀█▀▀█████▀▀██████▀▀██████████████▀▀▀▀█▀
+█▀██▀█████████▀███▀█▀▀█████████▀███▀▀███
+█▀▀██▀▀█████▀▀█████▀▀████████████▀██▀██▀
+█▀██▀▀███████▀███▀████▀▀▀███▀▀▀▀██▀███▀█
+███████████▀▀▀█▀▀████████████████████▀██
+▀█████████▀▀▀▀▀███████▀██▀▀▀██▀██▀██████
+▀▀▀▀███▀▀▀▀████▀█▀██▀████████▀▀▀█████▀██
+█▀█▀█▀▀▀███▀█▀██████████▀▀██▀█████▀▀▀█▀█
+█▀▀▀▀▀██▀██▀███████████████▀████████████
+▀▀▀▀███████▀██████████████▀▀▀▀██████████
+▀▀█████████▀███▀███████████▀▀██▀████████
+██▀█████████████▀████████████████▀████▀█
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+███████████████████████▀██████▀▀███████▀
+███████████▀▀▀▀▀▀▀███▀▀▀██▀▀█▀███████▀█▀
+███████▀▀▀███▀███▀▀▀▀███▀▀▀▀▀▀██████████
+▀██████▀▀▀█▀▀▀▀█▀██▀▀██▀▀██▀▀▀▀███▀▀▀▀██
+██████▀▀▀██████████████▀▀███▀██▀█▀▀█▀███
+████████████████████████▀▀███████▀▀▀▀██▀
+████████▀▀▀▀▀▀██████▀▀▀████▀███▀█▀▀█▀███
+███████▀▀▀█▀▀▀▀▀▀▀██████▀▀██▀▀█▀█▀██▀███
+▀▀▀██▀▀▀█▀█▀▀▀▀▀██████████▀▀█▀██▀▀███▀▀▀
+██▀█▀▀█▀█▀▀▀█████▀▀███▀▀█▀▀▀▀▀██████▀██▀
+▀▀▀▀▀▀█▀▀█████████████████▀▀█████████▀▀█
+██▀▀▀█▀█▀███████▀████████▀▀▀███████▀████
+▀▀▀██▀█▀████████▀██████████████▀█▀██████
+▀██▀█▀█▀█▀█▀█████████▀▀██████▀▀▀████████
+▀▀███████▀████▀█████████████████████████
+█▀█▀▀█████▀▀██████▀▀██████████████▀▀▀▀█▀
+█▀██▀█████████▀███▀█▀▀█████████▀███▀▀███
+█▀▀██▀▀█████▀▀█████▀▀████████████▀██▀██▀
+█▀██▀▀███████▀███▀████▀▀▀███▀▀▀▀██▀███▀█
+███████████▀▀▀█▀▀████████████████████▀██
+▀█████████▀▀▀▀▀███████▀██▀▀▀██▀██▀██████
+▀▀▀▀███▀▀▀▀████▀█▀██▀████████▀▀▀█████▀██
+█▀█▀█▀▀▀███▀█▀██████████▀▀██▀█████▀▀▀█▀█
+█▀▀▀▀▀██▀██▀███████████████▀████████████
+▀▀▀▀███████▀██████████████▀▀▀▀██████████
+▀▀█████████▀███▀███████████▀▀██▀████████
+██▀█████████████▀████████████████▀████▀█
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function image(source: ImageSource, opts?: ImageOptions): string
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `fit` | `ImageFit` | `contain` | How the picture fills a box that is not its shape. Defaults to `contain`. |
+| `height` | `number` | none | How many rows to draw it in. With no `width`, the width follows from the picture's proportions. |
+| `maxPixels` | `number` | none | The most pixels a PNG may declare, passed to `decodePng()`, which refuses a larger one before decoding it and defaults to 2^26. It bounds the decode of bytes only: RGBA is already in memory and is not checked. |
+| `width` | `number` | the picture's own width in pixels | How many columns to draw it in. With no `height`, the height follows from the picture's proportions. Defaults to the picture's own width in pixels, or to the room it was offered where that is less. |
+
+It also takes the options every mounted component does: `ansi`, `colorLevel`, `colorScheme`, `reducedMotion`, `sheets`, `theme`.
+
+## Related
+
+- [log](https://sigil.ttylabs.dev/docs/components/log.md): Leveled status lines: info, success, warn, error and step, above any live region.
+- [createSpinner()](https://sigil.ttylabs.dev/docs/components/spinner.md): An animated spinner that settles into a success or failure line.
+- [createProgress()](https://sigil.ttylabs.dev/docs/components/progress.md): A progress bar that falls back to a percentage where there is no terminal.

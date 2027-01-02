@@ -1,0 +1,1 @@
+import{t}from"./escape-controls-08377acf.mjs";const e=/\p{Cc}/u;function n(t){return e.test(t)}function r(e,r){return n(r)?`Expected ${e} to hold no control character, got "${t(r)}"`:void 0}function i(t,e){let n=r(t,e);if(n!==void 0)throw TypeError(n)}export{n,i as r,r as t};

@@ -1,0 +1,66 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/editor -->
+
+# editor()
+
+An editor prompt: write the answer in $VISUAL or $EDITOR, from a temporary file removed on every exit.
+
+- Family: Prompts
+- Exports: `editor`, from `@ttylabs/sigil/components/editor`
+- Takes an `AbortSignal`
+- Copy it into your app with `sigil add editor`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/editor.ts
+
+## Example
+
+```js title="editor.mjs"
+import { editor } from '@ttylabs/sigil/components/editor';
+
+const notes = await editor({ message: 'Release notes', postfix: '.md' });
+
+console.log(notes);
+```
+
+### Rendered
+
+The prompt as it draws in a terminal 80 columns wide.
+
+```console
+? Release notes Press Enter to open your editor
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+? Release notes Press Enter to open your
+                editor
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function editor(opts: EditorOptions): Promise<string>
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `message` | `string` | required | What is being asked. |
+| `back` | `boolean` | `false` | Whether Escape leaves the prompt to go back a step. Defaults to `false`, where Escape does nothing, as it always has. |
+| `default` | `string` | none | What the file starts with, which the person then edits. |
+| `editor` | `string` | none | The command to run, ahead of `$VISUAL` and `$EDITOR`. |
+| `postfix` | `string` | `.txt` | Appended to the temporary file's name, so the editor picks a syntax mode: `.md`, `.json`, `.yaml`. Defaults to `.txt`. |
+| `signal` | `AbortSignal` | none | Gives the prompt up when this aborts, the way Ctrl-C does. |
+| `stdin` | `InputStream` | the terminal's input | Where keys come from. Defaults to the terminal's input. |
+| `validate` | `(value: string) => string \| undefined \| false \| Promise<string \| undefined \| false>` | none | Checks the answer. Return a string to reject it with that message, or anything falsy to accept. A rejected answer is shown under the question, and Enter opens the editor again on exactly what was saved. |
+| `value` | `string` | none | An answer to start from: the file opens holding it, the way it would hold `default`. Beats `default`, which is how `group()` re-asks a step with the answer it was given. A value that is not a string is dropped rather than refused, because after going back a stale answer is the ordinary case. |
+
+It also takes the options every mounted component does: `ansi`, `backend`, `colorLevel`, `colorScheme`, `frameMs`, `onError`, `quiet`, `reducedMotion`, `sheets`, `terminal`, `theme`.
+
+## Related
+
+- [group()](https://sigil.ttylabs.dev/docs/components/group.md): group() to run prompts as one flow, and intro, outro and cancel to frame the session.
+- [textPrompt()](https://sigil.ttylabs.dev/docs/components/text.md): One line of text, with a default, a placeholder and validation.
+- [password()](https://sigil.ttylabs.dev/docs/components/password.md): Text that is never shown as it is typed, for a token or a passphrase.

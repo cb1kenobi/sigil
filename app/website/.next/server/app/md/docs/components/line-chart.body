@@ -1,0 +1,87 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/line-chart -->
+
+# lineChart()
+
+Series drawn in braille dots, with an axis and a legend, printed or live.
+
+- Family: Output
+- Exports: `lineChart`, `lineChartView`, `LineChart`, `describeLineChart`, from `@ttylabs/sigil/components/chart`
+- Copy it into your app with `sigil add chart`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/chart.ts
+
+## Example
+
+```js title="line-chart.mjs"
+import { lineChart } from '@ttylabs/sigil/components/chart';
+
+const requests = [3, 4, 4, 6, 9, 14, 18, 17, 15, 12, 10, 12, 16, 21, 26, 24, 19, 14, 9, 6];
+
+console.log(lineChart(requests, { height: 6, width: 48 }));
+```
+
+### Rendered
+
+The example as it draws in a terminal 80 columns wide.
+
+```console
+26 ┤                               ⡔⠉⠒⠤⡀
+   │                             ⡠⠊    ⠘⢄
+   │            ⡠⠊⠉⠒⠒⠤⣀        ⡠⠊        ⠑⢄
+   │          ⡠⠊       ⠑⠢⢄⡀⢀⡠⠔⠉            ⠑⡄
+   │       ⢀⠤⠊            ⠈⠁                ⠈⠢⢄⡀
+ 3 ┤⣀⡠⠤⠤⠤⠔⠊⠁                                   ⠈
+   └────────────────────────────────────────────
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+26 ┤                               ⡔⠉⠒⠤⡀
+   │                             ⡠⠊    ⠘
+⢄
+   │            ⡠⠊⠉⠒⠒⠤⣀        ⡠⠊       
+ ⠑⢄
+   │          ⡠⠊       ⠑⠢⢄⡀⢀⡠⠔⠉         
+   ⠑⡄
+   │       ⢀⠤⠊            ⠈⠁            
+    ⠈⠢⢄⡀
+ 3 ┤⣀⡠⠤⠤⠤⠔⠊⠁                            
+       ⠈
+   └────────────────────────────────────
+────────
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function lineChart(values: readonly number[] | readonly LineChartSeries[], opts?: LineChartOptions): string
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `ascii` | `boolean` | what `unicodeSupported()` says of `env` and `platform` | Draw with ASCII only. Defaults to what `unicodeSupported()` says of `env` and `platform`, since block elements and braille are not safe where box drawing is not. A label cut short then ends in `...` rather than `…`. |
+| `axis` | `boolean` | true | Whether to draw the value labels and the axes. Defaults to true. |
+| `env` | `Record<string, string \| undefined>` | `process.env` | The environment to read the terminal from. Defaults to `process.env`. |
+| `fill` | `boolean` | false | Whether to shade the plot under each line, down to the bottom of the scale, in the line's role -- an area chart. A series' own `fill` overrides it. Defaults to false. |
+| `format` | `(value: number) => string` | at most two decimals | How a number is written. Defaults to at most two decimals. A style in what it returns is dropped, and the value is drawn as plain text: a chart is coloured by its role, not by a string. |
+| `height` | `number` | 8 | How tall the plot is, in rows. Defaults to 8. |
+| `legend` | `boolean` | whether any has a label | Whether to write each labelled series under the chart. Defaults to whether any has a label. |
+| `max` | `number` | the largest value | The value drawn as the top. Defaults to the largest value. |
+| `min` | `number` | the smallest value | The value drawn as the bottom. Defaults to the smallest value. |
+| `platform` | `string` | `process.platform` | The platform to detect for. Defaults to `process.platform`. |
+| `role` | `ChartRole` | `accent` | Which role colours the data. Defaults to `accent`. |
+| `step` | `number \| "fit"` | `fit` | How far apart two samples are, in braille dot columns -- two to a cell -- with the latest at the right edge and what does not fit cut from the left; or `fit`, which spreads every sample across the width. `LineChart`'s is `1`, since a printed chart is a whole series and a live one is a window onto one. Defaults to `fit`. |
+| `width` | `number` | `terminalWidth()` | The widest the whole chart may be. Defaults to `terminalWidth()`. |
+| `xLabels` | `readonly [string, string]` | none | What the first and last points are, set under the axis. |
+
+It also takes the options every mounted component does: `ansi`, `colorLevel`, `colorScheme`, `reducedMotion`, `sheets`, `theme`.
+
+## Related
+
+- [gauge()](https://sigil.ttylabs.dev/docs/components/gauge.md): One value against its range, coloured by the threshold it is past, printed or live.
+- [pageIndicator()](https://sigil.ttylabs.dev/docs/components/page-indicator.md): Which page of several this is, as dots or as numbers.
+- [stopwatch()](https://sigil.ttylabs.dev/docs/components/stopwatch.md): Time since a start, as a readout that ticks where it can draw.

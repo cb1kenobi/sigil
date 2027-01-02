@@ -1,0 +1,81 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/markdown -->
+
+# markdown()
+
+Markdown drawn as styled text: headings, emphasis, code, lists, quotes, tables and OSC 8 links, wrapped to the terminal.
+
+- Family: Output
+- Exports: `markdown`, `markdownView`, from `@ttylabs/sigil/components/markdown`
+- Copy it into your app with `sigil add markdown`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/markdown.ts
+
+## Example
+
+```js title="markdown.mjs"
+import { markdown } from '@ttylabs/sigil/components/markdown';
+
+console.log(
+  markdown(
+    [
+      '## Unreleased',
+      '',
+      '- Tooltips follow a **scrolled** anchor',
+      '- `select()` takes an AbortSignal',
+      '',
+      '> Run `pnpm build` once before the tests.',
+    ].join('\n')
+  )
+);
+```
+
+### Rendered
+
+The example as it draws in a terminal 80 columns wide.
+
+```console
+Unreleased
+
+• Tooltips follow a scrolled anchor
+• select() takes an AbortSignal
+
+│ Run pnpm build once before the tests.
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+Unreleased
+
+• Tooltips follow a scrolled anchor
+• select() takes an AbortSignal
+
+│ Run pnpm build once before the tests.
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function markdown(source: string | readonly MarkdownBlock[], opts?: MarkdownOptions): string
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `baseUrl` | `string` | none | What a relative link is resolved against, such as the repository a README came from. Without one a relative link is not a hyperlink -- a terminal has nothing to resolve it against -- and its path is shown beside its words. |
+| `env` | `Record<string, string \| undefined>` | `process.env` | The environment to read the terminal from. Defaults to `process.env`. |
+| `highlight` | `Highlighter` | none | Says which stretches of a code block are which tokens, for syntax highlighting -- the hook `diff()`, `multiline()` and `TextArea()` take, with the block's language beside the code. `highlightCode()` from `@ttylabs/sigil/components/highlight` is one, for the languages it names. |
+| `hyperlinks` | `boolean` | `supportsHyperlinks()` for `stream` | Whether a link is an OSC 8 hyperlink, with its URL out of sight, or its words with the URL after them. Defaults to `supportsHyperlinks()` for `stream`, and is always the second at colour level 0, which writes no escape sequence. |
+| `platform` | `string` | `process.platform` | The platform to detect for. Defaults to `process.platform`. |
+| `stream` | `{ columns?: number; isTTY?: boolean; }` | `process.stdout` | The stream the output is bound for. Defaults to `process.stdout`. |
+| `width` | `number` | `terminalWidth()` | The columns to wrap at. Defaults to `terminalWidth()`, never under 10. |
+
+It also takes the options every mounted component does: `ansi`, `colorLevel`, `colorScheme`, `reducedMotion`, `sheets`, `theme`.
+
+## Related
+
+- [diff()](https://sigil.ttylabs.dev/docs/components/diff.md): A diff view: unified or side by side, over two texts or a unified patch, with the edited words set apart.
+- [outline()](https://sigil.ttylabs.dev/docs/components/outline.md): Bulleted, numbered and nested lists, with a function for an enumerator and a hanging indent.
+- [tree()](https://sigil.ttylabs.dev/docs/components/tree.md): Nested data printed with ├── and └── guides, the way `tree` prints a folder.

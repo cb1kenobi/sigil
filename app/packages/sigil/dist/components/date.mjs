@@ -1,0 +1,1 @@
+export{t as date}from"../date-971fa95b.mjs";

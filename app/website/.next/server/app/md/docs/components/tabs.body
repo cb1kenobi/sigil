@@ -1,0 +1,96 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/tabs -->
+
+# Tabs
+
+Tabs: a row of labels with one active, and the panels it switches.
+
+- Family: Full-screen
+- Exports: `Tabs`, `describeTabs`, `tabRowView`, `tabsActive`, from `@ttylabs/sigil/components/tabs`
+- Copy it into your app with `sigil add tabs`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/tabs.ts
+
+## Example
+
+```js title="tabs.mjs"
+import { runApp } from '@ttylabs/sigil/app';
+import { Tabs } from '@ttylabs/sigil/components/tabs';
+import { box, text } from '@ttylabs/sigil/element';
+
+const panel =
+  (...lines) =>
+  () =>
+    box({ 'flex-direction': 'column' }, ...lines.map((line) => text(line)));
+
+const app = runApp(() =>
+  Tabs({
+    tabs: [
+      {
+        label: 'Overview',
+        children: panel('3 services up, 1 degraded.', 'Last deploy 4 minutes ago.'),
+      },
+      {
+        label: 'Logs',
+        children: panel('12:01 deploy started', '12:04 migrations ran', '12:05 deploy finished'),
+      },
+      { label: 'Network', children: panel('eu-west  41 ms', 'us-east  12 ms') },
+    ],
+  })
+);
+
+process.exitCode = await app.exited;
+```
+
+### Rendered
+
+The example as it draws in a terminal 80 columns wide.
+
+```console
+ Overview  Logs  Network 
+──────────━━━━━━────────────────────────────────────────────────────────────────
+12:01 deploy started
+12:04 migrations ran
+12:05 deploy finished
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+ Overview  Logs  Network 
+──────────━━━━━━────────────────────────
+12:01 deploy started
+12:04 migrations ran
+12:05 deploy finished
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function Tabs(props: TabsProps): Element
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `tabs` | `readonly Tab[] \| TabsLive<readonly Tab[]>` | required | The tabs, in order. An array is at least one, and fixed. |
+| `active` | `number \| State<number>` | the first | Which tab is active, as a zero-based index. |
+| `ascii` | `boolean` | what `unicodeSupported()` says | Draw the row with ASCII only. Defaults to what `unicodeSupported()` says, which is the rule `Collapsible` and the charts keep. |
+| `props` | `ElementProps` | none | The host box's own props: a class, a margin, a width, a height. |
+
+## Keys
+
+| Keys | What they do |
+| --- | --- |
+| ←, →, Home, End | Move, or scroll |
+| Tab, Shift Tab | Move the focus, or act on what has it |
+| Ctrl C | Quit the app |
+
+Tabs draws no hint line, so these were found by pressing each key on the running example and seeing what it did.
+
+## Related
+
+- [ListView](https://sigil.ttylabs.dev/docs/components/list-view.md): A list view: a focusable, virtualized list of rows with a current row and single or multiple selection by key.
+- [TreeListView](https://sigil.ttylabs.dev/docs/components/tree-list-view.md): A tree list view: a focusable tree that opens and closes, selects by value, and reads children lazily.
+- [DiffView](https://sigil.ttylabs.dev/docs/components/diff-view.md): A diff view that scrolls: sized by the layout, with a cursor on each hunk and prose between the diffs.

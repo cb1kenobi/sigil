@@ -1,0 +1,87 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/command-palette -->
+
+# commandPalette()
+
+A command palette generated from the command registry, answering with an argv.
+
+- Family: Prompts
+- Exports: `commandPalette`, from `@ttylabs/sigil/components/palette`
+- Takes an `AbortSignal`
+- Copy it into your app with `sigil add palette`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/palette.ts
+
+## Example
+
+```js title="command-palette.mjs"
+import { main } from '@ttylabs/sigil';
+import { commandPalette } from '@ttylabs/sigil/components/palette';
+
+await main({
+  schema: {
+    name: 'shop',
+    commands: {
+      // with no command named, ask for one
+      '!palette': { default: true, run: (state) => commandPalette(state) },
+      build: { desc: 'Build the app', run: () => {} },
+      deploy: { desc: 'Ship it to an environment', args: ['<env>'], run: () => {} },
+      'db migrate': { desc: 'Run the migrations', run: () => {} },
+      test: { desc: 'Run the tests', run: () => {} },
+    },
+  },
+});
+```
+
+### Rendered
+
+The prompt as it draws in a terminal 80 columns wide.
+
+```console
+? Run a command dep 
+  ❯ deploy  Ship it to an environment
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+? Run a command dep 
+  ❯ deploy  Ship it to an environment
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function commandPalette(target: CatalogTarget, opts?: PaletteOptions): Promise<PaletteResult | undefined>
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `env` | `Record<string, string \| undefined>` | none | The environment, when the target does not carry one. |
+| `message` | `string` | `Run a command` | What is being asked. Defaults to `Run a command`. |
+| `namespaces` | `boolean` | `false` | Whether to list a command that holds other commands and has no `run` of its own. Defaults to `false`. |
+| `prompt` | `boolean` | `true` | Whether to ask for the values the chosen command needs. Defaults to `true`. |
+| `router` | `InputRouter` | none | The input router to read keys through. One is built if not given. |
+| `rows` | `number` | what the terminal has left under the question | How many rows the list may take. Defaults to what the terminal has left under the question. |
+| `signal` | `AbortSignal` | none | Gives the prompt up when this aborts, the way Ctrl-C does. |
+| `stdin` | `InputStream` | the terminal's input | Where keys come from. Defaults to the terminal's input. |
+
+It also takes the options every mounted component does: `ansi`, `backend`, `colorLevel`, `colorScheme`, `frameMs`, `onError`, `quiet`, `reducedMotion`, `sheets`, `terminal`, `theme`.
+
+## Keys
+
+| Keys | What they do |
+| --- | --- |
+| ↑, ↓, ←, Home, PgDn | Move the cursor |
+| Space, Backspace | Change the answer |
+| Enter, Esc, Ctrl C, Ctrl D | Answer |
+
+commandPalette() draws no hint line, so these were found by pressing each key on the running example and seeing what it did.
+
+## Related
+
+- [editor()](https://sigil.ttylabs.dev/docs/components/editor.md): An editor prompt: write the answer in $VISUAL or $EDITOR, from a temporary file removed on every exit.
+- [group()](https://sigil.ttylabs.dev/docs/components/group.md): group() to run prompts as one flow, and intro, outro and cancel to frame the session.
+- [textPrompt()](https://sigil.ttylabs.dev/docs/components/text.md): One line of text, with a default, a placeholder and validation.

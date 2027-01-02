@@ -1,0 +1,392 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/modules/updates -->
+
+# @ttylabs/sigil/updates
+
+Check npm, GitHub or a URL for a newer version in a spawned worker that never blocks the CLI.
+
+Checks for a newer version in a spawned worker, so the check never blocks the
+CLI.
+
+```js
+import { check } from '@ttylabs/sigil/updates';
+
+const { current, latest } = await check({
+  packageName: 'mycli',
+  packageVersion: '1.2.3',
+  cacheDir: cache('mycli'),
+  // wait: true,          // await the worker instead of firing and forgetting
+  // checkInterval: 864e5,
+  // distTag: 'latest',
+});
+```
+
+By default it returns immediately with whatever the cache already had and lets
+the worker refresh it for next time. `checkInterval` is one day (in milliseconds) and
+`timeout` is 5000 ms unless you say otherwise, `force: true` asks again whatever the cache
+holds, and with no `cacheDir` nothing is kept between runs. `latest` is `undefined` when
+nothing is known yet: the first run, or a check that failed.
+
+**The types.** `check()` takes `CheckOptions`, among them `packageName`, `packageVersion`, `cacheDir`,
+`checkInterval`, `distTag`, `checker`, `force`, `linger`, `wait`, `timeout` and `registryURL`. A
+checker is an `UpdateChecker`, `{ type, url, path, headers?, prefix? }`: where to look and how to read
+the answer out of it, as plain data, because the worker is handed it through its environment.
+The three builders each take their own options -- `NpmCheckerOptions`
+(`{ packageName, distTag?, registryURL? }`), `GithubCheckerOptions` (`{ repo, prefix?, apiURL? }`) and
+`CustomCheckerOptions` (`{ url, path, headers?, prefix? }`) -- and each returns an `UpdateChecker`.
+`Schema.updateCheck` takes `true`, a checker, or `UpdateCheckOptions`: the `cacheDir`, `checkInterval`,
+`checker`, `distTag`, `linger`, `packageName`, `registryURL` and `timeout` of `CheckOptions`, all
+optional, and a `message`.
+
+## Turning it on for the whole app
+
+Calling `check()` yourself is the mechanism. Most apps want the policy, and it
+is one line on the schema:
+
+```js
+export default {
+  name: 'mycli',
+  version: '1.2.3',
+  updateCheck: true,
+  commands: './commands',
+};
+```
+
+`main()` starts the check when a command begins and, once the command has
+succeeded, prints one line to stderr if the last look found something newer:
+
+```
+A new version of mycli is available: 1.2.3 → 1.3.0
+```
+
+The first run says nothing, because nothing is cached yet; the next one does.
+It is quiet in every case where there is nobody to tell, and **nothing is
+fetched** in those cases either: stderr is not a terminal, `--quiet` or a
+`--format` was asked for, `CI` is set, or `NO_UPDATE_NOTIFIER` is. It also says
+nothing after `--help`, `--version`, a parse error, or a command that failed or
+set a failing exit code.
+
+Pass an object when `true` is not enough. It takes everything `check()` does,
+less the version, which the schema supplies, plus `message`:
+
+```js
+updateCheck: {
+  packageName: '@acme/mycli',   // when the npm package is not named for the program
+  message: ({ name, current, latest }) => `${name} ${latest} is out: brew upgrade ${name}`,
+},
+```
+
+When where to look is the only thing to say, give the checker on its own. This
+is `{ checker }` written shorter, and it is the usual shape for a binary:
+
+```js
+import { githubChecker } from '@ttylabs/sigil/updates';
+
+export default {
+  name: 'mycli',
+  version: '1.2.3',
+  updateCheck: githubChecker({ repo: 'acme/mycli' }),
+  commands: './commands',
+};
+```
+
+The default text says a newer version exists and not how to get it, because
+sigil cannot know: an npm package, a downloaded binary and a Homebrew formula
+are each updated differently. `message` is how an app that knows says so; return
+an empty string to print nothing. "Newer" is semver order, so a build ahead of
+the published one — a release candidate, a checkout of `main` — is never told it
+is out of date. A version that is not semver is never called newer; write a
+`message` for those.
+
+## What it checks
+
+An app that is installed — from npm, run by a runtime you have — asks npm
+about `packageName`, which needs no configuration. A **single-file executable**
+built by `sigil package` has no default: npm is the right answer for something
+somebody installed and a guess for a binary somebody downloaded, which may well
+not be published anywhere. So a binary checks nothing until you say what to
+check, and `sigil package` refuses to build one that imports this module and
+has not.
+
+Say it in the schema, where it sits beside the `updateCheck` that switches the
+check on -- `updateCheck: githubChecker({ repo: 'acme/mycli' })` -- and
+`sigil package` needs nothing more, because the app has said where to look.
+
+Or say it in `sigil.json`, where the build bakes it into what it emits and your
+`check()` call stays the same:
+
+```jsonc
+{
+  "updateCheck": { "type": "github", "repo": "acme/mycli" },
+}
+```
+
+| `type`     | what it asks                  | fields                           |
+| ---------- | ----------------------------- | -------------------------------- |
+| `"npm"`    | a registry's dist-tags        | `package`, `distTag`, `registry` |
+| `"github"` | a repository's latest release | `repo`, `prefix`                 |
+| `"custom"` | any URL returning JSON        | `url`, `path`                    |
+| `"none"`   | nothing                       | —                                |
+
+`prefix` defaults to `v` and is stripped off the release tag, because `v1.2.3`
+against an app version of `1.2.3` would report an update forever. `path` is the
+sequence of keys the version sits under in the response, as a list rather than
+a dotted string so a key may contain a dot. A `repo` is `owner/name` and each
+half has to be a name GitHub allows -- letters, digits and `-` and `_` in the
+owner, and those plus `.` in the name, never `.` or `..` alone -- so a repo with
+a space or a newline in it is refused rather than asked about.
+
+`registry`, and `apiURL` on `githubChecker()` -- the root of a GitHub Enterprise
+host, which `sigil.json` cannot set -- are each an absolute `https://` URL, with a
+path if the host has one (`https://github.example.com/api/v3`) and no
+credentials, query or fragment. Anything else, `http://` included, is refused
+when the checker is built: the worker only fetches over `https`, so a root it
+could not use would be a check that fails where nothing reports it.
+
+A `custom` check's `url` is held to the same rule where it is built, with one
+difference: it is the request itself rather than a root something is joined to,
+so it **may carry a query** -- `https://h/api/latest?channel=stable` -- and it
+is used as the parser wrote it -- a host is lower-cased and a dot segment
+resolved -- with its trailing slash kept. It is still an absolute `https://`
+URL with a host, with no whitespace or control character, no credentials and no
+fragment (which no request carries), and `path` is a non-empty list of non-empty
+strings. A declaration that breaks any of that fails `sigil check`, `sigil build`
+and `sigil package` naming `updateCheck.url`, instead of producing an app whose
+check fails in the background where nothing reports it. `customChecker()` is the
+same builder for code:
+
+```js
+import { check, customChecker } from '@ttylabs/sigil/updates';
+
+await check({
+  packageName: 'mycli',
+  packageVersion: VERSION,
+  checker: customChecker({
+    url: 'https://downloads.acme.example/mycli/latest.json?channel=stable',
+    path: ['stable', 'version'],
+  }),
+});
+```
+
+It throws a `TypeError` for a `url` or a `path` that is not what that says. A
+plain `{ type: 'custom', url, path }` object is still a checker, and `check()`
+refuses it where it is handed over for what could never have worked: a `url`
+that is not an `https://` URL with a host, a header name or value that
+`https.get()` would refuse to send, a `path` with nothing in it -- and a `url`
+with credentials in it, which would work and is refused anyway, since a token
+belongs in a header. The message never quotes a header value or the credentials.
+`customChecker()` is stricter and is how to have the rest refused too: a
+fragment, whitespace in the `url`, an empty key in `path`, a `prefix` of `''` or
+one starting with whitespace, and a control character in a header value. For a
+schema's `updateCheck` the refusal is logged and not shown when the app runs,
+since an update check never fails the command; `sigil check`, `sigil build` and
+`sigil package` ask the same question of a checker the schema writes out as an
+object literal and fail with the same message, and `DEBUG=sigil:updates` shows
+one they cannot read, such as a checker held in a variable or a schema defined outside the entry module. `checkedChecker()`
+is exported for a tool that wants to ask it itself.
+
+A redirect is not followed. A check whose URL answers with one has failed, so
+point the checker at the address that answers: a `custom` URL that redirects, as
+a GitHub release asset's does, is not one that works. `check()` with
+`wait: true` rejects, naming the status. The automatic check shows no error and,
+as for any other failure, goes on reporting what the last successful check
+found, if anything.
+
+An endpoint that wants a header, or answers `v1.2.3` where the app's version is
+`1.2.3`, says so with `headers` and `prefix`:
+
+```js
+customChecker({
+  url: 'https://downloads.acme.example/mycli/latest.json',
+  path: ['stable', 'version'],
+  headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+  prefix: 'v',
+});
+```
+
+`headers` is a plain object of header names to string values. A name has to be
+an HTTP token and a value may hold a tab, printable ASCII and Latin-1 letters
+and nothing else -- no control character, so no carriage return or line feed to
+forge a header, and nothing past U+00FF, which Node refuses to send -- so either
+throws a `TypeError` when the checker is built, instead of failing in
+the background where nothing reports it. The message names the header and
+**never quotes its value**, since a value is often a credential. `prefix` is a
+non-empty string, stripped off the version when the answer starts with it; leave
+it out to strip nothing. `sigil.json`'s `custom` check takes `prefix` but not
+`headers`: that file is committed, so a header belongs in code, passed as
+`checker`. The headers reach the background worker through its environment,
+so they are visible to anything that can read that process's environment, as
+the rest of what a check is told is.
+
+A refusal of an endpoint's `url` shows its query by parameter **name**, with the
+value hidden -- `https://h/latest json?channel=***&token=***` -- so you can see
+which query you wrote and nothing a token could be in. A parameter with no `=`,
+or a name that is not a short plain identifier, is shown as `***`. The root URLs of
+`npmChecker()` and `githubChecker()` may not carry a query, and a refusal of one
+hides everything from the `?`.
+
+Or pass one in code, which beats whatever is baked in:
+
+```js
+import { check, githubChecker } from '@ttylabs/sigil/updates';
+
+await check({
+  packageName: 'mycli',
+  packageVersion: VERSION,
+  checker: githubChecker({ repo: 'acme/mycli' }),
+});
+```
+
+`npmChecker()` is the same shape for a registry. It is what an installed app
+uses when nothing is said, so you reach for it to change something about that
+default — follow a prerelease tag, or ask a private registry — or to give a
+binary an npm answer on purpose:
+
+```js
+import { check, npmChecker } from '@ttylabs/sigil/updates';
+
+await check({
+  packageName: '@acme/mycli',
+  packageVersion: VERSION,
+  checker: npmChecker({
+    packageName: '@acme/mycli',
+    distTag: 'next', // defaults to `latest`
+    registryURL: 'https://npm.acme.example', // defaults to npm's
+  }),
+});
+```
+
+To word the notice yourself, put the checker in the options object beside
+`message`. A checker given on its own has nowhere to carry one:
+
+```js
+import { npmChecker } from '@ttylabs/sigil/updates';
+
+export default {
+  name: 'mycli',
+  version: '1.2.3',
+  updateCheck: {
+    checker: npmChecker({ packageName: '@acme/mycli', distTag: 'next' }),
+    message: ({ name, current, latest }) =>
+      `${name} ${latest} is out (you have ${current}). Run: npm i -g @acme/mycli@next`,
+  },
+  commands: './commands',
+};
+```
+
+A schema written as a bare `export default { ... }` has no type for `message`'s
+parameter to come from, so under `strict` it is an implicit `any` and `tsc`
+(and so `sigil build`) refuses it. End the literal with `satisfies Schema`
+(`import type { Schema } from '@ttylabs/sigil'`), or annotate the parameter with
+`UpdateNotice` from `@ttylabs/sigil/updates`.
+
+`message` is the same whichever checker is behind it. It is given the program's
+`name` and the `current` and `latest` versions, and what it returns is written to
+stderr after a blank line. An empty string or `undefined` prints nothing, which is
+also how to skip the notice for a version you do not want to announce. It is only
+for the automatic check; with `check()` you get `latest` back and word it
+yourself.
+
+The checker alone can also live in `sigil.json`, where the build bakes it in (a
+`message` is a function, so it stays in the schema):
+
+```jsonc
+{
+  "updateCheck": {
+    "type": "npm",
+    "package": "@acme/mycli",
+    "distTag": "next",
+    "registry": "https://npm.acme.example",
+  },
+}
+```
+
+`npmChecker()`, `githubChecker()`, `customChecker()` and a plain `{ type, url, path, headers,
+prefix }` object are all a checker is — data, not a function, because the
+ordinary path hands it to another process.
+
+## When a cache is fresh
+
+The cache is answered from for `checkInterval` after it was written, and a cache
+whose stamp is more than a minute **ahead** of the clock is stale too: one
+written while the clock was wrong would otherwise go unchecked until real time
+caught up with it. A stamp that is not a finite number is stale as well.
+
+`isFreshStamp(ts, maxAge, now?)` is that rule, exported for an app that keeps a
+stamped cache of its own. `sigil package` uses it for its runtime listings.
+
+```js
+import { isFreshStamp } from '@ttylabs/sigil/updates';
+
+const held = JSON.parse(readFileSync(file, 'utf-8'));
+if (!isFreshStamp(held.ts, 86_400_000)) {
+  // refetch
+}
+```
+
+## In a compiled binary
+
+There is no runtime to spawn, so the check runs in the app's own process and
+cannot outlive it. By default its socket is unreffed, so it costs the run
+nothing and finishes only if the app does not exit first — which a fast CLI
+will not. Two options say that is not good enough:
+
+- `linger: true` keeps the process alive until the check settles, after the
+  CLI's own work is done.
+- `wait: true` awaits it at the call, so `latest` is fresh on the run that
+  fetched.
+
+Both cost up to `timeout` on the one run per `checkInterval` where the check
+actually fires, and neither does anything outside a binary — a spawned worker
+already outlives the CLI.
+
+`compiledHost()` is how the check knows, exported for an app that starts a
+process of its own. Inside a binary `process.execPath` is the app itself, so
+spawning it runs the CLI again rather than a runtime:
+
+```js
+import { compiledHost } from '@ttylabs/sigil/updates';
+import { spawn } from 'node:child_process';
+
+if (await compiledHost()) {
+  // no runtime to start: do the work in this process
+} else {
+  const child = spawn(process.execPath, ['-e', script], { detached: true, stdio: 'ignore' });
+  // a runtime that will not start is an `error` event, and an unhandled one
+  // crashes the app after its command has already succeeded
+  child.on('error', () => {});
+  child.unref();
+}
+```
+
+It asks the build first, which bakes the answer into what `sigil package`
+produces, and then probes the runtime for a binary something else compiled:
+`node:sea`'s `isSea()` on Node and `Bun.main` on Bun. It never throws. The
+[telemetry guide](https://sigil.ttylabs.dev/docs/telemetry.md#in-a-single-binary) uses it to decide how
+to send.
+
+This matters for `updateCheck: true`: **a binary whose commands finish in
+milliseconds needs `linger: true`**, or the fetch never completes and no notice
+ever appears. Measured on a packaged Bun binary, the default left the cache
+empty after every run; `linger: true` cost about 0.4 s on the one run that
+looked and nothing on the rest.
+
+## Exports
+
+14 exports from `@ttylabs/sigil/updates`, types included.
+
+| Export | What it is |
+| --- | --- |
+| `CheckOptions` | What `check()` takes: the package to look up, where to look, how often to ask, and how long to wait for an answer. |
+| `CustomCheckerOptions` | What `customChecker()` is given. |
+| `GithubCheckerOptions` | What `githubChecker()` is given. |
+| `NpmCheckerOptions` | What `npmChecker()` is given. |
+| `UpdateCheckOptions` | What `Schema.updateCheck` takes when `true` is not enough. |
+| `UpdateChecker` | Where to look for the latest version, and how to read it out of the answer. |
+| `UpdateNotice` | What an app is told when there is a newer version. |
+| `check` | Looks up the latest version of a package and returns it beside the one running, asking at most once per interval. |
+| `checkedChecker` | Refuses a checker the update check could never have used (SIG-563). |
+| `compiledHost` | Whether this process is a single-file executable. |
+| `customChecker` | Asks an endpoint of your own for the latest version. |
+| `githubChecker` | Asks GitHub for a repository's latest release. |
+| `isFreshStamp` | Whether a cache stamped `ts` is still fresh at `now`. |
+| `npmChecker` | Asks an npm registry for a package's dist-tags. |

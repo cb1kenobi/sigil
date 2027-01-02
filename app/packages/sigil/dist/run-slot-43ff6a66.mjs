@@ -1,0 +1,1 @@
+const e=Symbol.for(`@ttylabs/sigil.runOutput`);function t(){return(0,globalThis[e])?.()}function n(e,n){let r=n??t();return r?.crashLine?.(e,r.crashes)}function r(){return t()?.crashes}function i(e){process.exitCode=e,t()?.exit?.(e)}function a(e){return t()?.[e]??process[e]}export{i as a,a as i,r as n,t as r,n as t};

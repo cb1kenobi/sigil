@@ -1,0 +1,2 @@
+import { a as Timer, i as Stopwatch, n as ClockFormat, o as stopwatch, r as ClockOptions, s as timer, t as Clock } from "../clock-58891f94.mjs";
+export { type Clock, type ClockFormat, type ClockOptions, type Stopwatch, type Timer, stopwatch, timer };

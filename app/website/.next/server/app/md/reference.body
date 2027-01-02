@@ -1,0 +1,34 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/reference -->
+
+# `sigil`
+
+## Usage
+
+```
+sigil <command>
+```
+
+Lists the commands under it and takes no action of its own.
+
+## Subcommands
+
+| Command | Description |
+| --- | --- |
+| [`sigil add`](https://sigil.ttylabs.dev/reference/add.md) | Copy a component into your app, so you own it |
+| [`sigil api`](https://sigil.ttylabs.dev/reference/api.md) | Look an export of the installed @ttylabs/sigil up, or list a subpath: its subpath, signature and docs |
+| [`sigil build`](https://sigil.ttylabs.dev/reference/build.md) | Build an app into a bundle that depends on nothing |
+| [`sigil check`](https://sigil.ttylabs.dev/reference/check.md) | Check an app without building it |
+| [`sigil mcp`](https://sigil.ttylabs.dev/reference/mcp.md) | Serve a full-screen app to an agent over MCP: start it, press keys, read the screen |
+| [`sigil new`](https://sigil.ttylabs.dev/reference/new.md) | Create a new app |
+| [`sigil package`](https://sigil.ttylabs.dev/reference/package.md) | Build an app and compile it into a single executable |
+| [`sigil reference`](https://sigil.ttylabs.dev/reference/reference.md) | Write a markdown command reference, a snapshot of the command surface, or its input schemas |
+
+## Built-in commands
+
+The framework adds these commands to every sigil app, `sigil` included, unless the app turns one off or declares its own. The reference is written from what an app declares, so they have no page of their own.
+
+| Command | What it does | Documented in |
+| --- | --- | --- |
+| `sigil completion` | Print a shell completion script, or install one | [The completion command](https://sigil.ttylabs.dev/docs/parser.md#the-completion-command) |
+| `sigil help` | Show help for a command, as `--help` does | [Help](https://sigil.ttylabs.dev/docs/parser.md#help) |
+| `sigil schema` | Print each command's input as JSON Schema | [The `schema` command](https://sigil.ttylabs.dev/docs/agent-friendly.md#describe-the-input-the-schema-command) |

@@ -1,0 +1,71 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/note -->
+
+# note()
+
+A titled, bordered block that shrinks to its message, in a state role colour.
+
+- Family: Output
+- Exports: `note`, `noteView`, from `@ttylabs/sigil/components/note`
+- Copy it into your app with `sigil add note`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/note.ts
+
+## Example
+
+```js title="note.mjs"
+import { note } from '@ttylabs/sigil/components/note';
+
+console.log(
+  note('Run `pnpm build` before the tests: they read dist/.', {
+    title: 'Before you start',
+    variant: 'info',
+  })
+);
+```
+
+### Rendered
+
+The example as it draws in a terminal 80 columns wide.
+
+```console
+╭─ Before you start ──────────────────────────────────╮
+│ Run `pnpm build` before the tests: they read dist/. │
+╰─────────────────────────────────────────────────────╯
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+╭─ Before you start ─────────────────╮
+│ Run `pnpm build` before the tests: │
+│ they read dist/.                   │
+╰────────────────────────────────────╯
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function note(message: string, opts?: NoteOptions): string
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `border` | `NoteBorder` | `round` | The border's character set. Defaults to `round`, or `ascii` where `unicodeSupported()` says the terminal cannot be trusted with box drawing. |
+| `env` | `Record<string, string \| undefined>` | `process.env` | The environment to read the terminal from. Defaults to `process.env`. |
+| `indent` | `number` | 0 | How far the whole block is indented. Defaults to 0. |
+| `platform` | `string` | `process.platform` | The platform to detect for. Defaults to `process.platform`. |
+| `title` | `string` | none | A heading set into the top border. |
+| `titleAlign` | `NoteTitleAlign` | `left` | Where the title sits. Defaults to `left`. |
+| `variant` | `NoteVariant` | `note` | Which role colours the border, the title and the message. Defaults to `note`, which is no role at all -- the terminal's own foreground. |
+| `width` | `number` | `terminalWidth()` | The widest the block may be, and never under 5. Defaults to `terminalWidth()`. |
+
+It also takes the options every mounted component does: `ansi`, `colorLevel`, `colorScheme`, `reducedMotion`, `sheets`, `theme`.
+
+## Related
+
+- [rule()](https://sigil.ttylabs.dev/docs/components/rule.md): A horizontal divider across the terminal, with an optional label set into it.
+- [markdown()](https://sigil.ttylabs.dev/docs/components/markdown.md): Markdown drawn as styled text: headings, emphasis, code, lists, quotes, tables and OSC 8 links, wrapped to the terminal.
+- [diff()](https://sigil.ttylabs.dev/docs/components/diff.md): A diff view: unified or side by side, over two texts or a unified patch, with the edited words set apart.

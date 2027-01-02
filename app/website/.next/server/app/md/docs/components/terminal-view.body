@@ -1,0 +1,85 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/terminal-view -->
+
+# TerminalView
+
+Another program's screen in a box: what a terminal would draw of its output. It draws an emulator from `@ttylabs/sigil/vt`, sizes it to the box, and sends the keys, pastes and mouse the person gives it back to the program as a terminal would.
+
+- Family: Full-screen
+- Exports: `TerminalView`, from `@ttylabs/sigil/components/terminal-view`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/terminal-view.ts
+
+## Example
+
+```js title="terminal-view.mjs"
+import { runApp } from '@ttylabs/sigil/app';
+import { TerminalView } from '@ttylabs/sigil/components/terminal-view';
+import { createEmulator } from '@ttylabs/sigil/vt';
+
+// what a build tool wrote to its terminal: colours, and a bar redrawn in place with
+// the cursor moved up to it, which a log of lines would show as three bars
+const vt = createEmulator({ cols: 40, rows: 8 });
+vt.write('\x1b[1;36mbuild\x1b[0m  compiling 3 packages\r\n');
+vt.write('\x1b[32m ok \x1b[0m @acme/core\r\n');
+vt.write('\x1b[32m ok \x1b[0m @acme/cli\r\n');
+vt.write('\x1b[33m .. \x1b[0m @acme/web  [##........] 20%');
+vt.write('\r\x1b[2K\x1b[33m .. \x1b[0m @acme/web  [#####.....] 50%');
+vt.write('\r\x1b[2K\x1b[33m .. \x1b[0m @acme/web  [########..] 80%\r\n> ');
+
+const app = runApp(() =>
+  TerminalView({
+    emulator: vt,
+    // a real program would be on the other end of this: here the keys are echoed
+    onInput: (data) => vt.write(data),
+    props: { 'flex-grow': 1 },
+  })
+);
+
+process.exitCode = await app.exited;
+```
+
+### Rendered
+
+The example as it draws in a terminal 80 columns wide.
+
+```console
+build  compiling 3 packages
+ ok  @acme/core
+ ok  @acme/cli
+ ..  @acme/web  [########..] 80%
+> ls
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+build  compiling 3 packages
+ ok  @acme/core
+ ok  @acme/cli
+ ..  @acme/web  [########..] 80%
+> ls
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function TerminalView(props: TerminalViewProps): Element
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `emulator` | `Emulator` | required | The emulator this draws and sizes. The app writes the child's output to it: the view follows what the emulator says changed. |
+| `copyMode` | `boolean \| State<boolean>` | none | Copy mode: whether the mouse and the keys are the view's and not the child's. |
+| `onInput` | `(data: string) => void` | none | What the person's keys, pastes and mouse turned into, as bytes for the child. |
+| `onResize` | `(size: TerminalSize) => void` | none | Called when the child should be told its screen changed size: the first time the view knows its box, and after that whenever the box changes. |
+| `onSelect` | `(text: string) => void` | none | Called with the selected text when a drag that selected something is let go, which is where an app puts it on the clipboard -- `copyToClipboard(app.terminal, text)`. |
+| `props` | `ElementPropsWithout<"onFocusChange" \| "onKey" \| "onMouse" \| "onPaste" \| "onResize">` | none | Style props, plus `class`, `id` and `key`. |
+
+## Related
+
+- [tasks()](https://sigil.ttylabs.dev/docs/components/tasks.md): A list of work with a spinner on the running step and a line for each one done.
+- [ScrollBox](https://sigil.ttylabs.dev/docs/components/scroll-box.md): A scrolling viewport with a scrollbar, keyboard, wheel and a draggable thumb.
+- [page()](https://sigil.ttylabs.dev/docs/components/pager.md): A pager over a scroll box: less keys, line numbers, and / search with highlighted matches.

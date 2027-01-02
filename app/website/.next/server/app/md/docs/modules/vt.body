@@ -1,0 +1,163 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/modules/vt -->
+
+# @ttylabs/sigil/vt
+
+A terminal emulator: run a program, keep its screen as a grid of cells, and send it keys, pastes and the mouse.
+
+A terminal emulator, with nothing but Node's own modules: the bytes a program
+wrote go in, a grid of cells comes out. It is what `TerminalView` draws.
+
+```js
+import { createEmulator, spawnInEmulator } from '@ttylabs/sigil/vt';
+
+const vt = createEmulator({ cols: 80, rows: 24, scrollback: 1000 });
+const child = spawnInEmulator(vt, 'ls', ['--color=always']);
+await child.exited;
+vt.text(); // ['bin  lib  src', '', ...]: one string per row, trailing blanks cut
+vt.line(0).fg; // each cell's colour, with `bg`, `attrs`, `link` and `chars` beside it
+vt.cursor; // { x, y, visible, shape, blink }
+```
+
+`createEmulator(options)` returns an `Emulator`, and `new Emulator(options)` is the same
+call. The class is exported so that a function can name what it takes -- `@ttylabs/pty`'s
+`spawnInEmulator()` is handed one -- and so that a check can ask `instanceof Emulator`.
+`vt.line(y)` is one row of the grid, with a `chars`, `fg`, `bg`, `attrs` and `link` entry
+for each column; its type is exported as `Line` so a function can take one, but the class is
+the emulator's own and is not, since writing to a row from outside is `write()`'s job.
+
+**What it understands.** VT100's cursor movement, erases, scroll regions, tab
+stops, insert and delete, and the DEC line-drawing set; xterm's colours -- the
+sixteen, the 256-colour cube and 24-bit, in the semicolon and the colon form --
+with bold, dim, italic, underline, inverse, hidden, strikethrough and overline;
+the alternate screen; the cursor and the keypad modes; bracketed paste; focus
+and mouse reporting; alternate scroll (mode 1007, on until the program turns it off, as
+`vt.modes.alternateScroll`); synchronized output (mode 2026, as `vt.modes.syncOutput`, with
+`vt.syncFrames` counting the frames begun); the Kitty keyboard protocol's query, push, pop
+and set (as `vt.modes.keyboard`); the cursor's shape; `OSC 0` and `OSC 2` titles and `OSC 8`
+hyperlinks. Anything else is dropped, as a terminal drops what it does not know:
+it is never printed. `OSC 52`, which would let a program write your clipboard, is
+among what is dropped.
+
+**It answers what a program asks it**, which an editor does before it draws: a
+cursor position report, the device attributes, the text area size and whether a mode
+is set (DECRQM) come back on the `reply` event, and `spawnInEmulator()` writes them to the child.
+
+```js
+vt.on('reply', (data) => child.write(data));
+vt.on('title', (title) => setTitle(title)); // control and format characters are gone
+vt.on('bell', ringBell);
+vt.on('change', repaint); // once per write, however much it changed
+```
+
+A listener that throws does not leave the emulator half way through anything: the
+other listeners are called, the rest of the chunk is applied, and then `write()` (or
+`reset()`, `resize()` or `clearScrollback()`) throws what the first one threw. Anything
+thrown after it in the same call is dropped. Under `spawnInEmulator()` the caller of
+`write()` is the spawn, so the error goes to its `onError` option:
+
+```js
+const child = spawnInEmulator(vt, 'npm', ['test'], {
+  onError: (error) => log(error),
+});
+```
+
+Without `onError` it is an uncaught exception. Either way the child's output goes on being
+read and shown, and `exited` still resolves. An `onError` that throws is written to stderr,
+with what it was given, and sets the exit code. Code that feeds an emulator from a source of
+its own gets the same from `writeFromChild(vt, data, onError)`, and a function other than an
+emulator's `write()` from `deliverFromChild(receive, data, onError, 'Error in my source')`.
+
+**Bytes or text.** `write()` takes either. Bytes are decoded as UTF-8 with a
+decoder that keeps a character split across two reads, which is the way a pipe
+delivers one; a string is taken as it is. Wide characters take two columns, and a
+combining mark, a variation selector, an emoji joined with U+200D and a flag are
+one cell. Nothing reflows when the screen is resized: a line is cut or padded,
+rows a shrink pushes off the top go to the history, and a grow takes them back.
+
+**The history** is rows scrolled off the top of the main screen, a bounded
+`scrollback` of them (1000 by default, `0` for none). `vt.line(-1)` is the one
+that left most recently and `vt.scrollbackLength` how many there are, and `vt.scrolled` how many rows have ever
+moved into it, which keeps counting once it is full. The
+alternate screen has none, and lines a program deletes from the middle of the
+screen are not history.
+
+**What to write to the program** is the other half: `encodeKey(key, vt.modes)`,
+`encodePaste(text, vt.modes)`, `encodeMouse(report, vt.modes)` and
+`encodeFocus(focused)` return the bytes a terminal would send, for the cursor,
+keypad, bracketed-paste and mouse modes the program has switched on. A program that pushed
+Kitty keyboard flags is sent Shift-Enter, Escape and Ctrl or Alt over a character as
+`CSI code ; modifiers u`; one that did not is sent the legacy bytes, and a key in a protocol
+it never asked for -- Super-A, a key release, the keypad's Insert -- is sent nothing.
+The extra mouse buttons, `extra1` to `extra4`, are sent only where the report can hold them:
+in the SGR or UTF-8 form, and not under X10 tracking.
+
+**`spawnInEmulator()` runs the program over pipes**, because Node has no
+pseudo-terminal. A bare name is looked up on the child's `PATH` and never in its
+working directory, which Windows would otherwise look in first; a name that is a path, such as
+`./build`, is run as it is, and with `shell: true` the shell does the looking. The child sees `isTTY` as false, so a shell, an editor or `top`
+will usually refuse to draw; it suits programs that draw anyway, which is most
+build and test tools given `FORCE_COLOR`, and the environment it sets asks for
+that (`TERM`, `COLORTERM`, `FORCE_COLOR`, `COLUMNS`, `LINES`). `kill()` sends
+`SIGHUP` to the child's whole process group on a POSIX platform (on Windows it ends the child alone), `exited` resolves once its pipes have
+been quiet for a moment after it exits even if a grandchild still holds them, `shell: true`
+runs a command line through the platform's shell (which is what `npm` needs on Windows),
+and `resize()` can only send `SIGWINCH`: there is no terminal to tell
+the size to. [`@ttylabs/pty`](https://github.com/ttylabs/sigil/tree/main/packages/pty) gives a child a real one, and its own
+`spawnInEmulator()` matches the same four methods. On a POSIX platform the child leads a process group and a session of its own, so it's
+not sent the host's Ctrl-C or a hung-up terminal by the kernel and has no controlling terminal;
+instead the host hangs up every child it still holds when it exits or is sent `SIGINT`,
+`SIGTERM` or `SIGHUP`. A host killed with `SIGKILL` leaves them running.
+
+## The types
+
+- `EmulatorOptions` is what `createEmulator()` takes: `cols`, `rows`, and how much `scrollback` to
+  keep.
+- `EmulatorCursor` is `vt.cursor`, `{ x, y, visible, shape, blink }`, and `CursorShape` is the
+  `'block'`, `'underline'` or `'bar'` a program asked for.
+- `EmulatorModes` is `vt.modes`, what the program has switched on, which is what decides how keys
+  and the mouse are sent: `appCursor`, `appKeypad`, `bracketedPaste`, `focusEvents`,
+  `alternateScroll`, `lineFeedNewLine`, `reverseVideo`, `syncOutput`, `keyboard` (the Kitty
+  keyboard protocol's flags in effect), `mouse` and `mouseEncoding`. `MouseTracking` is which
+  events the program asked to be told about -- `'none'`, `'x10'`, `'normal'`, `'button'` or
+  `'any'` -- and `MouseEncoding` is how a report is written: `'x10'`, `'utf8'` or `'sgr'`.
+- `EmulatorEvents` is what `vt.on()` listens for, with what each is called: `bell`, `change`,
+  `reply(data)` and `title(title)`. `title` is also sent with `''` when a full reset clears a title.
+- `KeyModes` is the part of the modes `encodeKey()` reads, `appCursor` and an optional `keyboard`:
+  `vt.modes` fits it, and so does a literal. `MouseReport` is what `encodeMouse()` takes, a pointer
+  event for the child in the terminal's own cells: `kind` (`'press'`, `'release'`, `'move'` or
+  `'wheel'`), `x` and `y`, and the optional `button`, `wheel` direction and `ctrl`, `meta` and
+  `shift` modifiers.
+- `SpawnInEmulatorOptions` is the fourth argument of `spawnInEmulator()`: `cwd`, `env`,
+  `shell`, whether the command is a line for the platform's shell, and `onError`, what to call
+  with what an emulator listener threw. It returns an `EmulatorChild`,
+  `{ process, exited, kill(), resize(cols, rows), write(data) }`: the `kill()`, `resize()`,
+  `write()` and `exited` that a pty gives too, plus the `process` itself. `exited` resolves with a `ChildExit`, `{ code, signal }`, one of which is `null`.
+
+## Exports
+
+22 exports from `@ttylabs/sigil/vt`, types included.
+
+| Export | What it is |
+| --- | --- |
+| `ChildExit` | How a child ended. |
+| `CursorShape` | The shape a program asked its cursor to be drawn in. |
+| `Emulator` | A terminal emulator: the bytes a program wrote go in, and a grid of cells comes out. |
+| `EmulatorChild` | A child running into an emulator. |
+| `EmulatorCursor` | Where the cursor is and how it looks. |
+| `EmulatorEvents` | What an emulator tells whoever is listening, and with what. |
+| `EmulatorModes` | What the program has switched on, which is what decides how keys and the mouse are sent. |
+| `EmulatorOptions` | What `createEmulator()` takes: the columns and rows, and how much scrollback to keep. |
+| `KeyModes` | The modes the encoding of a key depends on. |
+| `Line` | One row of an emulated screen: the characters, colours, attributes and links it holds, column by column. |
+| `MouseEncoding` | How a mouse report is written: the legacy bytes, UTF-8 coordinates, or SGR's decimals. |
+| `MouseReport` | A pointer event for a child, in the terminal's own cells. |
+| `MouseTracking` | Which mouse events a program asked to be told about. |
+| `SpawnInEmulatorOptions` | What `spawnInEmulator()` takes: where the child runs, its environment, and whether the command is a line for the shell. |
+| `createEmulator` | Creates an emulator. |
+| `encodeKey` | Encodes a key for a child. |
+| `encodePaste` | Wraps pasted text for a child. |
+| `encodeFocus` | What a terminal sends when it gains or loses the focus, for a program that turned on focus reporting. |
+| `encodeMouse` | Encodes a pointer event for a child, if the child asked to hear it. |
+| `deliverFromChild` | Hands what a child produced to a function of the app's, and takes what it threw. |
+| `writeFromChild` | Writes what a child produced into an emulator, and takes what a listener threw. |
+| `spawnInEmulator` | Starts a program with its output going to an emulator. |

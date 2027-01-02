@@ -1,0 +1,83 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/reference/build -->
+
+# `sigil build`
+
+Build an app into a bundle that depends on nothing
+
+`sigil build` bundles your app into one executable file and a chunk for each command. The result needs Node.js and nothing from npm, unless you leave a package out with `--external`.
+
+It runs the same checks as [`sigil check`](https://sigil.ttylabs.dev/reference/check.md) first and stops if they fail. The command tree is worked out during the build, so `--help` can describe every command without loading any of them.
+
+Set the options you always use in [`sigil.json`](https://sigil.ttylabs.dev/docs/sigil-json.md). A flag overrides the file for one build.
+
+## Examples
+
+Build the app in this directory into dist
+
+```console cwd=~/my-cli
+$ sigil build
+File                                               Size  Loads
+chunks/theme-DEtsqoAN.mjs                      152.7 kB  dynamic
+chunks/interactive-00ad2c4b-Cqap0-0z.mjs        91.8 kB  dynamic
+chunks/completion-70ca6550-CXOfxiv3.mjs         35.3 kB  dynamic
+chunks/parse-b73d419a-BN_NQcGB.mjs              20.9 kB  dynamic
+chunks/load-command-8919ae6b-CRWx21IB.mjs       20.3 kB  dynamic
+chunks/auto-92d298b1-DXpmnGcm.mjs               19.8 kB  dynamic
+chunks/program-name-823c6155-DX3R_1JB.mjs       18.6 kB  dynamic
+# 54 more lines
+
+my-cli (src/index.ts): 1 command into dist/my-cli.mjs, dist/extension.mjs and dist/extension.shared.mjs
+```
+
+Build an app in a monorepo from its root
+
+```sh cwd=""
+sigil build apps/cli
+```
+
+Turn a feature on, and another off, for good in this build
+
+```sh cwd=""
+sigil build --features newDeploy,-legacyAuth
+```
+
+A flag beats sigil.json for one build; every key it takes, compileCache included, is in the guide (https://sigil.ttylabs.dev/docs/sigil-json)
+
+```sh cwd=""
+sigil build --no-sourcemap
+```
+
+Leave a package that loads a native addon as an import; the guide covers carrying it in the build instead (https://sigil.ttylabs.dev/docs/native-addons)
+
+```sh cwd=""
+sigil build --external @node-rs/xxhash
+```
+
+## Usage
+
+```
+sigil build [options] [dir]
+```
+
+## Arguments
+
+| Argument | Type | Description |
+| --- | --- | --- |
+| `[dir]` | `string` | The app's root, defaulting to the working directory |
+
+## Options
+
+| Option | Type | Description |
+| --- | --- | --- |
+| `--bin [file]` | `string` | An executable of your own, bundled instead of a generated one |
+| `--commands [dir]` | `string` | The app's command directory, when its entry does not say |
+| `--entry [file]` | `string` | The module declaring the app's schema, when the conventions find the wrong one |
+| `--external [pkg]` | `string` | A package to import rather than inline, for one carrying a native binding (may be repeated) |
+| `--features [list]` | `string` | Settle features for this build, as in newDeploy,-legacyAuth; over sigil.json, name by name (may be repeated) |
+| `--name [name]` | `string` | What the built executable is called. Defaults to the name in package.json |
+| `--no-clean` | `bool` | Keep what is already in the output directory |
+| `--no-shake` | `bool` | Keep every utility rule, rather than only the ones the source can name |
+| `--no-sourcemap` | `bool` | Skip the sourcemaps, which are several times the size of the code |
+| `--out [dir]` | `string` | Where the bundle goes, relative to the app (default: dist) |
+| `--format [name]` | `string` | Present the result in this format |
+| `--json` | `bool` | Present the result as JSON |

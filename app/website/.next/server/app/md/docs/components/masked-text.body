@@ -1,0 +1,90 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/masked-text -->
+
+# maskedText()
+
+A masked text prompt: a line that follows a template, with fixed characters skipped.
+
+- Family: Prompts
+- Exports: `maskedText`, from `@ttylabs/sigil/components/masked-text`
+- Accessible: asks on plain lines a screen reader reads, with `SIGIL_ACCESSIBLE=1`
+- Takes an `AbortSignal`
+- Copy it into your app with `sigil add masked-text`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/masked-text.ts
+
+## Example
+
+```js title="masked-text.mjs"
+import { maskedText } from '@ttylabs/sigil/components/masked-text';
+
+const phone = await maskedText({ message: 'Phone', template: '(###) ###-####' });
+
+console.log(`Texting ${phone}`);
+```
+
+### Rendered
+
+The prompt as it draws in a terminal 80 columns wide.
+
+```console
+? Phone (612) 555-____
+```
+
+### Accessible
+
+With accessible mode on (SIGIL_ACCESSIBLE=1), the same prompt asks on plain lines that a screen reader reads in order, and nothing on them is redrawn.
+
+```console
+Phone (format: (___) ___-____) 6125550142
+Entered: (612) 555-0142
+Texting (612) 555-0142
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+? Phone (612) 555-____
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function maskedText(opts: MaskedTextOptions): Promise<string>
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `message` | `string` | required | What is being asked. |
+| `template` | `string` | required | The shape of the answer. A slot character takes input and any other is drawn as it is. |
+| `accessible` | `boolean` | none | Asks with plain lines in and lines out rather than a region that redraws, for a screen reader: the question is written once, what is typed is echoed where it is typed, and nothing already written is ever moved or erased. |
+| `back` | `boolean` | `false` | Whether Escape leaves the prompt to go back a step. Defaults to `false`, where Escape does nothing, as it always has. |
+| `default` | `string` | none | Answered when nothing has been typed. A string is read the way a paste is, so `'5551234567'` and `'(555) 123-4567'` are the same default; it has to fill every slot, and the answer is the formatted text either way. Shown dimmed in the empty field in place of the blank template, unless `placeholder` says otherwise. |
+| `initial` | `string` | none | What the field starts with, editable. Read the way a paste is, and refused if any of it does not fit the template. It may leave slots empty; unlike `default` it is not a fallback. |
+| `placeholder` | `string` | none | Shown dimmed while nothing has been typed, in place of the blank template. |
+| `router` | `InputRouter` | none | The input router to read keys through. One is built if not given. |
+| `signal` | `AbortSignal` | none | Gives the prompt up when this aborts, the way Ctrl-C does. |
+| `slots` | `Readonly<Record<string, MaskSlot>>` | none | Slots of your own, by the character that stands for them in `template`, each a single character. They are added to `MASK_SLOTS`, and replace one of those where they share a character. |
+| `stdin` | `InputStream` | the terminal's input | Where keys come from. Defaults to the terminal's input. |
+| `validate` | `(value: string) => string \| undefined \| false \| Promise<string \| undefined \| false>` | none | Checks the answer, once every slot is filled. Receives the formatted text. Return a string to reject it with that message, or anything falsy to accept. |
+| `value` | `string` | none | An answer to start from: the field opens holding it, read the way `initial` is, which it beats. One that does not fit the template -- an answer to a template that has since changed -- is dropped rather than refused, leaving `initial`. |
+
+It also takes the options every mounted component does: `ansi`, `backend`, `colorLevel`, `colorScheme`, `frameMs`, `onError`, `quiet`, `reducedMotion`, `sheets`, `terminal`, `theme`.
+
+## Keys
+
+| Keys | What they do |
+| --- | --- |
+| ←, →, Home | Move the cursor |
+| Backspace, Enter | Change the answer |
+| Ctrl C, Ctrl D | Cancel. The prompt rejects with a `PromptError`. |
+
+maskedText() draws no hint line, so these were found by pressing each key on the running example and seeing what it did.
+
+## Related
+
+- [multiline()](https://sigil.ttylabs.dev/docs/components/multiline.md): Several lines of text, for a commit message or anything longer than a line.
+- [autocomplete()](https://sigil.ttylabs.dev/docs/components/autocomplete.md): Type to narrow a list, or to search a source that answers as you type.
+- [repl()](https://sigil.ttylabs.dev/docs/components/repl.md): A REPL: a prompt line that comes back, with history, a completion popup anchored at the word, a dim suggestion and a footer.

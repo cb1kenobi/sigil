@@ -1,0 +1,1 @@
+function e(e,t){for(let n of t)if(e[n])return e[n]}export{e as t};

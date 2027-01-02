@@ -1,0 +1,1 @@
+const e=/* @__PURE__ */ new WeakMap;function t(t){e.set(t,(e.get(t)??0)+1)}function n(t){return e.get(t)}export{t as n,n as t};

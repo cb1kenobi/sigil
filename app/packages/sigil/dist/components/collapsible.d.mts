@@ -1,0 +1,2 @@
+import { a as collapsibleGroup, i as CollapsibleProps, n as CollapsibleDescriber, o as describeCollapsible, r as CollapsibleGroup, t as Collapsible } from "../collapsible-c76b3bd5.mjs";
+export { Collapsible, type CollapsibleDescriber, type CollapsibleGroup, type CollapsibleProps, collapsibleGroup, describeCollapsible };

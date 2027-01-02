@@ -1,0 +1,176 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/modules/wrap -->
+
+# @ttylabs/sigil/wrap
+
+Wrap, indent and truncate text that holds ANSI styles, keeping the styles right across the break.
+
+```js
+import { wrap, terminalWidth, DEFAULT_WIDTH, MAX_WIDTH } from '@ttylabs/sigil/wrap';
+
+wrap('The quick brown fox jumps over the lazy dog and keeps on going', 24);
+// The quick brown fox
+// jumps over the lazy dog
+// and keeps on going
+
+wrap('one two three four five six', { width: 16, indent: '> ' });
+// > one two three
+// > four five six
+
+terminalWidth(); // COLUMNS, then stream columns, then 80
+terminalWidth({ env: { COLUMNS: '72' } }); // 72
+```
+
+`COLUMNS` is read first, since it is how a caller states a width the stream
+cannot be asked for. The result is capped at `MAX_WIDTH` (100) — long lines are
+harder to read than narrow ones — and `opts.max`, `opts.fallback`, `opts.env`,
+and `opts.stream` each override a step. `opts.streamFirst` swaps the first two
+for a stream that is a live terminal: its width is read before `COLUMNS`, which
+is then only what is used when it reports none. `Terminal.width` does that for
+a TTY, so an exported `COLUMNS` cannot freeze a full-screen app at a width the
+window has since left.
+
+**The types.** `wrap()` and `wrapRows()` take `WrapOptions`, or a bare width:
+`{ width, indent, hangingIndent, hard, continued }`. `wrapRows()` answers with
+`WrappedRows`, `{ rows, ends }`. `terminalWidth()` takes `TerminalWidthOptions`, which
+is the `env`, `fallback`, `max`, `stream` and `streamFirst` described above.
+`truncate()` takes `TruncateOptions`, `{ ascii?: boolean }`, as does `cutAt()`, which
+answers with a `Cut`: `{ head, marker, tail }`, the columns kept from each end of a line and
+what goes between them, for a caller that draws by cell and cannot hand `truncate()` a string.
+`tokenize()` returns a list of `Token`, `{ text, type, width }`, and `createSgrState()` returns the
+state the styling is kept in, an `SgrState`: `apply(sequence)`, `open()`, `close()`, `reset()`
+and `active`.
+
+Wrapping is ANSI-aware and grapheme-aware: a style open at a line break is
+closed and reopened, so a background color never bleeds into the margin.
+
+A few rules the options leave implicit. `indent` goes in front of every line and counts
+against `width`; `hangingIndent` is added to every line after the first line of the output
+(not of each paragraph), which is what a term and its wrapped definition need. A word too
+long for a line is broken across lines unless `hard: false`, which lets it overflow a line of
+its own. Newlines already in the text are kept and each line is wrapped on its own, a tab is
+treated as one space, and trailing blanks are dropped from every line while leading ones are
+kept as indentation. A width that is `NaN`, zero or negative holds nothing and gives `''`, and
+`Infinity` wraps nothing.
+
+```js
+wrap('see /very/long/path/name/here ok', { width: 10, hard: false });
+// see
+// /very/long/path/name/here
+// ok
+wrap('term: some definition words here', { width: 14, hangingIndent: 2 });
+// term: some
+//   definition
+//   words here
+```
+
+`isBreakSpace(text)` says where `wrap()` breaks, for code that lays out cells of
+its own. A line breaks at U+0020 and a tab and nowhere else, so
+a no-break, figure, narrow no-break or ideographic space belongs to the word beside
+it:
+
+```js
+import { isBreakSpace } from '@ttylabs/sigil/wrap';
+
+isBreakSpace(' '); // true
+isBreakSpace('\u00a0'); // false
+```
+
+`wrapRows(text, opts)` is `wrap()` that also says where each row ended, for text
+that arrives in pieces. It returns the rows, which join to what `wrap()` returns,
+and `ends`: for each row, the offset where the next one's text begins, past the
+blanks the break dropped. Every row but the last is final however much follows
+it, so what is before its end can be dropped and the rest wrapped as the rest of
+the same wrap, with `continued: true` and the styling the dropped text left in
+effect put back in front:
+
+```js
+import { wrapRows } from '@ttylabs/sigil/wrap';
+
+const { rows, ends } = wrapRows('aaa bbb ccc ddd', 7);
+// rows: ['aaa bbb', 'ccc ddd']; ends: [8, 15]
+// the rest is 'ccc ddd', from ends[0]
+```
+
+An end can be started again from, with two exceptions. A row after a newline is a
+paragraph of its own: its leading blanks are indentation, so wrap it without
+`continued` -- which is exact when there is no `hangingIndent` (apart from a
+line of only blanks, or nothing, while a style is open, which comes out as the
+style), and with one neither spelling is, so wrap the whole text or cut inside a paragraph. And a row
+that begins with a sequence in the middle of a word can only be made by a
+character wider than the room (`日` where there is one column), and starting there
+reads the sequence as indentation. See `createStreamWrapper()`, from `sigil/components`, for the caller this
+is written for.
+
+`truncate(text, width, mode, { ascii })` cuts a line to a width and marks the cut with
+`ELLIPSIS`, `…`, or with `ASCII_ELLIPSIS`, `...`, when `ascii` is set, for a component
+drawing where `…` cannot be trusted. The three dots are kept back from the width the way
+the one column of `…` is, so a width of three is the dots alone and a narrower one is
+clipped. `mode` is where the mark goes -- `'ellipsis'` (the default), `'ellipsis-start'`,
+`'ellipsis-middle'`, or `'clip'`, which cuts and marks nothing -- and the result is never
+wider than `width`, though a wide character that would straddle the edge is dropped, so it
+may be a column narrower.
+
+```js
+import { ASCII_ELLIPSIS, truncate } from '@ttylabs/sigil/wrap';
+
+truncate('a long file name', 8); // 'a long …'
+truncate('a long file name', 8, 'ellipsis', { ascii: true }); // 'a lon...'
+ASCII_ELLIPSIS; // '...'
+```
+
+The pieces `wrap()` and `truncate()` are made of are exported for code that has to do the
+same to styled text. `tokenize(text)` splits it into tokens that nothing may break
+inside: a `sequence` takes no columns and has to survive whole, and a `cluster` is one
+thing the terminal draws, of a known `width` and the smallest piece a line can be broken
+between. Segmenting the raw text would count the `[`, `3`, `1` and `m` of a color as
+characters, and stripping first would lose the styling the output is meant to keep.
+`createSgrState()` and `isSgr()` are the other half, for putting the styling back after a
+break. A state holds what a stream of SGR sequences leaves in effect -- one entry per
+slot, because `ESC[31m` followed by `ESC[32m` leaves green and not both -- and
+`isSgr(sequence)` says whether a sequence is one the state models, so that a caller
+dropping text knows which sequences are safe to drop with it and which survive only by
+being written out.
+
+```js
+import { createSgrState, isSgr, tokenize } from '@ttylabs/sigil/wrap';
+
+tokenize('a\x1b[31m日');
+// [{ text: 'a', type: 'cluster', width: 1 },
+//  { text: '\x1b[31m', type: 'sequence', width: 0 },
+//  { text: '日', type: 'cluster', width: 2 }]
+
+const state = createSgrState();
+for (const token of tokenize('\x1b[1m\x1b[31mhello')) {
+  if (token.type === 'sequence' && isSgr(token.text)) state.apply(token.text);
+}
+state.open(); // '\x1b[1;31m': what the next line starts with
+state.close(); // '\x1b[22;39m': what this one ends with
+```
+
+## Exports
+
+21 exports from `@ttylabs/sigil/wrap`, types included.
+
+| Export | What it is |
+| --- | --- |
+| `SgrState` | What a wrapped line has to put back. |
+| `Token` | One piece of styled text that nothing is allowed to break inside. |
+| `isBreakSpace` | Whether a cluster is where a line may break. |
+| `isSgr` | Whether a sequence is one this state models. |
+| `createSgrState` | Tracks what a stream of SGR sequences leaves in effect. |
+| `tokenize` | Splits styled text into the pieces a wrapper may reorder and the pieces it may not touch. |
+| `DEFAULT_WIDTH` | What a terminal is assumed to be when there is no terminal to ask. |
+| `MAX_WIDTH` | How wide generated output is allowed to get. |
+| `TerminalWidthOptions` | What `terminalWidth()` reads to say how wide the terminal is: the stream, `COLUMNS`, a fallback, and a cap. |
+| `terminalWidth` | How many columns there are to write into. |
+| `WrapOptions` | How `wrap()` breaks a text: the width, the indentation, and whether a word too long for a line is broken. |
+| `wrap` | Wraps text to a column count, keeping the styling and the characters intact. |
+| `WrappedRows` | The rows of a wrap, and where in the text each one stopped. |
+| `wrapRows` | Wraps text like `wrap()` and says where in the text each row stopped. |
+| `TruncateMode` | Where the ellipsis goes when a line does not fit. |
+| `ELLIPSIS` | The character a cut line is marked with. |
+| `ASCII_ELLIPSIS` | What a cut line is marked with where only ASCII may be drawn: three columns, for a terminal that `unicodeSupported()` says cannot be trusted with `…`. |
+| `TruncateOptions` | How a line is cut, beyond where the mark goes. |
+| `truncate` | Cuts text down to a width, in columns, marking where it was cut. |
+| `Cut` | How the columns of a line too wide for its box are divided. |
+| `cutAt` | Where a line too wide for its box is cut, and what marks the cut. |

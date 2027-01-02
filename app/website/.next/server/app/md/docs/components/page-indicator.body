@@ -1,0 +1,68 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/page-indicator -->
+
+# pageIndicator()
+
+Which page of several this is, as dots or as numbers.
+
+- Family: Output
+- Exports: `pageIndicator`, `pageIndicatorView`, `createPaginator`, `paginatorView`, `paginatorState`, from `@ttylabs/sigil/components/paginator`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/paginator.ts
+
+## Example
+
+```js title="page-indicator.mjs"
+import { createPaginator } from '@ttylabs/sigil/components/paginator';
+
+const results = Array.from({ length: 23 }, (_, i) => `result-${i + 1}.log`);
+const pages = createPaginator({ perPage: 5, total: results.length });
+
+pages.next();
+console.log(pages.slice(results).join('  '));
+console.log(pages.indicator({ style: 'both' }));
+```
+
+### Rendered
+
+The example as it draws in a terminal 80 columns wide.
+
+```console
+result-6.log  result-7.log  result-8.log  result-9.log  result-10.log
+○ ● ○ ○ ○ 2/5
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+result-6.log  result-7.log  result-8.log
+  result-9.log  result-10.log
+○ ● ○ ○ ○ 2/5
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function pageIndicator(page: number, pages: number, opts?: PageIndicatorOptions): string
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `active` | `string` | `●` | The dot for the current page. Defaults to `●`, or `*` where `ascii` is on. One holding a control character is refused with a `TypeError`. |
+| `ascii` | `boolean` | what `unicodeSupported()` says of `env` and `platform` | Draw with ASCII only. Defaults to what `unicodeSupported()` says of `env` and `platform`, since the default dots are not safe where box drawing is not. |
+| `env` | `Record<string, string \| undefined>` | `process.env` | The environment to read the terminal from. Defaults to `process.env`. |
+| `format` | `(page: number, pages: number) => string` | `2/5` | How the numeric form is written, given the page **counting from one** and how many there are. Defaults to `2/5`, which is not prose and so is not in the catalog; this is where `Page 2 of 5` in another language goes. A style in what it returns is dropped: the indicator is coloured by its role, not by a string. |
+| `inactive` | `string` | `○` | The dot for every other page. Defaults to `○`, or `.` where `ascii` is on. One holding a control character is refused with a `TypeError`. |
+| `maxDots` | `number` | 10 | The most pages that are drawn as dots. Defaults to 10. |
+| `platform` | `string` | `process.platform` | The platform to detect for. Defaults to `process.platform`. |
+| `style` | `PageIndicatorStyle` | `dots` | Defaults to `dots`. |
+
+It also takes the options every mounted component does: `ansi`, `colorLevel`, `colorScheme`, `reducedMotion`, `sheets`, `theme`.
+
+## Related
+
+- [stopwatch()](https://sigil.ttylabs.dev/docs/components/stopwatch.md): Time since a start, as a readout that ticks where it can draw.
+- [timer()](https://sigil.ttylabs.dev/docs/components/timer.md): A countdown that resolves when it reaches zero, or says it was stopped.
+- [createTypewriter()](https://sigil.ttylabs.dev/docs/components/typewriter.md): A typewriter that reveals text a grapheme, word or line at a time.

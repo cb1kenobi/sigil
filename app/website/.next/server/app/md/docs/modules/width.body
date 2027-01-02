@@ -1,0 +1,72 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/modules/width -->
+
+# @ttylabs/sigil/width
+
+How many columns a string takes on a terminal: grapheme clusters and East Asian Width.
+
+```js
+import { stringWidth, graphemes, graphemeWidth, unicodeVersion } from '@ttylabs/sigil/width';
+
+stringWidth('日本語'); // 6  — East Asian Wide
+stringWidth('á'); // 1  — combining mark
+stringWidth('🇯🇵'); // 2  — regional indicator pair
+stringWidth('👨‍👩‍👧‍👦'); // 2  — one ZWJ cluster
+graphemes('á日🇯🇵'); // ['á', '日', '🇯🇵']
+unicodeVersion; // '17.0.0'
+```
+
+`stringWidth()` strips escape sequences before measuring, so styled text measures as its
+visible text, and it counts a tab and a newline as zero: they have an effect rather than a
+width, so measure one line at a time and expand tabs first. `graphemeWidth(cluster)` measures
+one cluster as `graphemes()` splits it, and pass it exactly one: a string of several is read as
+a whole, so `'ab'` is 2 and a joiner and a pictograph anywhere in it make it an emoji. An emoji
+cluster is two columns however many characters it holds; anything else is the sum of its parts,
+so a spacing vowel sign takes a column of its own and `का` is two columns.
+
+`charWidth(codePoint)` is the lookup under `stringWidth()`: how many columns one
+code point takes on its own, 0, 1 or 2. It knows nothing about the cluster the code
+point may belong to -- each part of a joined emoji measures by itself, and
+`graphemeWidth()` is the one that sees the whole -- so measure text with
+`stringWidth()` and reach for this only to classify a single code point, as a
+terminal emulator does for each character it is written.
+
+```js
+import { charWidth } from '@ttylabs/sigil/width';
+
+charWidth('e'.codePointAt(0)); // 1
+charWidth('日'.codePointAt(0)); // 2
+charWidth(0x0301); // 0: a combining acute accent
+```
+
+`maxOf(values, floor)` and `minOf(values, ceiling)` are the largest and the
+smallest of a list of numbers, for a list of any length. `Math.max(...values)`
+puts every element on the call stack, so past about 124,000 of them it throws
+`RangeError: Maximum call stack size exceeded`; these walk the list instead. The
+answer is exactly `Math.max(floor, ...values)` and `Math.min(ceiling, ...values)`,
+`NaN` and an empty list included, and `floor` and `ceiling` default to
+`-Infinity` and `Infinity`. Components that `sigil add` copies into an app
+import both, so they are API like the rest of the subpath.
+
+```js
+import { maxOf, minOf, stringWidth } from '@ttylabs/sigil/width';
+
+maxOf(
+  lines.map((line) => stringWidth(line)),
+  0
+); // the widest line, or 0 for none
+minOf(values); // Infinity for an empty list, as Math.min() is
+```
+
+## Exports
+
+7 exports from `@ttylabs/sigil/width`, types included.
+
+| Export | What it is |
+| --- | --- |
+| `unicodeVersion` | The Unicode version the ranges below were generated from. |
+| `maxOf` | The largest of a list of numbers, for a list of any length. |
+| `minOf` | The smallest of a list of numbers, for a list of any length. |
+| `stringWidth` | How many columns a string occupies in a terminal. |
+| `graphemes` | Splits a string into grapheme clusters -- what a reader would call a character, and what a terminal draws as one. |
+| `graphemeWidth` | How many columns one grapheme cluster occupies. |
+| `charWidth` | How many columns one code point occupies on its own. |

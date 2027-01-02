@@ -1,0 +1,108 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/file-picker -->
+
+# filePicker()
+
+A file picker: browse a directory tree with the arrows, and answer the entry you land on.
+
+- Family: Prompts
+- Exports: `filePicker`, from `@ttylabs/sigil/components/file-picker`
+- Accessible: asks on plain lines a screen reader reads, with `SIGIL_ACCESSIBLE=1`
+- Takes an `AbortSignal`
+- Copy it into your app with `sigil add file-picker`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/file-picker.ts
+
+## Example
+
+```js title="file-picker.mjs"
+import { filePicker } from '@ttylabs/sigil/components/file-picker';
+
+const entry = await filePicker({ message: 'Entry point', extensions: ['.ts'] });
+
+console.log(`Building ${entry}`);
+```
+
+### Rendered
+
+The prompt as it draws in a terminal 80 columns wide.
+
+```console
+? Entry point /home/you/my-app/src
+    commands/
+  ❯ config.ts
+    index.ts
+```
+
+### Accessible
+
+With accessible mode on (SIGIL_ACCESSIBLE=1), the same prompt asks on plain lines that a screen reader reads in order, and nothing on them is redrawn.
+
+```console
+Entry point
+In /home/you/my-app
+  1. src/
+  2. test/
+  3. .. (up a level)
+Choose a number from 1 to 3 (default: 1) 1
+In /home/you/my-app/src
+  1. commands/
+  2. config.ts
+  3. index.ts
+  4. .. (up a level)
+Choose a number from 1 to 4 (default: 1)
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+? Entry point /home/you/my-app/src
+    commands/
+  ❯ config.ts
+    index.ts
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function filePicker(opts: FilePickerOptions): Promise<string>
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `message` | `string` | required | What is being asked. |
+| `accessible` | `boolean` | none | Asks with plain lines in and lines out rather than a region that redraws, for a screen reader: the question is written once, what is typed is echoed where it is typed, and nothing already written is ever moved or erased. |
+| `back` | `boolean` | `false` | Whether Escape leaves the prompt to go back a step. Defaults to `false`, where Escape does nothing, as it always has. |
+| `confine` | `boolean` | `false` | Keep the picker inside `root`: Left and Backspace stop there rather than going to its parent. Defaults to `false`. |
+| `directory` | `boolean` | `false` | Pick a directory rather than a file. Defaults to `false`. |
+| `extensions` | `readonly string[]` | none | Which files are offered, by extension, with or without the dot. Directories are always offered, because the way to a file is through one. |
+| `hidden` | `boolean` | `false` | Offer dotfiles from the start. Defaults to `false`; `.` shows or hides them while the picker is open. |
+| `loop` | `boolean` | `true` | Whether the highlight wraps from one end of the list to the other. Defaults to `true`, as `select()` does. |
+| `root` | `string` | the working directory | The directory the picker starts in. Defaults to the working directory. |
+| `router` | `InputRouter` | none | The input router to read keys through. One is built if not given. |
+| `rows` | `number` | what the terminal has left | How many rows the list may take. Defaults to what the terminal has left. |
+| `signal` | `AbortSignal` | none | Gives the prompt up when this aborts, the way Ctrl-C does. |
+| `stdin` | `InputStream` | the terminal's input | Where keys come from. Defaults to the terminal's input. |
+| `validate` | `(value: string) => string \| undefined \| false \| Promise<string \| undefined \| false>` | none | Checks the answer. Return a string to reject it with that message, or anything falsy to accept. Receives the answer in the form it will be returned in: an absolute path. |
+| `value` | `string` | none | An answer to start from: a path, so the picker opens in the directory holding it with it highlighted. Dropped -- the picker opens in `root` -- when that directory turns out not to hold it any more, or, with `confine`, when it is outside `root`. |
+
+It also takes the options every mounted component does: `ansi`, `backend`, `colorLevel`, `colorScheme`, `frameMs`, `onError`, `quiet`, `reducedMotion`, `sheets`, `terminal`, `theme`.
+
+## Keys
+
+| Keys | What they do |
+| --- | --- |
+| ↑, ↓, ←, →, Home, End, PgUp, PgDn | Move the cursor |
+| Backspace | Change the answer |
+| Enter | Answer |
+| Ctrl C, Ctrl D | Cancel. The prompt rejects with a `PromptError`. |
+
+filePicker() draws no hint line, so these were found by pressing each key on the running example and seeing what it did.
+
+## Related
+
+- [date()](https://sigil.ttylabs.dev/docs/components/date.md): A date prompt: year, month and day segments, with min and max.
+- [pickDate()](https://sigil.ttylabs.dev/docs/components/pick-date.md): A day picked from a month drawn as a calendar, with the arrows.
+- [confirm()](https://sigil.ttylabs.dev/docs/components/confirm.md): Yes or no, with the default in capitals.

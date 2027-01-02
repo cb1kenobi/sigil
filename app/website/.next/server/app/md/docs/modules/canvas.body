@@ -1,0 +1,400 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/modules/canvas -->
+
+# @ttylabs/sigil/canvas
+
+A cell buffer and the diff that paints it: Pixels, Dots, styles and selection.
+
+A cell-addressable drawing surface, and the diff that puts it on screen.
+
+```js
+import { createCanvas, palette, ATTR } from '@ttylabs/sigil/canvas';
+
+const canvas = createCanvas({ width: 20, height: 1 });
+
+canvas.paint((p) => {
+  p.text(0, 0, 'Loading', { fg: palette(4), bg: -1, attrs: ATTR.bold });
+});
+
+process.stdout.write(canvas.present().output);
+```
+
+A canvas is a rect of cells plus a way to reconcile it with what the terminal is
+already showing. It is deliberately **not** a rect plus a position: where the
+rect sits is a backend's business — inline at the bottom of a scrolling log, or
+the whole alternate screen — and nothing above the canvas should know which.
+Every coordinate here is relative to the canvas's own top-left, and every
+movement the diff emits is relative to where the cursor started.
+
+This is the bottom layer. It knows nothing about styles, elements or layout, and the layers above
+draw onto it: see [The layers](https://github.com/ttylabs/sigil/blob/main/packages/sigil/README.md#the-layers-under-the-renderer).
+
+## The diff is the point
+
+Redrawing every cell on every frame flickers locally and is unusable over ssh. A
+terminal is the one display where the wire between the renderer and the screen is
+narrow enough to be the bottleneck, so `present()` compares the frame you painted
+against the frame before it and emits only what differs:
+
+```js
+canvas.paint((p) => p.text(0, 0, 'hello'));
+canvas.present().output; // the first frame is always full: "hello" and the blanks after it
+
+canvas.paint((p) => p.text(0, 0, 'hallo'));
+canvas.present().output; // moves the cursor and writes "a"
+```
+
+Unchanged runs shorter than a cursor move are painted through rather than
+skipped, because a move costs bytes too. A style is emitted only where it
+changes, and the frame always ends by resetting — the next thing written is the
+app's own output, and it did not ask to be coloured.
+
+## Cells and wide characters
+
+A cell holds one grapheme cluster. A cluster two columns wide — most CJK, most
+emoji — occupies its own cell and leaves a **continuation** in the next one, so
+the grid stays addressable by column even where the text is not.
+`cellWidth(cluster)` is how many cells one grapheme takes: zero, one, or two.
+
+```js
+import { CellBuffer, StyleTable } from '@ttylabs/sigil/canvas';
+
+const styles = new StyleTable();
+const buffer = new CellBuffer(10, 1);
+
+buffer.put(0, 0, '漢', styles.intern({}));
+buffer.charAt(0, 0); // '漢'
+buffer.charAt(1, 0); // '' — the continuation
+```
+
+`Painter.text()` takes **plain text**, one row per call. A cell grid expresses
+styling as a style per cell, so a string carrying its own escape sequences has
+nowhere to put them — they are stripped rather than painted, because painting
+them writes `[31m` on the screen as visible text.
+
+A control character is refused rather than dropped. A newline has no cell, so
+dropping it painted a wrapped paragraph as one concatenated line; the caller has
+to say which row each line goes on.
+
+Overwriting either half takes the other with it. Left alone, the survivor is
+half a glyph and every column after it on that row is shifted. A zero-width
+cluster — a lone combining mark — is refused rather than given a cell, since
+`graphemes()` has already attached it to whatever it modifies.
+
+A cell that nothing has been painted into holds `BLANK`, a space, and the second column of a
+wide cluster holds `CONTINUATION`, the empty string -- which is what `charAt(1, 0)` returned
+above. `DEFAULT_STYLE` is the style of a cell nothing has styled: no colour of either kind, no
+attributes and no link. It is frozen, and it is what a `StyleTable` holds at index `0`, so
+`styles.intern({})` is always `0`.
+
+A `paint()` callback is handed a `Painter`, whose calls are:
+
+| Call                                          | What it does                                                                                                                                          |
+| --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `text(x, y, text, style?)`                    | Paints one row of plain text and returns the columns it used. A glyph with a `DEFAULT_COLOR` background keeps the background already in that cell     |
+| `fill(x, y, width, height, style?, cluster?)` | Fills a rectangle, with a blank unless `cluster` says otherwise. Unlike `text()`, a fill is a background, so it replaces what was under it            |
+| `overlay(x, y, length, transform)`            | Restyles a run of cells already painted: `transform(style, x, y)` returns the style to leave, or `undefined` to leave a cell alone. Selection uses it |
+| `clip(box, draw)`                             | Runs `draw` with every cell outside `{ x, y, width, height }` left alone. Clips nest by intersection                                                  |
+| `inside(x, y)`                                | Whether a write there would land: on the grid and inside the clip                                                                                     |
+| `backgroundAt(x, y)`                          | The background already in a cell, `DEFAULT_COLOR` where there is none, for something blending over it                                                 |
+| `cursor(x, y, { shape?, blink? })`            | Asks for the terminal's own cursor at a cell once the frame is on screen: `shape` is `'block'` (the default), `'bar'` or `'underline'`. The last wins |
+
+`ATTR` is the attribute bitmask: `bold` 1, `dim` 2, `italic` 4, `underline` 8, `inverse` 16,
+`hidden` 32, `strikethrough` 64 and `overline` 128, with `none` 0, so `ATTR.bold | ATTR.italic`
+is both. `selectedStyle(style)` is the style a selected cell is shown in, which is reverse video
+**toggled** rather than set, so a cell already drawn inverse comes out un-inverted and the
+highlight is visible on every cell. `seeded(seed)` is a small deterministic generator of
+fractions in `[0, 1)` (a `Random`), which `dissolveMask()` and the other mask generators accept
+in place of `Math.random` so a run can be reproduced. It starts small: the first draw is nearly
+linear in the seed, so one generator across a loop is the shape to copy, not a fresh one per
+round.
+
+## Styles
+
+A cell's style is a foreground, a background, and a bitmask of attributes.
+Colours are one number whatever their kind, so any two compare with `===`:
+
+| Builder         | What it is                                                |
+| --------------- | --------------------------------------------------------- |
+| `DEFAULT_COLOR` | the terminal's own, whatever the user set                 |
+| `palette(n)`    | `0`–`7` basic, `8`–`15` bright, `16`–`255` the xterm cube |
+| `rgb(r, g, b)`  | 24-bit                                                    |
+
+Styles are interned: a cell holds an index into a `StyleTable` rather than an
+object, because a grid repeats a handful of styles across thousands of cells and
+the diff asks "same style?" once per cell. `transition(from, to)` is the SGR
+sequence that turns one cell style into the other, or nothing when they already
+agree. A layer dissolving into the next is a mask and a threshold, below, not this.
+
+Extended colours are emitted in the semicolon form (`38;2;255;128;0`), matching
+`sigil/ansi`. That is the spelling every terminal that does 256 or 24-bit colour
+accepts; the colon form the specification actually describes is implemented by a
+strict subset.
+
+Degrading a colour a terminal cannot show is not this module's job — what it is
+handed is what it emits.
+
+## Reading a frame
+
+`canvas.toString()` and `CellBuffer.toLines()` give the frame as plain text, with
+no styling and with continuations contributing nothing — so a line reads the way
+it renders. That is what snapshots want, and what makes a failing layout test
+readable as a picture. `toString()` trims trailing blanks; `toLines()` does not,
+for when the exact width matters.
+
+## Layers, masks, and transitions
+
+A frame may have **layers** composited over it: a second grid plus where its
+top-left sits relative to the canvas's, with an optional mask saying which of its
+cells show. The screen position a canvas refuses to know is a backend's; a
+layer's origin is canvas-relative, so it is a number the canvas may have.
+
+```js
+import { maskThreshold, wipeMask } from '@ttylabs/sigil/canvas';
+
+const mask = wipeMask(canvas.width, canvas.height);
+canvas.layers.push({ cells: canvas.snapshot(), mask, x: 0, y: 0 });
+
+for (let frame = 30; frame >= 0; frame--) {
+  mask.threshold = maskThreshold(frame / 30); // 1 reveals all of it, 0 none
+  canvas.paint(drawTheNewState);
+  process.stdout.write(canvas.present().output);
+}
+canvas.layers.length = 0;
+```
+
+`snapshot()` is the point. A dissolve can be faked in the `paint()` callback by
+painting conditionally; what cannot is that a transition needs the **previous
+screen's content**, and by the time anybody wants one the state that produced it
+is gone. That snapshot is the only thing here a caller could not write for
+themselves — the rest is `layers`, which is an ordinary array, and the last entry
+is on top.
+
+A mask is one byte per cell saying _when_ that cell shows, plus a threshold: a
+cell is in when `values[i] <= threshold`. `masked(mask, x, y)` is that question
+for one cell, and a cell outside the mask's rectangle is not in it.
+`dissolveMask()` is a shuffled even
+ramp, `blueNoiseMask()` is the same ramp spread so no step of it clumps (a
+repeating 64x32 tile of blue noise, built once per process, so a mask costs about
+a millisecond at any terminal size), `wipeMask()` is a hard edge, and
+`irisMask()` is a circle opening out. Generate one **once** and ramp the
+threshold; a per-frame random flickers. `maskThreshold()` is the arithmetic
+between a fraction and a threshold, and it exists because both ends are off by
+one.
+
+`MASK_MAX` is the largest value a mask holds, `255`, and the threshold at which every cell
+shows. `openMask(width, height)` is a mask that shows everything, for a slot that needs a mask to
+exist before there is a ramp to put in it, and it is the start of one of your own: a mask's
+`values` is a `Uint8Array` that can be filled with `values.set()` from whatever a spiral or a
+Bayer matrix comes to, each value being that cell's position in the reveal, `0` to `MASK_MAX`.
+
+A layer is live for as long as it is in `layers` — its style indices are swept
+with the canvas's, so a buffer taken out and put back across a sweep holds
+indices that moved. Leave it in with `threshold: -1`, which composites nothing. A
+resize drops the stack, because a transition spanning one is undefined. And
+`canvas.painter(cells)` is how a layer gets painted: a cell holds a style
+_index_, so a grid painted through a table of its own means something else here.
+
+Into a pipe the whole thing collapses to the end state, with no special case: a
+backend with no terminal returns before `canvas.present()` -- `render()` does call
+`backend.present()`, which is the method that writes the text and skips the diff
+-- so there is nothing on screen
+to snapshot, the layer composites nothing, and each frame of the ramp is the new
+state.
+
+A snapshot also says what it looks like: `snapshot.cellStyle(x, y)` is the `Style`
+a cell is drawn in, read through the style table that painted it without the table
+being handed out. That is what [`@ttylabs/screenshot`](https://github.com/ttylabs/sigil/blob/main/packages/screenshot/README.md)
+reads to turn a frame into an SVG or a PNG, and `rgbChannels(color)` is the other
+half -- a 24-bit colour's channels, `rgb()` read backwards.
+
+## Finer than a cell: `Dots` and `Pixels`
+
+Two grids draw at finer than a cell by picking the character that looks like it.
+`Dots` is braille, two dots across and four down a cell in one colour, for shape:
+plots and sparklines. `Pixels` is half blocks, one pixel across and two down a
+cell with a colour each, for pictures. Both are sized in cells, ignore a point
+outside the grid, and leave a cell with nothing drawn in it alone, so either can
+sit on a background something else painted.
+
+```js
+import { palette, Pixels } from '@ttylabs/sigil/canvas';
+
+const pixels = new Pixels(20, 5); // 20 pixels across, 10 down
+pixels.set(3, 7, palette(2));
+canvas.paint((p) => pixels.blit(p, 0, 0, { colorLevel }));
+```
+
+`blit()` takes the colour level, and only 0 (or below) changes anything. With no
+colour to write, a picture is drawn as **shapes** with no colour of their own: a
+pixel set to anything but `DEFAULT_COLOR` is on, and a cell is `█`, `▀` or `▄` by
+which of its halves are on. A shape keeps the background under it, as any text
+does, which at level 0 is the terminal's own unless you filled one. So a caller
+that wants a picture to mean something in a pipe or under `NO_COLOR` decides
+there which pixels are on, setting the others to `DEFAULT_COLOR`. At every other
+level, and with no options, each half keeps its colour; `Pixels` does not
+quantize, so at 256 or 16 colours set colours already quantized.
+
+## A selection
+
+A selection is two cells and a mode -- `{ anchor, focus, mode }` -- over the **painted grid**
+rather than over the element tree, so it copies what is on screen, wrapped lines and columns
+included. `createSelection(anchor, focus, mode)` builds one: `focus` defaults to `anchor`, and
+`mode` to `'linear'`, which runs along the rows the way a terminal's own selection does, where
+`'block'` is the rectangle the two cells span. Both ends are inclusive, so an anchor and a focus
+on the same cell select that cell.
+
+```js
+import { createSelection } from '@ttylabs/sigil/canvas';
+
+const view = render(App);
+view.setSelection(createSelection({ x: 0, y: 2 }, { x: 11, y: 4 }, 'block'));
+view.selectionText(); // the cells under it, as laid out
+view.setSelection(undefined);
+```
+
+`Renderer.setSelection()` takes one and repaints, and `selectionText()` reads it back off the
+last frame. `enableSelection()` makes the same selection from a drag, and can copy it to the clipboard on
+release.
+
+## Where a canvas sits: a backend
+
+A canvas is a rect and a backend is where the rect is. `createInlineCanvas({ height, width,
+terminal })` anchors one to the last rows of the screen, so what it draws stays in the
+scrollback when it is done: `height` rows (one by default), as wide as the terminal unless
+`width` says otherwise, and following the terminal when it resizes.
+`createFullscreenCanvas()` takes the alternate screen instead and gives it back, and
+`createSinkCanvas()` draws nowhere, which is what a run asked to be quiet gets. Each returns a
+`CanvasBackend`:
+
+```js
+import { ATTR, createInlineCanvas, palette } from '@ttylabs/sigil/canvas';
+
+const backend = createInlineCanvas({ height: 2, width: 24 });
+
+backend.render((p) => p.text(0, 0, 'building', { fg: palette(2), bg: -1, attrs: ATTR.bold }));
+backend.write('a line that stays above the frame'); // a console.log() would land inside it
+backend.resize(24, 3); // inline only: how many rows it needs is the content's to say
+backend.done(); // leaves the last frame in the log and gives the cursor back
+```
+
+`render(draw)` paints and presents in one call. `canvas` is the grid underneath, for `paint()`
+and `present()` by hand; `stop()` erases the frame instead of leaving it; `isLive` is `false`
+for a pipe or a file, where each frame that differs is written once as plain text instead of
+being repainted in place; and `terminal` is what it draws through. `toCanvas(column, row)`
+turns a mouse report's one-based screen position into a canvas cell, and answers `undefined`
+until `locate()` has asked the terminal where the canvas sits.
+
+## What a backend owes it
+
+`present()` is `diffCells(previous, next, { styles, full })` over the grid on screen and
+the one just painted: it returns a `DiffResult` whose `output` is the sequence that turns
+one into the other, starting from the canvas's top-left, with `cells` drawn and the
+`column` and `row` it left the cursor on. `full: true` repaints every cell, which is what a
+resize needs, since the grid on screen described a terminal that no longer exists.
+
+Movement is relative, and downward movement never scrolls — so **every row of the
+canvas has to exist below the cursor before `present()`'s output is written.** A
+canvas rendered with the cursor on the last row of the screen paints all of its
+rows onto that one line. `DiffResult` also reports `wrapPending`, set when the
+last thing written was a row's final column and the terminal's deferred wrap is
+armed; any cursor movement clears it, so only a backend that writes immediately
+afterwards has to care.
+
+## The types
+
+Every shape the section above takes or hands back is exported as a type, and is covered by the
+package's semver as the functions are.
+
+- `CanvasOptions` is `{ height, width }`, the size of a canvas in cells: what `createCanvas()` takes.
+- `Canvas` is what `createCanvas()` returns: `paint()`, `present()`, `snapshot()`, `painter()`,
+  `clear()` and `resize()`, the `width` and `height`, the `layers` array, `toString()`, and `cells`, the grid the last frame
+  was painted into, for reading.
+- `CanvasStats` is `canvas.stats`: `bytes` the last `present()` wrote, `cells` it drew, how many
+  `styles` are interned and how many `sweeps` the table has had. Every number is one the canvas
+  already had, so reading it costs nothing.
+- `Clip` is a rectangle of cells, `{ height, width, x, y }`, which `painter.clip(box, draw)`
+  confines a draw to. It is the canvas's own four numbers rather than the layout engine's `Box`,
+  because the canvas sits below layout.
+- `CursorPlacement` is where a frame asked the terminal's own cursor to be -- `{ blink, shape, x, y }`
+  -- which `painter.cursor()` records on the grid and a backend reads after the frame.
+- `Layer` is one entry of `canvas.layers`: `{ cells, mask?, x, y }`, a grid, the canvas-relative
+  position of its top-left, and the mask that says which of its cells show.
+- `Mask` is `{ height, width, values, threshold }`: a byte per cell saying when that cell shows, and
+  the threshold a frame ramps. `IrisOptions` is what `irisMask()` takes, `{ aspect?, x?, y? }` --
+  where the circle opens from, and how many rows a column is worth -- and `WipeDirection` is which
+  edge `wipeMask()` starts from, `'up'`, `'down'`, `'left'` or `'right'`.
+- `DiffOptions` is `{ styles, full? }`, what `diffCells()` takes: the `StyleTable` both grids were
+  painted with, and whether to repaint every cell. `present()` builds one for you.
+- `Cell` is `{ x, y }` in the canvas's own zero-based coordinates, and `Selection` is
+  `{ anchor, focus, mode }` of two of them. `SelectionMode` is `'linear'` or `'block'`.
+- `PixelsBlitOptions` is `{ colorLevel? }`, what `pixels.blit()` takes as its fourth argument.
+- `ImageRect` is a rectangle of a picture in its own pixels, `{ height, width, x, y }`, fractional
+  where it needs to be: the `from` of `resampleImage()`.
+- `CanvasBackend` is documented above. Each backend is made from its own options:
+  `InlineCanvasOptions` is `{ height?, terminal?, width? }`, `FullscreenCanvasOptions` is
+  `{ terminal? }`, `Draw` is `(painter, canvas) => void`, the callback `render()` takes, and
+  `CursorProbe` is the `() => Promise<{ column, row } | undefined>` that `locate()` is handed to
+  ask the terminal where its cursor is.
+
+## Exports
+
+56 exports from `@ttylabs/sigil/canvas`, types included.
+
+| Export | What it is |
+| --- | --- |
+| `ATTR` | The text attributes, as bits, so a whole style compares as three numbers. |
+| `BLANK` | What a cell holds when nothing has been painted into it. |
+| `CONTINUATION` | The right-hand half of a wide cluster. |
+| `Canvas` | A grid of cells that frames are painted into, and diffed against the one before. |
+| `CanvasBackend` | A canvas bound to a terminal, which owns how a frame reaches the screen. |
+| `CanvasOptions` | The size of a canvas, in cells. |
+| `CanvasStats` | What the last frame cost, for anything reporting on the frame loop. |
+| `Cell` | A cell, in the canvas's own zero-based coordinates. |
+| `CellBuffer` | A grid of cells holding a grapheme cluster and a style for each, with a clip that limits what may be painted. |
+| `Clip` | A rectangle of cells, which is all a clip is. |
+| `Color` | A colour: the terminal's own, a palette index, or 24-bit. |
+| `CursorPlacement` | Where the hardware cursor should be, and what it should look like. |
+| `CursorProbe` | Asks the terminal where the cursor is. |
+| `DEFAULT_COLOR` | The terminal's own foreground or background, whatever the user set it to. |
+| `DEFAULT_STYLE` | What a cell looks like when nothing has styled it. |
+| `DiffOptions` | What the canvas diff takes: the style table both grids were painted with, and whether to repaint every cell. |
+| `DiffResult` | Where the cursor is left, so the caller can put it somewhere sensible. |
+| `Dots` | A grid of dots, two across and four down per cell, drawn in braille. |
+| `Draw` | What a backend is asked to draw: the same callback `Canvas.paint()` takes. |
+| `FullscreenCanvasOptions` | What `createFullscreenCanvas()` takes: the terminal to draw through. |
+| `ImageRect` | A rectangle of a picture, in its pixels. |
+| `InlineCanvasOptions` | What `createInlineCanvas()` takes: the terminal, and how many rows and columns the canvas occupies. |
+| `IrisOptions` | What `irisMask()` takes: where the iris opens from, and how many rows a column is worth. |
+| `Layer` | A grid composited over the frame. |
+| `MASK_MAX` | The largest value a field holds, and the threshold at which everything shows. |
+| `Mask` | Which cells of a rectangle show, and how far through. |
+| `Painter` | A painter over a buffer that takes styles as objects and interns them. |
+| `Pixels` | A grid of coloured pixels, one across and two down per cell. |
+| `PixelsBlitOptions` | How Pixels.blit draws. |
+| `Random` | A source of randomness, in `[0, 1)`. |
+| `Selection` | A selection over a canvas: where it was anchored, where it has been dragged to, and whether it runs in lines or as a block. |
+| `SelectionMode` | How the two cells are read. |
+| `Style` | What one cell is drawn with: its attributes, foreground and background colours, and hyperlink. |
+| `StyleTable` | Interns styles so a cell holds a number rather than an object. |
+| `WipeDirection` | Which edge a wipe starts from. |
+| `blueNoiseMask` | A dissolve whose every step is spatially even: blue noise. |
+| `cellWidth` | How many cells a cluster occupies, which is one or two and never more. |
+| `createCanvas` | Builds a canvas. |
+| `createFullscreenCanvas` | Returns a backend that draws on the alternate screen, taking it at the first frame and giving it back when it stops. |
+| `createInlineCanvas` | A canvas anchored to the last rows of the screen. |
+| `createSelection` | A selection over two cells. |
+| `createSinkCanvas` | A backend that draws nowhere, for a run that was asked to be quiet. |
+| `diffCells` | The sequence that turns `previous` into `next`. |
+| `dissolveMask` | A dissolve: every cell at its own moment, in a shuffled order. |
+| `irisMask` | An iris: a circle opening out from a point. |
+| `maskThreshold` | The threshold that reveals a given fraction of a mask. |
+| `masked` | Whether a cell of a mask shows. |
+| `openMask` | A field every cell of which shows at once, which is what no mask means. |
+| `palette` | A palette colour. |
+| `resampleImage` | Resamples a picture, or a rectangle of one, to a size, with a box filter. |
+| `rgb` | A 24-bit colour, packed above the palette range so that any two colours can be compared with `===` regardless of which kind they are. |
+| `rgbChannels` | The channels of a 24-bit colour, which is `rgb()` read backwards. |
+| `seeded` | A seeded generator, so that a run reproduces. |
+| `selectedStyle` | The style a selected cell is shown in. |
+| `transition` | The SGR sequence that turns `from` into `to`, or an empty string when they are already the same. |
+| `wipeMask` | A wipe: a hard edge travelling across the rectangle. |

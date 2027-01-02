@@ -1,0 +1,1 @@
+export{t as Badge,n as badge,r as badgeView}from"../badge-03adf2ca.mjs";

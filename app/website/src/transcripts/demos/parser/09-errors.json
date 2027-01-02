@@ -1,0 +1,5 @@
+{
+  "code": 0,
+  "screen": "--- handled by main() ---\nexit code is now \u001b[33m2\u001b[0m\n\n--- a handler of your own ---\n\n--- rethrown ---\ncaught: Missing required arguments: <host>",
+  "stderr": "Error: Missing required arguments: <host>\nsorry: Error: Missing required arguments: <host>"
+}

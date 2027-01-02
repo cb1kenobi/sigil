@@ -1,0 +1,136 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/diff-view -->
+
+# DiffView
+
+A diff view that scrolls: sized by the layout, with a cursor on each hunk and prose between the diffs.
+
+- Family: Full-screen
+- Exports: `DiffView`, `describeDiffView`, from `@ttylabs/sigil/components/diff-view`
+- Copy it into your app with `sigil add diff-view`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/diff-view.ts
+
+## Example
+
+```js title="diff-view.mjs"
+import { runApp } from '@ttylabs/sigil/app';
+import { DiffView } from '@ttylabs/sigil/components/diff-view';
+
+const patch = `diff --git a/src/retry.ts b/src/retry.ts
+--- a/src/retry.ts
++++ b/src/retry.ts
+@@ -1,4 +1,4 @@
+ export function retry(run) {
+-  const attempts = 3;
++  const attempts = 5;
+   for (let i = 0; i < attempts; i++) {
+     try {
+@@ -12,3 +12,3 @@
+   }
+-  throw new Error('gave up');
++  throw new Error(\`gave up after \${attempts} tries\`);
+ }
+`;
+
+const app = runApp(() => DiffView({ content: { patch }, props: { 'flex-grow': 1 } }));
+
+process.exitCode = await app.exited;
+```
+
+### Rendered
+
+The example as it draws in a terminal 80 columns wide.
+
+```console
+ --- a/src/retry.ts                                                            █
+ +++ b/src/retry.ts                                                            █
+ @@ -1,4 +1,4 @@                                                               █
+  1  1  export function retry(run) {                                           █
+  2    -  const attempts = 3;                                                  █
+     2 +  const attempts = 5;                                                  █
+  3  3    for (let i = 0; i < attempts; i++) {                                 █
+  4  4      try {                                                              █
+▌@@ -12,3 +12,3 @@                                                             █
+▌12 12    }                                                                    █
+▌13    -  throw new Error('gave up');                                          █
+▌   13 +  throw new Error(`gave up after ${attempts} tries`);                  █
+▌14 14  }                                                                      █
+                                                                               █
+                                                                               █
+                                                                               █
+                                                                               █
+                                                                               █
+                                                                               █
+                                                                               █
+                                                                               █
+                                                                               █
+                                                                               █
+                                                                               █
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+ --- a/src/retry.ts                    █
+ +++ b/src/retry.ts                    █
+ @@ -1,4 +1,4 @@                       █
+  1  1  export function retry(run) {   █
+  2    -  const attempts = 3;          █
+     2 +  const attempts = 5;          █
+  3  3    for (let i = 0; i < attempts;█
+        i++) {                         █
+  4  4      try {                      █
+▌@@ -12,3 +12,3 @@                     █
+▌12 12    }                            █
+▌13    -  throw new Error('gave up');  █
+▌   13 +  throw new Error(`gave up     █
+▌       after ${attempts} tries`);     █
+▌14 14  }                              █
+                                       █
+                                       █
+                                       █
+                                       █
+                                       █
+                                       █
+                                       █
+                                       █
+                                       █
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function DiffView<T = unknown>(props: DiffViewProps<T>): Element
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `content` | `DiffViewContent<T> \| { get(): DiffViewContent<T>; } \| (() => DiffViewContent<T>)` | required | What to draw: one diff -- two texts, a patch, or files `parsePatch()` read -- or a list of blocks, diffs and prose between them. |
+| `ascii` | `boolean` | what the terminal can show | Whether the hunk mark is drawn in ASCII. Defaults to what the terminal can show. |
+| `current` | `number \| State<number>` | none | The current stop, as its position among `diffStops(content)`. |
+| `highlight` | `Highlighter` | none | `diffView()`'s `highlight`. |
+| `intraline` | `boolean` | none | `diffView()`'s `intraline`. |
+| `lang` | `string` | none | `diffView()`'s `lang`. |
+| `layout` | `DiffLayout` | none | `diffView()`'s `layout`: side by side where the width allows it. A view with `lines` is always drawn unified, since a removed line and the added line beside it share a row side by side, and a cursor is on one line. |
+| `lineNumbers` | `boolean` | none | `diffView()`'s `lineNumbers`. |
+| `lines` | `DiffViewLines` | none | A line cursor inside the current hunk, and the lines picked with it, for an app that acts on part of a hunk -- staging some of its lines. Without it there is only the cursor on hunks, and the keys below are left alone. |
+| `position` | `State<DiffViewPosition>` | none | A `State` the view writes where it is scrolled to, for a status line or a border to show. Written when it changes, never read. |
+| `props` | `ElementPropsWithout<"onKey">` | none | The host box's own props: a size, a border, a class. |
+| `scrollbar` | `boolean` | `true` | Whether to draw a scrollbar. Defaults to `true`. |
+| `wrap` | `boolean \| State<boolean>` | none | Whether a line too long for the view is wrapped onto more rows, at words -- `diffView()`'s `wrap: 'words'` -- or kept on one row, cut at the edge, with the left and right arrows scrolling every line sideways together, the line numbers and the markers staying put. `w` switches between the two. |
+
+## Keys
+
+| Keys | What they do |
+| --- | --- |
+| Ctrl C | Quit the app |
+
+DiffView draws no hint line, so these were found by pressing each key on the running example and seeing what it did.
+
+## Related
+
+- [diff()](https://sigil.ttylabs.dev/docs/components/diff.md): A diff view: unified or side by side, over two texts or a unified patch, with the edited words set apart.
+- [ScrollBox](https://sigil.ttylabs.dev/docs/components/scroll-box.md): A scrolling viewport with a scrollbar, keyboard, wheel and a draggable thumb.

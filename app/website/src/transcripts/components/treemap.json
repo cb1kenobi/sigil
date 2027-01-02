@@ -1,0 +1,154 @@
+{
+  "api": {
+    "interface": "TreemapProps",
+    "options": [
+      {
+        "description": "The tree: its root item, or a `State`, a `Computed` or a function that gives it. `undefined` is nothing to draw. A new root is laid out again; the same root at the same size is not. A signal is told apart by being one, not by having a `get()`, so a node with a `get` method of its own is a node.",
+        "name": "root",
+        "optional": false,
+        "type": "T | undefined | State<T> | State<T | undefined> | Computed<T> | Computed<T | undefined> | (() => T | undefined)"
+      },
+      {
+        "description": "An item's size, in any unit. Nothing above `0` takes no room at all. An item with children is divided among them by theirs, so its own size only decides its share beside its siblings.",
+        "name": "size",
+        "optional": false,
+        "type": "(item: T) => number"
+      },
+      {
+        "description": "Draw with ASCII only, for a terminal that cannot draw block characters. Defaults to what `unicodeSupported()` says, the rule the charts, the collapsible and the tooltip keep.",
+        "default": "what `unicodeSupported()` says",
+        "name": "ascii",
+        "optional": true,
+        "type": "boolean"
+      },
+      {
+        "description": "An item's children, or `undefined` for an item that has none. Defaults to none, which draws the root as one tile.",
+        "default": "none",
+        "name": "children",
+        "optional": true,
+        "type": "(item: T) => readonly T[] | undefined"
+      },
+      {
+        "description": "The colour of an item's tile, at the colour level the frame is drawn at. An RGB is degraded to the level by the library's quantizer; a palette index the level can show is left as it is, which is how an app keeps sixteen hues of its own choosing apart at 16 colours. Not called at level 0, where the map is drawn as shapes in the terminal's own colours.",
+        "default": "one blue for everything",
+        "name": "color",
+        "optional": true,
+        "type": "(item: T, level: ColorLevel) => Color"
+      },
+      {
+        "description": "The item marked with an outline, as its key, or the state that holds it -- the shape `ListView`'s `current` has. A click writes it, so a `Computed` is refused. An item with no tile of its own outlines what it was drawn in: the tile it was gathered into, or the tile of an ancestor drawn in one piece -- which takes `parent` to find. The root is the whole map and is not outlined. The outline is the map's `border-color`: bright white where nothing sets one, and green while the map has the focus, which is how a reader tells where the arrows go. Only the colour changes, so at colour level 0 the two look the same.",
+        "name": "current",
+        "optional": true,
+        "type": "Written<K> | State<K | undefined>"
+      },
+      {
+        "description": "What to say where there is no map: no root, or a root of no size. A function is called as the map paints, so a signal it reads -- a scan's progress -- is followed. Lines are centred. Defaults to \"Nothing to show\".",
+        "default": "\"Nothing to show\"",
+        "name": "empty",
+        "optional": true,
+        "type": "string | (() => string)"
+      },
+      {
+        "description": "What identifies an item, which `current` holds. Defaults to the item itself.",
+        "default": "the item itself",
+        "name": "key",
+        "optional": true,
+        "type": "(item: T) => K"
+      },
+      {
+        "description": "The name written on an item's tile, on its first whole row where the tile is wide enough. Defaults to the item itself for a string or a number, and no name otherwise. Drawn as plain text on one line: an escape sequence in it is removed whole, so a style in it is dropped and a tab is a space. A tile's colour is `color`'s.",
+        "default": "the item itself for a string or a number",
+        "name": "label",
+        "optional": true,
+        "type": "(item: T) => string"
+      },
+      {
+        "description": "The colour of a tile of gathered items, given them, largest first, and the level -- for an app that knows better than adding up `color` over them, as one whose items each carry a mix of kinds does. Degraded and drawn as `color`'s answer is, and called when it would be.",
+        "name": "moreColor",
+        "optional": true,
+        "type": "(items: readonly T[], level: ColorLevel) => Color"
+      },
+      {
+        "description": "The name written on a tile of gathered items, given them, largest first, and the columns there are for it. Defaults to `37 more`, or `+37` where that does not fit. Drawn as `label` is, as plain text on one line.",
+        "default": "`37 more`",
+        "name": "moreLabel",
+        "optional": true,
+        "type": "(items: readonly T[], room: number) => string"
+      },
+      {
+        "description": "Called on Enter, with the map focused, with the key `current` holds -- while the map outlines something for it, so not for the root or a key the map does not hold. A double click on a tile calls it too, as on a list: the first click picks the tile and the second activates as Enter would, without picking it again. What it does is the app's: the disk usage example maps that directory, which is writing a new `root`. Without it, Enter is not the map's, and reaches what is around it, and a double click is two picks.",
+        "name": "onActivate",
+        "optional": true,
+        "type": "(key: K) => void"
+      },
+      {
+        "description": "Called when the pointer moves onto another tile, with what a click there would pick -- the item's key and the item, and for a tile of gathered items the largest of them and the whole list as `gathered` -- and with `undefined` twice when it moves off every tile or leaves the map. `current` does not move. A tile picked out of the layout a click reads, so the two never disagree about the cell between two tiles.",
+        "name": "onHover",
+        "optional": true,
+        "type": "(key: K | undefined, item: T | undefined, gathered?: readonly T[]) => void"
+      },
+      {
+        "description": "Called when a tile is picked -- a left click on it, or an arrow key (or, with `vim`, its letter) moving onto it -- after `current` has moved to it, with the item's key and the item. A tile of gathered items picks the largest of them, and hands over the whole list as `gathered`.",
+        "name": "onPick",
+        "optional": true,
+        "type": "(key: K, item: T, gathered?: readonly T[]) => void"
+      },
+      {
+        "description": "The key of an item's parent, or `undefined` at the top. Lets an item that has no tile of its own -- one deep inside a tile drawn in one piece -- outline the tile it is in; without it, only an item with a tile, or one gathered straight into a tile of gathered items, is outlined.",
+        "name": "parent",
+        "optional": true,
+        "type": "(key: K) => K | undefined"
+      },
+      {
+        "description": "The element's own props: a size, a class, `flex-grow`. The map is focusable, which `focusable: false` here takes back, along with its keys. Its `border-color` is the outline's colour: `.sigil-treemap:focus` colours the focused outline, and `.sigil-treemap` from a theme or the app colours both.",
+        "name": "props",
+        "optional": true,
+        "type": "ElementPropsWithout<\"onKey\" | \"onMouse\">"
+      },
+      {
+        "description": "A tooltip beside the tile under the pointer, saying what `text` says of it. It is `attachTooltip()` on the map with its `area` at the tile, so it shows after `delay`, flips where there is no room, and needs the router's `mouse.motion`, as `onHover` does; once shown it moves from tile to tile with the pointer, stays while the pointer is on it, and goes when the pointer has left both the map and the bubble. Taken off with the component it was built in. Defaults to none.",
+        "default": "none",
+        "name": "tooltip",
+        "optional": true,
+        "type": "TreemapTooltip<T, K>"
+      },
+      {
+        "description": "`h`, `j`, `k` and `l` to move as Left, Down, Up and Right do, which is vim's spelling: the letters `vim` gives a list (`j`, `k`) and a tree (`h`, `l` as well), all four here because the map moves four ways. Off by default, as theirs is: a letter the map takes is one the app cannot bind while the map has the focus.",
+        "name": "vim",
+        "optional": true,
+        "type": "boolean"
+      }
+    ],
+    "shared": [],
+    "signature": "function Treemap<T, K = T>(props: TreemapProps<T, K>): Element"
+  },
+  "keys": [
+    {
+      "effect": "change",
+      "keys": [
+        "down",
+        "left",
+        "tab",
+        "shiftTab"
+      ]
+    },
+    {
+      "effect": "answer",
+      "keys": [
+        "ctrlC"
+      ]
+    }
+  ],
+  "registryDescription": "A treemap: a tree of sized items as squarified rectangles in half blocks, coloured by a callback, with the current item outlined",
+  "source": "packages/sigil/src/components/treemap.ts",
+  "views": {
+    "narrow": {
+      "columns": 40,
+      "output": "\u001b[30;45mreact-dom 132k\u001b[0m\u001b[35m████\u001b[0m \u001b[30;45mlodash 71k\u001b[0m\u001b[35m█████████\u001b[0m\n\u001b[35m██████████████████\u001b[0m \u001b[35m███████████████████\u001b[0m\n\u001b[35m██████████████████\u001b[0m \u001b[35m███████████████████\u001b[0m\n\u001b[35m██████████████████\u001b[0m \u001b[35m███████████████████\u001b[0m\n\u001b[35m██████████████████\u001b[0m \u001b[35m███████████████████\u001b[0m\n\u001b[35m██████████████████\u001b[0m \u001b[35m███████████████████\u001b[0m\n\u001b[35m██████████████████\u001b[0m \u001b[35m███████████████████\u001b[0m\n\u001b[35m██████████████████\u001b[0m \u001b[35m███████████████████\u001b[0m\n\u001b[35m██████████████████\u001b[0m \u001b[35m▄▄▄▄▄▄▄▄▄▄▄\u001b[0m \u001b[35m▄▄▄▄▄▄▄\u001b[0m\n\u001b[35m██████████████████\u001b[0m \u001b[30;45mdate-fns …\u001b[0m\u001b[35m█\u001b[0m \u001b[30;45mzod 2…\u001b[0m\u001b[35m█\u001b[0m\n\u001b[35m██████████████████\u001b[0m \u001b[35m███████████\u001b[0m \u001b[35m███████\u001b[0m\n\u001b[35m██████████████████\u001b[0m \u001b[35m███████████\u001b[0m \u001b[35m███████\u001b[0m\n\u001b[35m██████████████████\u001b[0m \u001b[35m███████████\u001b[0m \u001b[35m███████\u001b[0m\n\u001b[35m██████████████████\u001b[0m \u001b[35m███████████\u001b[0m \u001b[35m███████\u001b[0m\n\u001b[35m██████████████████\u001b[0m \u001b[35m███████████\u001b[0m \u001b[35m███████\u001b[0m\n\u001b[35m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m \u001b[35m▀▀▀▀▀▀▀▀▀▀▀\u001b[0m \u001b[35m▄\u001b[0m\u001b[95m▄\u001b[0m\u001b[35m▄\u001b[0m\u001b[95m▄\u001b[0m\u001b[35m▄\u001b[0m\u001b[95m▄\u001b[0m\u001b[35m▄\u001b[0m\n\u001b[34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m \u001b[32m▄▄▄▄▄▄▄▄▄\u001b[0m \u001b[34m▄▄▄▄▄▄\u001b[0m  \u001b[34m▄▄▄▄▄▄\u001b[0m\n\u001b[30;44meditor 46k\u001b[0m\u001b[34m████\u001b[0m \u001b[32m█\u001b[0m \u001b[34m▄▄▄▄▄\u001b[0m \u001b[32m█\u001b[0m \u001b[30;44mapp …\u001b[0m\u001b[34m█\u001b[0m  \u001b[30;44masse…\u001b[0m\u001b[34m█\u001b[0m\n\u001b[34m██████████████\u001b[0m \u001b[32m█\u001b[0m \u001b[30;44mchar…\u001b[0m \u001b[32m█\u001b[0m \u001b[34m██████\u001b[0m  \u001b[34m██████\u001b[0m\n\u001b[34m██████████████\u001b[0m \u001b[32m█\u001b[0m \u001b[34m█████\u001b[0m \u001b[32m█\u001b[0m \u001b[34m██████\u001b[0m  \u001b[34m██████\u001b[0m\n\u001b[34m██████████████\u001b[0m \u001b[32m█\u001b[0m \u001b[34m█████\u001b[0m \u001b[32m█\u001b[0m \u001b[34m▄▄▄▄▄▄\u001b[0m  \u001b[34m██████\u001b[0m\n\u001b[34m██████████████\u001b[0m \u001b[32m█\u001b[0m \u001b[34m█████\u001b[0m \u001b[32m█\u001b[0m \u001b[30;44mrout…\u001b[0m\u001b[34m█\u001b[0m  \u001b[34m██████\u001b[0m\n\u001b[34m██████████████\u001b[0m \u001b[32m█▄▄▄▄▄▄▄█\u001b[0m \u001b[34m██████\u001b[0m  \u001b[34m██████\u001b[0m\n                                 \u001b[34m▀▀▀▀▀▀\u001b[0m"
+    },
+    "rendered": {
+      "columns": 80,
+      "output": "\u001b[30;45mreact-dom 132k\u001b[0m\u001b[35m████████████\u001b[0m \u001b[30;45mlodash 71k\u001b[0m\u001b[35m████████████████\u001b[0m  \u001b[32m█▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀█\u001b[0m\n\u001b[35m██████████████████████████\u001b[0m \u001b[35m██████████████████████████\u001b[0m  \u001b[32m█\u001b[0m \u001b[30;44meditor 46k\u001b[0m\u001b[34m█████████\u001b[0m \u001b[32m█\u001b[0m\n\u001b[35m██████████████████████████\u001b[0m \u001b[35m██████████████████████████\u001b[0m  \u001b[32m█\u001b[0m \u001b[34m███████████████████\u001b[0m \u001b[32m█\u001b[0m\n\u001b[35m██████████████████████████\u001b[0m \u001b[35m██████████████████████████\u001b[0m  \u001b[32m█\u001b[0m \u001b[34m███████████████████\u001b[0m \u001b[32m█\u001b[0m\n\u001b[35m██████████████████████████\u001b[0m \u001b[35m██████████████████████████\u001b[0m  \u001b[32m█\u001b[0m \u001b[34m███████████████████\u001b[0m \u001b[32m█\u001b[0m\n\u001b[35m██████████████████████████\u001b[0m \u001b[35m██████████████████████████\u001b[0m  \u001b[32m█\u001b[0m \u001b[34m███████████████████\u001b[0m \u001b[32m█\u001b[0m\n\u001b[35m██████████████████████████\u001b[0m \u001b[35m██████████████████████████\u001b[0m  \u001b[32m█\u001b[0m \u001b[34m███████████████████\u001b[0m \u001b[32m█\u001b[0m\n\u001b[35m██████████████████████████\u001b[0m \u001b[35m██████████████████████████\u001b[0m  \u001b[32m█\u001b[0m \u001b[34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m \u001b[32m█\u001b[0m\n\u001b[35m██████████████████████████\u001b[0m \u001b[35m██████████████████████████\u001b[0m  \u001b[32m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m\n\u001b[35m██████████████████████████\u001b[0m \u001b[35m██████████████████████████\u001b[0m  \u001b[30;44mcharts 31k\u001b[0m\u001b[34m███\u001b[0m \u001b[30;44mapp 12k\u001b[0m\u001b[34m██\u001b[0m\n\u001b[35m██████████████████████████\u001b[0m \u001b[35m██████████████████████████\u001b[0m  \u001b[34m█████████████\u001b[0m \u001b[34m█████████\u001b[0m\n\u001b[35m██████████████████████████\u001b[0m \u001b[35m██████████████████████████\u001b[0m  \u001b[34m█████████████\u001b[0m \u001b[34m█████████\u001b[0m\n\u001b[35m██████████████████████████\u001b[0m \u001b[35m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m \u001b[35m▄▄▄▄▄▄▄▄▄▄\u001b[0m  \u001b[34m█████████████\u001b[0m \u001b[34m█████████\u001b[0m\n\u001b[35m██████████████████████████\u001b[0m \u001b[30;45mdate-fns 38k\u001b[0m\u001b[35m███\u001b[0m \u001b[30;45mzod 24k\u001b[0m\u001b[35m███\u001b[0m  \u001b[34m█████████████\u001b[0m \u001b[34m█████████\u001b[0m\n\u001b[35m██████████████████████████\u001b[0m \u001b[35m███████████████\u001b[0m \u001b[35m██████████\u001b[0m  \u001b[34m█████████████\u001b[0m \u001b[34m▄▄▄▄▄▄▄▄▄\u001b[0m\n\u001b[35m██████████████████████████\u001b[0m \u001b[35m███████████████\u001b[0m \u001b[35m██████████\u001b[0m  \u001b[34m█████████████\u001b[0m \u001b[30;44mroutes …\u001b[0m\u001b[34m█\u001b[0m\n\u001b[35m██████████████████████████\u001b[0m \u001b[35m███████████████\u001b[0m \u001b[35m██████████\u001b[0m  \u001b[34m█████████████\u001b[0m \u001b[34m█████████\u001b[0m\n\u001b[35m██████████████████████████\u001b[0m \u001b[35m███████████████\u001b[0m \u001b[35m██████████\u001b[0m  \u001b[34m█████████████\u001b[0m \u001b[34m█████████\u001b[0m\n\u001b[35m██████████████████████████\u001b[0m \u001b[35m███████████████\u001b[0m \u001b[35m██████████\u001b[0m  \u001b[34m▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m \u001b[34m▀▀▀▀▀▀▀▀▀\u001b[0m\n\u001b[35m██████████████████████████\u001b[0m \u001b[35m███████████████\u001b[0m \u001b[35m██████████\u001b[0m  \u001b[34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\u001b[0m\n\u001b[35m██████████████████████████\u001b[0m \u001b[35m███████████████\u001b[0m \u001b[35m██████████\u001b[0m  \u001b[30;44massets 22k\u001b[0m\u001b[34m██████████████\u001b[0m\n\u001b[35m██████████████████████████\u001b[0m \u001b[35m███████████████\u001b[0m \u001b[35m██████████\u001b[0m  \u001b[34m████████████████████████\u001b[0m\n\u001b[35m██████████████████████████\u001b[0m \u001b[35m███████████████\u001b[0m \u001b[35m▀▀▀▀▀▀▀▀▀▀\u001b[0m  \u001b[34m████████████████████████\u001b[0m\n                                           \u001b[35m▀▀▀▀▀▀▀▀▀▀\u001b[0m  \u001b[34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\u001b[0m"
+    }
+  }
+}

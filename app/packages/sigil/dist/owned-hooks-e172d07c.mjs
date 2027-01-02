@@ -1,0 +1,1 @@
+import{t}from"./diagnostic-80f6590e.mjs";function e(e,n,r){if(n!=null){for(let i of r)if(n[i]!==void 0)throw t(TypeError,`SIGIL_OWNED_HOOK`,`${e} sets ${i} itself, so an ${i} in its props would be replaced: put the handler on an element around it`)}}export{e as t};

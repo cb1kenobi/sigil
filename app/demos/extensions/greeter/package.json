@@ -1,0 +1,10 @@
+{
+  "name": "@acme/greeter",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A sigil app a host mounts as one of its own commands",
+  "type": "module",
+  "sigil": {
+    "extension": "./extension.js"
+  }
+}

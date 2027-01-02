@@ -1,0 +1,4 @@
+{
+  "code": 0,
+  "screen": "\u001b[1mUsage: \u001b[0mdeployer [options] <command>\n\nShip things\n\n\u001b[1mCommands:\u001b[0m\n  build       Build it\n  completion  Print a shell completion script\n  help        Show help for a command\n  schema      Print each command's input as JSON Schema\n\n\u001b[1mOptions:\u001b[0m\n  -h, --help   Show help for a command\n  -q, --quiet  Suppress progress, not results"
+}

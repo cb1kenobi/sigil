@@ -1,0 +1,42 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/modules/suggest -->
+
+# @ttylabs/sigil/suggest
+
+The parser's "did you mean" rule: the nearest candidate to what was typed.
+
+The parser's "did you mean" rule: the nearest candidate to what was typed, or
+nothing.
+
+```js
+import { distance, nearMiss } from '@ttylabs/sigil/suggest';
+
+const asTyped = (s) => s;
+
+nearMiss('buidl', ['build', 'check', 'new'], asTyped); // 'build'
+nearMiss('chek', ['check', 'cheek'], asTyped); // undefined: a tie is no answer
+nearMiss('xyz', ['build', 'check', 'new'], asTyped); // undefined: nothing is close
+distance('build', 'buidl'); // 1, since a swap of two neighbours is one slip
+```
+
+It is what `Unknown command "buidl"` uses to suggest `build`. This subpath is the
+edit-distance half of the parser's rule: the parser also suggests a command the
+typed text abbreviates (`bld` for `build`), which is not here. A candidate counts
+as near if it is at most one slip per three characters of the shorter string
+away, measured by Damerau-Levenshtein distance, and shares at least something
+with what was typed. When two candidates are equally near there is no
+suggestion, because a wrong suggestion sends the reader somewhere. The third
+argument is a `SuggestKey`, `(candidate) => string`, and says what each side is compared as;
+the parser strips an option's leading dashes with it. Case is folded on both sides.
+
+It imports nothing from Node, so it also runs in a browser: the sigil website
+suggests the nearest page on its 404 with it.
+
+## Exports
+
+3 exports from `@ttylabs/sigil/suggest`, types included.
+
+| Export | What it is |
+| --- | --- |
+| `distance` | The Damerau-Levenshtein distance between two strings, case folded. |
+| `SuggestKey` | What a candidate is compared as, where that is not what it is typed as. |
+| `nearMiss` | The nearest candidate by edit distance, or nothing where that is ambiguous. |

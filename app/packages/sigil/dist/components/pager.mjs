@@ -1,0 +1,1 @@
+export{t as createPager,n as page}from"../pager-eef3b595.mjs";

@@ -1,0 +1,148 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/reference/api -->
+
+# `sigil api`
+
+Look an export of the installed @ttylabs/sigil up, or list a subpath: its subpath, signature and docs
+
+`sigil api` answers "where do I import this from, and what does it take?" for the version of `@ttylabs/sigil` your app has installed. It prints the import path, the signature, the doc comment, and the parts of the docs that show the name in use.
+
+Give it a subpath such as `./signals` instead of a name to list everything that subpath exports.
+
+If a name is not exported, it exits with `1` and suggests the closest one that is. Agents can ask the same question through the `api_lookup` tool of [`sigil mcp`](https://sigil.ttylabs.dev/reference/mcp.md).
+
+## Examples
+
+Find which subpath exports a name, and what it takes
+
+```console cwd=~/my-cli
+$ sigil api createResource
+@ttylabs/sigil 0.0.3 (installed copy, /home/you/my-cli/node_modules/@ttylabs/sigil)
+
+createResource (value)
+import: @ttylabs/sigil/renderer
+
+Loads a value from a key, for as long as the component that called it lives.
+
+`resource()` with the effect made by `createEffect()`: the load starts in the
+owner's scope, so the app's scheduler and error handler apply, and the owner's
+disposal disposes it, which aborts the `AbortSignal` the load in flight was
+given. Nothing needs an `onCleanup()` or a check that the component is still
+there after an `await`.
+
+@param key - What to load; the signals it reads are the dependencies.
+@param load - Loads from the key, and should stop when the signal fires.
+@param options - `initial`, and `equals` for the key.
+@returns The resource.
+
+declare function createResource<K, V>(key: () => K, load: (key: K, signal: AbortSignal) => V | PromiseLike<V>, options: Omit<ResourceOptions<K, V>, "effect"> & {
+  initial: V;
+}): Resource<V>;
+declare function createResource<K, V>(key: () => K, load: (key: K, signal: AbortSignal) => V | PromiseLike<V>, options?: Omit<ResourceOptions<K, V>, "effect">): Resource<V | undefined>;
+
+Documented in:
+  docs/errors.md > Errors > SIGIL_BARE_EFFECT_IN_COMPONENT
+  docs/full-screen-apps.md > Building a full-screen app > The imports
+  docs/load-data.md > Load data in a full-screen app > The APIs it uses
+
+# 19 more lines
+```
+
+List what a subpath exports
+
+```console cwd=~/my-cli
+$ sigil api ./signals
+@ttylabs/sigil 0.0.3 (installed copy, /home/you/my-cli/node_modules/@ttylabs/sigil)
+
+./signals (31 exports)
+import: @ttylabs/sigil/signals
+
+Computed            value  A lazy, cached, automatically tracked derivation.
+EffectErrorHandler  type   Reports an error an effect threw.
+EffectOptions       type   What a caller may say about an effect it is creating.
+Effects             type   An independent set of effects: its own watcher, its own scheduler, its own queue.
+Flush               type   Runs the queued work.
+MakeEffect          type   Makes the effect a resource runs its loads from.
+Resource            type   What a resource answers.
+ResourceOptions     type   What `resource()` takes: the effect its loads run from, how two keys compare, and the value to hold before the first load settles.
+Scheduler           type   Asks for `flush` to be called later.
+# 22 more lines
+```
+
+Keep the notes on an interface's members
+
+```console cwd=~/my-cli
+$ sigil api WhichOptions --comments
+@ttylabs/sigil 0.0.3 (installed copy, /home/you/my-cli/node_modules/@ttylabs/sigil)
+
+WhichOptions (type)
+import: @ttylabs/sigil/which
+
+Where to look, when the environment is not the answer.
+
+export interface WhichOptions {
+  /**
+   * What a relative `PATH` entry, and a relative name, resolve against.
+   * Defaults to the working directory.
+   */
+  readonly cwd?: string;
+  /**
+   * Leaves the working directory out: the look Windows gives it first, and every
+   * `PATH` entry that is empty or relative. For a caller that **runs** what it
+   * finds, where a `git` in a cloned repository would otherwise be the one run.
+   * A name that is a path, as `./git` is, still resolves against `cwd`.
+   */
+  readonly excludeCwd?: boolean;
+  /** The search path. Defaults to `PATH`. */
+  readonly path?: string;
+  /** The Windows extension list. Defaults to `PATHEXT`. */
+  readonly pathExt?: string;
+}
+```
+
+Answer as data, for an agent or a script
+
+```console cwd=~/my-cli
+$ sigil api which --json
+{
+  "declarations": [
+    {
+      "declaredAs": null,
+      "doc": "Resolves an executable name against `PATH`.\n\n@param name - The name, or a path.\n@param opts - Where to look.\n@returns The first match, or `undefined`.",
+      "imports": [
+        "@ttylabs/sigil/which"
+      ],
+      "kind": "value",
+      "sections": [],
+      "signature": "export declare function which(name: string, opts?: WhichOptions): Promise<string | undefined>;",
+      "subpaths": [
+        "./which"
+      ]
+    }
+  ],
+  "name": "which",
+  "ok": true,
+# 7 more lines
+```
+
+## Usage
+
+```
+sigil api [options] <name>
+```
+
+Read-only: it changes nothing. Idempotent: running it again with the same input changes nothing more.
+
+## Arguments
+
+| Argument | Type | Description |
+| --- | --- | --- |
+| `<name>` | `string` | An export of @ttylabs/sigil (a function, a constant, an interface or a type alias), or a subpath such as ./components to list what it exports |
+
+## Options
+
+| Option | Type | Description |
+| --- | --- | --- |
+| `--comments` | `bool` | Keep the JSDoc of the members inside the signature, where it describes them |
+| `--dir [dir]` | `string` | Resolve @ttylabs/sigil from here instead of the working directory |
+| `--format [name]` | `string` | Present the result in this format |
+| `--json` | `bool` | Present the result as JSON |

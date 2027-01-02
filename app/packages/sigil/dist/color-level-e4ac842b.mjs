@@ -1,0 +1,1 @@
+import{t}from"./ansi-0fa7b831.mjs";function e(e,n,r=t){return e.colorLevel??e.ansi?.level??n?.colorLevel??r.level}export{e as t};

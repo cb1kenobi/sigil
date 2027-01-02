@@ -1,0 +1,72 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/modules/layout -->
+
+# @ttylabs/sigil/layout
+
+A flexbox subset over whole terminal cells, runnable with no terminal at all.
+
+The flexbox subset the renderer lays a tree out with, over whole cells, on its own.
+It takes a `LayoutNode` -- a `style`, optional `children`, and an optional `measure`
+for content that is not made of children, text almost always -- and not an element,
+so it runs with no terminal, no renderer and no signals: lay a tree out, read the
+boxes back. The element tree satisfies `LayoutNode`, and so does an object literal.
+
+```js
+import { layoutTree } from '@ttylabs/sigil/layout';
+import { declare } from '@ttylabs/sigil/style';
+
+const tree = {
+  style: declare({ 'flex-direction': 'row', gap: '1' }),
+  children: [{ style: declare({ width: '10' }) }, { style: declare({ 'flex-grow': '1' }) }],
+};
+
+const result = layoutTree(tree, { width: 40, height: 3 });
+result.children[1].box; // { x: 11, y: 0, width: 29, height: 3 }
+```
+
+| Export                                                   | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `layoutTree(root, { width, height? })`                   | Lays the tree out and returns a `LayoutResult`: for each node its border `box`, the `content` area inside padding and border, and its `children`. Omit `height` to let the tree be as tall as it needs. A size is a whole number of cells, `0` or more: anything else (`-1`, `NaN`, `Infinity`, `10.5`) throws a `RangeError` coded `SIGIL_LAYOUT_SIZE` that names `opts.width` or `opts.height`                                                                                                                                                                                             |
+| `measureSubtree(node, availableWidth, availableHeight?)` | What a subtree would ask for if it could have whatever it wanted -- `{ width, height }`, plus `minWidth` and `minHeight`, the narrowest and shortest it can be without overflowing. Nothing is placed. Give `availableHeight` to measure in a room of that height, which a wrapping column wraps against and a percentage `height` on the node itself is a share of, as it is of the `height` `layoutTree()` is given; left out there is none. Both sizes are whole numbers of cells, `0` or more, and anything else throws `SIGIL_LAYOUT_SIZE` naming `availableWidth` or `availableHeight` |
+| `distributeCells(total, weights)`                        | Splits `total` cells across `weights` into whole numbers that add up to exactly `total`. The same weights give the same integers every time, so a layout does not shimmer between frames                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `resolveLength(length, available)`                       | A style `Length` as a number of cells: `cells` as they are, `percent` of `available` rounded to the nearest cell, `auto` -- and a percentage of an unknown size -- as `undefined`                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `clampSize(value, min, max)`                             | A size held between its minimum and maximum, the minimum winning where they conflict, as in CSS, and never negative                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `borderCells(style)`                                     | How many cells a border takes on each edge: one, or none                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+
+`Box`, `LayoutNode`, `LayoutOptions`, `LayoutResult` and `Measurement` are the types. A
+`LayoutResult` is `{ box, content, children, node }`: `box` is the border box, `content` the
+area inside padding and border where the children were placed, and `node` the `LayoutNode` it
+was made from. `resolveLength()` takes the `Length` a style holds, `{ type: 'cells' | 'percent'
+| 'auto', value }`. A size to `measureSubtree()` is a whole number, so for "as wide as it
+likes" pass a large one and not `Infinity`, which is a `SIGIL_LAYOUT_SIZE` error; a tree
+nested too deeply for the call stack is a `RangeError` as well. Which style properties the
+engine reads (`flex-direction`, `flex-wrap`, `gap`, `justify-content`, `position`, `order` and
+the rest) is the property table under [`sigil/style`](https://sigil.ttylabs.dev/docs/modules/style.md).
+
+A `measure` is called with the width on offer and returns `{ width, height }`, with
+`minWidth` and `minHeight` for the narrowest and shortest the content can be without
+overflowing -- the longest word, for text. Wrapping makes height a function of width,
+which is why it is asked a width. Measuring is the most repeated work in a pass, so
+keep it cheap: one call to `layoutTree()` measures each node a handful of times at most
+and remembers the answers for the length of that call only.
+
+Everything is an integer. Seven spare columns across three children cannot be split
+evenly, and the rule for who gets the extra one is the stable one `distributeCells()`
+keeps: the remainder moves forward, so `[2, 2, 3]`, always.
+
+## Exports
+
+11 exports from `@ttylabs/sigil/layout`, types included.
+
+| Export | What it is |
+| --- | --- |
+| `Box` | Where a node ended up, in cells, relative to the canvas origin. |
+| `LayoutNode` | What the layout engine needs from a node, and nothing more. |
+| `LayoutOptions` | What `layoutTree()` takes: the width available, and the height where there is a limit. |
+| `LayoutResult` | A laid-out node: the box, the content area inside it, and its children. |
+| `Measurement` | How much room a node's content wants: its width and height, and the least it can shrink to. |
+| `borderCells` | How many cells a border takes on each edge. |
+| `clampSize` | Clamps a size to its min and max, min winning where they conflict -- which is the CSS rule and the one that keeps a box from collapsing below its content. |
+| `distributeCells` | Distributes `total` cells across `weights` so that the parts are whole numbers and add up to exactly `total`. |
+| `layoutTree` | Lays out a tree. |
+| `measureSubtree` | Measures a node's content without placing anything: what it would ask for if it could have whatever it wanted. |
+| `resolveLength` | Resolves a length against what is available. |

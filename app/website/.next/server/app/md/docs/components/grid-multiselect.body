@@ -1,0 +1,120 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/grid-multiselect -->
+
+# gridMultiselect()
+
+A grid of checkboxes: columns across the top, rows down the side, and a pair for every cell.
+
+- Family: Prompts
+- Exports: `gridMultiselect`, from `@ttylabs/sigil/components/grid-multiselect`
+- Accessible: asks on plain lines a screen reader reads, with `SIGIL_ACCESSIBLE=1`
+- Takes an `AbortSignal`
+- Copy it into your app with `sigil add grid-multiselect`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/grid-multiselect.ts
+
+## Example
+
+```js title="grid-multiselect.mjs"
+import { gridMultiselect } from '@ttylabs/sigil/components/grid-multiselect';
+
+const targets = await gridMultiselect({
+  message: 'Targets',
+  columns: ['linux', 'macos', 'windows'],
+  rows: ['x64', 'arm64'],
+  disabled: [{ row: 'arm64', column: 'windows' }],
+  count: true,
+});
+
+console.log(`Building ${targets.map((t) => `${t.column}-${t.row}`).join(', ')}`);
+```
+
+### Rendered
+
+The prompt as it draws in a terminal 80 columns wide.
+
+```console
+? Targets
+             ◐ linux  ❯ ◉ macos    ◯ windows
+  ◐ x64      ◉          ◉          ◯
+  ◐ arm64    ◯          ◉          -
+  3 selected
+  space select · a all · i invert · enter confirm
+```
+
+### Accessible
+
+With accessible mode on (SIGIL_ACCESSIBLE=1), the same prompt asks on plain lines that a screen reader reads in order, and nothing on them is redrawn.
+
+```console
+Targets
+  x64 (1-3)
+  1. x64 / linux
+  2. x64 / macos
+  3. x64 / windows
+  arm64 (4-5)
+  4. arm64 / linux
+  5. arm64 / macos
+  - arm64 / windows (disabled)
+Choose numbers from 1 to 5, separated by commas (default: none)
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+? Targets
+             ◐ linux  ❯ ◉ macos  ›
+  ◐ x64      ◉          ◉
+  ◐ arm64    ◯          ◉
+  3 selected
+  space select · a all · enter confirm …
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function gridMultiselect<R = string, C = string>(opts: GridMultiselectOptions<R, C>): Promise<GridCell<R, C>[]>
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `columns` | `readonly (Choice<C> \| string)[]` | required | What goes across the top. A column is what `multiselect()` takes for a choice: a string, or `{ label, value }` with a `hint` or `description`, shown on the line under the grid while the cursor is in the column, a `short` for the answer once it is settled, and `disabled` to take every cell in it off offer. A column that is `selected` starts with every cell on offer in it ticked. Two columns may not hold one `value`: `disabled` and `selected` name a column by it. |
+| `message` | `string` | required | What is being asked. |
+| `rows` | `readonly (Choice<R> \| string)[]` | required | What goes down the side. The same as `columns`: a string, or a choice, and two rows may not hold one `value`. |
+| `accessible` | `boolean` | none | Asks with plain lines in and lines out rather than a region that redraws, for a screen reader: the question is written once, what is typed is echoed where it is typed, and nothing already written is ever moved or erased. |
+| `back` | `boolean` | `false` | Whether Escape leaves the prompt to go back a step. Defaults to `false`, where Escape does nothing, as it always has. |
+| `count` | `boolean` | `false` | Whether to say how many cells are ticked, on a line under the grid: `3 selected`, or `3 of 6 selected` when `max` is given. Defaults to `false`. |
+| `disabled` | `readonly (GridCell<R, C> & { reason?: string; })[]` | none | The pairs that do not exist: a macOS build for `ia32`. Such a cell is skipped by the cursor, drawn as `-`, never ticked -- `selected` and a starting answer included -- and left alone by a heading and by `a`. `reason` is what the numbered list says about it, since a drawn cell has nowhere to say it. A row or column that no `value` names is refused. |
+| `loop` | `boolean` | `true` | Whether the cursor wraps from one end of a line to the other. Defaults to `true`; `false` stops it at the first and last place in the row or column it is moving along. |
+| `max` | `number` | none | Refuse more than this many cells. Unlimited if omitted. |
+| `min` | `number` | 0 | Refuse fewer than this many. Defaults to 0, or 1 when `required`. |
+| `required` | `boolean` | `false` | Refuse an empty selection. Defaults to `false`. Same as `min: 1`. |
+| `router` | `InputRouter` | none | The input router to read keys through. One is built if not given. |
+| `selectableHeadings` | `boolean` | `true` | Whether a heading can be ticked. Defaults to `true`. `false` makes the headings headings: the cursor never lands on one, and only the cells can be ticked. |
+| `selected` | `readonly GridCell<R, C>[]` | none | The cells that start ticked, on top of any row or column that is `selected`. A cell that is disabled is never ticked. A row or column that no `value` names is refused. |
+| `signal` | `AbortSignal` | none | Gives the prompt up when this aborts, the way Ctrl-C does. |
+| `stdin` | `InputStream` | the terminal's input | Where keys come from. Defaults to the terminal's input. |
+| `value` | `readonly GridCell<R, C>[]` | none | An answer to start from: exactly the cells on offer whose pair is in it start ticked, and every `selected` is ignored -- what `multiselect()` does with one. A pair no cell holds is dropped. |
+
+It also takes the options every mounted component does: `ansi`, `backend`, `colorLevel`, `colorScheme`, `frameMs`, `onError`, `quiet`, `reducedMotion`, `sheets`, `terminal`, `theme`.
+
+## Keys
+
+| Keys | What they do |
+| --- | --- |
+| Space | Select |
+| A | All |
+| I | Invert |
+| Enter | Confirm |
+| ↑, ↓, ←, →, Home, End | Move the cursor |
+| Ctrl C, Ctrl D | Cancel. The prompt rejects with a `PromptError`. |
+
+The hint line under the prompt is generated from these bindings, so it always lists what they do; the words above are its own. The rest were found by pressing each key on the running example.
+
+## Related
+
+- [groupMultiselect()](https://sigil.ttylabs.dev/docs/components/group-multiselect.md): A multiselect with its choices under named groups, where a group ticks its children.
+- [selectKey()](https://sigil.ttylabs.dev/docs/components/select-key.md): A select-by-key prompt: press a choice's key, number the choices, or expand a compact line.
+- [selectRow()](https://sigil.ttylabs.dev/docs/components/select-row.md): A table prompt: a cursor over rows, a sticky heading, and a sort by column.

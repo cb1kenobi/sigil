@@ -1,0 +1,128 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/pager -->
+
+# page()
+
+A pager over a scroll box: less keys, line numbers, and / search with highlighted matches.
+
+- Family: Full-screen
+- Exports: `page`, `createPager`, from `@ttylabs/sigil/components/pager`
+- Copy it into your app with `sigil add pager`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/pager.ts
+
+## Example
+
+```js title="pager.mjs"
+import { page } from '@ttylabs/sigil/components/pager';
+
+const changelog = Array.from(
+  { length: 120 },
+  (_, i) => `- ${['Fixed', 'Added', 'Changed'][i % 3]} entry ${120 - i}`
+).join('\n');
+
+await page(`# CHANGELOG\n\n${changelog}`, { lineNumbers: true });
+```
+
+### Rendered
+
+The example as it draws in a terminal 80 columns wide.
+
+```console
+ 23 - Changed entry 100                                                        │
+ 24 - Fixed entry 99                                                           │
+ 25 - Added entry 98                                                           │
+ 26 - Changed entry 97                                                         │
+ 27 - Fixed entry 96                                                           │
+ 28 - Added entry 95                                                           █
+ 29 - Changed entry 94                                                         █
+ 30 - Fixed entry 93                                                           █
+ 31 - Added entry 92                                                           █
+ 32 - Changed entry 91                                                         │
+ 33 - Fixed entry 90                                                           │
+ 34 - Added entry 89                                                           │
+ 35 - Changed entry 88                                                         │
+ 36 - Fixed entry 87                                                           │
+ 37 - Added entry 86                                                           │
+ 38 - Changed entry 85                                                         │
+ 39 - Fixed entry 84                                                           │
+ 40 - Added entry 83                                                           │
+ 41 - Changed entry 82                                                         │
+ 42 - Fixed entry 81                                                           │
+ 43 - Added entry 80                                                           │
+ 44 - Changed entry 79                                                         │
+ 45 - Fixed entry 78                                                           │
+                                                                             37%
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+ 23 - Changed entry 100                │
+ 24 - Fixed entry 99                   │
+ 25 - Added entry 98                   │
+ 26 - Changed entry 97                 │
+ 27 - Fixed entry 96                   │
+ 28 - Added entry 95                   █
+ 29 - Changed entry 94                 █
+ 30 - Fixed entry 93                   █
+ 31 - Added entry 92                   █
+ 32 - Changed entry 91                 │
+ 33 - Fixed entry 90                   │
+ 34 - Added entry 89                   │
+ 35 - Changed entry 88                 │
+ 36 - Fixed entry 87                   │
+ 37 - Added entry 86                   │
+ 38 - Changed entry 85                 │
+ 39 - Fixed entry 84                   │
+ 40 - Added entry 83                   │
+ 41 - Changed entry 82                 │
+ 42 - Fixed entry 81                   │
+ 43 - Added entry 80                   │
+ 44 - Changed entry 79                 │
+ 45 - Fixed entry 78                   │
+                                     37%
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function page(content: string | readonly string[], opts?: PageOptions): Promise<void>
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `accept` | `(line: string, index: number) => boolean` | none | A line that may be shown: `false` hides it, wherever the `&` filter would have kept it. Asked once for every line, when it arrives and again whenever `pager.accept()` changes the test, so it is a function of the line and not of anything that moves. |
+| `cursor` | `boolean \| State<number \| undefined>` | none | A cursor: one line the reader has chosen, drawn reversed, which the arrows and `j` and `k` move and the app can read -- for an app that opens, copies or inspects the line under it. Off by default, and a pager without one is the pager it always was. |
+| `frameMs` | `number` | the renderer's thirty a second | Milliseconds between frames. Defaults to the renderer's thirty a second. |
+| `lineClass` | `(line: string, index: number) => string \| undefined` | none | A class for a whole line, which is how a line is drawn in a colour: a role such as `sigil-error`, so a theme recolours it, rather than the colour the input carried -- that is what `PagerOptions.content` says is stripped. |
+| `lineNumbers` | `boolean` | `false` | Number each line in a gutter on the left. Defaults to `false`. |
+| `maxLines` | `number` | none | The most lines held. Past it the **oldest** go, as `append()` adds, which is what a log that runs for a week needs and what makes it a window over the newest rather than a leak. |
+| `mouse` | `boolean` | `false` | Track the mouse, so the wheel scrolls and the thumb drags. Defaults to `false`. |
+| `props` | `ElementPropsWithout<"onKey">` | none | The host's own props: the height it is given, a border, a class. |
+| `scrollbar` | `boolean` | `true` | Whether to draw a scrollbar. Defaults to `true`. |
+| `search` | `PagerSearchMode` | `'literal'` | How a query is read, by `/` and by `&`. Defaults to `'literal'`. |
+| `stdin` | `InputStream` | the terminal's input | Where keys come from. Defaults to the terminal's input. |
+| `tail` | `boolean \| State<boolean>` | none | Stay on the newest line, the way `tail -f` does: `true` follows from the start, and a `State` is whether the pager is following now. |
+| `terminal` | `Terminal` | the process's | The terminal to take over. Defaults to the process's. |
+| `wrap` | `boolean` | `true` | Fold a line wider than the window onto the rows below it. Defaults to `true`. |
+
+It also takes the options every mounted component does: `ansi`, `colorLevel`, `colorScheme`, `reducedMotion`, `sheets`, `theme`.
+
+## Keys
+
+| Keys | What they do |
+| --- | --- |
+| ↑, ↓, Home, End, PgUp, PgDn | Move, or scroll |
+| Space, Enter | Move the focus, or act on what has it |
+| Ctrl C, Ctrl D | Quit the app |
+
+page() draws no hint line, so these were found by pressing each key on the running example and seeing what it did.
+
+## Related
+
+- [enableDebugOverlay()](https://sigil.ttylabs.dev/docs/components/debug-overlay.md): A debug overlay: captured console output and frame stats, inside the app.
+- [Tabs](https://sigil.ttylabs.dev/docs/components/tabs.md): Tabs: a row of labels with one active, and the panels it switches.
+- [ListView](https://sigil.ttylabs.dev/docs/components/list-view.md): A list view: a focusable, virtualized list of rows with a current row and single or multiple selection by key.

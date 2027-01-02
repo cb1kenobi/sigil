@@ -1,0 +1,2 @@
+import { a as PlacedLabel, c as borderLabelText, i as BorderPlace, l as fitBorder, n as BorderEdge, o as borderLabel, r as BorderFit, s as borderLabelProps, t as BorderAlign } from "../border-label-9cc9e457.mjs";
+export { type BorderAlign, type BorderEdge, type BorderFit, type BorderPlace, type PlacedLabel, borderLabel, borderLabelProps, borderLabelText, fitBorder };

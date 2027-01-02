@@ -1,0 +1,2 @@
+import { a as DiffViewProps, i as DiffViewPosition, n as DiffViewDescriber, o as describeDiffView, r as DiffViewLines, t as DiffView } from "../diff-view-af108964.mjs";
+export { DiffView, type DiffViewDescriber, type DiffViewLines, type DiffViewPosition, type DiffViewProps, describeDiffView };

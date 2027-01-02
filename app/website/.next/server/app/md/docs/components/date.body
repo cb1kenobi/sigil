@@ -1,0 +1,91 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/date -->
+
+# date()
+
+A date prompt: year, month and day segments, with min and max.
+
+- Family: Prompts
+- Exports: `date`, from `@ttylabs/sigil/components/date`
+- Accessible: asks on plain lines a screen reader reads, with `SIGIL_ACCESSIBLE=1`
+- Takes an `AbortSignal`
+- Copy it into your app with `sigil add date`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/date.ts
+
+## Example
+
+```js title="date.mjs"
+import { date } from '@ttylabs/sigil/components/date';
+
+const release = await date({ message: 'Release date' });
+
+console.log(`Releasing on ${release.toDateString()}`);
+```
+
+### Rendered
+
+The prompt as it draws in a terminal 80 columns wide.
+
+```console
+? Release date 2026-12-04
+```
+
+### Accessible
+
+With accessible mode on (SIGIL_ACCESSIBLE=1), the same prompt asks on plain lines that a screen reader reads in order, and nothing on them is redrawn.
+
+```console
+Release date (YYYY-MM-DD, default: 2026-11-04) 2026-11-20
+Releasing on Fri Nov 20 2026
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+? Release date 2026-12-04
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function date(opts: DateOptions): Promise<Date>
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `message` | `string` | required | What is being asked. |
+| `accessible` | `boolean` | none | Asks with plain lines in and lines out rather than a region that redraws, for a screen reader: the question is written once, what is typed is echoed where it is typed, and nothing already written is ever moved or erased. |
+| `back` | `boolean` | `false` | Whether Escape leaves the prompt to go back a step. Defaults to `false`, where Escape does nothing, as it always has. |
+| `calendar` | `boolean \| CalendarGridOptions` | none | Shows a month grid under the field, with the day the field holds selected. `true` takes the defaults; an object also names the language, the weekday a row starts on and the days to mark. Page Up and Page Down then change the month. |
+| `initial` | `Date` | now | Where the field starts. Defaults to now, truncated to what is shown and pulled into `min` and `max`. One given here is taken as it is, so it can start outside the range -- and Enter on it is then an error rather than a quiet move to the nearest bound. |
+| `max` | `Date` | none | The latest answer, inclusive at the precision shown. |
+| `min` | `Date` | none | The earliest answer, inclusive at the precision shown. |
+| `router` | `InputRouter` | none | The input router to read keys through. One is built if not given. |
+| `seconds` | `boolean` | `false` | Shows the second too, which implies `time`. Defaults to `false`. |
+| `signal` | `AbortSignal` | none | Gives the prompt up when this aborts, the way Ctrl-C does. |
+| `stdin` | `InputStream` | the terminal's input | Where keys come from. Defaults to the terminal's input. |
+| `time` | `boolean` | `false`: a date | Shows the hour and minute as well. Defaults to `false`: a date. |
+| `validate` | `(value: Date) => string \| undefined \| false \| Promise<string \| undefined \| false>` | none | Checks the answer. Return a string to reject it with that message, or anything falsy to accept. |
+| `value` | `Date` | none | An answer to start from: where the field starts, beating `initial` and taken as it is the same way. One that is not a valid date is dropped rather than refused, leaving `initial` to decide. |
+
+It also takes the options every mounted component does: `ansi`, `backend`, `colorLevel`, `colorScheme`, `frameMs`, `onError`, `quiet`, `reducedMotion`, `sheets`, `terminal`, `theme`.
+
+## Keys
+
+| Keys | What they do |
+| --- | --- |
+| ↑, ↓, ←, → | Move the cursor |
+| Tab, Shift Tab | Change the answer |
+| Enter | Answer |
+| Ctrl C, Ctrl D | Cancel. The prompt rejects with a `PromptError`. |
+
+date() draws no hint line, so these were found by pressing each key on the running example and seeing what it did.
+
+## Related
+
+- [pickDate()](https://sigil.ttylabs.dev/docs/components/pick-date.md): A day picked from a month drawn as a calendar, with the arrows.
+- [confirm()](https://sigil.ttylabs.dev/docs/components/confirm.md): Yes or no, with the default in capitals.
+- [toggle()](https://sigil.ttylabs.dev/docs/components/toggle.md): A toggle prompt: a setting with two named states, flipped with the arrows, Tab or Space.

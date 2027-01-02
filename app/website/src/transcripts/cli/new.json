@@ -1,0 +1,30 @@
+{
+  "columns": 80,
+  "runs": [
+    {
+      "command": "sigil new my-cli --yes",
+      "cwd": "~",
+      "output": "Installing with pnpm...\n\nCreated my-cli in /home/you/my-cli.\n\n  cd my-cli\n  pnpm run dev --help"
+    },
+    {
+      "command": "sigil new @acme/cli --dir apps/cli --bin acme --yes",
+      "cwd": "~/acme",
+      "output": "Installing with pnpm...\n\nCreated @acme/cli in /home/you/acme/apps/cli.\nIt is a member of the workspace already: \"apps/*\" in pnpm-workspace.yaml covers it.\n\n  cd apps/cli\n  pnpm run dev --help"
+    },
+    {
+      "command": "sigil new my-cli --tui-command dashboard --yes",
+      "cwd": "~",
+      "output": "Installing with pnpm...\n\nCreated my-cli in /home/you/my-cli.\n\n  cd my-cli\n  pnpm run dev dashboard\n  pnpm run dev --help\n\nThe app is in JSX, so `dev` builds it before it runs. The Sigil UI template is the build-free alternative: `sigil new <name> --pm pnpm --linter oxlint --lang ts --layout multi --tui-command dashboard --syntax ui`"
+    },
+    {
+      "command": "sigil new my-cli --layout single --lang js --yes",
+      "cwd": "~",
+      "output": "Installing with pnpm...\n\nCreated my-cli in /home/you/my-cli.\n\n  cd my-cli\n  pnpm run dev --help"
+    },
+    {
+      "command": "sigil new my-cli --no-workspace --yes",
+      "cwd": "~/acme",
+      "output": "Installing with pnpm...\n\nCreated my-cli in /home/you/acme/my-cli.\n\n  cd my-cli\n  pnpm run dev --help"
+    }
+  ]
+}

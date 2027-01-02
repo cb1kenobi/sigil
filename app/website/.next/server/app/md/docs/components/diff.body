@@ -1,0 +1,75 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/diff -->
+
+# diff()
+
+A diff view: unified or side by side, over two texts or a unified patch, with the edited words set apart.
+
+- Family: Output
+- Exports: `diff`, `diffView`, from `@ttylabs/sigil/components/diff`
+- Copy it into your app with `sigil add diff`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/diff.ts
+
+## Example
+
+```js title="diff.mjs"
+import { diff } from '@ttylabs/sigil/components/diff';
+
+console.log(
+  diff({
+    old: 'const retries = 3;\nrun(env);\n',
+    new: 'const retries = 5;\nrun(env);\n',
+  })
+);
+```
+
+### Rendered
+
+The example as it draws in a terminal 80 columns wide.
+
+```console
+@@ -1,2 +1,2 @@
+1   -const retries = 3;
+  1 +const retries = 5;
+2 2  run(env);
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+@@ -1,2 +1,2 @@
+1   -const retries = 3;
+  1 +const retries = 5;
+2 2  run(env);
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function diff(input: DiffInput, opts?: DiffOptions): string
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `context` | `number` | 3 | Lines of context kept around a change when the input is two texts. A patch brings the context it was written with. Defaults to 3. |
+| `env` | `Record<string, string \| undefined>` | `process.env` | The environment to read the terminal from. Defaults to `process.env`. |
+| `highlight` | `Highlighter` | none | Says which stretches of a text are which tokens, for syntax highlighting -- the same hook, with the same spans, as `multiline()`'s. |
+| `intraline` | `boolean` | true | Whether the changed stretch of a line that was edited is set apart from the rest of it. Defaults to true. |
+| `lang` | `string` | the extension of each file's name | The language the texts are in, handed to `highlight` as its second argument. Defaults to the extension of each file's name, where the input names one: `ts` for `src/diff.ts`. |
+| `layout` | `DiffLayout` | `unified` | Which arrangement to draw. Defaults to `unified`. |
+| `lineNumbers` | `boolean` | true | Whether each line is numbered. Defaults to true. |
+| `offset` | `number` | 0 | With `wrap: 'none'`, how many columns of every line's text are left out before the first one drawn: how far the diff is scrolled sideways. The gutter and the marker are not scrolled. Defaults to 0; a negative or fractional value is brought to the whole number at or above zero below it. |
+| `platform` | `string` | `process.platform` | The platform to detect for. Defaults to `process.platform`. |
+| `width` | `number` | `terminalWidth()` | How many columns the diff spans. Defaults to `terminalWidth()`. |
+| `wrap` | `DiffWrap` | `columns` | What a line too long for its room becomes. Defaults to `columns`. |
+
+It also takes the options every mounted component does: `ansi`, `colorLevel`, `colorScheme`, `reducedMotion`, `sheets`, `theme`.
+
+## Related
+
+- [outline()](https://sigil.ttylabs.dev/docs/components/outline.md): Bulleted, numbered and nested lists, with a function for an enumerator and a hanging indent.
+- [tree()](https://sigil.ttylabs.dev/docs/components/tree.md): Nested data printed with ├── and └── guides, the way `tree` prints a folder.
+- [calendar()](https://sigil.ttylabs.dev/docs/components/calendar.md): A month as a grid, with today, a selected day and highlighted days marked.

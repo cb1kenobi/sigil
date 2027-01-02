@@ -1,0 +1,3 @@
+{
+  "/(sidebar)/docs/modules/[name]/page": "app/(sidebar)/docs/modules/[name]/page.js"
+}

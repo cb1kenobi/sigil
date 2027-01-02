@@ -1,0 +1,2 @@
+import { i as TextAreaSelection, n as TextAreaCaret, r as TextAreaProps, t as TextArea } from "../text-area-90d4c22a.mjs";
+export { TextArea, type TextAreaCaret, type TextAreaProps, type TextAreaSelection };

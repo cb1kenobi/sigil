@@ -1,0 +1,1 @@
+function e(e){let t=`${e.name}${e.multiple?`...`:``}`;return e.required?`<${t}>`:`[${t}]`}export{e as t};

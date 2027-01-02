@@ -1,0 +1,135 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/select -->
+
+# select()
+
+One choice from a list, answered with the arrow keys and Enter. The prompt resolves to the value of the choice, and settles to one line once it is answered.
+
+- Family: Prompts
+- Exports: `select`, `separator`, from `@ttylabs/sigil/components/prompt`
+- Accessible: asks on plain lines a screen reader reads, with `SIGIL_ACCESSIBLE=1`
+- Takes an `AbortSignal`
+- Copy it into your app with `sigil add prompt`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/prompt.ts
+
+## Example
+
+```js title="select.mjs"
+import { select } from '@ttylabs/sigil/components/prompt';
+
+const template = await select({
+  message: 'Template',
+  choices: [
+    { label: 'cli', value: 'cli', hint: 'a parser and two commands' },
+    { label: 'full-screen', value: 'app', hint: 'layout, focus and input' },
+    { label: 'prompts only', value: 'prompts' },
+  ],
+});
+
+console.log(`Scaffolding the ${template} template`);
+```
+
+### Rendered
+
+The prompt as it draws in a terminal 80 columns wide, after one press of the down arrow.
+
+```console
+? Template
+  cli a parser and two commands
+❯ full-screen layout, focus and input
+  prompts only
+```
+
+### Accessible
+
+With accessible mode on (SIGIL_ACCESSIBLE=1), the same prompt asks on plain lines that a screen reader reads in order, and nothing on them is redrawn.
+
+```console
+Template
+  1. cli (a parser and two commands)
+  2. full-screen (layout, focus and input)
+  3. prompts only
+Choose a number from 1 to 3 (default: 1) 2
+Chosen: full-screen
+Scaffolding the app template
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+? Template
+  cli a parser and two commands
+❯ full-screen layout, focus and input
+  prompts only
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function select<T = string>(opts: SelectOptions<T>): Promise<T>
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `choices` | `readonly ChoiceEntry<T>[]` | required | What to offer. |
+| `message` | `string` | required | What is being asked. |
+| `accessible` | `boolean` | none | Asks with plain lines in and lines out rather than a region that redraws, for a screen reader: the question is written once, what is typed is echoed where it is typed, and nothing already written is ever moved or erased. |
+| `back` | `boolean` | `false` | Whether Escape leaves the prompt to go back a step. Defaults to `false`, where Escape does nothing, as it always has. |
+| `initial` | `number` | 0 | Which one starts highlighted, by index into `choices`. Defaults to 0. A separator or a disabled choice is passed over for the next one on offer. |
+| `loop` | `boolean` | `true` | Whether the cursor wraps from one end of the list to the other. Defaults to `true`; `false` stops it at the first and last choice on offer. |
+| `option` | `string` | none | The option or argument whose value answers this prompt: an option's spelling, `--region` or `-r`, or an argument's name, `target`. Looked up in `state` the way argv would reach it, so an ancestor's option answers too. One the command does not declare is refused with a `PromptError`, as is one with no `state`. |
+| `router` | `InputRouter` | none | The input router to read keys through. One is built if not given. |
+| `signal` | `AbortSignal` | none | Gives the prompt up when this aborts, the way Ctrl-C does. |
+| `state` | `ParseState` | none | The parse state of the command that is asking, which `option` is read from. |
+| `stdin` | `InputStream` | the terminal's input | Where keys come from. Defaults to the terminal's input. |
+| `value` | `T` | none | An answer to start from: the choice whose `value` this is starts highlighted, and beats `initial`. Compared the way a `Map` compares keys. A value no choice on offer holds is dropped rather than refused, and `initial` decides instead. |
+
+It also takes the options every mounted component does: `ansi`, `backend`, `colorLevel`, `colorScheme`, `frameMs`, `onError`, `quiet`, `reducedMotion`, `sheets`, `terminal`, `theme`.
+
+## Keys
+
+| Keys | What they do |
+| --- | --- |
+| ↑, ↓, Home, End | Move the cursor |
+| Enter | Answer |
+| Ctrl C, Ctrl D | Cancel. The prompt rejects with a `PromptError`. |
+
+select() draws no hint line, so these were found by pressing each key on the running example and seeing what it did.
+
+## Use a default after a timeout
+
+A deploy script shouldn't wait forever for somebody who walked away. Give the prompt a signal, and fall back when it fires: the prompt rejects with the signal's own reason, a `TimeoutError`, and gives the screen back as a cancel does.
+
+```js title="select-timeout.mjs"
+import { log } from '@ttylabs/sigil/components/log';
+import { select } from '@ttylabs/sigil/components/prompt';
+
+const region = await select({
+  message: 'Region',
+  choices: ['us-east-1', 'eu-west-1', 'ap-south-1'],
+  signal: AbortSignal.timeout(10_000),
+}).catch((error) => {
+  if (error.name !== 'TimeoutError') {
+    throw error;
+  }
+  log.warn('No answer, using us-east-1');
+  return 'us-east-1';
+});
+
+log.success(`Deploying to ${region}`);
+```
+
+```console
+$ node deploy.mjs
+⚠ No answer, using us-east-1
+✔ Deploying to us-east-1
+```
+
+## Related
+
+- [selectKey()](https://sigil.ttylabs.dev/docs/components/select-key.md): A select-by-key prompt: press a choice's key, number the choices, or expand a compact line.
+- [autocomplete()](https://sigil.ttylabs.dev/docs/components/autocomplete.md): Type to narrow a list, or to search a source that answers as you type.
+- [group()](https://sigil.ttylabs.dev/docs/components/group.md): group() to run prompts as one flow, and intro, outro and cancel to frame the session.

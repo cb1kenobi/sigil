@@ -1,0 +1,134 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/modules/form -->
+
+# @ttylabs/sigil/form
+
+A form's state with no elements in it: the values being edited, what was saved, each field's error, and whether it has been shown.
+
+A form's state, with no elements in it: the values being edited, the values last
+saved, what is wrong with each, and whether the person has been told.
+
+```js
+import { createForm, touchOnLeave } from '@ttylabs/sigil/form';
+
+const form = createForm(
+  { email: '', sms: false, phone: '' },
+  {
+    email: (email) => (email.includes('@') ? undefined : 'Enter an email address'),
+    // a check is handed every value, so it can be about another field
+    phone: (phone, { sms }) => (sms && phone === '' ? 'SMS needs a phone number' : undefined),
+  }
+);
+
+form.fields.sms.value.set(true); // what a checkbox writes
+form.errors.get(); // ['email', 'phone'], in the order the fields were declared
+form.fields.phone.error.get(); // 'SMS needs a phone number'
+form.fields.phone.message.get(); // '': nothing under the field until it is touched
+form.touch('phone'); // or touch() for every field, which is what a refused submit does
+form.fields.phone.message.get(); // 'SMS needs a phone number'
+
+form.dirty.get(); // true: a value differs from what was saved
+form.valid.get(); // false
+form.commit(); // Save: what is edited becomes what is saved, and nothing is touched
+form.revert(); // Cancel: every field goes back to what was saved
+```
+
+Each field is a `State` the control is handed and writes, and a `Computed` for its
+error, so a check that reads another field is re-run when that one changes.
+`message` is the error once the field is touched and the empty string before, which
+is what the line reserved under a field shows: an error that appears at the first
+key -- "not an email address" after `a` -- is about a value nobody has finished.
+`dirty`, `valid` and `errors` are `Computed`s over every field, `saved` is a
+`State`, and `values()` reads the values being edited.
+
+A check that has to ask something -- a user name that is taken -- goes in the third
+argument, and is handed the value and an `AbortSignal` that fires when the value
+changes again:
+
+```js
+const form = createForm(
+  { user: 'ada' },
+  { user: (user) => (user.trim() === '' ? 'Enter a user name' : undefined) },
+  {
+    asyncChecks: {
+      user: async (user, signal) => {
+        const res = await fetch(`/users/${user}`, { signal });
+        return res.ok ? 'That name is taken' : undefined;
+      },
+    },
+  }
+);
+
+form.fields.user.value.set('grace');
+form.fields.user.pending.get(); // true until the answer lands
+form.valid.get(); // false: a value nobody has checked is not a valid one
+form.fields.user.error.get(); // 'That name is taken', once it says so
+form.dispose(); // outside a component: stops the checks and aborts the one in flight
+```
+
+It runs only for a value that differs from what was saved and that the field's
+synchronous check let through, keeps an answer for the value it was asked about
+and no other, and treats a check that throws as one that failed, with its message
+under the field. `commit()` does not look at `valid`, so ask it first, which is
+false while a check is pending. `form.pending` says whether any field is waiting.
+
+**The types.** `createForm<V>()` returns a `Form<V>` over an object of primitives, and
+`form.fields.email` is a `Field<string>`: `value`, `error`, `message`, `changed`, `pending`
+and `touched`, which are the `State`s and `Computed`s above. A synchronous check is a
+`Check<V, K>`, `(value, values) => string | undefined`, for the field `K` of the values `V`,
+and is handed every value. An `AsyncCheck<V, K>` is `(value, signal) => string | undefined`
+or a promise of one. `FormOptions<V>` is the third argument, `{ asyncChecks }`, with an
+`AsyncCheck` for each field that has one. They are what a function that builds a form's
+checks away from the form takes and returns:
+
+```ts
+import { type AsyncCheck, type Check, createForm } from '@ttylabs/sigil/form';
+
+type Values = { user: string };
+
+const present: Check<Values, 'user'> = (user) => (user.trim() === '' ? 'Enter a name' : undefined);
+const free: AsyncCheck<Values, 'user'> = async (user, signal) =>
+  (await fetch(`/users/${user}`, { signal })).ok ? 'Taken' : undefined;
+
+const form = createForm({ user: '' }, { user: present }, { asyncChecks: { user: free } });
+```
+
+`touchOnLeave(focus, form, fields)` touches a field when the focus leaves its
+control. `focus` is `input.focus.current` and `fields` maps each control to the key it
+edits. Call it in a component body, where the owner stops it; it returns the function that
+stops it, which is what to call when there is no owner. **Every field
+left is touched, however many moves land in one frame**: a fast Tab-Tab touches the
+field in the middle too, because `input.focus.current` calls `onMove()` at each
+move. A `focus` that is only a `get()` is read once per frame, and a field the focus
+passed through between two frames is not touched. What it reads is a `FocusSource`:
+
+```ts
+import type { FocusSource } from '@ttylabs/sigil/form';
+
+const source: FocusSource = {
+  get: () => focused,
+  // optional: what makes every move visible, as `input.focus.current` does
+  onMove: (listener) => subscribe(listener),
+};
+```
+
+The error line itself, a text
+node over `field.message`, and what Enter does on a form that is not valid, are
+left to the app: `examples/settings` shows both.
+
+It is the signal graph and the owner tree and nothing else, about 13 kB over five
+modules as of SIG-338, so a form that never draws one does not pay for the renderer.
+
+## Exports
+
+8 exports from `@ttylabs/sigil/form`, types included.
+
+| Export | What it is |
+| --- | --- |
+| `Check` | What is wrong with one field's value, or `undefined` when nothing is. |
+| `AsyncCheck` | What is wrong with one field's value once something has been asked, or `undefined` when nothing is. |
+| `FormOptions` | What `createForm()` takes beside the checks. |
+| `Field` | One field of a form. |
+| `Form` | A form over the values `V`, an object of primitives. |
+| `createForm` | Builds a form. |
+| `FocusSource` | What `touchOnLeave()` reads the focus from: the router's `input.focus.current`, or anything with a `get()`. |
+| `touchOnLeave` | Touches a field when the focus leaves it, so its error shows from then on. |

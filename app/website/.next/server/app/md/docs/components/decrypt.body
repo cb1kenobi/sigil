@@ -1,0 +1,66 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/decrypt -->
+
+# decrypt()
+
+A decrypt effect: text that jumbles and then resolves into itself.
+
+- Family: Output
+- Exports: `decrypt`, `createDecrypt`, `decryptView`, `decryptReveal`, `decryptState`, from `@ttylabs/sigil/components/decrypt`
+- Takes an `AbortSignal`
+- Copy it into your app with `sigil add decrypt`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/decrypt.ts
+
+## Example
+
+```js title="decrypt.mjs"
+import { seeded } from '@ttylabs/sigil/canvas';
+import { decrypt } from '@ttylabs/sigil/components/decrypt';
+
+await decrypt('Setec Astronomy: too many secrets', { random: seeded(1989) });
+```
+
+### Rendered
+
+The example as it draws in a terminal 80 columns wide.
+
+```console
+Se╜Φ^ Σ╪σ√o┤°m╫╗ @≤╚ ▌?ⁿ▀ ε÷Ω≈e*s
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+Se╜Φ^ Σ╪σ√o┤°m╫╗ @≤╚ ▌?ⁿ▀ ε÷Ω≈e*s
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function decrypt(text: string, opts?: DecryptOptions): Promise<void>
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `alphabet` | `MaskAlphabet` | none | The glyphs to hide a cell with. `CP437` by default. |
+| `hold` | `boolean` | none | Whether the driving timer keeps the process alive. False by default. |
+| `interval` | `number` | 35ms | How often a hidden cell redraws while jumbling. Defaults to 35ms. |
+| `jumble` | `number` | 2000ms | How long the jumble lasts before anything resolves. Defaults to 2000ms. |
+| `now` | `() => number` | `Date.now` | What time it is. Defaults to `Date.now`. |
+| `random` | `Random` | `Math.random` | Randomness in `[0, 1)`. Defaults to `Math.random`. |
+| `reveal` | `number` | 5000ms | How long the resolutions are spread over. Defaults to 5000ms. |
+| `revealInterval` | `number` | 50ms | How often a hidden cell redraws once cells are resolving. Defaults to 50ms. |
+| `signal` | `AbortSignal` | none | Aborts the animation, which erases and resolves. |
+| `terminal` | `Terminal` | the process's | The terminal this runs over. Defaults to the process's. |
+| `text` | `string` | none | What to decrypt. |
+
+It also takes the options every mounted component does: `ansi`, `backend`, `colorLevel`, `colorScheme`, `frameMs`, `onError`, `quiet`, `reducedMotion`, `sheets`, `theme`.
+
+## Related
+
+- [largeText()](https://sigil.ttylabs.dev/docs/components/large-text.md): Banner text: a FIGlet renderer and the .flf format.
+- [qrcode()](https://sigil.ttylabs.dev/docs/components/qrcode.md): A QR code, encoded here and drawn in half blocks or in full cells.
+- [image()](https://sigil.ttylabs.dev/docs/components/image.md): An image: a picture resampled to the box layout gave it and drawn in half blocks, alpha mixed over what is under it.

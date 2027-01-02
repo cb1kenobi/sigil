@@ -1,0 +1,672 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/modules/style -->
+
+# @ttylabs/sigil/style
+
+Style properties, selectors, the cascade, transitions and animations, and color degradation.
+
+CSS over a grid of cells: a stylesheet, the cascade that resolves it against an element, what a
+change restyles, how a colour degrades to what the terminal can show, gradients, light and dark,
+and `--quiet`.
+
+```js
+import { declare } from '@ttylabs/sigil/style';
+
+const style = declare({ padding: '1 2', color: 'red', 'flex-grow': '1' });
+style.paddingLeft; // 2
+style.flexGrow; // 1
+style.color; // 1, the palette's red
+```
+
+`declare(declarations, parent?)` is a complete style -- every property at its initial value, with
+those declarations applied over the top -- and it is what a single block of declarations means on its
+own. It is not the cascade: there is no origin, no specificity and no source order, and the parent
+it inherits from is the one you pass. A bad value is a `StyleError`, and a cascade keyword
+(`inherit`, `initial` or `unset`) is taken, which is something only a call with a parent can answer.
+
+This is the layer above [`sigil/canvas`](https://sigil.ttylabs.dev/docs/modules/canvas.md) and under [`sigil/layout`](https://sigil.ttylabs.dev/docs/modules/layout.md)
+and [`sigil/element`](https://sigil.ttylabs.dev/docs/modules/element.md): see [The layers](https://github.com/ttylabs/sigil/blob/main/packages/sigil/README.md#the-layers-under-the-renderer). Nothing in it needs an
+element, a renderer or a terminal -- a selector is matched against a plain object -- so
+everything it exports can be called on its own, and the sections after the gradients say what
+each name is for.
+
+**The stylesheet engine is not exported.** What a stylesheet is read with -- the selector and
+declaration parsers, the value readers, the property tables, the origin and layer tables, and the
+easing and interpolation helpers -- is the runtime's own, and nothing in a component, an example, a
+demo or another package imported any of it, so an app has `parseStylesheet()` and writes CSS (SIG-1272).
+What only the toolchain reads of it is the toolchain's own, and an app gets no promise about that. The types stay, because a `Stylesheet`, a `Style` and a `Rule` are made of them.
+
+## What is in, and what a terminal cannot have
+
+Watering CSS down means dropping what a grid of character cells cannot express,
+not dropping the model. Out permanently: `font-family` and `font-size` (the cell
+size is the user's, set in their terminal, and not ours to ask about),
+`border-radius`, `box-shadow`, transforms, and any fractional length.
+
+The nearest analogues survive under their own names. Weight is `bold`, and its
+opposite is `dim` — a terminal attribute rather than a point on an axis, which is
+why `font-weight: 600` is an error and `font-weight: bold` is not.
+
+In: the flex properties, the box model, `position`/`top`/`right`/`bottom`/`left`/
+`z-index`/`overflow`, and the text properties. Plus one that is terminal-shaped
+rather than CSS-shaped — `border-style` names a box-drawing set (`single`,
+`double`, `round`, `bold`, `ascii`) rather than a rendering mode, because which
+characters to draw with is the only question a terminal border has.
+
+`position` takes `static`, `relative`, `absolute` and `fixed`; `sticky` is an error rather than
+a keyword that parses and lays out in flow anyway. A `relative` box is offset by
+its insets from where the flow put it, without moving anything else. An `absolute` box is
+taken out of the flow and takes no space, and is placed by its insets inside the padding box of
+the nearest positioned ancestor; a `fixed` box is placed against the root, which is the screen.
+An inset on a `static` box does nothing, which is CSS and is why `position` starts at `static`.
+
+## One unit, and it is a cell
+
+```css
+.a {
+  width: 3; /* three cells -- a bare number needs no unit */
+}
+.b {
+  width: 4ch; /* the same, for people used to writing it */
+}
+.c {
+  width: 50%; /* a share of the parent */
+}
+.d {
+  width: auto;
+}
+.e {
+  width: 1.5; /* an error: a terminal cannot draw half a cell */
+}
+```
+
+A fractional length is refused rather than rounded. Rounding silently is how a
+layout ends up a column out with nobody able to say which declaration did it.
+`none` is no limit, which is what `max-width` and `max-height` start as, and it
+is a different answer from `auto`: a width of `auto` sizes to the content, and a
+maximum of `none` is unbounded.
+
+## Colours
+
+```css
+.a {
+  color: red; /* palette index 1 */
+}
+.b {
+  color: #ff8800; /* 24-bit */
+}
+.c {
+  color: rgb(255, 136, 0);
+}
+.d {
+  color: ansi(208);
+}
+.e {
+  color: default; /* the terminal's own */
+}
+```
+
+A named colour stays a **palette index** rather than becoming an RGB value: the
+basic sixteen are whatever the user's terminal theme says they are, and resolving
+`red` to a specific RGB overrides a choice they already made.
+
+## Inheritance
+
+The CSS rule, because it is the one people already know: text properties inherit,
+box and layout properties do not.
+
+```js
+const parent = declare({ color: 'red', padding: '4' });
+const child = declare({}, parent);
+
+child.color; // 1, red -- inherited
+child.paddingTop; // 0 -- a box is not
+```
+
+Setting `color` on a container and having the text inside pick it up is the
+single most common thing anyone wants, and it is most of why a cascade beats
+styling through props.
+
+## Shorthands
+
+`padding`, `margin`, `inset`, `gap`, `border`, `flex`, and `flex-flow`, filled
+the way CSS fills them — one value for every edge, two for vertical then
+horizontal, three leaving the left to match the right.
+
+```js
+declare({ padding: '1 2' }).paddingLeft; // 2
+declare({ flex: '1' }).flexGrow; // 1, shrink 1, basis 0 -- as in CSS
+declare({ flex: '0 0 10' }).flexBasis; // 10 cells: a third number is a basis in cells, which CSS refuses
+declare({ border: 'red' }).borderStyle; // 'single'
+```
+
+That last one is a deliberate divergence too: in CSS a `border-color` with no
+style draws nothing, which surprises everyone. Here a border given only a colour
+is still a border.
+
+A bad value inside a shorthand is reported against the longhand that could not
+take it — `padding: 1 nonsense` fails at `padding-right`, which is more use than
+saying the shorthand failed.
+
+`transition` and `animation` are shorthands too, and they are the one place a
+time needs its unit — see below.
+
+## Transitions and animations
+
+A terminal is a frame loop, so CSS animation works here. A `transition` animates
+a style change caused by anything at all — a class, a theme, a resize, a
+`:focus` that just matched — and `@keyframes` plus `animation` runs a named
+sequence.
+
+```css
+.bar {
+  width: 4;
+  transition: width 300ms ease-out;
+}
+.bar.wide {
+  width: 30;
+}
+
+@keyframes march {
+  from {
+    left: 0;
+  }
+  to {
+    left: 20;
+  }
+}
+.runner {
+  position: relative;
+  animation: march 1600ms ease-in-out infinite alternate;
+}
+```
+
+Nothing in the component changes: adding `wide` is an ordinary class write and
+the frame loop does the rest.
+
+**Geometry interpolates in whole cells.** A bar going from 4 to 30 columns has
+twenty-seven visible states however long it takes, so the timing function decides
+which frames land on which integer — and the frame loop does not wake for a frame
+that would paint what is already on screen.
+
+**Colours interpolate in Oklab**, which keeps the perceived lightness two
+endpoints average to rather than dipping dark in the middle. Only two 24-bit
+colours interpolate: a palette colour is whatever the user's terminal theme says
+it is, so there is no honest path between two of them and the value snaps at the
+midpoint — which is what CSS does with anything it cannot interpolate. So do
+`bold`, `border-style` and `display`.
+
+**A time carries its unit in a shorthand** and may leave it off in a longhand,
+because a bare number in `animation` is CSS's iteration count:
+
+```js
+declare({ transition: 'width 300ms linear' });
+declare({ 'transition-duration': '300' }); // milliseconds, like every time here
+declare({ animation: 'march 1s linear 0s infinite alternate' });
+```
+
+The timing functions are `linear`, `ease`, `ease-in`, `ease-out`, `ease-in-out`,
+`step-start`, `step-end`, `steps(n, position)` and `cubic-bezier(a, b, c, d)` —
+whose y coordinates must stay in `[0, 1]`, because an overshoot resolves to a
+value no declaration could have written.
+
+One transition and one animation per element: `transition-property` takes a list,
+so several properties at one duration is `transition-property: width, height`,
+and a comma-separated list of whole transitions is refused rather than read as
+its first entry.
+
+## Nothing moves where there is nothing to move on
+
+`@media (prefers-reduced-motion: reduce)` is an ordinary media query, and the
+answer comes from `RenderOptions.reducedMotion`, then `SIGIL_REDUCED_MOTION`,
+then whether there is a terminal at all. A pipe, a file and a CI log have no
+frames, so every animation there collapses to the state it would have ended on
+rather than writing a line per tick.
+
+```sh
+SIGIL_REDUCED_MOTION=1 mycli    # or just: mycli | cat
+```
+
+`Renderer.animating` says whether anything is in flight. There is no `onfinish`
+yet.
+
+## `--quiet`: nothing is drawn at all
+
+That axis has a third state. Reduced motion means an animation that has
+**already finished** — the spinner draws its final frame, the bar prints its
+percentage, the typewriter prints the whole string — which is what a CI log
+wants. `--quiet` means **nothing at all**, so the three are ordered by how much
+reaches the screen: `live`, `reduce`, `quiet`.
+
+Every app gets `-q, --quiet` on its root for free, the way it gets `--help` and
+`--version`, and nothing is added over a declaration: an app whose `-q` means
+something else keeps it and gets the long form alone, and one that declares
+`--quiet` itself owns what quiet means. `schema.quiet: false` turns it off.
+
+```sh
+mycli build --quiet > out.json     # the data, and no progress beside it
+```
+
+**A result is not a progress report**, and that is the line the flag is drawn
+along. What a command _says_ survives: diagnostics, an error, `--help`, a
+`table()`, and a prompt — a dialogue is not progress, and silencing one would
+hang the program waiting for an answer to a question nobody was shown. What it
+says _while working_ does not: a spinner, a bar, a typewriter, a decrypt, and the
+notes and summaries the toolchain writes.
+
+Nothing is wired by hand. The flag reaches one fold, `resolveOutput()`, and every
+built-in reads its answer — so a spinner an app never told anything about goes
+quiet too. There is deliberately **no environment variable**: the other two are
+the user's override of a _detection_, and quiet is a request, which argv already
+has a spelling for.
+
+```js
+import { setQuiet, resolveOutput } from '@ttylabs/sigil/style';
+
+setQuiet(true); // the programmatic door, which is what `main()` uses
+resolveOutput({ live: process.stdout.isTTY === true }); // 'quiet'
+```
+
+A component that is the answer rather than the progress says so where it mounts,
+with `quiet: false` on its `MountOptions` — which is what `textPrompt()` and the other
+prompts do.
+
+It is `mountLive()`'s rule and never `render()`'s, which is the line on the
+drawing side: a full-screen app **is** the program, so quiet does not blank one.
+So a `ScrollBox` reads nothing — it is a view of content, on `table()`'s side —
+and `table()`, `largeText()` and `qrcode()` are results by their own shape, since
+each hands a string back and the caller does the writing. An app that wants a
+quiet view of its own gives `render()` a `createSinkCanvas()` backend, which is
+the spelling that exists.
+
+`sigil` itself is the acceptance test: `sigil check --quiet` prints its
+diagnostics and nothing else, and `sigil build --quiet` prints neither its
+summary nor the two tables of what it produced. `sigil new --quiet` deliberately
+does nothing beyond reaching its prompts — the install it runs writes through
+`stdio: 'inherit'`, so suppressing our one progress line while the package
+manager went on writing its own would be worse than leaving both.
+
+## Gradients: a colour ramp across a string, and around a box
+
+`gradient()` returns its text coloured along a list of stops, and `gradientBox()`
+draws a border whose cells are coloured the same way. They are helpers that hand
+a string back, not a `color: linear-gradient(...)` — a property would be a new
+value type the cascade, the animator and the canvas would each have to learn, for
+an effect whose use is a banner.
+
+```js
+import { gradient, gradientBox, gradientColors } from '@ttylabs/sigil/style';
+
+const stops = ['#ff5f6d', '#ffc371', '#47e1c8'];
+
+console.log(gradient('Sigil builds command line apps', stops));
+console.log(gradientBox('Deployed in 4.2 seconds', stops, { border: 'round' }));
+
+gradient('abc', stops, { level: 2 }); // pinned to a depth, for a test or another stream
+gradientColors(stops, 12); // twelve colours, for something painting its own cells
+```
+
+Stops are hex or `rgb()` colours (or a value built with `rgb()`), evenly spaced,
+and mixed in Oklab — the mix a transition uses, so a red-to-blue ramp does not
+dip through grey. A stop has to be a 24-bit colour: a palette colour such as
+`red` is whatever the user's theme says, has no channels to blend, and is refused
+at every level rather than only on the terminals where it would show.
+
+A string is ramped per grapheme cluster and by display column, so an emoji or a
+wide character is never split and takes two columns of the ramp. Several lines
+share one ramp across the widest of them, so a column is one colour. Escape
+sequences already in the text are kept and take no column; the ramp owns the
+foreground of what it covers.
+
+The depth is the one the cascade degrades to, and it is an option rather than a
+global: `level` defaults to `ansi.level`, the level detected for stdout.
+
+| level | what comes back                                                        |
+| ----- | ---------------------------------------------------------------------- |
+| 3     | a colour per cell                                                      |
+| 2     | the same ramp, each cell quantized to the xterm cube like any colour   |
+| 1     | **one** colour: the first stop's nearest of the sixteen, never banding |
+| 0     | the text, unchanged — which is a pipe, and `NO_COLOR`                  |
+
+`gradientBox()` takes `border` (`round` by default; `single`, `double`, `bold`,
+`ascii`) and `padding`. The ramp runs across the columns of the whole box, so the
+top and bottom edges blend from the first stop to the last, the left edge is the
+first stop and the right edge the last, and the text inside is untouched. It does
+not wrap, so wrap to the width wanted first.
+
+Neither reads `--quiet`: each returns a string and the caller does the writing,
+which puts them on `table()`'s side of the line.
+
+## Stylesheets, selectors and the cascade
+
+`parseStylesheet(source, { origin, layer })` reads a stylesheet and `new Cascade(sheets, media)`
+holds them. A sheet's **origin** (`app` by default) is where it came from, and the origins are in
+cascade order, with the later beating the earlier: `framework`, `theme` and `app`. Its **layer**
+is where a rule that is not inside an `@layer` block sits, and the layers are in the same order:
+`base`, `components` and `utilities`. Three layers, fixed: an author cannot declare a fourth. A rule
+inside `@media` applies when its lists all hold for a `MediaContext` (`width`, `height`,
+`colorLevel`, `colorScheme` and `reducedMotion`, which `DEFAULT_MEDIA` fills in as an 80 by 24
+truecolour dark terminal with no preference), and a media query is comma-separated alternatives of
+`(feature: value)` tests joined by `and`, with no media types, `not` or `only`.
+
+A selector is a compound of a type, `.class`, `#id`, `:first-child`, `:last-child`,
+`:nth-child()`, `:not()` and the state pseudo-classes an element can carry (`:checked`,
+`:disabled`, `:focus`, `:focus-within` and `:hover`), joined by the child, descendant and
+sibling combinators. The cascade resolves anything with a `type`, and optionally
+`classes`, `id`, `states`, `parent` and `children`, which a literal does as well as an element:
+
+```js
+import { Cascade, parseStylesheet } from '@ttylabs/sigil/style';
+
+const cascade = new Cascade([parseStylesheet('.warn { color: yellow } text { padding: 0 1 }')]);
+
+const style = cascade.resolve({ type: 'text', classes: ['warn'] });
+style.color; // 3, the palette's yellow
+style.paddingLeft; // 1
+```
+
+`applyProps(result, props, parent?)` is what an element's own props do to what the sheets
+resolved to, without matching a selector again: props override the sheet for each property, so
+writing one cannot change what any other element matches. It is the fast path under a prop
+write, and it does not modify the `CascadeResult` it is given, so one kept result answers for any number
+of writes.
+
+## Restyling a tree: `Restyler`
+
+`new Restyler(cascade, { incremental })` holds each element's resolved style and works out what
+a change implies. `update(root)` settles everything marked since the last call, in one walk in
+document order, and says what it found:
+
+```js
+import { Cascade, parseStylesheet, Restyler } from '@ttylabs/sigil/style';
+
+// anything with a type will do; an element tree satisfies this
+const root = { type: 'box', classes: [], children: [] };
+const item = { type: 'text', classes: [], parent: root };
+root.children.push(item);
+
+const restyler = new Restyler(new Cascade([parseStylesheet('text.on { color: green }')]));
+
+restyler.update(root); // the first call resolves everything
+restyler.styleOf(item).color; // -1: the terminal's own, nothing matched yet
+
+item.classes = ['on'];
+restyler.touchClasses(item);
+const next = restyler.update(root);
+restyler.styleOf(item).color; // 2: green
+next.paint.has(item); // true: its cells may differ
+next.layout.size; // 0: no box moved
+next.restyled; // 1: how many were resolved again
+```
+
+An `Update` is `layout` and `paint`, each a set of elements; `restyled`, a count; and `settled`,
+every element whose `styleOf()` or `levelOf()` may now answer differently, which is wider than
+`paint`, since an element can re-resolve to an equal style at a different colour depth.
+Which of those a change is, is decided by comparing the properties two styles disagree about by
+value, since two resolutions of `width: 4` are two equal objects.
+`Dirty` names the three kinds of work, `style`, `layout` and `paint`, each implying the ones
+after it: a change to a style can move a box, and a moved box changes what is on screen.
+
+By default an update walks every element, so one that was added and never reported is still
+resolved the first time -- which is what a caller that appends to the tree and updates again
+relies on. A change to an element that has already been resolved is seen only when it is
+reported with one of the calls below. Pass `incremental: true` and promise to report **every**
+change, and an update visits only what the reports lead to:
+
+| Call                      | When                                                                                   |
+| ------------------------- | -------------------------------------------------------------------------------------- |
+| `touchProps(node)`        | A prop was written. Skips the cascade: no selector can match differently               |
+| `touchClasses(node)`      | A class or an id changed. Restyles the subtree, and the siblings if a sheet reads them |
+| `touchState(node, state)` | A state changed. Reaches as far as a selector reading that state does, and no further  |
+| `touchChildren(parent)`   | A child was added or removed or moved. Its siblings' `:nth-child()` may have changed   |
+| `touchSheets()`           | The stylesheets changed. Everything is stale                                           |
+| `touchMedia()`            | What a media query is asked changed, as a resize does. Everything is stale             |
+| `forget(node)`            | An element left the tree. Drops what the restyler kept for it and its descendants      |
+
+`forget()` is not optional in a long-running program: the restyler keys what it keeps by element,
+so a panel that is shown and hidden is a leak without it. `StyleTarget` is what `update()`
+reads, a `StyleNode` that also carries `props`. The renderer is the one caller that can make the
+promise, since it drains the tree's marks before every update.
+
+## The error a stylesheet throws
+
+A value, a property or a stylesheet that cannot be read throws a **`StyleError`**, and an app
+that takes a stylesheet from somewhere else catches it:
+
+```js
+import { parseStylesheet, StyleError } from '@ttylabs/sigil/style';
+
+try {
+  parseStylesheet(source);
+} catch (error) {
+  if (!(error instanceof StyleError)) throw error;
+  console.error(error.sentence); // Invalid stylesheet (line 1): Invalid colour "nonsense"
+}
+```
+
+`error.message` starts with a code in square brackets and ends with a link to
+[docs/errors.md](https://sigil.ttylabs.dev/docs/errors.md), where `SIGIL_STYLE_VALUE`, `SIGIL_STYLE_UNKNOWN_PROPERTY`,
+`SIGIL_STYLESHEET_SYNTAX` and `SIGIL_SELECTOR_SYNTAX` say what each means and how to fix it.
+`error.sentence` is what it said without either, which is what to print where the code and the
+link are noise. The code is on the error as `error.code` at run time, and the class does not
+declare it: read it as `(error as { code?: string }).code`. A stylesheet that says which line
+a fault was on builds a new error around the value parser's, with the same code and a sentence
+that holds the line. A `StyleError` you throw yourself has no code, and its `sentence` is its
+message. It is a developer's error rather than a user's: nothing a person running the program
+types reaches one, so it is not a `CLIError` and `main()` treats it as a crash.
+
+## Colour depth
+
+A declared colour degrades to what the terminal can show, and the renderer does it: truecolour goes
+to the xterm cube and grey ramp at level 2, to the nearest of the sixteen in Oklab at level 1, and to
+no colour at level 0. A colour _declared_ as one of the sixteen passes through at levels 1 and 2,
+since it is the user's theme's to decide. Nothing but the colours changes: a meaning carried by
+colour alone is lost at level 0, which is a reason to write `error` beside a red.
+
+`quantizeColor(color, level)` is that ladder worked out each time and remembered nowhere, for colours
+you computed: a picture is a few thousand colours nobody declared, and a memo of them would never be
+let go. `colorRgb(color)` is the channels a colour stands for, whichever kind it is, and
+`paletteRgb(index)` is the channels of a palette index: the cube and the grey ramp are fixed by the
+xterm spec, and the basic sixteen are read off the xterm defaults, which a user's theme may not
+match. A transition between two colours mixes 24-bit ones in Oklab and snaps at the midpoint for
+anything with no channels of its own (a palette colour is whatever the theme says, and the
+terminal's default has no RGB at all).
+
+## Light and dark, motion, and quiet
+
+Three questions a stylesheet's `@media` asks, each answered from the most specific source that
+has an answer. The two about light and dark are exported so that a program that is not a sigil
+renderer, or a tool that describes what one would do, reads the same answers; motion is
+`SIGIL_REDUCED_MOTION`, under [Nothing moves where there is nothing to move on](#nothing-moves-where-there-is-nothing-to-move-on),
+and quiet is `setQuiet()` and `resolveOutput()`, under [`--quiet`](#--quiet-nothing-is-drawn-at-all).
+
+| Call                         | What it answers                                                                                              |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `forcedScheme(env)`          | `light` or `dark` from `SIGIL_COLOR_SCHEME`, the one answer nothing overrules; `undefined` for anything else |
+| `schemeFromTerminalEnv(env)` | The scheme `COLORFGBG` implies, which is a hint: often stale, and wrong under tmux                           |
+| `schemeFromEnv(env)`         | Both in that order: what `SIGIL_COLOR_SCHEME` said, else what `COLORFGBG` implies, else `undefined`          |
+
+All three take the environment to read, which is `process.env` by default, so a test never reads the
+machine's.
+
+## The utility sheet
+
+`utilitySheet()` is the utility classes (`p-2`, `flex-col`, and the rest), parsed once, and
+`UTILITY_CSS` is the source it parses. Opt in by putting it in the sheets: `render(App, { sheets: [utilitySheet()] })`.
+It is ordinary CSS in the `utilities` layer, which is the last of the three, so a `p-2` beats an app's own
+`.panel { padding: 4 }` without a contest over specificity. It is not on by default because
+it is hundreds of rules most apps will never name, and a call to `utilitySheet()` in your own
+source is what lets `sigil build` keep only the rules your source could name.
+
+## The types
+
+**The property values.** `Style` is the resolved style: one field for every property. Each keyword property has a type of its own, and a field that holds
+a number or a `Length` has none beyond those.
+
+| Type                 | Property             | Values                                                                                          |
+| -------------------- | -------------------- | ----------------------------------------------------------------------------------------------- |
+| `Display`            | `display`            | `'flex'`, `'none'`                                                                              |
+| `FlexDirection`      | `flexDirection`      | `'row'`, `'row-reverse'`, `'column'`, `'column-reverse'`                                        |
+| `FlexWrap`           | `flexWrap`           | `'nowrap'`, `'wrap'`, `'wrap-reverse'`                                                          |
+| `JustifyContent`     | `justifyContent`     | `'flex-start'`, `'flex-end'`, `'center'`, `'space-between'`, `'space-around'`, `'space-evenly'` |
+| `AlignItems`         | `alignItems`         | `'flex-start'`, `'flex-end'`, `'center'`, `'stretch'`                                           |
+| `AlignSelf`          | `alignSelf`          | an `AlignItems` value, or `'auto'` to take the container's                                      |
+| `AlignContent`       | `alignContent`       | `'flex-start'`, `'flex-end'`, `'center'`, `'stretch'`, `'space-between'`, `'space-around'`      |
+| `BoxSizing`          | `boxSizing`          | `'border-box'` (the default here), `'content-box'`                                              |
+| `BorderStyle`        | `borderStyle`        | `'none'`, `'single'`, `'double'`, `'round'`, `'bold'`, `'ascii'`                                |
+| `Position`           | `position`           | `'static'`, `'relative'`, `'absolute'`, `'fixed'`                                               |
+| `Overflow`           | `overflow`           | `'visible'`, `'hidden'`, `'scroll'`, `'auto'`                                                   |
+| `Visibility`         | `visibility`         | `'visible'`, `'hidden'`                                                                         |
+| `TextAlign`          | `textAlign`          | `'left'`, `'center'`, `'right'`                                                                 |
+| `TextTransform`      | `textTransform`      | `'none'`, `'uppercase'`, `'lowercase'`, `'capitalize'`                                          |
+| `TextOverflow`       | `textOverflow`       | `'clip'`, `'ellipsis'`, `'ellipsis-start'`, `'ellipsis-middle'`                                 |
+| `WhiteSpace`         | `whiteSpace`         | `'normal'`, `'pre'`, `'nowrap'`                                                                 |
+| `AnimationDirection` | `animationDirection` | `'normal'`, `'reverse'`, `'alternate'`, `'alternate-reverse'`                                   |
+| `AnimationFillMode`  | `animationFillMode`  | `'none'`, `'forwards'`, `'backwards'`, `'both'`                                                 |
+| `TransitionProperty` | `transitionProperty` | a list of `PropertyName`, or `'all'`                                                            |
+
+`PropertyName` is `keyof Style`, a longhand as the interface spells it (`paddingLeft`).
+`ShorthandName` is the nine shorthands -- `padding`, `margin`, `inset`, `gap`, `border`, `flex`,
+`flex-flow`, `transition` and `animation` -- and `AliasName` is the three spellings that stand for a
+longhand's own -- `font-style`, `font-weight` and `text-decoration`. Both are written out as
+unions rather than read off their tables, so that a misspelled JSX prop is a type error.
+`Interpolation` is the six ways a property moves between two values:
+`'color'`, `'length'`, `'integer'`, `'number'`, `'discrete'` and `'none'`, which is not
+animatable and is a different answer from `discrete`, which flips at the midpoint.
+
+**Lengths and declarations.** `Length` is a length as the cascade holds it: `{ type: 'cells', value }`,
+`{ type: 'percent', value }`, `{ type: 'auto' }` or `{ type: 'none' }`, which is what a width of `3`,
+`50%`, `auto` and `none` are read as. `Declarations` is `Record<string, string>`, one property or
+shorthand to its value as written, which `declare()` takes. `PropValues` is the same for props -- `Record<string, boolean | number | string | undefined>`, read
+as source text, so `width={10}` and `width="10"` are one declaration -- and an `undefined` is a
+prop nobody set, which is skipped.
+
+**Easing.** `Easing` is a timing function as the stylesheet reader holds it, with
+the `source` it was written as: `{ kind: 'linear' }`, `{ kind: 'cubic', points }` for the four
+numbers of a `cubic-bezier()`, or `{ kind: 'steps', count, position }`, where `StepPosition` is
+`'jump-start'`, `'jump-end'`, `'jump-none'` or `'jump-both'`.
+
+**Stylesheets.** `Stylesheet` is what `parseStylesheet()` returns: its `rules`, its `keyframes`
+by name, and its `origin`. `StylesheetOptions` is the second argument, `{ origin?, layer? }`.
+`Origin` is `'framework'`, `'theme'` or `'app'`, in cascade order, and `Layer` is
+`'base'`, `'components'` or `'utilities'`, in the same order. A `Rule` is `{ selectors,
+declarations, layer, media, order }`, and each `RuleDeclaration` is one longhand with whether it
+was `!important`. `Keyframes` is a named animation's `Keyframe[]`, each `{ offset, declarations }`,
+in offset order.
+
+**Media queries.** `MediaQueryList` is what a rule's `@media` is read into: the comma-separated
+alternatives, any of which may hold. Each `MediaQuery` is the tests joined by `and`, all of which
+must, and each `MediaCondition` is `{ feature, kind, value }` with a `keyword` where the feature
+takes one. `kind` is `'boolean'` for a bare `(color-level)`, `'exact'`, `'min'` or `'max'`, and
+`MediaFeature` is `'width'`, `'height'`, `'color-level'`, `'prefers-color-scheme'` or
+`'prefers-reduced-motion'`. `ColorScheme` is `'light'` or `'dark'` and `ReducedMotion` is
+`'no-preference'` or `'reduce'`, the two vocabularies those last two features take.
+
+**Selectors.** `Selector` is one parsed selector of a rule: its `source`, its `specificity`, the
+`steps` it is matched in, and the `key` it is filed under. A `Step` is a `Compound` -- the
+`simples` that must all match one element -- and the `Combinator` that relates it to the compound
+on its left: `'child'`, `'descendant'`, `'next-sibling'` or `'later-sibling'`. A `Simple` is
+one of `universal`, `type`, `id`, `class`, `state`, `first-child`, `last-child`, `nth-child` and
+`not`, discriminated by its `kind`, and a `state` names a `StyleState`: `checked`, `disabled`,
+`focus`, `focus-within` or `hover`. `Specificity` is the triple `[ids, classes, types]` the cascade orders by.
+
+**The cascade.** `ResolveOptions` is what `cascade.resolve()` takes after the node: the `parent`'s
+resolved `Style` to inherit from, and the element's own `props`. `Matched` is a rule that matched
+a node, with the `specificity` of the selector that did, its `origin` and its source `order`: what
+the cascade sorts.
+
+**Output.** `OutputLevel` is what `resolveOutput()` answers: `'live'`, `'reduce'` or `'quiet'`.
+
+**Gradients.** `GradientOptions` is `{ level? }`, the color level to render for, and
+`GradientBoxOptions` adds `border` and `padding`. `GradientBorder` is the border sets a box takes,
+`'round'`, `'single'`, `'double'`, `'bold'` or `'ascii'`, and `GradientStop` is a stop: a hex or
+`rgb()` string, or a color built with `rgb()`.
+
+## Exports
+
+83 exports from `@ttylabs/sigil/style`, types included.
+
+| Export | What it is |
+| --- | --- |
+| `AliasName` | Every alias name. |
+| `AlignContent` | How a wrapping flex container distributes its lines along the cross axis. |
+| `AlignItems` | How a flex container places its children on the cross axis. |
+| `AlignSelf` | One child's own `align-items`, or `auto` to take its container's. |
+| `AnimationDirection` | Which way an animation plays through its keyframes, and whether it turns around on each iteration. |
+| `AnimationFillMode` | Whether an animation's first or last keyframe applies outside the time it runs. |
+| `BorderStyle` | A border's character set, rather than a rendering mode. |
+| `BoxSizing` | Whether `width` and `height` count the padding and border (`border-box`, the default here) or only the content. |
+| `Cascade` | The cascade: a set of stylesheets, and the answer for any one element. |
+| `CascadeResult` | A style resolved from the sheets alone, and what a prop may not overwrite. |
+| `ColorScheme` | A light background or a dark one. |
+| `Combinator` | How one compound selector relates to the one on its left: child, descendant, or one of the two sibling combinators. |
+| `Compound` | Simple selectors with no combinator between them: all must match one element. |
+| `DEFAULT_MEDIA` | What a query is asked about when nobody said. |
+| `Declarations` | One declaration, as written: a property or shorthand, and its value. |
+| `Dirty` | The three dirty bits, each implying the ones after it. |
+| `Display` | The property set: every property, what it means, what it starts as, and whether it inherits. |
+| `Easing` | A timing function. |
+| `FlexDirection` | Which way a flex container lays its children out: along a row or down a column, either one reversed. |
+| `FlexWrap` | Whether a flex container keeps its children on one line or wraps them onto more. |
+| `GradientBorder` | The character sets a box may be drawn with, as `border-style` spells them. |
+| `GradientBoxOptions` | What `gradientBox()` takes besides the gradient options: the border set and the padding. |
+| `GradientOptions` | What the gradient helpers take: the colour level to render for. |
+| `GradientStop` | One stop of a ramp: a hex or `rgb()` colour as the stylesheet reads it, or a colour already built with `rgb()`. |
+| `Interpolation` | How a property's value is interpolated between two of itself. |
+| `JustifyContent` | How a flex container distributes its children along the main axis. |
+| `Keyframe` | One `@keyframes` stop: how far through, and what it sets there. |
+| `Keyframes` | A named animation: its stops, in offset order. |
+| `Layer` | Which layer a rule sits in, within its origin. |
+| `Length` | A length: whole cells, a share of the parent, "work it out", or "no limit". |
+| `Matched` | A rule that matched, with the specificity of the selector that did it. |
+| `MediaCondition` | One feature test. |
+| `MediaContext` | What the media queries are asked about. |
+| `MediaFeature` | A media feature, of which there are three. |
+| `MediaQuery` | Conditions joined by `and`: all must hold. |
+| `MediaQueryList` | Queries separated by a comma: any may hold. |
+| `Origin` | Where a rule came from. |
+| `OutputLevel` | How much of what a built-in draws reaches the screen. |
+| `Overflow` | Whether a box clips what its children draw, and so may be scrolled, which every value but `visible` does. |
+| `Position` | How an element is placed, where `static` stays in the flow, `relative` is offset from where the flow put it, and `absolute` and `fixed` leave the flow. |
+| `PropValues` | Props, as a component writes them. |
+| `PropertyName` | The name of any style property, as the `Style` interface spells it. |
+| `ReducedMotion` | Whether animations run, in `prefers-reduced-motion`'s own vocabulary. |
+| `ResolveOptions` | What `Cascade.resolve()` takes: the parent's resolved style to inherit from, and the element's own props. |
+| `Restyler` | Holds each element's resolved style, and works out what a change implies. |
+| `Rule` | One style rule: what it matches, what it sets, and where it sits. |
+| `RuleDeclaration` | One longhand a rule sets, and whether it was marked `!important`. |
+| `Selector` | A parsed selector: its steps, its specificity, and the bucket it is filed under. |
+| `ShorthandName` | Every shorthand name. |
+| `Simple` | One simple selector, the pieces a compound selector is built from. |
+| `Specificity` | The usual triple: ids, then classes, then types. |
+| `Step` | One compound, and how it relates to the compound on its left. |
+| `StepPosition` | Where a step function jumps, in CSS Easing 1's vocabulary. |
+| `Style` | Every property, in the order they are documented. |
+| `StyleError` | Thrown when a declaration cannot be read. |
+| `StyleNode` | What the selector engine needs from an element, and nothing more. |
+| `StyleState` | The states an element can report being in, as pseudo-classes. |
+| `StyleTarget` | An element, as the invalidator needs it: a `StyleNode` that also carries its props and its children. |
+| `Stylesheet` | A parsed stylesheet: its rules, its `@keyframes`, and the origin it cascades from. |
+| `StylesheetOptions` | What `parseStylesheet()` takes: the origin a sheet cascades from, and the layer its unlayered rules go in. |
+| `TextAlign` | Where a text's lines sit inside the box that holds it. |
+| `TextOverflow` | How a line too wide for its box is cut: clipped, or marked with an ellipsis at its end, start or middle. |
+| `TextTransform` | A change of case applied to a text as it is drawn. |
+| `TransitionProperty` | Which properties a transition watches: a list, or every animatable one. |
+| `UTILITY_CSS` | The utility stylesheet: 383 single-purpose classes over the property set. |
+| `Update` | What one `update()` decided. |
+| `Visibility` | Whether an element is drawn; a hidden one still takes up its space. |
+| `WhiteSpace` | Whether a text wraps, where `normal` does and `pre` and `nowrap` keep every space and break only at a newline. |
+| `applyProps` | Applies an element's props over a style the cascade already resolved. |
+| `colorRgb` | The RGB a colour stands for, whichever kind it is. |
+| `declare` | A complete style: every property at its initial value, with these declarations applied over the top. |
+| `forcedScheme` | What the *user* said, which is the one answer nothing else may overrule. |
+| `gradient` | Colours a string along a ramp, one grapheme cluster at a time. |
+| `gradientBox` | Draws a border around some text with the border coloured along a ramp. |
+| `gradientColors` | The colours of a ramp across some cells. |
+| `paletteRgb` | The RGB an xterm palette index stands for. |
+| `parseStylesheet` | Reads a stylesheet. |
+| `quantizeColor` | `degradeColor()`'s answer, worked out every time rather than remembered. |
+| `resolveOutput` | The level, from the most specific source that has an answer. |
+| `schemeFromEnv` | The whole synchronous answer: what the user said, else what the terminal said. |
+| `schemeFromTerminalEnv` | What the terminal put in the environment, which is a hint and not an answer. |
+| `setQuiet` | Records that this process was asked to be quiet, or that it was not. |
+| `utilitySheet` | The utility stylesheet, parsed once. |

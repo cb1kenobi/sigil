@@ -1,0 +1,5 @@
+{
+  "code": 0,
+  "screen": "\n--- tool install --set core\n    a prompt answered by its option, a bar, a summary\nInstalling 0%\nInstalling 50%\nInstalling 100%\nInstalled 2 packages 100%\ncore: @ttylabs/sigil, @ttylabs/cli\n\n--- tool install --set all --json\n    the same run as data, for a script\n{\n  \"installed\": [\n    \"@ttylabs/sigil\",\n    \"@ttylabs/cli\",\n    \"@ttylabs/mcp\",\n    \"@ttylabs/pty\"\n  ],\n  \"set\": \"all\"\n}\n\n--- tool install\n    no option and no terminal: a usage error naming what to pass\n    (exit code 2)",
+  "stderr": "Error: Cannot ask \"Which set?\" without a terminal; pass --set <all|core>"
+}

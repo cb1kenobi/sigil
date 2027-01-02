@@ -1,0 +1,2 @@
+import { a as highlightCode, i as codeLanguage, n as CodeHighlighter, r as CodeLanguage, t as CODE_LANGUAGES } from "../highlight-9ecf1584.mjs";
+export { CODE_LANGUAGES, type CodeHighlighter, type CodeLanguage, codeLanguage, highlightCode };

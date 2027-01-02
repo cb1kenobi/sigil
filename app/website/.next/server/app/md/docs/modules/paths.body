@@ -1,0 +1,103 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/modules/paths -->
+
+# @ttylabs/sigil/paths
+
+XDG base directories on every platform, with ~ expanded.
+
+XDG base directories, per-platform, with `~` expanded.
+
+```js
+import {
+  baseDir,
+  cache,
+  configHome,
+  data,
+  state,
+  home,
+  isInside,
+  tmp,
+  configDirs,
+  dataDirs,
+  expand,
+} from '@ttylabs/sigil/paths';
+
+cache(); // '/Users/you/Library/Caches'   (darwin)
+cache('mycli'); // '/Users/you/Library/Caches/mycli'
+configHome(); // '/Users/you/Library/Preferences'
+data(); // '/Users/you/Library/Application Support'
+configDirs(); // search path, XDG_CONFIG_DIRS included
+expand('~/x'); // '/Users/you/x'
+```
+
+`XDG_*_HOME` and `XDG_*_DIRS` are honored everywhere. macOS, Linux and Windows
+get their own tables; other platforms follow the Linux ones. The answer for each
+directory (`cache()`, `configHome()`, `data()`, `state()`, `home()`, `tmp()` and
+the two search paths) is worked out on the first call and kept, so changing an
+`XDG_*` variable afterwards in the same process changes nothing; `runtime()` is
+read every time. `runtime()` is the
+user's runtime directory, `XDG_RUNTIME_DIR`. It has no platform fallback, so it
+is `undefined` where the variable is unset, and segments passed to it are joined
+on when the directory is set.
+
+`baseDir(value)` is the rule each of those applies to one variable: expand the
+`~`, then require an absolute path, else nothing. The spec says a relative base
+directory is to be ignored, so `XDG_CACHE_HOME=./.cache` falls back rather than
+putting a cache in whatever directory you started the app from — and the
+expansion comes first, or `XDG_CACHE_HOME=~/.cache` reaches `mkdir` as a
+directory named `~`. It takes no platform fallback, which is the half `data()`
+adds: reach for `baseDir()` when you want _this variable, read properly_, and
+for `data()` when you want the data directory.
+
+```js
+baseDir(process.env.XDG_DATA_HOME) ?? expand('~/.local/share');
+```
+
+`isInside(dir, target)` is whether `target` lies strictly under `dir`, by path
+arithmetic and not by looking at the disk. It is for a path that came from
+somebody else's data -- an archive entry, a registry path, a cache name --
+where a `..` is how a write lands outside the directory it was meant for.
+
+```js
+import { isInside } from '@ttylabs/sigil/paths';
+
+isInside('/app', '/app/dist/a.js'); // true
+isInside('/app', '/app'); // false: strictly under, never the directory itself
+isInside('/app/dist', '/app/dist-old/a.js'); // false: whole segments
+isInside('/app', '/app/..foo'); // true: a child called ..foo is a child
+isInside('/app', '/app/../other'); // false
+```
+
+It asks `relative()` rather than comparing prefixes, so it needs no trailing
+separator and compares the way `node:path` for the platform does -- `c:\app\x` is
+inside `C:\App` on Windows, and a case-insensitive macOS volume is not
+folded. A relative argument is resolved against the working
+directory, and a path on another drive is outside. A symlink is not followed: the
+guard is about what a path _says_. The third argument takes another platform's
+`node:path`, which is how both are tested on one machine. What it takes of that module is
+`InsideRules`: `isAbsolute`, `relative`, `resolve` and `sep`, so `path.win32` is one.
+
+`configHome()` reads `XDG_CONFIG_HOME` and `configDirs()` reads
+`XDG_CONFIG_DIRS`, so each is named for its own variable. It was called
+`config()`, which collided in prose with [`sigil/config`](https://sigil.ttylabs.dev/docs/modules/config.md) — two
+things called the same word, one of which is a directory and the other a layered
+merge.
+
+## Exports
+
+13 exports from `@ttylabs/sigil/paths`, types included.
+
+| Export | What it is |
+| --- | --- |
+| `cache` | The user's cache directory, which is `XDG_CACHE_HOME` or the platform's own, with any segments joined onto it. |
+| `configHome` | The user's config directory. |
+| `configDirs` | The config search path, which is `configHome()` first and then each directory of `XDG_CONFIG_DIRS`. |
+| `data` | The user's data directory, which is `XDG_DATA_HOME` or the platform's own, with any segments joined onto it. |
+| `dataDirs` | The data search path, which is `data()` first and then each directory of `XDG_DATA_DIRS`. |
+| `expand` | Resolves a path into an absolute path. |
+| `home` | The user's home directory, with any segments joined onto it. |
+| `runtime` | The user's runtime directory, `XDG_RUNTIME_DIR`, which has no platform fallback and so is `undefined` where it is unset. |
+| `state` | The user's state directory, which is `XDG_STATE_HOME` or the platform's own, with any segments joined onto it. |
+| `tmp` | The operating system's temporary directory, with any segments joined onto it. |
+| `baseDir` | Reads one candidate base directory -- an XDG environment variable, a segment of one of the `_DIRS` lists, or an entry from the table above -- and answers with it only if it survives. |
+| `InsideRules` | The part of `node:path` that `isInside()` reads, so a caller can ask with the other platform's. |
+| `isInside` | Whether a path lies strictly inside a directory, by path arithmetic alone. |

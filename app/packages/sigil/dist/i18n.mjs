@@ -1,0 +1,1 @@
+export{t as __,n as __n,r as confirmKeys,a as loadCatalog,o as loadMountedCatalog,s as locale,c as localeChain,u as normalizeLocale,d as resolveLocale,p as setLocale,m as templateKey}from"./i18n-8beed278.mjs";

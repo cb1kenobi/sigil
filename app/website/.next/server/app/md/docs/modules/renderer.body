@@ -1,0 +1,168 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/modules/renderer -->
+
+# @ttylabs/sigil/renderer
+
+Components, effects and the frame loop: where signals, elements, style, layout and the canvas become one thing.
+
+Components, effects and the frame loop -- what [`runApp()`](https://sigil.ttylabs.dev/docs/modules/app.md) is built on,
+and what to reach for when the thing being drawn is a spinner or one live line and
+not a screen. A component is a function that builds elements. Its body runs
+**once**: there is no re-render, no virtual tree and no diff. The reactive parts of
+what it built are effects that write to nodes in place, so a signal change runs the
+one effect that reads it and touches the one node it wrote.
+
+```js
+import { box, text } from '@ttylabs/sigil/element';
+import { For, Show, createEffect, onCleanup, render } from '@ttylabs/sigil/renderer';
+import { State } from '@ttylabs/sigil/signals';
+
+const steps = new State(['build', 'test']);
+
+function Pipeline() {
+  const seconds = new State(0);
+  const timer = setInterval(() => seconds.set(seconds.get() + 1), 1000);
+  onCleanup(() => clearInterval(timer)); // runs when the component is unmounted
+
+  const heading = text('');
+  // runs now, and again when `steps` or `seconds` changes, and writes this one node
+  createEffect(() => heading.setText(`${steps.get().length} steps, ${seconds.get()}s`));
+
+  return box(
+    { flexDirection: 'column' },
+    heading,
+    Show({ when: () => steps.get().length > 0, children: () => text('Running:') }),
+    For({
+      each: () => steps.get(),
+      props: { flexDirection: 'column' },
+      children: (step) => text(`- ${step}`),
+    })
+  );
+}
+
+const view = render(Pipeline);
+steps.set([...steps.get(), 'ship']); // marks the effect stale, which asks for a frame
+await new Promise((resolve) => setTimeout(resolve, 100));
+view.dispose(); // disposes the owner: the effect, and the interval with it
+```
+
+`render(component, opts)` mounts a component and returns a `Renderer`: `frame()`,
+`invalidate()`, `dispose()`, the `backend` it draws on, and the
+selection. It draws **inline** unless given a `backend`, on a canvas that follows
+its content, so a build log is not taken over; pass `createFullscreenCanvas()` from
+[`sigil/canvas`](https://sigil.ttylabs.dev/docs/modules/canvas.md) for a dashboard, or let `runApp()` do that along with
+the input router and the quit key. **Nothing dirty means no frame, and no frame
+means no timer**: a CLI that prints one line never starts a loop, and frames
+coalesce to `frameMs`, thirty a second by default.
+
+Everything a component creates belongs to an **owner**, which is what lets an
+unmount take the effects with it. `createEffect()`, `createResource()` and `onCleanup()` register with
+the owner (`effect()` and `resource()` from [`sigil/signals`](https://sigil.ttylabs.dev/docs/modules/signals.md) have no owner, and
+live until their disposer is called), `onMount()` runs after the first frame, and `createRoot()` starts an
+owner of your own. Disposing one disposes its children first and then runs its
+cleanups in reverse, the order things were built in, undone. A `Cleanup` is that
+function. An `onCleanup()` inside an effect runs before the effect runs again;
+anywhere else it runs on unmount. A callback that outlives its component -- a
+promise settling, a key handler -- borrows the owner back with `getOwner()` and
+`runWithOwner()`.
+
+`Show` mounts a branch while a value is present and disposes it when it is not, and
+`For` keeps a row per item, so a list that grows builds only the new row. Both are
+handed an accessor and not a value, so what a branch shows follows the signal that
+changed. `Loading` is `Show` over a resource: `<Loading resource={files} fallback={...}>`
+draws the fallback until the first load lands and its children after, keeps them
+while a later load is in flight (`reload` draws the fallback again instead), and
+takes an `error` branch for a load that failed -- without one the children are
+drawn and read `error()` themselves. `createContext()`, `provideContext()` and `useContext()` pass a value down
+the owner tree without threading it through props, and `createResource()` is
+`resource()` from [`sigil/signals`](https://sigil.ttylabs.dev/docs/modules/signals.md) that belongs to a component: its
+load starts in the app's scope, and unmounting aborts the one in flight.
+`enableSelection()` wires a drag over the painted frame to the input router and the
+clipboard.
+
+Four more exports are for a component of your own. `useFeature(name)` is a
+[feature](https://github.com/ttylabs/sigil/blob/main/packages/sigil/README.md#features) as a read-only `Computed<boolean>` that follows `setFeature()`
+and a watched config, and stops following when the component unmounts; a name nothing
+declares is always `false`. `trackedRaw(options, props)` takes what `raw()` takes, but
+what its paint and its measure read through `get()` is what it is repainted and laid
+out again for, so no effect has to sit beside it. `createBranch()` makes a child owner
+and its disposer, which is what `Show` and `For` mount a branch into. `MAX_TIMER_DELAY`
+(2^31 - 1 ms) is the longest a `setTimeout()` can wait; a longer delay fires at once, so
+a timer that may be longer waits in pieces. `fitsTimer(delay)` is whether a delay is a
+finite number within that limit. `COMPONENT_NAMES` is the framework's own
+component names, for a bundler's `mangle.reserved`, so an owner path in an error still
+reads `<For>`; `sigil build` passes it for you.
+
+## The types
+
+- `Component<P>` is `(props: P) => Element`: a function of props that builds one element, once.
+- `RenderOptions` is what `render()` takes. `backend` is where frames go, an inline canvas that
+  follows its content when it is left out, with `height` rows and a `width` in
+  columns, or `'auto'` to follow the content, sizing that canvas. `cascade`, `colorLevel`, `colorScheme` and `reducedMotion` say what to
+  resolve styles for, and `pinColorLevel` says the level is yours to decide, so a terminal's
+  reply may not raise it. `frameMs` paces the loop, `now` is the clock it reads, `effects` is the
+  effect scope (one of its own by default), and `gatherStats` turns on the `FrameStats` a frame
+  hands `onFrame()`, and `terminal` is the one to draw through, the process's by default. `onError`
+  hears an error thrown from a component, an effect or a frame, and `onReady` is called with the
+  `Renderer` once it exists.
+- `FrameHandler` is `(stats: FrameStats | undefined) => void`, what `renderer.onFrame()` takes. It
+  is called at the top of every frame, before the effects run, with the stats of the frame
+  before it, or `undefined` when there are none.
+- `ShowProps<T>`, `ForProps<T>` and `LoadingProps<V>` are what `Show`, `For` and `Loading` take.
+  `Show` takes `when`, `children(value)` and an optional `fallback`; `For` takes `each`,
+  `children(item, index)` and an optional `fallback`; `Loading` takes `resource`, `children`,
+  `fallback` and the optional `error` and `reload`. Each takes `props` for the host box it
+  builds.
+- `Context<T>` is what `createContext()` returns and `provideContext()` and `useContext()` take:
+  an opaque key with the `defaultValue` a lookup falls back to when nothing above provided one.
+- `EffectFactory` is `(fn, options?) => Cleanup`, how an owner tree makes its effects. It is the
+  second argument of `createRoot()`: pass the `effect` of your own `Effects` to run a root's
+  effects through that scope.
+- `SelectionOptions` is what `enableSelection()` takes: `block`, the `BlockModifier` that makes a
+  drag rectangular, `'alt'` unless you say `'ctrl'` or `'none'`; `keys`, whether to bind keys; `clipboard`, the options a copy is made with; and `copyOnRelease`. `SelectionHandle` is
+  what it returns: `current`, `begin()`, `extend()`, `clear()`, `stop()`, `text()` and `copy()`.
+
+## Exports
+
+39 exports from `@ttylabs/sigil/renderer`, types included.
+
+| Export | What it is |
+| --- | --- |
+| `BlockModifier` | Which modifier makes a drag rectangular. |
+| `COMPONENT_NAMES` | The names of the framework's own components, which a minifier must leave be (SIG-902, SIG-940). |
+| `Cleanup` | What an owner runs when it is disposed: a function that undoes something a component set up. |
+| `Component` | A component: a function of props that builds one element. |
+| `Context` | A value looked up along the owner chain rather than passed down by hand. |
+| `EffectFactory` | The effect factory an owner tree runs its effects through. |
+| `For` | Mounts one branch per item, keyed by the item itself. |
+| `ForProps` | What `For` takes: the list to read, how to build a row, and what to show while the list is empty. |
+| `FrameHandler` | Called at the top of every frame, before the effects run. |
+| `FrameStats` | What one frame did, for anything reporting on the frame loop. |
+| `Loading` | Draws `fallback` until a resource has its first answer, and `children` from then on. |
+| `LoadingProps` | What `Loading` takes: the resource, what to draw while it has no answer, and what to draw once it has one. |
+| `MAX_TIMER_DELAY` | The longest a timer can be asked to wait, in milliseconds: 2^31 - 1. |
+| `Owner` | An owner: the scope a component's body ran in. |
+| `RenderOptions` | What `render()` takes: the backend frames go to, the stylesheets, the colour level and scheme, and the frame rate. |
+| `Renderer` | A mounted component: the frame loop that keeps its canvas current, and what stops it. |
+| `SelectionHandle` | What `enableSelection()` hands back: the selection as it stands, ways to begin, extend and clear it, and its text. |
+| `SelectionOptions` | What `enableSelection()` takes: which modifier makes a drag rectangular, whether to bind keys, the clipboard options, and whether letting go of a drag copies it. |
+| `Show` | Mounts a branch while `when` is present, and disposes it when it is not. |
+| `ShowProps` | What `Show` takes: the value that decides, how to build the branch, and what to show in its absence. |
+| `captureSlot` | The slot to hand an error source, taken where the source is made (SIG-918). |
+| `createBranch` | Creates a child owner under the current one. |
+| `createContext` | Builds a context. |
+| `createEffect` | Runs `fn` now, and again whenever a signal it read has changed, for as long as the owner lives. |
+| `createResource` | Loads a value from a key, for as long as the component that called it lives. |
+| `createRoot` | Builds a detached owner and runs `fn` under it. |
+| `enableSelection` | Wires a selection up to a router. |
+| `fitsTimer` | Whether a timer can be asked to wait this long: a finite number no greater than `MAX_TIMER_DELAY`. |
+| `getOwner` | The owner whose body is running, if any. |
+| `handOver` | Hands an error to a handler, and never lets the handler's own throw out. |
+| `onCleanup` | Registers a cleanup with the current scope. |
+| `onMount` | Registers a callback to run once the tree has been through a frame. |
+| `provideContext` | Provides a value for `context` to everything `fn` builds. |
+| `render` | Mounts a component and starts the frame loop. |
+| `runWithOwner` | Runs `fn` with `owner` current. |
+| `timed` | Wraps a callback a timer will run, so a throw that nothing is awaiting has somewhere to go where the stream has one (SIG-631, SIG-642). |
+| `trackedRaw` | Builds a `raw` element that repaints whenever a signal its paint read changes, and is measured again whenever a signal its measure read changes. |
+| `useContext` | Reads the nearest provided value for `context`. |
+| `useFeature` | A feature as a signal, for a full-screen app: what `getFeature()` answers, as a cell that follows it. |

@@ -1,0 +1,1 @@
+export{t as number}from"../number-50219afb.mjs";

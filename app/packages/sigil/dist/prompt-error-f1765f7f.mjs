@@ -1,0 +1,1 @@
+import{t}from"./cli-error-813e4125.mjs";var e=class extends t{aborted;constructor(t,e=!1){super(t),this.name=`PromptError`,this.aborted=e}};export{e as t};

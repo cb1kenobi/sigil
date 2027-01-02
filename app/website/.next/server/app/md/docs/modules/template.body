@@ -1,0 +1,261 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/modules/template -->
+
+# @ttylabs/sigil/template
+
+The ui tag, which needs no build step, and the JSX runtimes: two syntaxes for one element tree.
+
+The `ui` tag: a template written as a tagged string, which builds the same element tree the JSX
+frontend does and needs no build step. It is what `sigil new --tui --syntax ui` writes;
+`--syntax` defaults to `jsx`.
+
+```js
+import { ui } from '@ttylabs/sigil/template';
+
+const view = ui`<box class="row"><text>${() => count.get()} items</text></box>`;
+```
+
+The syntax is the JSX one, with `${}` as the only interpolation. A **function** under a prop or
+as a child is reactive and a value is static: `${() => count.get() * 2}` follows `count`,
+`${count.get()}` is a snapshot, and a `State` itself is neither (it is an object, and is written
+out as `[object Object]`). A host element is written bare, `<box>`, `<text>`, `<raw>`; a
+component is interpolated, `<${Panel} title="hi" />`, because a tag function has no scope to
+look a name up in. Whitespace follows JSX: each line loses the indentation that is only there
+because the template spans lines, blank lines go, and what is left joins with one space, so
+`hello` and `world` on two lines read `hello world`. In a `<text>`, `false`, `true`, `null` and
+`undefined` draw nothing and `0` draws `0`, so `${ready && 'ready'}` is empty when it is false.
+An element inside a `<text>` and any child of a `<raw>` are refused with `SIGIL_NO_CHILDREN`.
+JSX is the canonical syntax, since an editor can check its props; the tag exists because Node's
+type stripping does not read JSX, so a command module can use it with no build step.
+
+`sigil build` compiles these templates ahead of time, and the compiled code calls seven helpers
+that this entry also exports. They are listed [at the end](#used-by-compiled-output) and an app
+never calls one. What only the build emitter reads -- `parse()`, the IR types and the rules the
+two emitters share -- is the toolchain's own and an app gets no promise about it.
+
+A host element takes the seven hooks as props -- `onKey`, `onMouse`, `onPaste`,
+`onFocusChange`, `onScroll`, `onResize` and `onLayout` -- in JSX and in the tag,
+spelled the same way (`onKey={fn}`, `onKey=${fn}`) and typed as the `Element`
+fields they set, so a handler with the wrong signature is a type error. A
+function under one of those names is **the handler**, never a reactive thunk: it
+is assigned once, and is not called while the template builds. Swapping a
+handler through a signal is not supported; a handler reads the state it needs
+when it runs. A value that is not a function (`onKey="x"`) is a template error.
+`box({ onKey })` and a template are one path.
+
+```jsx
+let list;
+<box onKey={(event) => event.key.name === 'q' && app.exit()} ref={(el) => (list = el)}>
+  <text>press q</text>
+</box>;
+```
+
+A `<text>` takes `href`, a link over the words it draws, written as an OSC 8
+hyperlink -- in JSX, in the tag and in what `sigil build` compiles, and in
+`text('docs', { href })` and `setProp('href', url)` on the element. A function
+under it is reactive like `id`, and `undefined`, `false`, `null` and `''` take
+the link off, so `href={cond && url}` toggles one. Any other value is written as
+a string, as `id` is. It is the
+`<text>`'s own and is not inherited, so a `<box>` or a `<raw>` refuses it, in the
+type and when the template is built. A URL holding a control character is
+refused with a `TypeError`, because it would end the sequence early and let the
+rest reach the terminal as commands. Whether the terminal draws a link is
+`supportsHyperlinks()`'s question, and a string rendered at colour level 0
+leaves the link out with the colour.
+
+```jsx
+const url = new State('https://example.com/docs');
+<text href={() => url.get()}>documentation</text>;
+```
+
+A `<raw>` takes `measure` and `paint` as props, and builds a plain `raw()`: a
+signal its paint reads is not a reason to paint again. Write `tracked` on it to
+build it with `trackedRaw()` instead, so the element repaints when a signal its
+paint read changes and lays out again when one its measure read does -- in the
+`ui` tag, in JSX and in what `sigil build` compiles, with no effect beside it.
+`tracked` is a flag read once, when the element is built: bare is `true`,
+`tracked={false}` is plain, and a string or a function is a template error. Build
+it in a component, so the listening is let go with the owner.
+A prop a `<raw>` does not take -- `<raw Tracked>`, `<raw trackd>` -- is a template error that names it, in the tag, in JSX and at `sigil build`, rather than a plain `raw` with the option quietly missing. The same goes for a `<box>` or a `<text>`: `<box padddding>` is refused with its name where it is built, in the tag, in JSX and at `sigil build` and `sigil check`, rather than as a style error on the first frame.
+
+```jsx
+const level = new State(3);
+<raw
+  tracked
+  measure={() => ({ height: 1, width: 10 })}
+  paint={(painter, at) => painter.text(at.x, at.y, '#'.repeat(level.get()))}
+/>;
+// level.set(5) repaints it on the next frame, and nothing else has to change
+```
+
+`ref` is a callback and nothing else, `ref={(el) => ...}`. It is called once with
+the element, after its props and children are built and before it is attached
+to its parent -- so layout has not run (`onLayout` is the hook for sizes). It is
+not called again on removal; cleanup goes through the owner (`onCleanup()`). A
+`State` holds an element as `ref={(el) => node.set(el)}`. Like a handler, a
+function under `ref` is never a thunk. `RefProps` is its type, which `HostProps`
+(from `@ttylabs/sigil/jsx-runtime`) already includes.
+
+`ref` and the hooks are props of a **host element**, `<box>`, `<text>` and
+`<raw>`. On a component, `<${Panel} ref=${fn} />`, they are props like any other:
+the template hands them to the component and does nothing with them, so a
+`ref` is called only if the component reads it and forwards it to a host. That is
+deliberate -- a component may take a `ref` on purpose -- and it means a `ref` on a
+component that ignores it is silently unused.
+
+A name that nearly spells a hook is refused rather than treated as a style
+property: `on-key`, `onkey` and the like say which name to write, and any other
+`on`-prefixed name given a function (`onClick=${fn}`) is "not an event this
+element has". No style property starts with `on`.
+
+## `sigil/jsx-runtime` and `sigil/jsx-dev-runtime`
+
+The JSX frontend, which is a module name rather than something you call. Set
+`"jsx": "react-jsx"` and `"jsxImportSource": "@ttylabs/sigil"` in the app's
+tsconfig (see [Building a full-screen app](https://sigil.ttylabs.dev/docs/full-screen-apps.md)) and any
+TypeScript-aware compiler imports `jsx()`, `jsxs()` and `Fragment` from
+`@ttylabs/sigil/jsx-runtime` for every element; `"jsx": "react-jsxdev"` imports
+`jsxDEV()` from `@ttylabs/sigil/jsx-dev-runtime`, which exports `Fragment` and the
+`JSX` types as well, because that is where the compiler looks them up.
+
+`jsx(type, props, key)` builds one element from a host name or a component, and
+`jsxs()` is the same call for an element with more than one child. They differ in
+what `props.children` is -- a list in `jsxs()`, a single child in `jsx()`, so an
+array that reaches `jsx()` is one child that happens to be an array.
+`jsxDEV()` from `jsx-dev-runtime` does what `jsx()` or `jsxs()` does, by its
+`isStaticChildren` argument, and keeps the source position the development transform
+passes, so a template error can point at the line. `jsx-runtime` exports a `jsxDEV()` too,
+an alias of `jsx()` that keeps no position, for a transform that asks the production
+entry for it. All three build what
+the `ui` tag builds, which is why a template and its JSX cannot disagree.
+
+`Fragment` is exported because the compiler imports it for `<>...</>`, and **it
+throws**: a component produces exactly one node, so the group takes a `<box>` and
+the layout it would have had. The error is `SIGIL_TEMPLATE_ROOT`, and says so.
+
+### The types
+
+`Children`, `HostProps` and `Reactive` are exported by both runtimes, and `JsxFactory` by `jsx-runtime`
+alone. `Children` is what may appear as a child: an element, a string, a number, a boolean, `null` or
+`undefined` (the last three draw nothing), an array of children, or a function, which is reactive
+text. `HostProps` is what a host element takes: its `children`, `ref`, the reserved props (`class`,
+`id`, `key`, `href`, the event hooks) and every style property in both spellings, with no index
+signature, so a misspelled name is a type error. `Reactive<T>` is `T | (() => T)`: a prop typed with
+it may be a value or a thunk, and a thunk is what makes it reactive. `JsxFactory` is the signature of
+`jsx()` and `jsxs()`, `(type, props, key?) => Element`, where `type` is a host name or a component.
+
+## Exports
+
+### `@ttylabs/sigil/template`
+
+2 exports from `@ttylabs/sigil/template`, types included. The 7 that compiled output calls are under [Used by compiled output](#used-by-compiled-output), after this table.
+
+| Export | What it is |
+| --- | --- |
+| `SourceLocation` | Where in the source a node was written. |
+| `ui` | Builds an element tree from a template literal. |
+
+### `@ttylabs/sigil/jsx-runtime`
+
+The automatic JSX runtime: `@ttylabs/sigil/jsx-runtime`.
+
+Set `"jsx": "react-jsx"` and `"jsxImportSource":
+"@ttylabs/sigil"` and any TypeScript-aware toolchain -- tsc, oxc, esbuild,
+vite, tsdown -- compiles a `.tsx` against this. There is no sigil-specific
+compiler in that path and deliberately so: `sigil build` becomes an optimizer
+an app may skip rather than a transform it depends on.
+
+The cost this pays for is written down in `ir.ts`: a thunk is the reactive
+thing, in every frontend, so `{count}` is reactive and `{count()}` is a
+snapshot. Solid gets `{count() * 2}` by compiling it into a getter, and pays
+for it by having JSX mean different things compiled and uncompiled.
+
+#### Why JSX is worth having beside the tag
+
+Node's type stripping does not handle JSX and will not -- stripping is
+erasure and JSX is a transform -- so a `.tsx` command module cannot run
+under the rule AGENTS.md already records, that a command module may be
+TypeScript and nothing compiles it. That is what the `x` tag in `tag.ts` is
+for. What JSX buys in exchange is the thing a tagged template cannot: type
+checking of props, completion, go-to-definition and rename, in every editor,
+with no extension installed.
+
+10 exports from `@ttylabs/sigil/jsx-runtime`, types included.
+
+| Export | What it is |
+| --- | --- |
+| `Children` | What may appear as a child. |
+| `Fragment` | There is no fragment, and that is a recorded decision rather than a gap. |
+| `HostProps` | What a host element accepts: its children, and every style property. |
+| `JSX` | What TypeScript looks up to check a `.tsx` against. |
+| `JsxFactory` | What the transform calls, whichever of the three names it picks. |
+| `Reactive` | A prop may be a value or a thunk, and a thunk is what makes it reactive. |
+| `RefProps` | The one prop that is the template's rather than the element's. |
+| `jsx` | Builds one element from what the JSX transform passed. |
+| `jsxDEV` | The transform calls this in development builds; the extra arguments are ignored. |
+| `jsxs` | The transform calls this where the element has more than one child. |
+
+### `@ttylabs/sigil/jsx-dev-runtime`
+
+The development JSX runtime: `@ttylabs/sigil/jsx-dev-runtime`.
+
+A separate module because the transform imports a
+separate module: `"jsx": "react-jsxdev"`, which is what vite and esbuild's
+`--jsx=automatic --jsx-dev` use in development, emits
+`import { jsxDEV } from "<source>/jsx-dev-runtime"`. Exporting `jsxDEV` from
+`jsx-runtime` and stopping there -- which is what this did -- left every dev
+build resolving a subpath the package does not have, so the toolchain
+`runtime.ts` claims to support failed at import with
+`ERR_PACKAGE_PATH_NOT_EXPORTED`. Missed because the tests compile with
+`"jsx": "react-jsx"`, which only ever reaches the production entry.
+
+Two of the extra arguments the dev transform passes are read rather than
+ignored. `isStaticChildren` says whether `children` is a list, which is the
+distinction `jsxs` exists for. `source` is a file, line and column, and it is
+the **only** way a JSX frontend can carry a position: the production
+transform passes none, so a compiled template's errors point at the template
+in a dev build and not in a release one. That asymmetry is the transform's
+rather than ours, and it is why `IRNode.loc` is optional. `self` is ignored,
+since what it carries is for a warning this runtime does not emit.
+
+6 exports from `@ttylabs/sigil/jsx-dev-runtime`, types included.
+
+| Export | What it is |
+| --- | --- |
+| `Children` | What may appear as a child. |
+| `Fragment` | There is no fragment, and that is a recorded decision rather than a gap. |
+| `HostProps` | What a host element accepts: its children, and every style property. |
+| `JSX` | What TypeScript looks up to check a `.tsx` against. |
+| `Reactive` | A prop may be a value or a thunk, and a thunk is what makes it reactive. |
+| `jsxDEV` | What the development transform calls for every element. |
+
+## Used by compiled output
+
+`sigil build` writes calls to these seven into an app, and **an app never calls one**. A compiled
+template is a call to each of them wherever the compiler could not settle the answer at build time,
+so they are in the app's built code and in an older `sigil build`'s output. They stay exported
+exactly as they are, and they are covered by semver ([What semver covers](https://github.com/ttylabs/sigil/blob/main/packages/sigil/README.md#what-semver-covers)):
+the signature and the meaning of each is the contract between a toolchain and the runtime an app
+installs, so a change to one is a major release of both packages, and an app that upgrades the
+runtime does not have to rebuild to keep working.
+
+| Export                                               | What the generated code asks it                                                                                                   |
+| ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `rootElement(value, loc?)`                           | whether what a template's root slot produced is an element; throws `SIGIL_TEMPLATE_ROOT` when it is not                           |
+| `applyProp(element, name, value, loc?)`              | write one prop: a function is a reactive thunk and gets an effect of its own, except the seven hooks, which are assigned once     |
+| `applyRef(element, value, loc?)`                     | call a `ref` with the element, after its props and children are built and untracked                                               |
+| `applyText(element, parts, loc?)`                    | set a `<text>`'s content from its pieces, reactive if any one of them is a thunk                                                  |
+| `appendValue(parent, value)`                         | append what an interpolated child produced: an element, text, an array of either, or nothing for `null`, `undefined` and booleans |
+| `rawElement(measure, paint, loc?, props?, tracked?)` | build a `<raw>`, plain or tracked                                                                                                 |
+| `runComponent(component, props)`                     | call a component under an owner of its own that records its name, which is what an error's `in <App> > <Item>` path is made of    |
+
+`loc` is the `SourceLocation` of where the template was written, `{ line, column, file? }`,
+which is what a template error points at. It is the one type this entry exports, because it is in
+the signature of six of the seven. These are written from `@ttylabs/sigil/template`, with
+`box` and `text` from `@ttylabs/sigil/element`; from the root, `main`,
+`errorHandler` and `CLIError`; from `@ttylabs/sigil/i18n`, `loadMountedCatalog`
+and the `__` tag; and three keys, `Symbol.for('@ttylabs/sigil.builtCrashes')`,
+`Symbol.for('@ttylabs/sigil.bundledExtension')` and
+`Symbol.for('@ttylabs/sigil.walkedCommands')`, which a build writes on the schema,
+on a bundled extension's declaration and on a routed directory's command to say
+how an app crashes, what was bundled into it and that its commands were walked. That list is the whole of the protocol, and a new import in what a
+build writes is a new entry on it.

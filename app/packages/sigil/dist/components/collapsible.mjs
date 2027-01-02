@@ -1,0 +1,1 @@
+export{t as Collapsible,n as collapsibleGroup,r as describeCollapsible}from"../collapsible-5ebc9c2e.mjs";

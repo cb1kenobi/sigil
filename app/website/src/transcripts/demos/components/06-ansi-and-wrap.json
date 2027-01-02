@@ -1,0 +1,4 @@
+{
+  "code": 0,
+  "screen": "\u001b[1;31mbold red\u001b[0m \u001b[2mdim\u001b[0m \u001b[4;36munderlined cyan\u001b[0m\n\u001b[91ma hex color\u001b[0m \u001b[44;37m a background \u001b[0m\n\u001b[34mblue \u001b[0m\u001b[31mred\u001b[0m\u001b[34m blue again\u001b[0m\n\ncolor level: 1 (0 means none was detected)\nterminal width: 80 columns\n\n\u001b[44;37mText is wrapped at word boundaries, and\u001b[0m\n\u001b[44;37ma style still open at the break is\u001b[0m\n\u001b[44;37mclosed and reopened so a background\u001b[0m\n\u001b[44;37mnever bleeds into the margin.\u001b[0m\n\nwidth is measured in columns, not characters:\n  hello        5 columns, 5 code units\n  日本語       6 columns, 3 code units\n  🙂           2 columns, 2 code units\n  🇯🇵           2 columns, 4 code units\n  á            1 columns, 2 code units"
+}

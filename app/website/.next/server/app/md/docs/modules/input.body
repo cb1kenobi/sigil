@@ -1,0 +1,636 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/modules/input -->
+
+# @ttylabs/sigil/input
+
+One owner of stdin: key decoding, focus, the mouse, selection and the clipboard.
+
+One thing owns stdin: a router that reads it, decodes it, and dispatches.
+Components subscribe rather than attaching their own `data` listeners, because
+two of those fight over the stream and neither can see what the other consumed.
+
+```js
+import { createInput } from '@ttylabs/sigil/input';
+
+const input = createInput({ root: view.root });
+
+input.bind((event) => {
+  // every key, ahead of the tree
+  if (event.key.ctrl && event.key.name === 'c') quit();
+});
+
+input.onPaste((event) => insert(event.text)); // a bracketed paste the tree did not take
+input.onResize(({ width, height }) => redraw());
+input.stop(); // puts back only what it turned on
+```
+
+A key reaches the bindings, then the focused element, then its ancestors, then
+the fallbacks, then the default action. Bindings come first so that quitting
+always works — an app that cannot be quit because a focused text input swallowed
+Ctrl-C is the failure that ordering prevents. **Tab is last**, so a component that
+wants Tab keeps it by stopping the event rather than by asking to be left out of
+the focus ring.
+
+The layer between is for an app-wide key that a focused field outranks:
+
+```js
+input.fallback('/', () => input.focus.focus(filter), { description: 'filter' });
+input.fallback('s', () => sortNext(), { description: 'sort' });
+```
+
+A `bind('q', fn)` is consulted before the focused element, so it quits while
+somebody types a word into a field, and an `onKey` on the root is reached only by
+bubbling up from a focused element, so with nothing focused no key reaches it. A
+fallback is after the focused element and its ancestors: a field that takes `q`
+stops the event and the fallback never sees it, anywhere else `q` falls through
+to it — and with **nothing focused** it is the one layer that still runs. It is
+one key, modifiers allowed (`'ctrl+r'`); a spec naming two throws, and a sequence
+stays with `bind()`. A key a fallback matches is claimed, so the Tab default does
+not also see it; a pasted key never reaches one. `fallback()` returns the function
+that removes it.
+
+[`runApp()`](https://sigil.ttylabs.dev/docs/modules/app.md) already registers one for `q` (its `quitKey`), described as
+`quit`, so an app does not write that one. An app's own `fallback('q', …)` runs
+**as well as** the runner's -- every fallback on a key runs -- unless it passes
+`quitKey: false`.
+
+An element that is unmounted or stops being displayed gives up the focus to the stop
+that took its place, the way a browser blurs one. `runApp()` does it in the frame, after
+the layout, so the key help and `:focus` agree with the screen before a key is typed; an
+app that draws its own frames calls `input.reconcile()` there, which answers whether the
+focus moved. A key and a paste ask as well, so nothing reaches a hidden element in the
+window before a frame, and a box a handler has just shown with an inline `display` is
+shown to the very next key in the same read, so a handler that shows a box and focuses
+something inside it keeps that focus. The one thing an inline `display` cannot beat is an
+`!important` rule in a sheet; `runApp()`, `page()` and the prompts ask their cascade for
+it, and an app that draws its own frames passes `hiddenBySheet(cascade)`, exported from
+`@ttylabs/sigil/input`, as the `hiddenBySheet` option of `createInput()` if it has such a
+rule. Without it a shown element is shown.
+
+A bracketed paste goes the other way round, which is the mouse's order: the
+focused element's `onPaste` and then each ancestor's are offered it first, the
+router's `onPaste()` handlers see what none of them stopped, and what nothing
+stops is typed in as keys flagged `paste`. So a focused [text field](https://github.com/ttylabs/sigil/blob/main/packages/sigil/README.md#a-text-field)
+has a paste that an app-wide handler registered at startup would otherwise have
+taken. A paste cannot quit anything, so nothing about it needs the bindings first.
+
+A router refuses to exist where stdin is not a terminal. It exists to read keys,
+so one that never can is a bug in the app rather than a state to carry through
+every dispatch as a branch.
+
+`canReadKeys({ terminal, stdin })` asks that question without building
+anything: `true` when the terminal and its input are both a TTY. Both default
+the way `createInput()`'s do. Every prompt asks it before asking anything, so it
+is how to skip work that only a prompt or a router needs. `sigil package` uses
+it to refuse without fetching the runtime releases its picker would have
+offered.
+
+## Describing a binding
+
+```js
+input.bind('ctrl+s', save, { description: 'save', group: 'file', priority: 5 });
+input.describe('enter', { description: 'open', scope: list });
+input.bindings(); // what applies to the focus right now, in dispatch order
+```
+
+A description is read by a listing and by nothing in dispatch: a binding without
+one behaves as it always did and is simply not listed. `bindings()` returns
+app-wide entries first, then the scoped ones from the focused element outwards,
+then the `fallback()` ones, and subscribes whatever effect reads it to the focus
+and to the set changing. A fallback is listed wherever the focus is: the router
+cannot know whether the focused field will take the key, so with a text field
+focused a footer still shows `q  quit` and pressing `q` there types it.
+`describe()` is for a key an element's `onKey` handles, which the router cannot
+read; `scope` is the element whose focus -- or whose descendants' -- makes it
+apply. [`keyHelp()`](https://github.com/ttylabs/sigil/blob/main/packages/sigil/README.md#a-key-help-footer) is the footer built on it.
+
+A dialog or an open menu takes every key, so while one is up the app's keys are
+dead and `bindings()` stops listing them: it returns what the overlay on top
+describes about itself, then the scoped entries for elements inside it. The
+built-in `openModal()` and the menus do this on their own. An overlay of your own
+that takes every key with `input.bind(fn)` says so with `input.hold(element)`, and
+describes the keys it answers with the hold's `describe(keys, { description })`;
+`release()` hands the footer back. A key of your own inside a dialog's body is
+declared the usual way, with `input.describe(keys, { description, scope: body })`.
+
+## Key specs, sequences and a leader
+
+A key is written as a **spec**, which is what `bind()`, `fallback()`, `describe()`
+and `leader()` all take: modifiers joined by `+`, then the key, so `'ctrl+s'`,
+`'alt+up'`, `'shift+tab'` and `'q'`. A sequence is specs separated by whitespace,
+`'g g'` or `'ctrl+x ctrl+s'`. `alt`, `meta` and `option` are three spellings of
+one modifier, and `alt` is what is printed. A spec that cannot be a key throws a
+[`KeySpecError`](#inputerror-and-keyspecerror) where it is written rather than
+becoming a binding that never fires: an empty spec, a repeated modifier, a name
+of more than one character the decoder does not produce, and `shift+a`, because a
+terminal sends Shift-A as `A` with no shift flag -- write `'A'`.
+
+```js
+import { parseKeys, formatKey, formatKeys, KEY_NAMES } from '@ttylabs/sigil/input';
+
+const patterns = parseKeys('Ctrl+X g'); // [{ ctrl: true, meta: false, name: 'x', shift: false }, ...]
+formatKeys(patterns); // 'ctrl+x g'
+formatKey(patterns[0]); // 'ctrl+x'
+KEY_NAMES.has('pagedown'); // true: every name that is not a single character
+```
+
+`parseKeys(spec)` returns one `KeyPattern` per key. `formatKey()` and `formatKeys()`
+are the one canonical spelling -- modifiers in the order `ctrl`, `alt`, `shift`,
+then the name, one space between keys -- for a spec and for a decoded `Key`
+alike, so what an app prints in a status line and what a binding is looked up by
+cannot disagree. `KEY_NAMES` is the set of names the decoder gives a key that is
+not a character (`up`, `enter`, `f5`, `space` and the rest): a name outside it
+that is longer than one character is a `KeySpecError`.
+
+`parseFallbackKey(spec)` is `fallback()`'s own reading of its spec -- exactly one
+key, or a `KeySpecError` -- for a caller that wants to refuse a bad spec before it
+has a router to give it to, as `runApp()` does for `quitKey`.
+
+A sequence binding is consulted after every function binding and before the
+focused element. The keys of one that is part way through are `input.sequence`,
+a signal, and `formatKeys(input.sequence.get())` is what a status line shows:
+
+```js
+input.bind('g g', () => scrollToTop(), { description: 'top' });
+input.bind('ctrl+x ctrl+s', () => save(), { description: 'save' });
+
+const space = input.leader('space'); // one declaration, however many sequences
+space.bind('f', () => openFile(), { description: 'open' }); // `space f`
+space.bind('b', () => openBuffers(), { description: 'buffers' });
+space.dispose(); // takes off everything bound through it
+
+input.sequence.get(); // the keys so far, [] when nothing is pending
+```
+
+While a sequence is pending, the next key is claimed only where a continuation
+was bound on it; anything else cancels the sequence and is dispatched from the top,
+so a key nobody named is never swallowed. A key that is **both** a binding and the
+start of a longer one -- `g` and `g g` -- waits `SEQUENCE_TIMEOUT` (500 ms) for the
+next key, and `createInput({ sequenceTimeout })` says another number. A key that
+is only a prefix waits for as long as it takes. A function binding sees every key
+before the trie, so a pending sequence cannot make an app unquittable.
+
+`createTrie()` and `addBinding(root, patterns, handler)` are the structure the
+router keeps those bindings in, for a program that wants the same behaviour
+without a router: `createTrie()` is an empty root, `addBinding()` adds a binding
+and returns the function that takes it off again, and **that function prunes**,
+so unbinding `g g` does not leave `g` holding keys back for ever. A `SequenceNode`
+has `children`, `handlers`, `parent` and `spec`.
+
+`isAbort(key)` is whether a key means give up and go away: Ctrl-C, or Ctrl-D.
+Every prompt asks it, and an app's own key handler can ask it for the same two
+keys.
+
+It is also on `@ttylabs/sigil/components/keys`, beside `decodeKeys(chunk)`, the
+decoder under the router: it turns what a terminal wrote in raw mode into the
+`Key`s it carries, for a program that reads stdin itself.
+
+## `InputError` and `KeySpecError`
+
+Two classes an app may catch, both plain `Error`s with a `name` of their own, and
+neither a `CLIError` -- they are what is thrown when the **program** is wrong, not
+when its user is, so an uncaught one is a [crash](https://github.com/ttylabs/sigil/blob/main/packages/sigil/README.md#a-crash).
+
+```js
+import { createInput, canReadKeys, InputError, KeySpecError } from '@ttylabs/sigil/input';
+
+try {
+  createInput().stop(); // throws InputError when stdin or the terminal is not a TTY
+} catch (err) {
+  if (err instanceof InputError) console.log('no terminal to read keys from');
+}
+
+if (canReadKeys()) {
+  const input = createInput();
+  try {
+    input.bind('shift+a', () => save());
+  } catch (err) {
+    if (err instanceof KeySpecError) err.message; // 'A terminal does not report shift with a character: write "A" ...'
+  }
+}
+```
+
+`InputError` is `createInput()` being asked for a router where nobody can type:
+stdin or the terminal's output is not a terminal. Ask `canReadKeys()` first and
+build the router only when it says yes, which is also what [`runApp()`](https://sigil.ttylabs.dev/docs/modules/app.md)
+does, answering with a `CLIError` of its own. `KeySpecError` is a spec that
+`parseKeys()`, `bind()`, `fallback()`, `describe()` or `leader()` refused.
+
+## The types an app names
+
+A component or an app that takes a router, a key or a mouse event as a parameter
+names these, all exported as types from `@ttylabs/sigil/input`:
+
+| Type                                                         | What it is                                                                                                                                                                                                                 |
+| ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `InputRouter`                                                | what `createInput()` returns: `bind`, `fallback`, `describe`, `hold`, `bindings`, `leader`, `onMouse`, `onPaste`, `onResize`, `onEnd`, `query`, `sequence`, `keyboard`, `focus`, `hovered`, `reconcile`, `feed` and `stop` |
+| `InputOptions`, `InputStream`                                | what `createInput()` takes: `root`, `terminal`, `stdin`, `mouse`, `paste`, `keyboard`, `sequenceTimeout`, `onError`, `hiddenBySheet`; and the narrow shape of a readable stream it reads                                   |
+| `Key`                                                        | a decoded key: `name`, `ctrl`, `meta`, `shift` and the `sequence` of bytes the terminal sent                                                                                                                               |
+| `KeyEvent`, `KeyHandler`                                     | a key on its way through the tree -- `key`, `paste`, `current`, `target`, `stop()` -- and a function that takes one                                                                                                        |
+| `FallbackHandler`                                            | what a `fallback()` runs: the `Key` alone, because a fallback that matches has claimed it                                                                                                                                  |
+| `PasteEvent`, `PasteHandler`                                 | pasted text and its `stop()`, and a function that takes one                                                                                                                                                                |
+| `BindingHelp`, `DescribeOptions`                             | a description, a `group` and a `priority`; and the same with the `scope` element for `describe()`                                                                                                                          |
+| `BindingInfo`                                                | one entry of `bindings()`: `description`, `group`, `keys`, `priority`, `scope`                                                                                                                                             |
+| `KeyHold`, `LeaderBindings`                                  | what `hold()` and `leader()` hand back                                                                                                                                                                                     |
+| `KeyPattern`, `SequenceHandler`, `SequenceNode`              | one key of a spec; what a sequence binding runs, handed the keys that completed it; a node of the trie                                                                                                                     |
+| `FocusRing`, `FocusSignal`, `FocusMove`                      | `input.focus`: `current` (a signal that also has `onMove(listener)`, called at every move with the element left and the one reached), `focus(element)`, `next()`, `previous()` and `ring()`                                |
+| `MouseEvent`, `MouseHandler`, `MouseOptions`, `MouseSurface` | see [the mouse](#the-mouse)                                                                                                                                                                                                |
+| `MouseButton`, `MouseEventKind`, `WheelDirection`            | the buttons (`left`, `middle`, `right`, `extra1` to `extra4`), the kinds and the wheel directions the mouse's events carry                                                                                                 |
+
+`input.keyboard` is a signal that is `true` once the terminal has answered
+`createInput({ keyboard: true })`'s query and the Kitty keyboard protocol is on,
+which is when `shift+enter` is a key of its own and not Enter. `input.onEnd()` is
+told when stdin ends or errors, since nothing will be typed again; `input.feed()`
+hands the router bytes as though the terminal had sent them, which is how a test
+types; `input.hovered` is the element under the pointer and is `undefined`
+without `mouse.motion`. `onError` is where a throw from any handler goes, since
+a handler runs inside the stream's `data` listener where nothing else catches
+it; `runApp()` supplies one that ends the app with the terminal given back.
+
+## How long the router waits
+
+Each of these is a number of milliseconds or of code units, exported so that a
+program that reads stdin the router's way can use the router's figures, and so
+that a test can wait exactly as long as one does.
+
+| Constant           | Value  | What it bounds                                                                                                                                                        |
+| ------------------ | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ESCAPE_TIMEOUT`   | 50     | how long a partial escape sequence waits for the rest of itself, so a lone Escape is a key                                                                            |
+| `SEQUENCE_TIMEOUT` | 500    | how long a key that is both a binding and a prefix waits for the next one; `createInput({ sequenceTimeout })` overrides it                                            |
+| `PASTE_TIMEOUT`    | 1000   | how long a bracketed paste may go quiet before what was held is handed over as the paste and keys are read again                                                      |
+| `PASTE_LIMIT`      | 32 MiB | how much of a paste whose end marker has not come is held, in UTF-16 code units, before it is handed over                                                             |
+| `HELD_LIMIT`       | 16 KiB | how much of an unfinished escape sequence is held before it is read as it would have been on a timeout, which bounds garbage on stdin                                 |
+| `QUERY_TIMEOUT`    | 250    | how long a [capability probe](#asking-the-terminal-what-it-is) waits for a terminal that answers nothing                                                              |
+| `DOUBLE_CLICK_MS`  | 400    | two presses on one cell this close together are a double-click, which is what `MouseEvent.clicks` counts against; a component that counts its own clicks reads it too |
+
+## The mouse
+
+Opt in, per router. Nothing is reported until you ask for it.
+
+```js
+const input = createInput({
+  root: view.root,
+  mouse: { surface: view.backend, motion: true },
+});
+
+input.onMouse((event) => {
+  // everything the tree did not stop, and what it stopped with stop({ router: true })
+  event.kind; // click mousedown mouseup mousemove wheel mouseenter mouseleave
+  event.x; // the canvas's own cells, not the screen's
+  event.y;
+  event.button; // left middle right extra1..4, or undefined
+  event.wheel; // up down left right, on a wheel event
+  event.target; // the element hit, if any
+  event.origin; // on a click, the element the press landed on
+  event.paired; // on a mouseup, false when the router saw no press behind it
+  event.clicks; // on a mousedown, mouseup and click: 1, 2, 3... presses in a row
+  event.stop(); // a stopped mousedown suppresses click-to-focus
+});
+```
+
+`event.clicks` counts presses of one button on one cell, each within `DOUBLE_CLICK_MS` of the
+last, measured press to press: `2` is a double-click and `3` a triple-click, and a release and
+the click it ends carry the count of their press. A press on another cell, or after a pause,
+is `1` again.
+
+`event.stop({ router: true })` ends the walk of the tree and still runs these handlers, for an element that
+keeps the event from everything above it but not from a handler that reads the gesture, such as a
+selection. A stopped `mousedown` still suppresses click-to-focus.
+
+`surface` is the canvas backend, because translating a report is the backend's
+job: a report is absolute and a canvas is relative to its own top-left. Full
+screen is free — the alternate buffer starts at the origin — while an inline
+canvas has to learn which screen row it begins on, which costs one cursor report
+and is re-learnt whenever the anchor is thrown away by a resize or a write above
+the region.
+
+Only the SGR encoding (`1006`) is read. The legacy one writes a coordinate as a
+single byte, so it runs out at column 223 — an ordinary width on a wide monitor —
+and there is no reason to accept an encoding that cannot describe the screen it
+is reporting about. A terminal too old for SGR reports nothing rather than
+reporting the left two thirds of itself.
+
+`motion: true` is xterm's `1003`, which reports **every cell the pointer crosses**
+for as long as the app runs, over what may be an ssh link. That is what `:hover`,
+`mouseenter` and `mouseleave` cost. Without it they match nothing — which is what
+they did before there was a mouse at all, so no stylesheet changes meaning by
+turning tracking on.
+
+A press captures the pointer, so a drag that wanders off the region still reaches
+whatever it started on. The consequence is that `x` and `y` may be outside the
+canvas on a captured event, exactly as `clientX` is during a drag in a browser.
+
+Meanwhile `:hover` follows the pointer, and an element the drag crosses is told
+`mouseenter` and `mouseleave` but none of the moves between them, which are the
+holder's. An element that wants those too sets `hearsDrags`: under `motion: true`
+it is then handed each move of somebody else's drag while the pointer is over it,
+as a `mousemove` addressed to itself and not bubbled, after the holder has had
+it. The holder still gets every move and the release. A `Treemap` sets it, so a
+drag that begins elsewhere reports the tiles it crosses.
+
+```js
+element.hearsDrags = true;
+element.onMouse = (event) => {
+  if (event.kind === 'mousemove') {
+    showDropTarget(event.x, event.y); // an app's own
+  }
+};
+```
+
+`MouseEvent` is what a handler is handed, and what a component that takes a mouse
+event as a parameter names. `kind` is one of the four a terminal reports
+(`mousedown`, `mouseup`, `mousemove`, `wheel`) or one of the three the router
+derives (`click`, `mouseenter`, `mouseleave`); `button` is `left`, `middle`,
+`right` or `extra1` to `extra4`, and the extras are buttons 8 to 11 on the wire,
+which a terminal maps to whatever it likes, so they are not named `back` and
+`forward`; `wheel` is `up`, `down`, `left` or `right`. `ctrl`, `meta` and `shift`
+are the modifiers held. `MouseOptions` is `{ surface, motion? }`, and
+`MouseSurface` is what the router asks of a canvas -- its `width`, `height` and
+`origin`, a way to `locate()` itself and `toCanvas(column, row)`, which translates a
+screen coordinate -- and every canvas backend answers it.
+
+`MouseReportKind` is the four kinds a terminal reports, and `MouseEventKind` those four with the three the router derives.
+
+`parseMouseReport(sequence)` reads one SGR report, `ESC [ < Cb ; Cx ; Cy M` (`m`
+for a release), into a `MouseReport`: the `kind`, `button`, `wheel`, the
+modifiers, and the terminal's own **one-based** `column` and `row` in screen
+coordinates. It returns `undefined` for anything else. The router asks it of
+every sequence it decodes, so call it only on a sequence of your own, from a
+`feed()` or a test. **Never print a report's own bytes where the user can see
+them**: iTerm2 reads a run of them in the next 100 ms of screen text as an echo
+and offers to turn mouse reporting off mid-run, so a debug line says what a report
+meant, or spaces the bytes.
+
+## Turning the mouse on takes text selection away
+
+This is the cost to know about before reaching for any of the above, and it is
+not a bug in sigil or in the terminal.
+
+Normally _the terminal_ does the selecting. You drag, it highlights characters,
+it remembers which ones, and the system copy shortcut copies them; the program
+running inside is not involved and does not even know you dragged. The moment an
+app enables mouse reporting, the terminal stops interpreting the mouse and
+forwards it to the app instead — so it has no selection of its own, and **the
+user's usual copy shortcut stops working.**
+
+Most terminals let the user override that by holding a modifier while dragging,
+but which modifier is the terminal's own choice and is nothing an app can detect
+or influence: shift in xterm and most of what followed it, and **alt/option in
+iTerm2, where shift does nothing at all.**
+
+The system shortcut itself cannot be made to work, and it is worth knowing why
+rather than looking for the option. Cmd-C on macOS, and Ctrl-Shift-C in many
+Linux terminals, is a menu command belonging to the terminal application: it is
+consumed before anything is sent to the program, and there is no byte sequence
+for it that a terminal program can receive. There is nothing for sigil to decode,
+so nothing it could offer to handle.
+
+So an app that turns tracking on owes the user a way to copy, which is
+`enableSelection()`, exported from `@ttylabs/sigil/renderer`:
+
+```js
+import { enableSelection } from '@ttylabs/sigil/renderer';
+
+const selection = enableSelection(view, input);
+
+// there is no default binding for copy -- pick one and call copy()
+input.bind((event) => {
+  if (event.key.ctrl && event.key.name === 'y') {
+    event.stop();
+    const copy = selection.copy(); // OSC 52, so it works over ssh
+    status(copy.written ? `sent ${copy.bytes} bytes` : `refused: ${copy.refused}`);
+  }
+});
+```
+
+Drag to select. Alt-drag selects a rectangle, which is what copies one pane of a
+two-column layout without the other. Shift and an arrow key extend a selection
+while nothing is focused. A `text` element is selectable by default and a `raw`
+one is not, so a sparkline's block characters stay out of the clipboard — the
+`selectable` prop overrides either, and it inherits.
+
+An app that would rather not claim a key passes `{ copyOnRelease: true }`: letting go
+of a drag copies what it selected, through the same `copy()`. Only the release that ends
+a drag the driver began does -- an unshifted left press, then the left release -- so a click copies nothing and neither does a stray release.
+
+Five things about it that are decisions rather than gaps:
+
+- **The selection is over the painted grid, not over the element tree.** The grid
+  is what the user is pointing at, it handles wide characters because the cell
+  grid already does, and a flexbox tree has no reading order to walk — a
+  `row-reverse` of three texts has no answer, and neither does an absolutely
+  positioned overlay lying across a paragraph. The cost is that a wrapped
+  paragraph copies with its wrap points in it, which is what selecting from a
+  terminal has always given you.
+- **There is no default binding for copy.** Ctrl-C is the abort and the binding
+  order above exists so that an app cannot become unquittable; Ctrl-Shift-C
+  reaches a terminal as that same byte. Claiming either would be claiming a key
+  the framework cannot hear or one it must not take, so you bind what suits your
+  app — the demo uses Ctrl-Y, which keeps vi's yank mnemonic and is a chord a
+  text field cannot swallow.
+- **The block modifier defaults to `alt`**, which is what Windows Terminal and
+  iTerm2 both use for a rectangular selection. In iTerm2 alt is _also_ the
+  mouse-reporting override, so an alt-drag there never reaches the app and the
+  user gets the terminal's own selection instead — which is the thing they were
+  reaching for, so it is left alone. `block: 'ctrl'` is xterm's spelling, for an
+  app that wants the block mode reachable everywhere.
+- **Nothing is drawn at colour level 0, and the selection still copies.** The
+  highlight is reverse video, and at level 0 every attribute is dropped — so a
+  piped or `NO_COLOR` run shows no highlight while `copy()` returns the same
+  text. The gesture is not the drawing.
+- **A scroll under a selection clears it.** The selection is two cells, so a wheel notch,
+  a key or a dragged thumb that moves the text under them would leave the highlight
+  marking text nobody dragged over. A box that scrolls and overlaps the selection
+  drops it, which is what many terminals do when their own screen scrolls; a box that
+  does not overlap it leaves it alone. A terminal view and a text area draw their own
+  window rather than scrolling a box, and say the same when it moves, as does a pager or
+  a diff view scrolled sideways. A component of your own that moves its text without an
+  offset says it with `element.moved()`, which marks a repaint and not a layout; one that
+  moves its offset together with its text, such as a list that drops its first rows and
+  scrolls up by as many, passes `scrollTo(x, y, { carried: true })` so that a selection
+  over text that stayed put is kept. A layout that pushes a box down with nobody scrolling it
+  -- a sibling above grows -- clears a selection over that box by itself, for a box that clips,
+  scrolls or draws with `raw` and itself moved; text that shifts inside a box that stayed, and
+  plain text a layout shifts, are not watched. A component that
+  works out where its window is while it paints says `element.moved({ painting: true })`, which
+  records the move and asks for no further frame. The pickers and prompts that slide a window of
+  rows -- `select`, `autocomplete`, `palette` and the like -- do not say it: they
+  rebuild their rows for every key, so the text under a highlight changes with each one
+  anyway, and `ListView` is the component to keep on screen while somebody reads. A log
+  that follows its tail therefore clears a selection over it on every append. `copyOnRelease` copies
+  what the drag last showed, so a drag that an append cut short still copies the text
+  that was highlighted before it, and further motion of that drag selects nothing: the
+  next press begins a new one.
+
+## Asking the terminal what it is
+
+The router owns stdin, so it is also what a question to the terminal goes
+through: a reply arrives on stdin interleaved with whatever the user is typing,
+and a private listener for it is the failure the router exists to replace. A
+reply is taken out of the key stream before it reaches anything focused, and one
+nobody is waiting for is dropped rather than typed into a field.
+
+```js
+import {
+  createInput,
+  detectCapabilities,
+  queryCursor,
+  queryKeyboard,
+  queryMode,
+} from '@ttylabs/sigil/input';
+
+const input = createInput();
+
+const caps = await detectCapabilities(input, { background: true, palette: true, colorLevel: 2 });
+caps.responded; // whether anything answered at all
+caps.name; // 'ghostty': XTVersion's name, lowercased
+caps.colorScheme; // 'dark' or 'light', from the terminal's own background
+caps.colorLevel; // 3 when the terminal's name raises the `colorLevel` passed in; absent without one
+
+await queryMode(input, 1006); // 'set', 'reset', 'unrecognised', ... or undefined for silence
+await queryCursor(input); // { row: 12, column: 1 }, one-based
+await queryKeyboard(input); // the Kitty keyboard flags in effect, or undefined
+```
+
+`detectCapabilities(router, options?)` writes every question in **one** write
+and ends the wait at the reply to the last one, a DA1, which every terminal
+answers: the cost is one round trip however many are asked, and a terminal that
+answers nothing resolves, after `QUERY_TIMEOUT`, with `responded: false` rather
+than rejecting. The options say which to ask -- `version` (on by default),
+`background`, `foreground`, `palette` (sixteen entries), `geometry` (the cell and
+text-area pixel sizes) and `keyboard` -- plus `colorLevel`, the environment's own
+guess, and `timeout`. `Capabilities` is what comes back: `name` and `version`
+(XTVersion), `device` (DA1's parameters), `background` and `foreground` as
+`{ r, g, b }` on 0-255, `palette` as sixteen of those with a hole wherever an entry went unanswered, `colorScheme`, `colorLevel`, `cell` and `pixels`, `keyboard` and `replies`, every reply in the order it arrived. A
+field is absent when the terminal did not say, which is not the same as saying
+no. A level a reply refines is only ever **raised**, never lowered and never from
+zero: `NO_COLOR` and a pipe are choices the user made, and a probe does not
+overrule them. [`runApp()`](https://sigil.ttylabs.dev/docs/modules/app.md)'s `detect` option does this once the app
+is up.
+
+`router.query({ write, timeout?, until?, cursor? })` is the primitive under all
+of them: it writes the bytes, collects every `CapabilityReply` that arrives, and
+resolves when `until` says so or the deadline passes. `cursor: true` is the one
+a probe has to ask for, because a cursor position report, `CSI 1 ; 2 R`, is also
+Shift-F3 and is only a reply while a request for one is outstanding. A write that
+fails outright rejects, since a broken stream is not a quiet terminal.
+
+The sequences themselves are exported for a probe of your own, and each is
+written out beside what answers it:
+
+| Name                                   | Asks for                                                                                                          |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `DA1`, `DA2`                           | device attributes, which every terminal answers, so DA1 is written last as the sentinel; and the firmware version |
+| `XTVERSION`                            | the terminal's name and version                                                                                   |
+| `CURSOR_POSITION`                      | where the cursor is                                                                                               |
+| `TEXT_AREA_PIXELS`, `CELL_PIXELS`      | the text area and one cell, in pixels                                                                             |
+| `KEYBOARD_QUERY`                       | the Kitty keyboard protocol's flags                                                                               |
+| `BACKGROUND_COLOR`, `FOREGROUND_COLOR` | OSC 11 and OSC 10                                                                                                 |
+| `PALETTE_COLORS`, `PALETTE_SIZE` (16)  | the sixteen palette entries a theme sets, in one string                                                           |
+| `requestMode(mode)`                    | whether a private mode is set (DECRQM)                                                                            |
+| `requestPaletteColor(index)`           | one palette entry, 0-255, or a `TypeError`                                                                        |
+
+`parseCapabilityResponse(sequence)` reads a whole sequence as a `CapabilityReply`
+-- `kind` (`device`, `version`, `mode`, `cursor`, `size`, `keyboard`, `osc` or `string`),
+`prefix`, `params`, `text` and the `sequence` itself -- or `undefined`.
+`QueryOptions` is what `query()` takes, `DetectOptions` what `detectCapabilities()` takes, `CapabilityKind` the kinds a reply
+is, and `ReportedColor` the `{ r, g, b }` a colour reply is read into.
+
+`isCapabilityResponse(sequence)` is the narrower question the router asks of every
+decoded sequence, whether it is unambiguously a reply and not a key: any framed
+OSC or DCS, DECRPM, device attributes, a window-op reply and the Kitty keyboard
+reply -- and **not** a cursor position report, a mouse report or a focus report.
+`parseReportedColor(text)` reads the payload of an OSC 10 or 11 reply,
+`rgb:RRRR/GGGG/BBBB`, scaling sixteen bits per channel to eight, and returns
+`undefined` for an X11 colour name. `readCapabilities(replies, inferred?)` turns
+a list of replies into a `Capabilities`, which is how to test against replies you
+wrote rather than a terminal, and `refineColorLevel(name, inferred)` is the rule
+that raises a level for a terminal that names itself, `undefined` when nothing
+changes. `ModeState` is DECRPM's five answers: `set`, `reset`, `permanently-set`,
+`permanently-reset` and `unrecognised`, the last being a mode the terminal has
+never heard of, which is not the same as off.
+
+## Exports
+
+79 exports from `@ttylabs/sigil/input`, types included.
+
+| Export | What it is |
+| --- | --- |
+| `BACKGROUND_COLOR` | Asks the terminal for its background colour. |
+| `BindingHelp` | What a binding says about itself, for a screen that lists keys. |
+| `BindingInfo` | One listed binding, as InputRouter.bindings reports it. |
+| `CELL_PIXELS` | One cell in pixels, answered as `CSI 6 ; height ; width t`. |
+| `CURSOR_POSITION` | Where the cursor is. |
+| `Capabilities` | What a terminal turned out to be. |
+| `CapabilityKind` | What a reply turned out to be. |
+| `CapabilityReply` | One reply, read. |
+| `DA1` | Device attributes: the cheapest "is anybody there" probe, and the sentinel. |
+| `DA2` | Secondary device attributes: a firmware version, which almost nothing keys on. |
+| `DOUBLE_CLICK_MS` | Two presses of one button on one cell this close together are a double-click, in milliseconds. |
+| `DescribeOptions` | A BindingHelp for a key an element's `onKey` handles, and where it applies. |
+| `DetectOptions` | Which capabilities to ask for. |
+| `ESCAPE_TIMEOUT` | How long a partial sequence waits for the rest of itself. |
+| `FOREGROUND_COLOR` | Asks the terminal for its foreground colour, which is `10` rather than `11`. |
+| `FallbackHandler` | What a InputRouter.fallback runs. |
+| `FocusMove` | What is told of a move of the focus: the element that had it and the one that has it now, either of which may be nothing. |
+| `FocusRing` | The focus order of a tree: the focused element as a signal, and the ways to move it. |
+| `FocusSignal` | The focused element, and a synchronous call for every move that changes it. |
+| `HELD_LIMIT` | How much of an unfinished key sequence is held, in UTF-16 code units. |
+| `InputError` | Raised when there is nobody to read keys from. |
+| `InputOptions` | What `createInput()` takes: the terminal and its stdin, the root element, and whether to track the mouse and paste. |
+| `InputRouter` | Routes keys through the app's bindings and then to the focused element, and paste and mouse reports through the tree. |
+| `InputStream` | A readable stream, as narrow as this module needs it. |
+| `KEYBOARD_QUERY` | Asks whether the terminal speaks the Kitty keyboard protocol. |
+| `KEY_NAMES` | Every name this decoder gives a key that is not a character. |
+| `Key` | Turns what a terminal writes to stdin in raw mode into key presses. |
+| `KeyEvent` | A key on its way through the tree. |
+| `KeyHandler` | A function that handles one key event. |
+| `KeyHold` | An overlay that has taken every key, as InputRouter.hold hands it back. |
+| `KeyPattern` | One key of a binding, as the four things a decoded key can be matched on. |
+| `KeySpecError` | Raised by `parseKeys()` for a spec that cannot be a key. |
+| `LeaderBindings` | Sequences bound under one leading key, and the way to take them all off. |
+| `ModeState` | What DECRPM says about a mode. |
+| `MouseButton` | Which button a report is about. |
+| `MouseEvent` | A mouse event on its way through the tree. |
+| `MouseEventKind` | What a mouse report turns into. |
+| `MouseHandler` | A function that handles one mouse event. |
+| `MouseOptions` | What tracking the mouse takes: whether to report the pointer with nothing held, and the surface to translate a report against. |
+| `MouseReport` | One report, read. |
+| `MouseReportKind` | The four kinds a terminal reports. |
+| `MouseSurface` | What the router asks of a canvas: where it sits, and how big it is. |
+| `PALETTE_COLORS` | Asks for the sixteen palette entries a terminal theme sets, in one write. |
+| `PALETTE_SIZE` | How many palette entries a probe asks for, which is the sixteen a terminal theme actually sets. |
+| `PASTE_LIMIT` | How much of a paste whose end marker has not come is held, in UTF-16 code units. |
+| `PASTE_TIMEOUT` | How long a paste whose end marker has not come waits for its next byte. |
+| `PasteEvent` | Text that arrived as one paste rather than as a burst of keystrokes. |
+| `PasteHandler` | A function that handles one paste. |
+| `QUERY_TIMEOUT` | How long a probe waits for a terminal that answers nothing at all. |
+| `QueryOptions` | What a probe writes and how long it waits. |
+| `ReportedColor` | A colour a terminal reported, on 0-255 per channel. |
+| `SEQUENCE_TIMEOUT` | How long a key that is both a binding and a prefix waits to find out which. |
+| `SequenceHandler` | What a sequence handler is handed: the keys that completed it. |
+| `SequenceNode` | A node of the binding trie. |
+| `TEXT_AREA_PIXELS` | The text area in pixels, answered as `CSI 4 ; height ; width t`. |
+| `WheelDirection` | Which way the wheel turned. |
+| `XTVERSION` | The terminal's own name and version, which is what capability tables key on. |
+| `addBinding` | Adds a binding, and hands back the way to take it off again. |
+| `canReadKeys` | Whether keys can be read: the terminal and its input both a TTY. |
+| `createInput` | Builds the input router. |
+| `createTrie` | Builds an empty trie. |
+| `detectCapabilities` | Asks the terminal everything, in one round trip. |
+| `formatKey` | Spells a key the one way, so that a spec and a live key land on one string. |
+| `formatKeys` | Spells a sequence, which is what a pending state looks like in a status line. |
+| `hiddenBySheet` | The answer to `InputOptions.hiddenBySheet`, written once (SIG-661). |
+| `isAbort` | Whether a key is one a prompt should treat as "give up and go away". |
+| `isCapabilityResponse` | Whether a sequence is a terminal's reply rather than a key that was pressed. |
+| `parseCapabilityResponse` | Reads a sequence as a capability reply, whatever else it might also be. |
+| `parseFallbackKey` | Reads the spec of a InputRouter.fallback, which is exactly one key. |
+| `parseKeys` | Reads a sequence spec. |
+| `parseMouseReport` | Reads an SGR mouse report. |
+| `parseReportedColor` | Reads the colour out of an OSC 10 or 11 reply's payload. |
+| `queryCursor` | Asks where the cursor is. |
+| `queryKeyboard` | Asks whether the terminal speaks the Kitty keyboard protocol. |
+| `queryMode` | Asks whether a private mode is actually set. |
+| `readCapabilities` | Turns a set of replies into capabilities. |
+| `refineColorLevel` | What a version reply refines the inferred colour level to. |
+| `requestMode` | Asks whether a private mode is set. |
+| `requestPaletteColor` | Asks the terminal what one palette entry is. |

@@ -1,0 +1,53 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/log -->
+
+# log
+
+Leveled status lines: info, success, warn, error and step, above any live region.
+
+- Family: Output
+- Exports: `log`, `createLog`, `logView`, from `@ttylabs/sigil/components/log`
+- Copy it into your app with `sigil add log`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/log.ts
+
+## Example
+
+```js title="log.mjs"
+import { log } from '@ttylabs/sigil/components/log';
+
+log.step('Deploying to staging');
+log.info('Using the lockfile from the last run', { packages: 42 });
+log.success('Migrations applied');
+log.warn('The cache is 3 days old');
+log.error('eu-west-1 timed out', { after: '30s' });
+```
+
+### Rendered
+
+The example as it draws in a terminal 80 columns wide.
+
+```console
+❯ Deploying to staging
+ℹ Using the lockfile from the last run packages=42
+✔ Migrations applied
+⚠ The cache is 3 days old
+✖ eu-west-1 timed out after=30s
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+❯ Deploying to staging
+ℹ Using the lockfile from the last run
+  packages=42
+✔ Migrations applied
+⚠ The cache is 3 days old
+✖ eu-west-1 timed out after=30s
+```
+
+## Related
+
+- [createSpinner()](https://sigil.ttylabs.dev/docs/components/spinner.md): An animated spinner that settles into a success or failure line.
+- [createProgress()](https://sigil.ttylabs.dev/docs/components/progress.md): A progress bar that falls back to a percentage where there is no terminal.
+- [createMultiProgress()](https://sigil.ttylabs.dev/docs/components/multi-progress.md): Several progress bars in one live region, each with a rate and a time remaining.

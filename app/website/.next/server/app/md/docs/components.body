@@ -1,0 +1,104 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components -->
+
+# Components
+
+84 components in three families. Every prompt takes an AbortSignal (group() leaves it to the prompts it runs), and those marked Accessible have a plain line form for screen readers.
+
+## Prompts
+
+Ask one question and resolve to the answer.
+
+- [textPrompt()](https://sigil.ttylabs.dev/docs/components/text.md): One line of text, with a default, a placeholder and validation.
+- [password()](https://sigil.ttylabs.dev/docs/components/password.md): Text that is never shown as it is typed, for a token or a passphrase.
+- [number()](https://sigil.ttylabs.dev/docs/components/number.md): A number prompt: min, max, step, and arrows that change the value.
+- [maskedText()](https://sigil.ttylabs.dev/docs/components/masked-text.md): A masked text prompt: a line that follows a template, with fixed characters skipped.
+- [multiline()](https://sigil.ttylabs.dev/docs/components/multiline.md): Several lines of text, for a commit message or anything longer than a line.
+- [autocomplete()](https://sigil.ttylabs.dev/docs/components/autocomplete.md): Type to narrow a list, or to search a source that answers as you type.
+- [repl()](https://sigil.ttylabs.dev/docs/components/repl.md): A REPL: a prompt line that comes back, with history, a completion popup anchored at the word, a dim suggestion and a footer.
+- [commandRepl()](https://sigil.ttylabs.dev/docs/components/command-repl.md): An app's own commands as a REPL, completed from the parser, with the usage in the footer.
+- [autocompleteMultiselect()](https://sigil.ttylabs.dev/docs/components/autocomplete-multiselect.md): Several choices from a list you filter by typing, ticks kept across filters.
+- [path()](https://sigil.ttylabs.dev/docs/components/path.md): A path prompt: a text field that completes against the file system.
+- [filePicker()](https://sigil.ttylabs.dev/docs/components/file-picker.md): A file picker: browse a directory tree with the arrows, and answer the entry you land on.
+- [date()](https://sigil.ttylabs.dev/docs/components/date.md): A date prompt: year, month and day segments, with min and max.
+- [pickDate()](https://sigil.ttylabs.dev/docs/components/pick-date.md): A day picked from a month drawn as a calendar, with the arrows.
+- [confirm()](https://sigil.ttylabs.dev/docs/components/confirm.md): Yes or no, with the default in capitals.
+- [toggle()](https://sigil.ttylabs.dev/docs/components/toggle.md): A toggle prompt: a setting with two named states, flipped with the arrows, Tab or Space.
+- [select()](https://sigil.ttylabs.dev/docs/components/select.md): One choice from a list, answered with the arrow keys and Enter.
+- [multiselect()](https://sigil.ttylabs.dev/docs/components/multiselect.md): Any number of choices from a list, ticked with Space.
+- [gridMultiselect()](https://sigil.ttylabs.dev/docs/components/grid-multiselect.md): A grid of checkboxes: columns across the top, rows down the side, and a pair for every cell.
+- [groupMultiselect()](https://sigil.ttylabs.dev/docs/components/group-multiselect.md): A multiselect with its choices under named groups, where a group ticks its children.
+- [selectKey()](https://sigil.ttylabs.dev/docs/components/select-key.md): A select-by-key prompt: press a choice's key, number the choices, or expand a compact line.
+- [selectRow()](https://sigil.ttylabs.dev/docs/components/select-row.md): A table prompt: a cursor over rows, a sticky heading, and a sort by column.
+- [sort()](https://sigil.ttylabs.dev/docs/components/sort.md): A sort prompt: pick a row up and move it to put a list in order.
+- [list()](https://sigil.ttylabs.dev/docs/components/list.md): A list prompt: one line split on a separator and returned as an array.
+- [selectTree()](https://sigil.ttylabs.dev/docs/components/select-tree.md): One item from a nested list whose branches open and close.
+- [directoryTree()](https://sigil.ttylabs.dev/docs/components/directory-tree.md): A file or a folder, from a tree of the file system read as it opens.
+- [commandPalette()](https://sigil.ttylabs.dev/docs/components/command-palette.md): A command palette generated from the command registry, answering with an argv.
+- [editor()](https://sigil.ttylabs.dev/docs/components/editor.md): An editor prompt: write the answer in $VISUAL or $EDITOR, from a temporary file removed on every exit.
+- [group()](https://sigil.ttylabs.dev/docs/components/group.md): group() to run prompts as one flow, and intro, outro and cancel to frame the session.
+
+## Output
+
+Report what a command is doing.
+
+- [log](https://sigil.ttylabs.dev/docs/components/log.md): Leveled status lines: info, success, warn, error and step, above any live region.
+- [createSpinner()](https://sigil.ttylabs.dev/docs/components/spinner.md): An animated spinner that settles into a success or failure line.
+- [createProgress()](https://sigil.ttylabs.dev/docs/components/progress.md): A progress bar that falls back to a percentage where there is no terminal.
+- [createMultiProgress()](https://sigil.ttylabs.dev/docs/components/multi-progress.md): Several progress bars in one live region, each with a rate and a time remaining.
+- [tasks()](https://sigil.ttylabs.dev/docs/components/tasks.md): A list of work with a spinner on the running step and a line for each one done.
+- [taskLog()](https://sigil.ttylabs.dev/docs/components/task-log.md): A subprocess's output in a window under a spinner, cleared when it succeeds.
+- [table()](https://sigil.ttylabs.dev/docs/components/table.md): A table with measured column widths, alignment and truncation.
+- [badge()](https://sigil.ttylabs.dev/docs/components/badge.md): A short status label: PASS, FAIL or beta, in a state role colour, usable as a table cell.
+- [note()](https://sigil.ttylabs.dev/docs/components/note.md): A titled, bordered block that shrinks to its message, in a state role colour.
+- [rule()](https://sigil.ttylabs.dev/docs/components/rule.md): A horizontal divider across the terminal, with an optional label set into it.
+- [markdown()](https://sigil.ttylabs.dev/docs/components/markdown.md): Markdown drawn as styled text: headings, emphasis, code, lists, quotes, tables and OSC 8 links, wrapped to the terminal.
+- [diff()](https://sigil.ttylabs.dev/docs/components/diff.md): A diff view: unified or side by side, over two texts or a unified patch, with the edited words set apart.
+- [outline()](https://sigil.ttylabs.dev/docs/components/outline.md): Bulleted, numbered and nested lists, with a function for an enumerator and a hanging indent.
+- [tree()](https://sigil.ttylabs.dev/docs/components/tree.md): Nested data printed with ├── and └── guides, the way `tree` prints a folder.
+- [calendar()](https://sigil.ttylabs.dev/docs/components/calendar.md): A month as a grid, with today, a selected day and highlighted days marked.
+- [sparkline()](https://sigil.ttylabs.dev/docs/components/sparkline.md): A row of numbers as one line of block characters, or a live element fed from a Series and sized by the layout.
+- [barChart()](https://sigil.ttylabs.dev/docs/components/bar-chart.md): Labelled values as horizontal or vertical bars, printed or live.
+- [lineChart()](https://sigil.ttylabs.dev/docs/components/line-chart.md): Series drawn in braille dots, with an axis and a legend, printed or live.
+- [gauge()](https://sigil.ttylabs.dev/docs/components/gauge.md): One value against its range, coloured by the threshold it is past, printed or live.
+- [pageIndicator()](https://sigil.ttylabs.dev/docs/components/page-indicator.md): Which page of several this is, as dots or as numbers.
+- [stopwatch()](https://sigil.ttylabs.dev/docs/components/stopwatch.md): Time since a start, as a readout that ticks where it can draw.
+- [timer()](https://sigil.ttylabs.dev/docs/components/timer.md): A countdown that resolves when it reaches zero, or says it was stopped.
+- [createTypewriter()](https://sigil.ttylabs.dev/docs/components/typewriter.md): A typewriter that reveals text a grapheme, word or line at a time.
+- [decrypt()](https://sigil.ttylabs.dev/docs/components/decrypt.md): A decrypt effect: text that jumbles and then resolves into itself.
+- [largeText()](https://sigil.ttylabs.dev/docs/components/large-text.md): Banner text: a FIGlet renderer and the .flf format.
+- [qrcode()](https://sigil.ttylabs.dev/docs/components/qrcode.md): A QR code, encoded here and drawn in half blocks or in full cells.
+- [image()](https://sigil.ttylabs.dev/docs/components/image.md): An image: a picture resampled to the box layout gave it and drawn in half blocks, alpha mixed over what is under it.
+
+## Full-screen
+
+Elements for apps that own the whole terminal.
+
+- [Tabs](https://sigil.ttylabs.dev/docs/components/tabs.md): Tabs: a row of labels with one active, and the panels it switches.
+- [ListView](https://sigil.ttylabs.dev/docs/components/list-view.md): A list view: a focusable, virtualized list of rows with a current row and single or multiple selection by key.
+- [TreeListView](https://sigil.ttylabs.dev/docs/components/tree-list-view.md): A tree list view: a focusable tree that opens and closes, selects by value, and reads children lazily.
+- [DiffView](https://sigil.ttylabs.dev/docs/components/diff-view.md): A diff view that scrolls: sized by the layout, with a cursor on each hunk and prose between the diffs.
+- [MarkdownViewer](https://sigil.ttylabs.dev/docs/components/markdown-viewer.md): A Markdown document in a scrolling pane that builds only the part in view, so a long one costs a screenful.
+- [codeView()](https://sigil.ttylabs.dev/docs/components/code-view.md): A code view: highlighted lines with an optional gutter of line numbers, cut or folded to a width.
+- [Treemap](https://sigil.ttylabs.dev/docs/components/treemap.md): A treemap: a tree of sized items as squarified rectangles in half blocks, coloured by a callback, with the current item outlined.
+- [TerminalView](https://sigil.ttylabs.dev/docs/components/terminal-view.md): Another program's screen in a box: what a terminal would draw of its output.
+- [DataTable](https://sigil.ttylabs.dev/docs/components/data-table.md): A data table: a list view with a sortable heading, columns fitted to the width, and live rows that keep the selection.
+- [ScrollBox](https://sigil.ttylabs.dev/docs/components/scroll-box.md): A scrolling viewport with a scrollbar, keyboard, wheel and a draggable thumb.
+- [Collapsible](https://sigil.ttylabs.dev/docs/components/collapsible.md): A collapsible section: a focusable title that opens and closes its body, alone or as an accordion.
+- [Panel](https://sigil.ttylabs.dev/docs/components/panel.md): A panel: a bordered region with a title, an annotation, a footer and a footer annotation set into its border, fitted to its width.
+- [Pane](https://sigil.ttylabs.dev/docs/components/pane.md): A pane: a region sized in cells, with an edge to drag, nudge from the keyboard, or double-click to collapse.
+- [TextField](https://sigil.ttylabs.dev/docs/components/text-field.md): A text field: one editable line as an element, for a form or a dialog.
+- [Button](https://sigil.ttylabs.dev/docs/components/button.md): A button: a label that Enter, Space or a click presses, bracketed while it has the focus.
+- [Checkbox](https://sigil.ttylabs.dev/docs/components/checkbox.md): A checkbox: [x] or [ ] beside a label, ticked with Space or a click, for a form.
+- [RadioSet](https://sigil.ttylabs.dev/docs/components/radio-set.md): A radio set: one of several options as one focus stop, the arrows selecting inside it.
+- [Slider](https://sigil.ttylabs.dev/docs/components/slider.md): A slider: a value on a track, moved a step or a page by the keys and dragged by the pointer, with an optional readout.
+- [Switch](https://sigil.ttylabs.dev/docs/components/switch.md): A switch: two named states, moved with Left, Right, Space or a click, for a form.
+- [TextArea](https://sigil.ttylabs.dev/docs/components/text-area.md): A text area: several editable lines as an element, scrolled both ways, with line numbers, a selection and a highlight seam.
+- [openModal()](https://sigil.ttylabs.dev/docs/components/modal.md): A modal: a dialog over the screen with a focus trap, Escape to dismiss, and a yes-or-no helper.
+- [showToast()](https://sigil.ttylabs.dev/docs/components/toast.md): A toast: a timed message in a corner of the screen that stacks, never takes the focus, and stays out of --quiet.
+- [attachTooltip()](https://sigil.ttylabs.dev/docs/components/tooltip.md): A tooltip: text anchored to an element, shown on hover or focus, flipped to stay on screen.
+- [openMenu()](https://sigil.ttylabs.dev/docs/components/menu.md): A menu anchored to an element or to the pointer, with submenus, disabled items and separators, and a context menu on right click or Shift-F10.
+- [Menubar](https://sigil.ttylabs.dev/docs/components/menubar.md): A menubar: titles across the top that open menus, from F10, an Alt-letter or the pointer.
+- [Dropdown](https://sigil.ttylabs.dev/docs/components/dropdown.md): A dropdown select: a field showing one choice that opens a list of the others.
+- [keyHelp()](https://sigil.ttylabs.dev/docs/components/key-help.md): A key-help footer generated from the key bindings that are live.
+- [page()](https://sigil.ttylabs.dev/docs/components/pager.md): A pager over a scroll box: less keys, line numbers, and / search with highlighted matches.
+- [enableDebugOverlay()](https://sigil.ttylabs.dev/docs/components/debug-overlay.md): A debug overlay: captured console output and frame stats, inside the app.

@@ -1,0 +1,1 @@
+function e(e){return/^(?:0|[1-9][0-9]*)$/.test(e)&&Number(e)<2**32-1}export{e as t};

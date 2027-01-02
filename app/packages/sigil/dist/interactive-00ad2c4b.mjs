@@ -1,0 +1,39 @@
+import{T as se,a as t}from"./prompt-0cd99e2a.mjs";import{t as n}from"./i18n-8beed278.mjs";import{n as r}from"./terminal-b9e45931.mjs";import{i,t as a}from"./escape-controls-08377acf.mjs";import{t as o}from"./prompt-error-f1765f7f.mjs";import{a as h,c,completionScript as d,i as u,l,n as f,o as p,r as m,s,t as g}from"./completion-70ca6550.mjs";import{o as _,r as ee,t as v}from"./atomic-b06781c7.mjs";import{baseDir as y,expand as b,home as x}from"./paths.mjs";import{t as S}from"./cli-error-813e4125.mjs";import{accessSync as C,constants as w,existsSync as T,lstatSync as E,readFileSync as D,statSync as O,unlinkSync as k}from"node:fs";import{basename as te,join as A,sep as j}from"node:path";import{a as M,o as N}from"./words-7b01fbcb.mjs";import{n as P}from"./parse-b73d419a.mjs";function F(){return x()}function I(e,t,n){let r=function(e,t,n){if(t===``||t!==te(t)||t===`.`||t===`..`)throw Error(`Expected the program name to be one path segment, not "${a(t)}": a completion script is a file named after it.`);if(!l(t))throw Error(`Expected the program name to be one word not beginning with a dash, not "${a(t)}": a completion script names the command it completes for.`);let r=function(e){return y(e.XDG_DATA_HOME)??b(`~/.local/share`)}(n),i=A(r,`completions`),o=[];for(let a of p(e,t).routes){let h=z(a.id,e,t,r,i,n);h!==void 0&&o.push({...h,id:a.id,label:a.label,shell:e})}return o}(e,t,n),i=r.filter(e=>{let n=B(e.file);return n!==void 0&&G(n,e.shell,t)});return i.length===0?r[0]:i.find(e=>e.rc!==void 0)??i[0]}function L(e,t){return{begin:`# ${f(e,t)}`,end:`# ${m(e,t)}`}}function R(e,t){let n=e.findIndex(e=>e.trim()===t.begin);if(n===-1)return;let r=e.slice(n+1).findIndex(e=>e.trim()===t.end);return r===-1?void 0:{end:n+1+r,start:n}}function z(e,t,n,r,i,a){if(e===`user`){if(t===`zsh`){let e=y(a.ZDOTDIR)??F(),t=A(i,`_${n}`);return{dir:i,file:t,rc:{...L(`zsh`,n),file:A(e,`.zshrc`),lines:c(`zsh`,n,N(t)),needles:[t,i]}}}let e=A(i,`${n}.bash`);return{dir:i,file:e,rc:{...L(`bash`,n),file:function(e){for(let t of e)try{if(O(t).isFile())return t}catch{}return e[0]}([A(F(),`.bashrc`),A(F(),`.bash_profile`),A(F(),`.profile`)]),lines:c(`bash`,n,N(e)),needles:[e]}}}if(e===`bash-completion`){let e=A(r,`bash-completion`,`completions`);try{if(!O(e).isDirectory())return;C(e,w.W_OK|w.X_OK)}catch{return}return{dir:e,file:A(e,n)}}}function B(e){try{return D(e,`utf8`)}catch(t){if(v(t))return;throw new S(n`Failed to read ${a(e)}: ${a(t.message)}`)}}const V=/* @__PURE__ */ new Set(` 	
+\r'"):;,`);function H(e,t){for(let n=e.indexOf(t);n!==-1;n=e.indexOf(t,n+1)){let r=e[n+t.length];if(r===void 0||V.has(r))return!0}return!1}function U(e){let t=F(),n=t.endsWith(j)?t:t+j;if(!e.startsWith(n))return[e];let r=e=>e.replaceAll(j,`/`),i=`/${r(e.slice(n.length))}`;return[.../* @__PURE__ */ new Set([e,r(e),`~${i}`,`$HOME${i}`,`\${HOME}${i}`])]}function W(e){if(e===void 0)return`none`;let t=B(e.file);return t===void 0?`absent`:R(t.split(`
+`),e)===void 0?e.needles.flatMap(e=>U(e)).some(e=>H(t,e))?`theirs`:`absent`:`ours`}function G(e,t,n){let r=`# ${h(t,n)}`;return e.split(`
+`,K).some(e=>e.trimEnd()===r)}const K=3;function q(e,t,n){let r=B(e.file),i;i=r===void 0?`create`:G(r,e.shell,n)?r===t?`current`:`update`:`foreign`;let a=W(e.rc),o=i!==`current`||a===`absent`;return{changes:o,file:i,program:n,rc:a,target:e,writes:o}}function J(e,t){let n=B(e.file),r;r=n===void 0?`create`:G(n,e.shell,t)?`update`:`foreign`;let i=r===`update`,a=W(e.rc);return{changes:i||a===`ours`||a===`theirs`,file:r,program:t,rc:a,target:e,writes:i||a===`ours`}}async function Y(e,t,n={}){if(e.file===`current`)return!1;if(!function(e,t){let n=B(e.target.file);return n===void 0||G(n,e.target.shell,e.program)?!0:t&&e.file===`foreign`}(e,n.replace===!0))throw new S(`Refusing to replace ${a(e.target.file)}, which sigil did not write: ask first, then pass { replace: true }.`);return await _(e.target.file,t),!0}function X(e){if(e.file===`create`)return!1;let t=B(e.target.file);if(t===void 0)return!1;if(!G(t,e.target.shell,e.program))throw new S(`Refusing to remove ${a(e.target.file)}, which sigil did not write.`);try{let t=E(e.target.file).isSymbolicLink();k(ee(e.target.file)),t&&!T(e.target.file)&&k(e.target.file)}catch(e){throw i(e)}return!0}async function Z(e){let{rc:t}=e.target;if(t===void 0)return!1;let n=B(t.file)??``;if(R(n.split(`
+`),t)!==void 0||function(e,t){return t.needles.flatMap(e=>U(e)).some(t=>H(e,t))}(n,t))return!1;let r=n===``||n.endsWith(`
+`)?n:`${n}
+`;return await _(t.file,`${r}${r===``?``:`
+`}${t.lines.join(`
+`)}
+`),!0}async function ne(e){let{rc:t}=e.target;if(t===void 0)return!1;let n=B(t.file);if(n===void 0)return!1;let r=n.split(`
+`),i=R(r,t);if(i===void 0)return!1;let a=i.start>0&&r[i.start-1]?.trim()===``?i.start-1:i.start;return r.splice(a,i.end-a+1),await _(t.file,r.join(`
+`)),!0}function re(e,t){let r=[],i=a(e.target.file);e.file===`foreign`?r.push(n`${i} was not written by sigil`):t===`uninstall`?r.push(e.file===`create`?n`${i} is not there`:n`It will remove ${i}`):e.file===`current`?r.push(n`${i} is already up to date`):e.file===`create`?r.push(n`It will write ${i}`):r.push(n`It will replace ${i}`);let{rc:o}=e.target;if(o!==void 0){let i=a(o.file);t===`install`?e.rc===`absent`?r.push(n`It will add a block to ${i}`):e.rc===`ours`?r.push(n`${i} already has the block`):e.rc===`theirs`&&r.push(n`${i} already names it`):e.rc===`ours`?r.push(n`It will remove the block from ${i}`):e.rc===`theirs`&&r.push(n`${i} names it, and sigil did not add that`)}return r.map(e=>`  ${e}`)}function Q(e,t,r){let i=[],{rc:o}=e.target,h=a(e.target.file),c=o===void 0?``:a(o.file);return t===`uninstall`?(r.file&&i.push(n`Removed ${h}`),r.rc&&o!==void 0&&i.push(n`Removed the block from ${c}`),r.file||r.rc||e.changes||i.push(n`Nothing to do.`),o!==void 0&&e.rc===`theirs`&&i.push(``,n`Remove the line naming ${h} from ${c} yourself.`)):(r.file&&i.push(n`Wrote ${h}`),r.rc&&o!==void 0&&i.push(n`Added a block to ${c}`),r.file||r.rc||e.changes||i.push(n`Nothing to do.`),(r.file||r.rc)&&i.push(``,n`Then restart your shell.`)),i}const $={file:!1,rc:!1};function ie(e,t,r,i){var o;let h=a(e);return r===`uninstall`?i===void 0?t===void 0?`${n`Name a shell to remove completion for ${h} from:`}
+
+${P.map(e=>`    ${h} completion ${e} --uninstall
+`).join(``)}
+`:`${n`Name the shell to remove completion for ${h} from:`}
+
+    ${h} completion ${t} --uninstall
+
+`:`${n`Remove it yourself:`}
+
+    rm ${o=i.file,a(o)===o?N(o):`$'${M(o)}'`}
+
+`:t===void 0?`${n`Name a shell to set up completion for ${h}:`}
+
+${P.map(e=>`    ${h} completion ${e}
+`).join(``)}
+`:`${n`Set up completion for ${h}, detected ${t}:`}
+
+${s(t,h)}`}async function ae(e,t){let r=u(e);return await se({choices:P.map(e=>({hint:e===r?n`from $SHELL`:void 0,label:e,value:e})),initial:r===void 0?0:P.indexOf(r),message:n`Which shell?`,terminal:t})}function oe(e,t,r){let{shell:i}=e.target,o=a(r);return t===`install`&&e.file===`foreign`?{default:!1,message:n`Replace it?`}:{default:!0,message:t===`uninstall`?n`Remove ${i} completion for ${o}?`:n`Install ${i} completion for ${o}?`}}async function e(e,i){let a=g(e.schema.name)??``,h=i.uninstall?`uninstall`:`install`,c=i.shell,l=r({stdout:process.stderr}),f;try{c??=await ae(process.env,l),f=I(c,a,process.env);let r=i.uninstall?``:await d(e,c),o=i.uninstall?J(f,a):q(f,r,a);if(process.stderr.write(`${re(o,h).join(`
+`)}
+
+`),!o.changes)return process.stderr.write(`${Q(o,h,$).join(`
+`)}
+`),0;if(o.writes&&!await t({...oe(o,h,a),terminal:l}))return process.stderr.write(`${n`Cancelled`}
+`),1;let u=o.writes?i.uninstall?{file:o.file===`update`&&X(o),rc:await ne(o)}:{file:await Y(o,r,{replace:o.file===`foreign`}),rc:await Z(o)}:$;return process.stderr.write(`${Q(o,h,u).join(`
+`)}
+`),0}catch(e){if(!(e instanceof o))throw e;return e.aborted?process.stderr.write(`${n`Cancelled`}
+`):process.stderr.write(ie(a,c??u(process.env),h,f)),1}finally{l.restore()}}export{e as runInstaller};

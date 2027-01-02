@@ -1,0 +1,102 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/pick-date -->
+
+# pickDate()
+
+A day picked from a month drawn as a calendar, with the arrows.
+
+- Family: Prompts
+- Exports: `pickDate`, from `@ttylabs/sigil/components/calendar`
+- Accessible: asks on plain lines a screen reader reads, with `SIGIL_ACCESSIBLE=1`
+- Takes an `AbortSignal`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/calendar.ts
+
+## Example
+
+```js title="pick-date.mjs"
+import { pickDate } from '@ttylabs/sigil/components/calendar';
+
+const day = await pickDate({ message: 'Which day?' });
+
+console.log(`Booked for ${day.toDateString()}`);
+```
+
+### Rendered
+
+The prompt as it draws in a terminal 80 columns wide.
+
+```console
+? Which day? 2026-11-12
+         November 2026
+   Su  Mo  Tu  We  Th  Fr  Sa
+    1   2   3   4   5   6   7
+    8   9  10  11 [12] 13  14
+   15  16  17  18  19  20  21
+   22  23  24  25  26  27  28
+   29  30
+```
+
+### Accessible
+
+With accessible mode on (SIGIL_ACCESSIBLE=1), the same prompt asks on plain lines that a screen reader reads in order, and nothing on them is redrawn.
+
+```console
+Which day? (YYYY-MM-DD, default: 2026-11-04) 2026-11-20
+Booked for Fri Nov 20 2026
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+? Which day? 2026-11-12
+         November 2026
+   Su  Mo  Tu  We  Th  Fr  Sa
+    1   2   3   4   5   6   7
+    8   9  10  11 [12] 13  14
+   15  16  17  18  19  20  21
+   22  23  24  25  26  27  28
+   29  30
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function pickDate(opts: PickDateOptions): Promise<Date>
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `message` | `string` | required | What is being asked. |
+| `accessible` | `boolean` | none | Asks with plain lines in and lines out rather than a region that redraws, for a screen reader: the question is written once, what is typed is echoed where it is typed, and nothing already written is ever moved or erased. |
+| `back` | `boolean` | `false` | Whether Escape leaves the prompt to go back a step. Defaults to `false`, where Escape does nothing, as it always has. |
+| `highlight` | `readonly Date[]` | none | Days to mark, as `Date`s. Only the day is read, in local time. A marked day carries a `*` after its number, so it survives a terminal with no colour, and the `sigil-calendar-highlight` role besides. |
+| `initial` | `Date` | today | The day the cursor starts on. Defaults to today. One outside `min` and `max` is moved to the nearest bound. |
+| `locale` | `string` | the locale the app's catalog resolved | The language month and weekday names are written in, as a BCP 47 tag. Defaults to the locale the app's catalog resolved, else the system's. |
+| `max` | `Date` | none | The latest day that can be picked, inclusive. |
+| `min` | `Date` | none | The earliest day that can be picked, inclusive. |
+| `router` | `InputRouter` | none | The input router to read keys through. One is built if not given. |
+| `signal` | `AbortSignal` | none | Gives the prompt up when this aborts, the way Ctrl-C does. |
+| `stdin` | `InputStream` | the terminal's input | Where keys come from. Defaults to the terminal's input. |
+| `value` | `Date` | none | An answer to start from: the day the cursor starts on, beating `initial` and pulled into `min` and `max` the same way. One that is not a valid date is dropped rather than refused. |
+| `weekStart` | `number` | what the locale says | The weekday a row starts on: 0 is Sunday, 1 is Monday, up to 6. Defaults to what the locale says, and to Sunday where the runtime cannot say. |
+
+It also takes the options every mounted component does: `ansi`, `backend`, `colorLevel`, `colorScheme`, `frameMs`, `onError`, `quiet`, `reducedMotion`, `sheets`, `terminal`, `theme`.
+
+## Keys
+
+| Keys | What they do |
+| --- | --- |
+| ↑, ↓, ←, →, Home, End, PgUp, PgDn | Move the cursor |
+| Enter | Answer |
+| Ctrl C, Ctrl D | Cancel. The prompt rejects with a `PromptError`. |
+
+pickDate() draws no hint line, so these were found by pressing each key on the running example and seeing what it did.
+
+## Related
+
+- [confirm()](https://sigil.ttylabs.dev/docs/components/confirm.md): Yes or no, with the default in capitals.
+- [toggle()](https://sigil.ttylabs.dev/docs/components/toggle.md): A toggle prompt: a setting with two named states, flipped with the arrows, Tab or Space.
+- [select()](https://sigil.ttylabs.dev/docs/components/select.md): One choice from a list, answered with the arrow keys and Enter.

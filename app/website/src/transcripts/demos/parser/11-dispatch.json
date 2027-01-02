@@ -1,0 +1,4 @@
+{
+  "code": 0,
+  "screen": "\n  Executing: each step is a token list through a full parse, so each one\n  gets its own defaults, its own coercion and its own validation -- and\n  \"deploy\" is read off disk on the way past, because the parse is what\n  loads it.\n\n  $ rel clean --mode hard\n    clean: mode=\"hard\" force=false verbose=false cmd=\"clean\"\n  $ rel build dist --minify\n    build: target=\"dist\" minify=true\n  $ rel deploy prod\ndeploying to prod\n\n  $ rel clean --mode sideways\n    refused: Invalid value \"sideways\" for option --mode"
+}

@@ -1,0 +1,77 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/outline -->
+
+# outline()
+
+Bulleted, numbered and nested lists, with a function for an enumerator and a hanging indent.
+
+- Family: Output
+- Exports: `outline`, `outlineView`, `createOutline`, from `@ttylabs/sigil/components/outline`
+- Copy it into your app with `sigil add outline`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/outline.ts
+
+## Example
+
+```js title="outline.mjs"
+import { outline } from '@ttylabs/sigil/components/outline';
+
+console.log(
+  outline(
+    [
+      'Install the package',
+      { text: 'Configure it', items: ['Pick a theme', 'Pick a shell for completions'] },
+      'Ship it',
+    ],
+    { enumerator: ['arabic', 'alpha'] }
+  )
+);
+```
+
+### Rendered
+
+The example as it draws in a terminal 80 columns wide.
+
+```console
+1. Install the package
+2. Configure it
+   a. Pick a theme
+   b. Pick a shell for completions
+3. Ship it
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+1. Install the package
+2. Configure it
+   a. Pick a theme
+   b. Pick a shell for completions
+3. Ship it
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function outline(items: readonly OutlineItem[], opts?: OutlineOptions): string
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `ascii` | `boolean` | what `unicodeSupported()` says of `env` and `platform` | Draw the bullets with ASCII only. Defaults to what `unicodeSupported()` says of `env` and `platform`. |
+| `enumerator` | `OutlineEnumerator \| readonly OutlineEnumerator[]` | none | The marker for each item. One value is used at every depth; an array is read by depth and cycles, so `['arabic', 'alpha', 'roman']` is the outline of a legal document and `['bullet', 'dash']` is the default. |
+| `env` | `Record<string, string \| undefined>` | `process.env` | The environment to read the terminal from. Defaults to `process.env`. |
+| `indent` | `number` | 0 | How far the whole block is indented. Defaults to 0. |
+| `platform` | `string` | `process.platform` | The platform to detect for. Defaults to `process.platform`. |
+| `start` | `number` | 1 | The number the first item of a counting list has. Defaults to 1. Only the counting styles read it, and a function is told `index` from 0 regardless. |
+| `width` | `number` | `terminalWidth()` | The widest the block may be. Defaults to `terminalWidth()`. |
+
+It also takes the options every mounted component does: `ansi`, `colorLevel`, `colorScheme`, `reducedMotion`, `sheets`, `theme`.
+
+## Related
+
+- [tree()](https://sigil.ttylabs.dev/docs/components/tree.md): Nested data printed with ├── and └── guides, the way `tree` prints a folder.
+- [calendar()](https://sigil.ttylabs.dev/docs/components/calendar.md): A month as a grid, with today, a selected day and highlighted days marked.
+- [sparkline()](https://sigil.ttylabs.dev/docs/components/sparkline.md): A row of numbers as one line of block characters, or a live element fed from a Series and sized by the layout.

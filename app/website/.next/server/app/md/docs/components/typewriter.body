@@ -1,0 +1,64 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/typewriter -->
+
+# createTypewriter()
+
+A typewriter that reveals text a grapheme, word or line at a time.
+
+- Family: Output
+- Exports: `createTypewriter`, `typewriterView`, `typewriterReveal`, `typewriterState`, from `@ttylabs/sigil/components/typewriter`
+- Copy it into your app with `sigil add typewriter`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/typewriter.ts
+
+## Example
+
+```js title="typewriter.mjs"
+import { createTypewriter } from '@ttylabs/sigil/components/typewriter';
+
+const line = createTypewriter({
+  cursor: '█',
+  text: 'Resolving dependencies, compiling, and writing the bundle.',
+}).start();
+
+await new Promise((resolve) => setTimeout(resolve, 3_000));
+line.done();
+```
+
+### Rendered
+
+The example as it draws in a terminal 80 columns wide.
+
+```console
+Resolving depend█
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+Resolving depend█
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function createTypewriter(opts?: TypewriterOptions): Typewriter
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `chunk` | `Chunker` | none | How to cut the text. Graphemes by default. |
+| `cursor` | `string` | none | What to draw at the write head. Nothing by default. |
+| `interval` | `number` | 40 | The flat delay, in milliseconds. Defaults to 40. |
+| `pace` | `Pace` | none | How long each chunk is held before the next. A flat `interval` by default. |
+| `text` | `string` | none | What to type. |
+
+It also takes the options every mounted component does: `ansi`, `backend`, `colorLevel`, `colorScheme`, `frameMs`, `onError`, `quiet`, `reducedMotion`, `sheets`, `terminal`, `theme`.
+
+## Related
+
+- [decrypt()](https://sigil.ttylabs.dev/docs/components/decrypt.md): A decrypt effect: text that jumbles and then resolves into itself.
+- [largeText()](https://sigil.ttylabs.dev/docs/components/large-text.md): Banner text: a FIGlet renderer and the .flf format.
+- [qrcode()](https://sigil.ttylabs.dev/docs/components/qrcode.md): A QR code, encoded here and drawn in half blocks or in full cells.

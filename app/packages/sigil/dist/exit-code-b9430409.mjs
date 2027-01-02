@@ -1,0 +1,1 @@
+function e(e){if(!Number.isInteger(e))throw TypeError(`Expected an exit code that is an integer`)}export{e as t};

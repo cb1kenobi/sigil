@@ -1,0 +1,594 @@
+{
+  "name": "@ttylabs/sigil",
+  "version": "0.0.3",
+  "description": "The terminal framework built for humans and AI agents.",
+  "keywords": [],
+  "homepage": "https://sigil.ttylabs.dev",
+  "bugs": {
+    "url": "https://github.com/ttylabs/sigil/issues"
+  },
+  "license": "MIT",
+  "author": "Chris Barber <hello@ttylabs.dev>",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ttylabs/sigil.git",
+    "directory": "packages/sigil"
+  },
+  "files": [
+    "dist",
+    "docs",
+    "registry",
+    "skills"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/index.mjs",
+  "types": "./dist/index.d.mts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.mts",
+      "default": "./dist/index.mjs"
+    },
+    "./ansi": {
+      "types": "./dist/ansi.d.mts",
+      "default": "./dist/ansi.mjs"
+    },
+    "./app": {
+      "types": "./dist/app.d.mts",
+      "default": "./dist/app.mjs"
+    },
+    "./canvas": {
+      "types": "./dist/canvas.d.mts",
+      "default": "./dist/canvas.mjs"
+    },
+    "./coerce": {
+      "types": "./dist/coerce.d.mts",
+      "default": "./dist/coerce.mjs"
+    },
+    "./components": {
+      "types": "./dist/components.d.mts",
+      "default": "./dist/components.mjs"
+    },
+    "./components/accessible": {
+      "types": "./dist/components/accessible.d.mts",
+      "default": "./dist/components/accessible.mjs"
+    },
+    "./components/autocomplete": {
+      "types": "./dist/components/autocomplete.d.mts",
+      "default": "./dist/components/autocomplete.mjs"
+    },
+    "./components/badge": {
+      "types": "./dist/components/badge.d.mts",
+      "default": "./dist/components/badge.mjs"
+    },
+    "./components/border-label": {
+      "types": "./dist/components/border-label.d.mts",
+      "default": "./dist/components/border-label.mjs"
+    },
+    "./components/button": {
+      "types": "./dist/components/button.d.mts",
+      "default": "./dist/components/button.mjs"
+    },
+    "./components/calendar": {
+      "types": "./dist/components/calendar.d.mts",
+      "default": "./dist/components/calendar.mjs"
+    },
+    "./components/catalog": {
+      "types": "./dist/components/catalog.d.mts",
+      "default": "./dist/components/catalog.mjs"
+    },
+    "./components/chart": {
+      "types": "./dist/components/chart.d.mts",
+      "default": "./dist/components/chart.mjs"
+    },
+    "./components/checkbox": {
+      "types": "./dist/components/checkbox.d.mts",
+      "default": "./dist/components/checkbox.mjs"
+    },
+    "./components/clock": {
+      "types": "./dist/components/clock.d.mts",
+      "default": "./dist/components/clock.mjs"
+    },
+    "./components/code-view": {
+      "types": "./dist/components/code-view.d.mts",
+      "default": "./dist/components/code-view.mjs"
+    },
+    "./components/collapsible": {
+      "types": "./dist/components/collapsible.d.mts",
+      "default": "./dist/components/collapsible.mjs"
+    },
+    "./components/color-level": {
+      "types": "./dist/components/color-level.d.mts",
+      "default": "./dist/components/color-level.mjs"
+    },
+    "./components/command-repl": {
+      "types": "./dist/components/command-repl.d.mts",
+      "default": "./dist/components/command-repl.mjs"
+    },
+    "./components/console-capture": {
+      "types": "./dist/components/console-capture.d.mts",
+      "default": "./dist/components/console-capture.mjs"
+    },
+    "./components/control": {
+      "types": "./dist/components/control.d.mts",
+      "default": "./dist/components/control.mjs"
+    },
+    "./components/control-character": {
+      "types": "./dist/components/control-character.d.mts",
+      "default": "./dist/components/control-character.mjs"
+    },
+    "./components/data-table": {
+      "types": "./dist/components/data-table.d.mts",
+      "default": "./dist/components/data-table.mjs"
+    },
+    "./components/date": {
+      "types": "./dist/components/date.d.mts",
+      "default": "./dist/components/date.mjs"
+    },
+    "./components/debug-overlay": {
+      "types": "./dist/components/debug-overlay.d.mts",
+      "default": "./dist/components/debug-overlay.mjs"
+    },
+    "./components/decrypt": {
+      "types": "./dist/components/decrypt.d.mts",
+      "default": "./dist/components/decrypt.mjs"
+    },
+    "./components/diff": {
+      "types": "./dist/components/diff.d.mts",
+      "default": "./dist/components/diff.mjs"
+    },
+    "./components/diff-view": {
+      "types": "./dist/components/diff-view.d.mts",
+      "default": "./dist/components/diff-view.mjs"
+    },
+    "./components/dropdown": {
+      "types": "./dist/components/dropdown.d.mts",
+      "default": "./dist/components/dropdown.mjs"
+    },
+    "./components/editing": {
+      "types": "./dist/components/editing.d.mts",
+      "default": "./dist/components/editing.mjs"
+    },
+    "./components/editor": {
+      "types": "./dist/components/editor.d.mts",
+      "default": "./dist/components/editor.mjs"
+    },
+    "./components/field-layout": {
+      "types": "./dist/components/field-layout.d.mts",
+      "default": "./dist/components/field-layout.mjs"
+    },
+    "./components/file-picker": {
+      "types": "./dist/components/file-picker.d.mts",
+      "default": "./dist/components/file-picker.mjs"
+    },
+    "./components/fuzzy": {
+      "types": "./dist/components/fuzzy.d.mts",
+      "default": "./dist/components/fuzzy.mjs"
+    },
+    "./components/grid-multiselect": {
+      "types": "./dist/components/grid-multiselect.d.mts",
+      "default": "./dist/components/grid-multiselect.mjs"
+    },
+    "./components/group": {
+      "types": "./dist/components/group.d.mts",
+      "default": "./dist/components/group.mjs"
+    },
+    "./components/group-multiselect": {
+      "types": "./dist/components/group-multiselect.d.mts",
+      "default": "./dist/components/group-multiselect.mjs"
+    },
+    "./components/highlight": {
+      "types": "./dist/components/highlight.d.mts",
+      "default": "./dist/components/highlight.mjs"
+    },
+    "./components/image": {
+      "types": "./dist/components/image.d.mts",
+      "default": "./dist/components/image.mjs"
+    },
+    "./components/key-help": {
+      "types": "./dist/components/key-help.d.mts",
+      "default": "./dist/components/key-help.mjs"
+    },
+    "./components/keys": {
+      "types": "./dist/components/keys.d.mts",
+      "default": "./dist/components/keys.mjs"
+    },
+    "./components/large-text": {
+      "types": "./dist/components/large-text.d.mts",
+      "default": "./dist/components/large-text.mjs"
+    },
+    "./components/list": {
+      "types": "./dist/components/list.d.mts",
+      "default": "./dist/components/list.mjs"
+    },
+    "./components/list-view": {
+      "types": "./dist/components/list-view.d.mts",
+      "default": "./dist/components/list-view.mjs"
+    },
+    "./components/log": {
+      "types": "./dist/components/log.d.mts",
+      "default": "./dist/components/log.mjs"
+    },
+    "./components/log-stream": {
+      "types": "./dist/components/log-stream.d.mts",
+      "default": "./dist/components/log-stream.mjs"
+    },
+    "./components/markdown": {
+      "types": "./dist/components/markdown.d.mts",
+      "default": "./dist/components/markdown.mjs"
+    },
+    "./components/markdown-parse": {
+      "types": "./dist/components/markdown-parse.d.mts",
+      "default": "./dist/components/markdown-parse.mjs"
+    },
+    "./components/markdown-viewer": {
+      "types": "./dist/components/markdown-viewer.d.mts",
+      "default": "./dist/components/markdown-viewer.mjs"
+    },
+    "./components/masked-text": {
+      "types": "./dist/components/masked-text.d.mts",
+      "default": "./dist/components/masked-text.mjs"
+    },
+    "./components/menu": {
+      "types": "./dist/components/menu.d.mts",
+      "default": "./dist/components/menu.mjs"
+    },
+    "./components/menubar": {
+      "types": "./dist/components/menubar.d.mts",
+      "default": "./dist/components/menubar.mjs"
+    },
+    "./components/modal": {
+      "types": "./dist/components/modal.d.mts",
+      "default": "./dist/components/modal.mjs"
+    },
+    "./components/mount": {
+      "types": "./dist/components/mount.d.mts",
+      "default": "./dist/components/mount.mjs"
+    },
+    "./components/multi-progress": {
+      "types": "./dist/components/multi-progress.d.mts",
+      "default": "./dist/components/multi-progress.mjs"
+    },
+    "./components/note": {
+      "types": "./dist/components/note.d.mts",
+      "default": "./dist/components/note.mjs"
+    },
+    "./components/number": {
+      "types": "./dist/components/number.d.mts",
+      "default": "./dist/components/number.mjs"
+    },
+    "./components/outline": {
+      "types": "./dist/components/outline.d.mts",
+      "default": "./dist/components/outline.mjs"
+    },
+    "./components/overlay": {
+      "types": "./dist/components/overlay.d.mts",
+      "default": "./dist/components/overlay.mjs"
+    },
+    "./components/owned-hooks": {
+      "types": "./dist/components/owned-hooks.d.mts",
+      "default": "./dist/components/owned-hooks.mjs"
+    },
+    "./components/pager": {
+      "types": "./dist/components/pager.d.mts",
+      "default": "./dist/components/pager.mjs"
+    },
+    "./components/paginator": {
+      "types": "./dist/components/paginator.d.mts",
+      "default": "./dist/components/paginator.mjs"
+    },
+    "./components/palette": {
+      "types": "./dist/components/palette.d.mts",
+      "default": "./dist/components/palette.mjs"
+    },
+    "./components/pane": {
+      "types": "./dist/components/pane.d.mts",
+      "default": "./dist/components/pane.mjs"
+    },
+    "./components/panel": {
+      "types": "./dist/components/panel.d.mts",
+      "default": "./dist/components/panel.mjs"
+    },
+    "./components/path": {
+      "types": "./dist/components/path.d.mts",
+      "default": "./dist/components/path.mjs"
+    },
+    "./components/progress": {
+      "types": "./dist/components/progress.d.mts",
+      "default": "./dist/components/progress.mjs"
+    },
+    "./components/prompt": {
+      "types": "./dist/components/prompt.d.mts",
+      "default": "./dist/components/prompt.mjs"
+    },
+    "./components/prompt-back": {
+      "types": "./dist/components/prompt-back.d.mts",
+      "default": "./dist/components/prompt-back.mjs"
+    },
+    "./components/prompt-choice": {
+      "types": "./dist/components/prompt-choice.d.mts",
+      "default": "./dist/components/prompt-choice.mjs"
+    },
+    "./components/prompt-error": {
+      "types": "./dist/components/prompt-error.d.mts",
+      "default": "./dist/components/prompt-error.mjs"
+    },
+    "./components/prompt-keys": {
+      "types": "./dist/components/prompt-keys.d.mts",
+      "default": "./dist/components/prompt-keys.mjs"
+    },
+    "./components/qrcode": {
+      "types": "./dist/components/qrcode.d.mts",
+      "default": "./dist/components/qrcode.mjs"
+    },
+    "./components/radio-set": {
+      "types": "./dist/components/radio-set.d.mts",
+      "default": "./dist/components/radio-set.mjs"
+    },
+    "./components/repl": {
+      "types": "./dist/components/repl.d.mts",
+      "default": "./dist/components/repl.mjs"
+    },
+    "./components/repl-history": {
+      "types": "./dist/components/repl-history.d.mts",
+      "default": "./dist/components/repl-history.mjs"
+    },
+    "./components/rule": {
+      "types": "./dist/components/rule.d.mts",
+      "default": "./dist/components/rule.mjs"
+    },
+    "./components/scroll-box": {
+      "types": "./dist/components/scroll-box.d.mts",
+      "default": "./dist/components/scroll-box.mjs"
+    },
+    "./components/select-key": {
+      "types": "./dist/components/select-key.d.mts",
+      "default": "./dist/components/select-key.mjs"
+    },
+    "./components/select-row": {
+      "types": "./dist/components/select-row.d.mts",
+      "default": "./dist/components/select-row.mjs"
+    },
+    "./components/slider": {
+      "types": "./dist/components/slider.d.mts",
+      "default": "./dist/components/slider.mjs"
+    },
+    "./components/sort": {
+      "types": "./dist/components/sort.d.mts",
+      "default": "./dist/components/sort.mjs"
+    },
+    "./components/spinner": {
+      "types": "./dist/components/spinner.d.mts",
+      "default": "./dist/components/spinner.mjs"
+    },
+    "./components/switch": {
+      "types": "./dist/components/switch.d.mts",
+      "default": "./dist/components/switch.mjs"
+    },
+    "./components/table": {
+      "types": "./dist/components/table.d.mts",
+      "default": "./dist/components/table.mjs"
+    },
+    "./components/tabs": {
+      "types": "./dist/components/tabs.d.mts",
+      "default": "./dist/components/tabs.mjs"
+    },
+    "./components/tasks": {
+      "types": "./dist/components/tasks.d.mts",
+      "default": "./dist/components/tasks.mjs"
+    },
+    "./components/terminal-view": {
+      "types": "./dist/components/terminal-view.d.mts",
+      "default": "./dist/components/terminal-view.mjs"
+    },
+    "./components/text-area": {
+      "types": "./dist/components/text-area.d.mts",
+      "default": "./dist/components/text-area.mjs"
+    },
+    "./components/text-field": {
+      "types": "./dist/components/text-field.d.mts",
+      "default": "./dist/components/text-field.mjs"
+    },
+    "./components/toast": {
+      "types": "./dist/components/toast.d.mts",
+      "default": "./dist/components/toast.mjs"
+    },
+    "./components/toggle": {
+      "types": "./dist/components/toggle.d.mts",
+      "default": "./dist/components/toggle.mjs"
+    },
+    "./components/token": {
+      "types": "./dist/components/token.d.mts",
+      "default": "./dist/components/token.mjs"
+    },
+    "./components/tooltip": {
+      "types": "./dist/components/tooltip.d.mts",
+      "default": "./dist/components/tooltip.mjs"
+    },
+    "./components/tree": {
+      "types": "./dist/components/tree.d.mts",
+      "default": "./dist/components/tree.mjs"
+    },
+    "./components/tree-choice": {
+      "types": "./dist/components/tree-choice.d.mts",
+      "default": "./dist/components/tree-choice.mjs"
+    },
+    "./components/tree-list-view": {
+      "types": "./dist/components/tree-list-view.d.mts",
+      "default": "./dist/components/tree-list-view.mjs"
+    },
+    "./components/treemap": {
+      "types": "./dist/components/treemap.d.mts",
+      "default": "./dist/components/treemap.mjs"
+    },
+    "./components/typewriter": {
+      "types": "./dist/components/typewriter.d.mts",
+      "default": "./dist/components/typewriter.mjs"
+    },
+    "./config": {
+      "types": "./dist/config.d.mts",
+      "default": "./dist/config.mjs"
+    },
+    "./element": {
+      "types": "./dist/element.d.mts",
+      "default": "./dist/element.mjs"
+    },
+    "./error-handler": {
+      "types": "./dist/error-handler.d.mts",
+      "default": "./dist/error-handler.mjs"
+    },
+    "./extensions": {
+      "types": "./dist/extensions.d.mts",
+      "default": "./dist/extensions.mjs"
+    },
+    "./extensions/install": {
+      "types": "./dist/extensions/install.d.mts",
+      "default": "./dist/extensions/install.mjs"
+    },
+    "./form": {
+      "types": "./dist/form.d.mts",
+      "default": "./dist/form.mjs"
+    },
+    "./help": {
+      "types": "./dist/help.d.mts",
+      "default": "./dist/help.mjs"
+    },
+    "./i18n": {
+      "types": "./dist/i18n.d.mts",
+      "default": "./dist/i18n.mjs"
+    },
+    "./input": {
+      "types": "./dist/input.d.mts",
+      "default": "./dist/input.mjs"
+    },
+    "./internal/addon": {
+      "types": "./dist/internal/addon.d.mts",
+      "default": "./dist/internal/addon.mjs"
+    },
+    "./internal/i18n-keys": {
+      "types": "./dist/internal/i18n-keys.d.mts",
+      "default": "./dist/internal/i18n-keys.mjs"
+    },
+    "./internal/routes": {
+      "types": "./dist/internal/routes.d.mts",
+      "default": "./dist/internal/routes.mjs"
+    },
+    "./internal/toolchain": {
+      "types": "./dist/internal/toolchain.d.mts",
+      "default": "./dist/internal/toolchain.mjs"
+    },
+    "./jsx-dev-runtime": {
+      "types": "./dist/jsx-dev-runtime.d.mts",
+      "default": "./dist/jsx-dev-runtime.mjs"
+    },
+    "./jsx-runtime": {
+      "types": "./dist/jsx-runtime.d.mts",
+      "default": "./dist/jsx-runtime.mjs"
+    },
+    "./layout": {
+      "types": "./dist/layout.d.mts",
+      "default": "./dist/layout.mjs"
+    },
+    "./output": {
+      "types": "./dist/output.d.mts",
+      "default": "./dist/output.mjs"
+    },
+    "./paths": {
+      "types": "./dist/paths.d.mts",
+      "default": "./dist/paths.mjs"
+    },
+    "./png": {
+      "types": "./dist/png.d.mts",
+      "default": "./dist/png.mjs"
+    },
+    "./reference": {
+      "types": "./dist/reference.d.mts",
+      "default": "./dist/reference.mjs"
+    },
+    "./renderer": {
+      "types": "./dist/renderer.d.mts",
+      "default": "./dist/renderer.mjs"
+    },
+    "./signals": {
+      "types": "./dist/signals.d.mts",
+      "default": "./dist/signals.mjs"
+    },
+    "./style": {
+      "types": "./dist/style.d.mts",
+      "default": "./dist/style.mjs"
+    },
+    "./suggest": {
+      "types": "./dist/suggest.d.mts",
+      "default": "./dist/suggest.mjs"
+    },
+    "./template": {
+      "types": "./dist/template.d.mts",
+      "default": "./dist/template.mjs"
+    },
+    "./terminal": {
+      "types": "./dist/terminal.d.mts",
+      "default": "./dist/terminal.mjs"
+    },
+    "./testing": {
+      "types": "./dist/testing.d.mts",
+      "default": "./dist/testing.mjs"
+    },
+    "./theme": {
+      "types": "./dist/theme.d.mts",
+      "default": "./dist/theme.mjs"
+    },
+    "./theme/presets": {
+      "types": "./dist/theme/presets.d.mts",
+      "default": "./dist/theme/presets.mjs"
+    },
+    "./trash": {
+      "types": "./dist/trash.d.mts",
+      "default": "./dist/trash.mjs"
+    },
+    "./updates": {
+      "types": "./dist/updates.d.mts",
+      "default": "./dist/updates.mjs"
+    },
+    "./vt": {
+      "types": "./dist/vt.d.mts",
+      "default": "./dist/vt.mjs"
+    },
+    "./width": {
+      "types": "./dist/width.d.mts",
+      "default": "./dist/width.mjs"
+    },
+    "./which": {
+      "types": "./dist/which.d.mts",
+      "default": "./dist/which.mjs"
+    },
+    "./wrap": {
+      "types": "./dist/wrap.d.mts",
+      "default": "./dist/wrap.mjs"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "rimraf dist registry && tsdown -c tsdown.config.ts && node scripts/generate-registry.mjs",
+    "coverage": "vitest --coverage",
+    "ncu": "ncu -c 1d",
+    "prepublishOnly": "pnpm run build",
+    "test": "vitest",
+    "test:bun": "bun --bun test --config=bunfig.toml",
+    "test:deno": "deno run --allow-all --sloppy-imports ../../node_modules/vitest/vitest.mjs",
+    "type-check": "tsc --noEmit && tsc -p tsconfig.jsx.json"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "@vitest/coverage-v8": "5.1.2",
+    "rimraf": "6.1.6",
+    "tsdown": "0.23.13",
+    "typescript": "7.1.2",
+    "vitest": "5.1.2"
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  }
+}

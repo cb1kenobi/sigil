@@ -1,0 +1,98 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/dropdown -->
+
+# Dropdown
+
+A dropdown select: a field showing one choice that opens a list of the others.
+
+- Family: Full-screen
+- Exports: `Dropdown`, from `@ttylabs/sigil/components/dropdown`
+- Copy it into your app with `sigil add dropdown`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/dropdown.ts
+
+## Example
+
+```js title="dropdown.mjs"
+import { runApp, useApp } from '@ttylabs/sigil/app';
+import { Dropdown } from '@ttylabs/sigil/components/dropdown';
+import { box, text } from '@ttylabs/sigil/element';
+
+const app = runApp(() => {
+  const { input } = useApp();
+  return box(
+    { 'column-gap': 1, 'flex-direction': 'row', height: 8 },
+    text('Log level'),
+    Dropdown({
+      input,
+      options: [
+        'debug',
+        'info',
+        'warn',
+        'error',
+        { label: 'trace', value: 'trace', disabled: 'Not in this build' },
+      ],
+      value: 'info',
+      onChange: (level) => app.exit(level === 'warn' ? 0 : 1),
+    })
+  );
+});
+
+process.exitCode = await app.exited;
+```
+
+### Rendered
+
+The example as it draws in a terminal 80 columns wide.
+
+```console
+Log level [info  ▾]
+          ╭───────────────────────────╮
+          │  debug                    │
+          │  info                     │
+          │❯ warn                     │
+          │  error                    │
+          │  trace  Not in this build │
+          ╰───────────────────────────╯
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+Log level [info  ▾]
+          ╭───────────────────────────╮
+          │  debug                    │
+          │  info                     │
+          │❯ warn                     │
+          │  error                    │
+          │  trace  Not in this build │
+          ╰───────────────────────────╯
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function Dropdown<T = unknown>(props: DropdownProps<T>): Element
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `input` | `InputRouter` | required | The router the keys come from, which the list needs to hold them while it is open. |
+| `options` | `readonly ChoiceEntry<T>[]` | required | The choices: strings, `Choice`s, and separators, as `select()` takes them. |
+| `ascii` | `boolean` | what `unicodeSupported()` says | Draw the arrow and the list with ASCII only. Defaults to what `unicodeSupported()` says. |
+| `disabled` | `ControlCondition` | `false` | Whether it refuses input. A disabled dropdown is out of the focus ring, opens nothing and is drawn muted. A `State`, a `Computed` or a function is read live, so the app can derive it. Defaults to `false`. |
+| `menuClass` | `string` | none | Classes put on the list it opens, beside `sigil-menu` -- the field's own class is `props.class`. The list is drawn on the root rather than inside the field, so a rule under the field cannot reach it. Space-separated for several. |
+| `onChange` | `(value: T) => void` | none | Called with the value after a pick that changed it. Not called for a write the app made. |
+| `placeholder` | `string` | none | Shown, muted, while nothing is chosen. |
+| `props` | `ElementPropsWithout<"onFocusChange" \| "onKey" \| "onMouse">` | none | The field's own props: a class, a margin. Geometry only, never a colour. |
+| `value` | `State<T \| undefined> \| Written<T>` | nothing chosen | The value. |
+| `width` | `number` | what the widest choice needs | How many columns the field takes, brackets and arrow included. Defaults to what the widest choice needs, so the field does not change width as the value does. |
+
+## Related
+
+- [openMenu()](https://sigil.ttylabs.dev/docs/components/menu.md): A menu anchored to an element or to the pointer, with submenus, disabled items and separators, and a context menu on right click or Shift-F10.
+- [Menubar](https://sigil.ttylabs.dev/docs/components/menubar.md): A menubar: titles across the top that open menus, from F10, an Alt-letter or the pointer.
+- [TextField](https://sigil.ttylabs.dev/docs/components/text-field.md): A text field: one editable line as an element, for a form or a dialog.
+- [select()](https://sigil.ttylabs.dev/docs/components/select.md): One choice from a list, answered with the arrow keys and Enter.

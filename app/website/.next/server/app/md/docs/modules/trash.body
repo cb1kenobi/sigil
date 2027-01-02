@@ -1,0 +1,80 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/modules/trash -->
+
+# @ttylabs/sigil/trash
+
+Move a file or directory to the trash on any platform, where the user can take it back, and list or restore what is there.
+
+Moves a file or a directory to the trash, where the user can take it back.
+
+```js
+import { trash } from '@ttylabs/sigil/trash';
+
+await trash('build/old.log'); // '/Users/me/.Trash/old.log': where it is now
+await trash('notes'); // a directory goes whole; a link goes as a link
+await trash('nope'); // throws: Could not move /…/nope to the trash: ENOENT: …
+```
+
+It never deletes. The item goes to the trash or stays where it was and the
+promise rejects with a message that says why, which is the point of it: a delete
+the user can undo is no use if it sometimes is not one. The message names the
+whole path; its `cause` is the reason alone, for a screen that already shows the
+name.
+
+Each platform is reached with what it already has, so this adds no dependency.
+On macOS it is `NSFileManager`, through `osascript`, so the item goes to the
+trash of the volume it is on and a second `a.txt` is named the way Finder names
+it. On Windows it is the Recycle Bin, through the shell's `IFileOperation` from
+PowerShell, and an item the bin would not keep -- too large for it, or on a
+network drive -- is refused, where Windows itself would delete it without
+asking. The few lines of C# that reach the shell are compiled on the first call
+and kept in the cache directory, sealed for the current user, so that a file another
+user puts there is rebuilt rather than run. (A process running as you can still
+seal one; that is not something a cache file can guard against.) Where security software refuses to load that compiled helper, it is compiled into a file and loaded from there on every call instead, which costs a second PowerShell start but still moves the item. Everywhere else it is the freedesktop.org trash, which
+file managers on Linux read: `$XDG_DATA_HOME/Trash` for anything on the same
+device as your home, and the trash at the top of the item's own mount for
+anything on another, since a trash on another device would mean a copy. Where
+that mount has no trash you may use, it throws.
+
+The promise settles with the path the item has in the trash -- or with `''` on
+Windows, in the rare case the shell recycles an item without handing back where
+it went, so check before using it as a path.
+
+That path and the one you handed over are what it takes to put the item back,
+which is how an app offers an undo:
+
+```js
+import { listTrash, restoreFromTrash, trash } from '@ttylabs/sigil/trash';
+
+const path = await trash('notes.txt');
+await restoreFromTrash({ original: 'notes.txt', path }); // '/…/notes.txt': back where it was
+
+await listTrash();
+// [{ deleted: Date, original: '/home/me/old.log', path: '/home/me/.local/share/Trash/files/old.log' }, …]
+```
+
+`restoreFromTrash()` refuses while anything has the original path -- it never
+writes over what is there now -- and the item stays in the trash; the error's
+`cause` has the `code` `EEXIST`. The directory it goes back into is made if it
+has gone. It takes the trash's own record of the item with it, and a path that
+is not in a trash, beside such a record where the platform keeps one, is refused.
+
+`listTrash()` is everything in the trash, newest first, as `TrashItem`s -- `{ original, path,
+deleted? }`, where each item came from, where it is now and when, if the record says -- whichever
+program put it there. `restoreFromTrash()` takes the `original` and `path` of one. On Linux it reads the
+`.trashinfo` files of the home trash and of the trash at the top of each mount;
+on Windows the `$I` records of each drive's Recycle Bin. On macOS it throws, and
+says why: a program can read the Trash only with Full Disk Access, and even then
+Finder keeps where each item came from in records of its own that are not read
+here -- so restoring on macOS is an undo of what `trash()` just moved, which
+needs neither.
+
+## Exports
+
+4 exports from `@ttylabs/sigil/trash`, types included.
+
+| Export | What it is |
+| --- | --- |
+| `TrashItem` | One item in the trash, as the trash's own record describes it. |
+| `trash` | Moves a file or a directory to the trash. |
+| `listTrash` | What is in the user's trash, with where each item came from and when it went. |
+| `restoreFromTrash` | Moves an item out of the trash, back to where it came from. |

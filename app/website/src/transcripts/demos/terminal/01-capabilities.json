@@ -1,0 +1,4 @@
+{
+  "code": 0,
+  "screen": "\nWhat the environment says\n\u001b[1mRead          Value\u001b[0m\nTERM          xterm-256color\nCOLORTERM     <unset>\nNO_COLOR      <unset>\nFORCE_COLOR   1\nTERM_PROGRAM  <unset>\nCOLORFGBG     <unset>\nColorLevel    1 (16 colours)\nNothing was probed: stdin is not a terminal, so nobody would answer, and stdout\nis not a terminal, so there is nowhere to ask.\nEverything above is inference, which is what a CLI runs on -- a round trip is\nnot paid to print one line. Both streams have to be a terminal for the other\ncolumn, since the query goes out on one and the reply comes back on the other."
+}

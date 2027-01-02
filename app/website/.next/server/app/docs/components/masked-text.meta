@@ -1,0 +1,50 @@
+{
+  "headers": {
+    "x-nextjs-stale-time": "300",
+    "x-nextjs-prerender": "1",
+    "x-next-cache-tags": "_N_T_/layout,_N_T_/(sidebar)/layout,_N_T_/(sidebar)/docs/layout,_N_T_/(sidebar)/docs/components/layout,_N_T_/(sidebar)/docs/components/[name]/layout,_N_T_/(sidebar)/docs/components/[name]/page,_N_T_/docs/components/masked-text"
+  },
+  "segmentPaths": [
+    "/_tree",
+    "/_index",
+    "/!KHNpZGViYXIp",
+    "/!KHNpZGViYXIp/docs/components/$d$name/__PAGE__"
+  ],
+  "prefetchHints": {
+    "hints": 0,
+    "slots": {
+      "children": {
+        "hints": 0,
+        "slots": {
+          "children": {
+            "hints": 64,
+            "slots": {
+              "children": {
+                "hints": 96,
+                "slots": {
+                  "children": {
+                    "hints": 96,
+                    "slots": {
+                      "children": {
+                        "hints": 160,
+                        "slots": null
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "routeCache": {
+    "key": "/route-cache/APP_PAGE/b01e8d35a0d6ff67fbb3dca8914a4c506c6a1d56b97bf9b25afee6cce1821fda/$/docs/components/masked-text",
+    "owner": {
+      "kind": "APP_PAGE",
+      "sourceRoute": "/(sidebar)/docs/components/[name]/page"
+    },
+    "isFallback": false
+  }
+}

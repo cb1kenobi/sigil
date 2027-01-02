@@ -1,0 +1,126 @@
+{
+  "api": {
+    "interface": "ModalOptions",
+    "options": [
+      {
+        "description": "The router the keys come from, which is also where the focus lives.",
+        "name": "input",
+        "optional": false,
+        "type": "InputRouter"
+      },
+      {
+        "description": "The buttons. Defaults to one that says OK.",
+        "default": "one that says OK",
+        "name": "actions",
+        "optional": true,
+        "type": "readonly ModalAction<T>[]"
+      },
+      {
+        "description": "Draw the border with ASCII only. Defaults to what `unicodeSupported()` says, which is the rule `note()` and the collapsible keep.",
+        "default": "what `unicodeSupported()` says",
+        "name": "ascii",
+        "optional": true,
+        "type": "boolean"
+      },
+      {
+        "description": "What is said: a string, which wraps, an element for anything else, or a function that builds one.",
+        "name": "body",
+        "optional": true,
+        "type": "Element | string | (() => Element)"
+      },
+      {
+        "description": "Whether a click on the screen outside the panel dismisses it. Defaults to `false`: a click that lands on nothing is more often a slip than a request.",
+        "default": "`false`: a click that lands on nothing is more often a slip than a request",
+        "name": "closeOnClickOutside",
+        "optional": true,
+        "type": "boolean"
+      },
+      {
+        "description": "Whether Escape dismisses it. Defaults to `true`.",
+        "default": "`true`",
+        "name": "dismissible",
+        "optional": true,
+        "type": "boolean"
+      },
+      {
+        "description": "What holds the focus when it opens. Defaults to the first button.",
+        "default": "the first button",
+        "name": "initial",
+        "optional": true,
+        "type": "number | \"body\" | Element"
+      },
+      {
+        "description": "A cap on the panel's height, in rows, for a body that can shrink to it. Nothing by default: the panel is as tall as what is in it, which the screen then holds.",
+        "name": "maxHeight",
+        "optional": true,
+        "type": "ModalSize"
+      },
+      {
+        "description": "The panel's own props: a margin, a class. Geometry only, never a colour.",
+        "name": "props",
+        "optional": true,
+        "type": "ElementPropsWithout<\"onPaste\">"
+      },
+      {
+        "description": "The heading.",
+        "name": "title",
+        "optional": true,
+        "type": "string"
+      },
+      {
+        "description": "How wide the panel is, in cells. It never exceeds the screen. Defaults to 50.",
+        "default": "50",
+        "name": "width",
+        "optional": true,
+        "type": "ModalSize"
+      }
+    ],
+    "shared": [],
+    "signature": "function openModal<T = undefined>(host: ModalHost, opts: ModalOptions<T>): ModalHandle<T>"
+  },
+  "keys": [
+    {
+      "effect": "change",
+      "keys": [
+        "tab",
+        "shiftTab"
+      ]
+    },
+    {
+      "effect": "answer",
+      "keys": [
+        "space",
+        "enter",
+        "escape"
+      ]
+    }
+  ],
+  "leftUp": [
+    "up",
+    "down",
+    "left",
+    "right",
+    "home",
+    "end",
+    "pageUp",
+    "pageDown",
+    "tab",
+    "shiftTab",
+    "backspace",
+    "delete",
+    "ctrlC",
+    "ctrlD"
+  ],
+  "registryDescription": "A modal: a dialog over the screen with a focus trap, Escape to dismiss, and a yes-or-no helper",
+  "source": "packages/sigil/src/components/modal.ts",
+  "views": {
+    "narrow": {
+      "columns": 40,
+      "output": "parser.ts\nca╭──────────────────────────────────╮\nla│ \u001b[1mDelete it?\u001b[0m                       │\n  │ parser.ts will be gone for good. │\n  │                                  │\n  │                     Yes   [ \u001b[7mNo\u001b[0m ] │\n  ╰──────────────────────────────────╯"
+    },
+    "rendered": {
+      "columns": 80,
+      "output": "parser.ts\ncanvas.ts             ╭──────────────────────────────────╮\nlayout.ts             │ \u001b[1mDelete it?\u001b[0m                       │\n                      │ parser.ts will be gone for good. │\n                      │                                  │\n                      │                     Yes   [ \u001b[7mNo\u001b[0m ] │\n                      ╰──────────────────────────────────╯"
+    }
+  }
+}

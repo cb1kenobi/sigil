@@ -1,0 +1,1 @@
+import{t}from"./diagnostic-80f6590e.mjs";function e(t,e){if(t.length===1)throw t[0];if(t.length>1)throw AggregateError(t,e)}function n(e){if(typeof e==`object`&&e&&typeof e.then==`function`)throw t(TypeError,`SIGIL_ASYNC_EFFECT`,`An effect may not be async: tracking stops at the first await, so nothing read after it is a dependency`)}export{n,e as t};

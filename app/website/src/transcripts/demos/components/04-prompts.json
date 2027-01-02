@@ -1,0 +1,6 @@
+{
+  "code": 1,
+  "screen": "",
+  "stderr": "\nCannot prompt for \"Project name\" because the input is not a terminal",
+  "poster": "\u001b[32m?\u001b[0m \u001b[1mProject name\u001b[0m \u001b[2mdemo\u001b[0m\n\u001b[32m?\u001b[0m \u001b[1mAccess token\u001b[0m \u001b[2m••••••\u001b[0m\n\u001b[32m?\u001b[0m \u001b[1mBuild target\u001b[0m \u001b[2mcjs\u001b[0m\n\u001b[36m?\u001b[0m \u001b[1mFeatures\u001b[0m\n  \u001b[32m◉\u001b[0m TypeScript\n  ◯ Tests\n\u001b[36m❯\u001b[0m \u001b[32m◉\u001b[0m \u001b[36mLinting\u001b[0m \u001b[2;36moxlint\u001b[0m\n  \u001b[36mspace\u001b[0m \u001b[2mselect\u001b[0m \u001b[2m·\u001b[0m \u001b[36ma\u001b[0m \u001b[2mall\u001b[0m \u001b[2m·\u001b[0m \u001b[36mi\u001b[0m \u001b[2minvert\u001b[0m \u001b[2m·\u001b[0m \u001b[36menter\u001b[0m \u001b[2mconfirm\u001b[0m"
+}

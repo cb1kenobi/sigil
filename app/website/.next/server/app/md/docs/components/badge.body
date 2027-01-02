@@ -1,0 +1,61 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/badge -->
+
+# badge()
+
+A short status label: PASS, FAIL or beta, in a state role colour, usable as a table cell.
+
+- Family: Output
+- Exports: `badge`, `badgeView`, `Badge`, from `@ttylabs/sigil/components/badge`
+- Copy it into your app with `sigil add badge`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/badge.ts
+
+## Example
+
+```js title="badge.mjs"
+import { badge } from '@ttylabs/sigil/components/badge';
+
+console.log(
+  [
+    badge('PASS', { variant: 'success' }),
+    badge('FAIL', { variant: 'error' }),
+    badge('beta', { variant: 'warning' }),
+    badge('v2.0.0'),
+  ].join(' ')
+);
+```
+
+### Rendered
+
+The example as it draws in a terminal 80 columns wide.
+
+```console
+ PASS   FAIL   beta   v2.0.0
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+ PASS   FAIL   beta   v2.0.0
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function badge(label: string, opts?: BadgeOptions): string
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `variant` | `BadgeVariant` | `neutral` | Which role colours the badge. Defaults to `neutral`, which is no role at all -- the terminal's own foreground, inverted. |
+
+It also takes the options every mounted component does: `ansi`, `colorLevel`, `colorScheme`, `reducedMotion`, `sheets`, `theme`.
+
+## Related
+
+- [note()](https://sigil.ttylabs.dev/docs/components/note.md): A titled, bordered block that shrinks to its message, in a state role colour.
+- [rule()](https://sigil.ttylabs.dev/docs/components/rule.md): A horizontal divider across the terminal, with an optional label set into it.
+- [markdown()](https://sigil.ttylabs.dev/docs/components/markdown.md): Markdown drawn as styled text: headings, emphasis, code, lists, quotes, tables and OSC 8 links, wrapped to the terminal.

@@ -1,0 +1,1 @@
+function e(e){try{if(!(e instanceof Error))return!1;let{code:t,syscall:n}=e;return typeof t==`string`&&typeof n==`string`}catch{return!1}}export{e as t};

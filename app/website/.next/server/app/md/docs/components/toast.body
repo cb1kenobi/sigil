@@ -1,0 +1,81 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/toast -->
+
+# showToast()
+
+A toast: a timed message in a corner of the screen that stacks, never takes the focus, and stays out of --quiet.
+
+- Family: Full-screen
+- Exports: `showToast`, from `@ttylabs/sigil/components/toast`
+- Copy it into your app with `sigil add toast`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/toast.ts
+
+## Example
+
+```js title="toast.mjs"
+import { runApp } from '@ttylabs/sigil/app';
+import { showToast } from '@ttylabs/sigil/components/toast';
+import { box, text } from '@ttylabs/sigil/element';
+
+const root = box({ 'flex-direction': 'column', height: 8 }, text('Editing config.json'));
+const app = runApp(() => root);
+
+showToast(root, {
+  title: 'Saved',
+  message: 'config.json is written',
+  variant: 'success',
+  position: 'top-right',
+});
+
+process.exitCode = await app.exited;
+```
+
+### Rendered
+
+The example as it draws in a terminal 80 columns wide.
+
+```console
+Editing config.json                             ╭──────────────────────────────╮
+                                                │ Saved                        │
+                                                │ config.json is written       │
+                                                ╰──────────────────────────────╯
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+Editing ╭──────────────────────────────╮
+        │ Saved                        │
+        │ config.json is written       │
+        ╰──────────────────────────────╯
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function showToast(host: ToastHost, opts: ToastOptions): ToastHandle
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `message` | `string` | required | What is said. Wraps to the toast's width; escape sequences are dropped. |
+| `ascii` | `boolean` | what `unicodeSupported()` says | Draw the border with ASCII only. Defaults to what `unicodeSupported()` says, which is the rule `note()` and the modal keep. |
+| `max` | `number` | 3 | How many toasts the corner holds at once, counting this one. Defaults to 3. |
+| `onClose` | `(reason: ToastCloseReason) => void` | none | Called once, when it goes, with why. |
+| `position` | `ToastPosition` | `bottom-right` | Which corner. Defaults to `bottom-right`. |
+| `props` | `ElementPropsWithout<"onMouse">` | none | The toast's own props: a margin, a class. Geometry only, never a colour. |
+| `quiet` | `boolean` | none | Whether this toast is progress rather than the answer -- `MountOptions.quiet`. |
+| `terminal` | `Terminal` | the process's | The terminal `--quiet` and the screen are read against. Defaults to the process's. |
+| `timeout` | `number` | 4000 | How long it stays, in milliseconds. Defaults to 4000. |
+| `title` | `string` | none | A heading above the message. |
+| `variant` | `NoteVariant` | `note` | Which role colours it -- the border, the title and the message. Defaults to `note`, which is no role at all: the terminal's own foreground. |
+| `width` | `number` | 32 | How wide it is, in cells. It never exceeds the screen. Defaults to 32. |
+
+## Related
+
+- [attachTooltip()](https://sigil.ttylabs.dev/docs/components/tooltip.md): A tooltip: text anchored to an element, shown on hover or focus, flipped to stay on screen.
+- [openMenu()](https://sigil.ttylabs.dev/docs/components/menu.md): A menu anchored to an element or to the pointer, with submenus, disabled items and separators, and a context menu on right click or Shift-F10.
+- [Menubar](https://sigil.ttylabs.dev/docs/components/menubar.md): A menubar: titles across the top that open menus, from F10, an Alt-letter or the pointer.

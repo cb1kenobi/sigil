@@ -1,0 +1,66 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/large-text -->
+
+# largeText()
+
+Banner text: a FIGlet renderer and the .flf format.
+
+- Family: Output
+- Exports: `largeText`, `largeTextView`, from `@ttylabs/sigil/components/large-text`
+- Copy it into your app with `sigil add large-text`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/large-text.ts
+
+## Example
+
+```js title="large-text.mjs"
+import { largeText, parseFlf } from '@ttylabs/sigil/components/large-text';
+import { readFileSync } from 'node:fs';
+
+const font = parseFlf(readFileSync('blocks.flf', 'utf8'));
+
+console.log(largeText('sigil', { font }));
+```
+
+### Rendered
+
+The example as it draws in a terminal 80 columns wide.
+
+```console
+ ████ ███  ████ ███ █
+█      █  █      █  █
+ ███   █  █  ██  █  █
+    █  █  █   █  █  █
+████  ███  ███  ███ █████
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+ ████ ███  ████ ███ █
+█      █  █      █  █
+ ███   █  █  ██  █  █
+    █  █  █   █  █  █
+████  ███  ███  ███ █████
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function largeText(value: string, opts: LargeTextOptions): string
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `font` | `FigFont` | required | The font. |
+| `layout` | `FigLayoutMode` | what the font says | How close adjacent characters sit. Defaults to what the font says. |
+
+It also takes the options every mounted component does: `ansi`, `colorLevel`, `colorScheme`, `reducedMotion`, `sheets`, `theme`.
+
+## Related
+
+- [qrcode()](https://sigil.ttylabs.dev/docs/components/qrcode.md): A QR code, encoded here and drawn in half blocks or in full cells.
+- [image()](https://sigil.ttylabs.dev/docs/components/image.md): An image: a picture resampled to the box layout gave it and drawn in half blocks, alpha mixed over what is under it.
+- [log](https://sigil.ttylabs.dev/docs/components/log.md): Leveled status lines: info, success, warn, error and step, above any live region.

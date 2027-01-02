@@ -1,0 +1,4 @@
+{
+  "code": 0,
+  "screen": "\nOne key answers, and a capital is the same key\n  (start)  ? File exists |   o) Overwrite |   s) Skip |   d) Show the diff\n  x        ? File exists |   o) Overwrite |   s) Skip |   d) Show the diff\n  S        ? File exists Skip\n\nNumbered, with a key of its own beside the numbers\n  (start)  ? Colour |   1) Red |   2) Green |   q) None of these |   4) Blue\n  4        ? Colour Blue\n\nExpanded: a line of keys, and the list on h\n  (start)  ? Overwrite (y/N/a/d/h)\n  h        ? Overwrite |   y) Overwrite this file | ❯ n) Keep this file |   a) O\nverwrite this and every other |   d) Show the diff\n  enter    ? Overwrite Keep this file\n\nTwo choices that share a key:\n  refused: \"File exists\" cannot be asked: \"Skip\" and \"Stop\" both use the key \"S\"\n (case does not tell keys apart)\n\n---\n{ action: \u001b[32m'skip'\u001b[0m, colour: \u001b[32m'Blue'\u001b[0m, overwrite: \u001b[32m'no'\u001b[0m }"
+}

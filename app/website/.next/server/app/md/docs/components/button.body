@@ -1,0 +1,74 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/button -->
+
+# Button
+
+A button: a label that Enter, Space or a click presses, bracketed while it has the focus.
+
+- Family: Full-screen
+- Exports: `Button`, `describeButton`, from `@ttylabs/sigil/components/button`
+- Copy it into your app with `sigil add button`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/button.ts
+
+## Example
+
+```js title="button.mjs"
+import { runApp } from '@ttylabs/sigil/app';
+import { Button } from '@ttylabs/sigil/components/button';
+import { box } from '@ttylabs/sigil/element';
+
+const app = runApp(() =>
+  box(
+    { 'flex-direction': 'row', 'column-gap': 1 },
+    Button({ label: 'Deploy', onPress: () => app.exit(0) }),
+    Button({ label: 'Cancel', onPress: () => app.exit(1) })
+  )
+);
+
+process.exitCode = await app.exited;
+```
+
+### Rendered
+
+The example as it draws in a terminal 80 columns wide.
+
+```console
+[ Deploy ]   Cancel
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+[ Deploy ]   Cancel
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function Button(props: ButtonProps): Element
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `label` | `string` | required | What the button says. One line: escape sequences and line breaks are taken out. |
+| `disabled` | `ControlCondition` | `false` | Whether the button refuses to be pressed. |
+| `onPress` | `() => void` | none | Called when it is pressed: Enter or Space while it has the focus, or a left click. |
+| `props` | `ElementPropsWithout<"onFocusChange" \| "onKey" \| "onMouse">` | none | The host box's own props: a class, a margin. Geometry only, never a colour. |
+
+## Keys
+
+| Keys | What they do |
+| --- | --- |
+| Tab, Shift Tab | Move the focus, or act on what has it |
+| Space, Enter, Ctrl C | Quit the app |
+
+Button draws no hint line, so these were found by pressing each key on the running example and seeing what it did.
+
+## Related
+
+- [Checkbox](https://sigil.ttylabs.dev/docs/components/checkbox.md): A checkbox: [x] or [ ] beside a label, ticked with Space or a click, for a form.
+- [RadioSet](https://sigil.ttylabs.dev/docs/components/radio-set.md): A radio set: one of several options as one focus stop, the arrows selecting inside it.
+- [Slider](https://sigil.ttylabs.dev/docs/components/slider.md): A slider: a value on a track, moved a step or a page by the keys and dragged by the pointer, with an optional readout.

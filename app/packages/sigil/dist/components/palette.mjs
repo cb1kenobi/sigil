@@ -1,0 +1,1 @@
+export{t as commandPalette}from"../palette-29da486a.mjs";

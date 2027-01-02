@@ -1,0 +1,75 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/table -->
+
+# table()
+
+A table with measured column widths, alignment and truncation.
+
+- Family: Output
+- Exports: `table`, `tableView`, `tableRowView`, from `@ttylabs/sigil/components/table`
+- Copy it into your app with `sigil add table`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/table.ts
+
+## Example
+
+```js title="table.mjs"
+import { badgeView } from '@ttylabs/sigil/components/badge';
+import { table } from '@ttylabs/sigil/components/table';
+
+console.log(
+  table(
+    [
+      ['parser', badgeView('PASS', { variant: 'success' }), '412ms'],
+      ['prompts', badgeView('PASS', { variant: 'success' }), '388ms'],
+      ['renderer', badgeView('FAIL', { variant: 'error' }), '1.20s'],
+    ],
+    {
+      columns: [{ header: 'suite' }, { header: 'status' }, { header: 'time', align: 'right' }],
+    }
+  )
+);
+```
+
+### Rendered
+
+The example as it draws in a terminal 80 columns wide.
+
+```console
+suite     status   time
+parser     PASS   412ms
+prompts    PASS   388ms
+renderer   FAIL   1.20s
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+suite     status   time
+parser     PASS   412ms
+prompts    PASS   388ms
+renderer   FAIL   1.20s
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function table(rows: readonly TableRow[], opts?: TableOptions): string
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `columns` | `(Column \| string)[]` | none | The columns. Inferred from the first row's keys when not given. |
+| `gap` | `number` | 2 | The columns between one column and the next. Defaults to 2. |
+| `head` | `boolean` | true when any column has one | Whether to print the header row. Defaults to true when any column has one. |
+| `indent` | `number` | 0 | How far the whole table is indented. Defaults to 0. |
+
+It also takes the options every mounted component does: `ansi`, `colorLevel`, `colorScheme`, `reducedMotion`, `sheets`, `theme`.
+
+## Related
+
+- [badge()](https://sigil.ttylabs.dev/docs/components/badge.md): A short status label: PASS, FAIL or beta, in a state role colour, usable as a table cell.
+- [note()](https://sigil.ttylabs.dev/docs/components/note.md): A titled, bordered block that shrinks to its message, in a state role colour.
+- [rule()](https://sigil.ttylabs.dev/docs/components/rule.md): A horizontal divider across the terminal, with an optional label set into it.

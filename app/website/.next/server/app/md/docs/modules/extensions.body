@@ -1,0 +1,198 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/modules/extensions -->
+
+# @ttylabs/sigil/extensions
+
+Mount another program as a command: a sigil app in process, a script or a binary as a child that owns the terminal.
+
+Mounts another program as a command: a sigil app in this process, a Node script
+or an executable as a child that owns the terminal. [Mounting another program as
+a command](#mounting-another-program-as-a-command) has the rules; this is the
+API an app or a tool reaches for.
+
+```js
+import {
+  extensionPackageName,
+  inspectExtension,
+  installedExtensions,
+  programKind,
+  skippedExtensions,
+} from '@ttylabs/sigil/extensions';
+
+installedExtensions('/path/to/installed'); // { greeter: { path, desc? }, ... }, for `extensions`
+skippedExtensions(state); // what a command left out, and why
+inspectExtension('./tools/greeter'); // { kind: 'sigil', module, shared?, peer?, name, desc, path }
+extensionPackageName('@acme/cli-auth'); // '@acme/cli-auth'; undefined for a path, a URL, `name@1.2.3`...
+programKind('./scripts/lint.mjs'); // 'node'; 'executable', or undefined for a .cmd or .bat
+```
+
+`inspectExtension()` and `programKind()` are the rule that decides a kind, for an
+installer that records one; the `ExtensionRecord` type is the record it writes.
+`extensionPackageName()` says whether a declared value is a package name by the rule a mount
+reads it with, which is how `sigil build` knows to look one up.
+`inspectExtension()` throws an `ExtensionError`, a `CLIError` with the `code`
+`extension-unusable`, when nothing at the path can be mounted; it is the error a
+run fails with when argv names a broken extension.
+
+**The types.** A value of `Schema.extensions` is an `ExtensionDeclaration`: a string -- a path
+or a package name -- or `{ path, alias?, desc?, hidden? }`, and the key it is declared under
+is what names the mount. `ExtensionKind` is `'sigil' | 'node' | 'executable'`, the `kind` of an
+`ExtensionProgram` and of an `ExtensionRecord`; `programKind()` answers the two a file alone can be. `inspectExtension()` answers with
+an `ExtensionProgram`, `{ kind, name, path, desc?, module?, program?, shared?, peer? }`: what a path is,
+read off disk and never imported. `skippedExtensions()` lists `SkippedExtension`, `{ name,
+path, alias?, reason }`, one for each extension a command declared and the tree did not get.
+`ExtensionSource` is where an installed extension came from, as its record keeps it -- a
+`type` of `'link'`, `'file'`, `'npm'`, `'url'` or `'git'` and what that type needs to fetch
+it again.
+
+```ts
+import type { ExtensionDeclaration } from '@ttylabs/sigil/extensions';
+
+const extensions: Record<string, ExtensionDeclaration> = {
+  deploy: '@acme/deploy',
+  lint: { path: './tools/lint.mjs', desc: 'Lint the project', alias: ['check'] },
+};
+```
+
+## Mounting another program as a command
+
+`extensions` is an object of programs to mount, each one a subcommand under its
+key. It is the one way to give an app a command that is somebody else's program
+-- another sigil app, a script, a binary -- without writing a wrapper:
+
+```js
+import { main } from '@ttylabs/sigil';
+
+await main({
+  name: 'mycli',
+  // where a relative path, and the search for a package name, start from
+  baseDir: import.meta.dirname,
+  extensions: {
+    auth: '@acme/cli-auth', // a dependency, by name
+    greeter: './tools/greeter', // a directory with a package.json
+    lint: { path: './scripts/lint.mjs', desc: 'Lint everything' },
+    search: '/usr/local/bin/ripgrep',
+  },
+});
+```
+
+What each one is, is read from disk and never imported to find out, so an app
+run from source does not run its own entry while mounting:
+
+| Kind         | Found as                                                           | Run as                                      |
+| ------------ | ------------------------------------------------------------------ | ------------------------------------------- |
+| `sigil`      | a package whose `package.json` has `"sigil": { "extension": "x" }` | in this process, as a lazily loaded command |
+| `node`       | a `bin`, or a bare `.js`, `.mjs`, `.cjs`, `.ts`, `.mts` or `.cts`  | `node <file> ...args`, with no shell        |
+| `executable` | anything else                                                      | the file itself, with no shell              |
+
+A `.cmd` or `.bat` is refused: Windows cannot start one without a shell, and a
+shell reads the arguments again. A bare word is a **package name**, looked for in
+`node_modules` (or `NODE_PATH`, or Yarn Plug'n'Play) and never on `PATH`: `extensions: { auth: '@acme/cli-auth' }` mounts an
+installed dependency, and a program is given as a path, as `process.execPath` is.
+
+**Set `baseDir: import.meta.dirname` when you name a package.** Without a `baseDir` the name is
+looked for from the directory the app is **run** in, so an app run inside a cloned repository
+runs whatever package of that name the repository holds. `sigil check`, `sigil build` and
+`sigil package` warn about it. With a `baseDir` the package is the app's own dependency, and
+`sigil build` bundles a sigil extension named this way.
+
+A value is a path when it starts with `.`, `/`, `\` or `~`, is a drive letter, a UNC
+path, a `file:` URL or a name ending in `.tgz` (but not a scoped package name, `@acme/x.tgz`), which is the rule `extensions install` reads a source by --
+`./tools/greeter` is a path and `tools/greeter` is refused.
+
+A `sigil` extension's module default-exports a schema (or a function or promise
+of one), and what it declares -- `run`, `args`, `options`, `commands`, `desc`,
+`hooks` -- becomes the mounted command. What belongs to a whole app does not
+travel: `version`, `settings`, `completion`, `schema`, `quiet`, `locales` and the
+`beforeParse` and `afterParse` hooks are dropped, as are the schema's `alias`,
+`hidden` and `default`, which would let it rename itself or take over the host.
+Its `formats` apply to it and its subcommands only.
+
+Its strings are translated by its **own** `locales`, picked by the host's locale. The
+host calls the function a module exports with `{ copy, locale }`; `sigil build` writes the
+call that loads the catalog, and a module you write makes it with
+`loadMountedCatalog(context, locales)` from `@ttylabs/sigil/i18n`. The host's catalog
+never translates the extension, nor the extension's the host, where the extension carries
+its own runtime.
+
+A schema that is a **function** receives that same `{ copy, locale }` as its argument, so
+`export default (context) => ({ ... })` can read the host's locale. It does when the host
+loads the module from source and when the module was built, since the built module passes
+on the context it was called with. The app's own bin has nothing mounting it and calls the
+function with no argument, so write `context?.locale`. A schema that is an object has no
+code to read it. An app that declares `locales` and a `sigil.shared` form is
+warned about by `sigil build` and `sigil check`: a host that shares its runtime never loads
+that catalog, so a sentence the host's own lacks stays in English.
+
+A `node` or `executable` extension is a command that
+[claims the rest of argv](https://github.com/ttylabs/sigil/blob/main/packages/sigil/README.md#a-command-that-claims-the-rest-of-argv): it gets
+every token after its name untouched, owns the terminal (`stdio` is inherited),
+and its exit code is the app's. A signal that ends it ends the app the same way.
+`SIGINT` is left to the child, which is in the same process group and has
+already had it.
+
+The key is the name, always. It is not the package's name and it is not the
+loaded schema's: a package that renames itself does not move a command of your
+app, which is the opposite of `commands`, where a key over a package registers
+the package's own name. A list is refused, and so is a key that is not a plain
+name (`'deploy, d'`, a space, a leading `!` or `@`), the way a route name is. A
+value is a path or `{ path, desc, alias, hidden }`, with no `name`. A name an
+app command already has, or any spelling of one, is **skipped** and the app
+goes on; `help`, `completion` and `schema` are never mounted. A skipped one,
+and one whose manifest cannot be read, is logged under `DEBUG=sigil:extensions`
+and listed by `skippedExtensions(state)`. An extension that is broken **and
+named in argv** fails that run with an `ExtensionError`, a message for the
+person running it, and not before. A skipped one named where an `Unexpected
+argument` would have been says why instead -- `The "deploy" extension cannot be
+used: ...`, exit `1` -- and the [guide](https://sigil.ttylabs.dev/docs/extensions.md#naming-one-that-is-not-there)
+has what that covers and what it does not.
+
+A relative path is resolved **when the app runs**, against `baseDir` when the
+schema sets one and the working directory when it does not; a package name is looked
+for from the same directory, through `node_modules` and every one above it. A build bakes
+`commands` in and copies no extension, and `import.meta.dirname` is `dist/chunks/`
+in a built app, so a path relative to it that works from source does not work
+built: work the path out in the app, or use `installedExtensions()`.
+
+The [Extensions guide](https://sigil.ttylabs.dev/docs/extensions.md) covers all of this, and writing an
+extension of your own.
+
+`installedExtensions(dir)` reads what an installer wrote, one record per
+extension at `<dir>/<mount>/extension.json`, and answers with the same object,
+keyed by mount (`{}` when the directory is missing). So an app spreads it, and
+what is written after the spread wins a name it shares:
+
+```js
+import { installedExtensions } from '@ttylabs/sigil/extensions';
+
+await main({
+  name: 'mycli',
+  baseDir: import.meta.dirname,
+  extensions: { ...installedExtensions(extensionsDir), greeter: './tools/greeter' },
+});
+```
+
+It also holds when the app and the extension each bundle their own copy of
+sigil: an object built by the other copy is refused with
+[`SIGIL_FOREIGN_INTERNAL`](https://sigil.ttylabs.dev/docs/errors.md#sigil_foreign_internal), and `--quiet`
+is shared through the process rather than through either copy.
+
+`demos/extensions/01-host.js` mounts one of each kind.
+
+## Exports
+
+12 exports from `@ttylabs/sigil/extensions`, types included.
+
+| Export | What it is |
+| --- | --- |
+| `ExtensionDeclaration` | One value of `Schema.extensions`: a path to a package directory or to a file, a package name, or an object with either and what to say about the mount. |
+| `ExtensionKind` | What a mounted extension is, decided from what is on disk. |
+| `ExtensionProgram` | What a path is, read off disk: the kind of extension, and what it runs. |
+| `ExtensionRecord` | `<dir>/<mount>/extension.json`: one installed extension, as an installer writes it and installedExtensions reads it back. |
+| `ExtensionSource` | Where an extension came from, which a `list` shows. |
+| `SkippedExtension` | An extension a command declared and the tree did not get. |
+| `extensionPackageName` | Whether a declared value is a package name, and which. |
+| `inspectExtension` | Reads what a path is: a sigil app, a Node program or an executable. |
+| `programKind` | Which kind a file is, from its name. |
+| `installedExtensions` | Reads the records an installer wrote, as declarations to mount. |
+| `ExtensionError` | Why an extension cannot be mounted, as something a person can read. |
+| `skippedExtensions` | The extensions an app declared that are **not** in its tree, and why. |

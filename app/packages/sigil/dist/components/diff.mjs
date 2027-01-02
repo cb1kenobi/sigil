@@ -1,0 +1,1 @@
+export{t as DIFF_SIDE_BY_SIDE_MIN_WIDTH,n as diff,r as diffBlocks,i as diffHunks,a as diffInline,o as diffLines,s as diffSequence,c as diffStops,l as diffView,u as hunkLinesPatch,d as hunkPatch,f as parsePatch}from"../diff-1ffc952d.mjs";

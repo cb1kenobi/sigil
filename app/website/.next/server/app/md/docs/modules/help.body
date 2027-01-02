@@ -1,0 +1,155 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/modules/help -->
+
+# @ttylabs/sigil/help
+
+The generated help screen: render it for a command chain, and hook into it.
+
+```js
+import { renderHelp, resolveHelp } from '@ttylabs/sigil/help';
+
+await resolveHelp(state); // fires the command's help hooks, then renders
+renderHelp(state, { width: 100 }); // renders a context chain directly
+```
+
+`HelpOptions` takes `gap` (2), `indent` (2), `maxLabel` (28, the widest a label
+column gets before descriptions start on their own lines), `name`, `sections` and
+`width` (the terminal's), and the styling options of anything drawn as a string:
+`ansi`, `colorLevel`, `colorScheme`, `reducedMotion`, `theme` and `sheets`.
+`helpView(target, opts)` is the same screen as an element tree, which `renderHelp()`
+renders, for a caller that wants to lay it out itself. `heading(title)` is a
+section heading with its punctuation included, so the colon is part of the one
+string a translation can change.
+
+`renderHelp()` takes a `HelpTarget`, which is no more than `{ contexts, schema? }`: the
+command chain, innermost first, ending at the schema's root, and the schema for the
+program's name. `ParseState` satisfies it, so the state a parse produced, or the one an error
+carries, is handed straight over. `sections` in the options is a list of `BuiltSection`,
+`{ title, args, options }` -- a titled block with its declarations built, the options as a
+registry so that a negated flag is paired with its twin as the command's own are. An app does not
+build one: a command's `help` hook contributes sections with `sections.add()`, shown under
+Hooks above, and `sections` here is for handing back sections a help hook already built.
+
+Three of help's own rules are published for anything else that lists a command:
+`formatValue(value)` is how a default or a choice reads in help -- a string as it
+stands unless that would show nothing or hide where it ends, anything else as
+JSON, and what JSON cannot write as itself -- and `listedSpellings(opt)` is the
+spellings a row shows, short before long, leaving off the positive spelling a
+negated flag also answers to. `defaultPassthroughNote()` is the one sentence a
+`default` command that claims argv owes its reader, that the app's options still apply
+when it runs without being named. The toolchain's markdown reference prints with these, and
+with two more rules of the usage line that are not an app's API, so a page and a help
+screen cannot come to disagree about the words or the line.
+
+## Help
+
+`--help` and a `help` command are added to the root automatically, and only
+where your app left room: declare `-h` as `--host` and you keep it, declare
+`--help` yourself and you own it entirely. `schema.help: false` adds nothing.
+
+A run that names no command gets the same screen, because a CLI that is all
+subcommands has nothing to do without one. An app with a root `run` or a
+`default` command has something to do and never sees it.
+
+`schema.version` does the same for `-v, --version`:
+
+```js
+import { main } from '@ttylabs/sigil';
+
+await main({
+  schema: {
+    name: 'mycli',
+    version: () => JSON.parse(readFileSync(manifest, 'utf-8')).version,
+    commands: './commands',
+  },
+});
+```
+
+A **function** is called only if `--version` is used, which is what an app
+reading its own `package.json` wants — doing it eagerly is a file read on every
+run, and in a bundle it is one that throws, since `../package.json` off
+`import.meta.url` points wherever the bundle was written. `sigil build`
+replaces it with the literal it read at build time. A plain string works too.
+
+Leave `version` out and no flag is added. `--help` outranks it: being asked
+what a program does and answering with a version string is not an answer.
+Like `--help`, it is not held up by a required argument or option that argv did
+not give: `mycli deploy --version` prints the version.
+
+Help is context-sensitive — it describes the command argv actually reached:
+
+```
+$ mycli build --help
+Usage: mycli build [options]
+
+Build the project
+
+Options:
+  --target [name]  Output format (choices: esm, cjs)
+
+Advanced options:
+  --sourcemap        Emit source maps
+  --tsconfig [path]  Config file
+
+iOS options:
+  --sdk [ver]         iOS SDK version
+  --simulator [udid]  Simulator to run on
+
+Global options:
+  -v, --verbose  Print more output
+  -h, --help     Show help for a command
+```
+
+`Advanced options` came from `group: 'Advanced'` on those two options.
+`iOS options` came from a `help` hook, which is for options a command must
+_describe_ without _parsing_:
+
+```js
+hooks: {
+  help: ({ sections }) =>
+    sections.add({
+      title: 'iOS',
+      options: { '--sdk [ver]': 'iOS SDK version', '--simulator [udid]': 'Simulator to run on' },
+    }),
+}
+```
+
+> [!IMPORTANT]
+> Help wins over a **missing** required option or argument — `mycli build --help`
+> answers what `build` needs instead of complaining it was not given. An
+> **invalid** value still throws.
+
+Writing your own screen for one command:
+
+```js
+{
+  // a string replaces the screen outright
+  help: 'Usage: mycli build <entry>\n\nSee https://example.com/docs',
+}
+
+{
+  // a function receives the generated screen and adds to it
+  help: ({ generated }) => `${generated}\n\nDocs: https://example.com/docs`,
+}
+```
+
+The function is a `HelpRenderer`. It is handed a `HelpRenderContext` -- the `cmd`, the `generated`
+screen and the `state` -- and returns a string to replace the screen, or anything else to leave
+it alone. A parse that was asked for help sets `state.help` to a `HelpRequest`, which holds the
+`contexts` it describes and `via`, how help was reached: `'option'`, `'command'` or `'empty'`.
+
+## Exports
+
+10 exports from `@ttylabs/sigil/help`, types included.
+
+| Export | What it is |
+| --- | --- |
+| `BuiltSection` | A section of a help screen, with its declarations built. |
+| `heading` | A heading, which is a paragraph so that a long one wraps like anything else. |
+| `HelpTarget` | What help needs to know, which is what `parse()` already built. |
+| `HelpOptions` | What the help screen takes: the program's name, the width, and the gap, indent and label width of its lists. |
+| `renderHelp` | Renders the help screen for whichever command the parser ended up in. |
+| `helpView` | The help screen as an element tree, for anything that wants to lay it out itself rather than take the string. |
+| `defaultPassthroughNote` | The one sentence a `default` command that claims the rest of argv owes its reader. |
+| `listedSpellings` | The spellings a listing shows for an option, short before long. |
+| `formatValue` | A value as it should read in help. |
+| `resolveHelp` | The help screen for a parse, with a command's own help in place of the generated one if it declares any. |

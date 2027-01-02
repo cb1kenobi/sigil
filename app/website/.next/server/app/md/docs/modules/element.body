@@ -1,0 +1,271 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/modules/element -->
+
+# @ttylabs/sigil/element
+
+The element tree a full-screen app and every component are built from: box, text and raw.
+
+The element tree the components and the help screen are built from -- `box()`,
+`text()`, `raw()` and `renderToString()`. Two of its functions are worth
+reaching for on their own when you lay text out by hand: `toDisplayText(s)` is
+what a `text` element will draw for a string, which is what to measure, since a
+tab measures nothing and draws a space; and `toDisplayLine(s)` is the same on
+one line, each line break a space, which is what a table cell or a prefix
+beside a message wants -- a cell two lines tall pushes every row after it down
+by one.
+
+`renderToString(root, { width })` lays a tree out and reads it back as one string of styled
+lines, joined by newlines with no trailing one; `renderToLines()` takes the same options and
+answers with the array. It needs no terminal, so it is how to draw an element tree into a
+log, a file or a test. `width` is required and `height` defaults to what the tree measures.
+`colorLevel` defaults to truecolor, so pass `0` when writing to something that is not a
+terminal, and `cascade` and `colorScheme` bring stylesheets and a light or dark background
+(with none, only props and inheritance apply).
+
+```js
+import { box, renderToString, text } from '@ttylabs/sigil/element';
+
+renderToString(box({ border: 'round' }, text('hi')), { colorLevel: 0, width: 8 });
+// ╭──────╮
+// │hi    │
+// ╰──────╯
+```
+
+For a clipping box (`overflow: scroll`), `scrollRange(viewport)` is the largest `{ x, y }`
+offset it may take, read off the arranged tree, so it is `{ x: 0, y: 0 }` until something has
+been laid out. `scrollBy(viewport, dx, dy)` scrolls by a relative amount clamped to that range
+and answers whether the offset moved. `scrollIntoView(element, { margin })` scrolls every
+clipping ancestor until the element is on screen, keeping `margin` cells visible past it, and
+answers whether anything scrolled right then; it reads where the element is from the last
+arrange, so it also asks the frame to look again after the next layout.
+`noSize()` is the `measure` of a `raw` element that takes no room of its own.
+`finiteSize(size)` answers the size if it is finite and `undefined` if it is not, so a
+component's default answers for `Infinity` and `NaN`.
+
+`paragraph(runs, props?)` is one block of prose. A `text` wears one style, so
+three of them in a row wrap as three boxes; a paragraph is a wrapping row of
+words, and each word may carry its own class. A string in `runs` is an unstyled
+run. A newline in a run is a break that stays where it was written.
+
+`printable(s, keep?)` draws every control character in a string as `�` (U+FFFD)
+instead. A `text` element drops one before it paints, so none reaches the
+terminal either way -- but dropped, a file named `bad<ESC>[31mname` is drawn as
+`bad[31mname`, which is not the name on disk. Each character is replaced by one,
+so an offset into the result is the same offset into the original, which is what
+a highlighter reads. The set is the one a `text` decides about: C0, `DEL` and
+C1, all of which it drops but the newline and the tab. It also marks a short list
+of invisible format characters, which a `text` draws as nothing, so two names
+that differ only by one would look identical: the bidi controls (U+061C, U+200E,
+U+200F, U+202A to U+202E, U+2066 to U+2069), the zero-width space and the no-break
+marks (U+200B, U+2060, U+FEFF), the invisible operators (U+2061 to U+2064), the deprecated
+format controls (U+206A to U+206F) and the unassigned U+2065, the soft hyphen (U+00AD), the Hangul
+fillers U+3164 and U+FFA0, the interlinear annotation characters (U+FFF9 to U+FFFB) and the unassigned U+FFF0 to U+FFF8,
+the Khmer inherent vowels (U+17B4, U+17B5), the musical beams, ties, slurs and phrases (U+1D173 to U+1D17A),
+and the tag block (U+E0000 to U+E007F) with the unassigned code points around it (U+E0080 to
+U+E00FF, U+E01F0 to U+E0FFF). The tag characters are left where they spell the England,
+Scotland or Wales flag (a black flag, the tag letters `gbeng`, `gbsct` or `gbwls` and the cancel
+tag), so those draw as they always did, and a made-up subdivision is marked. The braille blank
+(U+2800) is left, since a file of braille art holds it for every empty cell. U+034F, U+115F and U+1160 are marked only
+when nothing that draws shares their grapheme cluster, so they stay inside a letter or a Hangul
+syllable. A character above U+FFFF takes two code units, so it is marked with two `�`.
+The joiners U+200D and U+200C, which emoji sequences and Persian words need, the
+variation selectors and U+180E are left alone, so an emoji or a Persian word
+passes unchanged. `keep` names characters to leave alone, such as `'\n\t'` for a
+file's contents, which a `text` lays out in lines and draws a tab of as a space.
+
+```js
+import { printable, text } from '@ttylabs/sigil/element';
+
+printable('bad\u001b[31mname'); // 'bad�[31mname'
+printable('one\ntwo\tthree', '\n'); // 'one\ntwo�three'
+printable('file\u200B.txt'); // 'file�.txt', not the same name as 'file.txt'
+text(printable(entry.name)); // a name, as it is on disk
+```
+
+A `raw` paints its own cells, and neither its paint nor its measure is
+**tracked**: a signal either reads is not a reason to paint or measure again.
+`trackedRaw(options, props)`, from `@ttylabs/sigil/renderer`, takes what `raw()` takes and repaints the
+element whenever a signal its last paint read changes, and lays it out again
+whenever a signal its measure read changes, with nothing to list twice and no
+effect beside it. Build it in a component: the listening is let go with the owner
+it was built under, which is what a `Show` closing or a `For` row leaving
+disposes. A tracked paint or measure may not write a signal -- it is a derivation
+of what it read.
+
+```js
+import { trackedRaw } from '@ttylabs/sigil/renderer';
+
+// a component, so the owner it runs under lets the meter's listening go
+function Meter(props) {
+  return trackedRaw(
+    {
+      measure: () => ({ height: 1, width: 10 }),
+      paint: (painter, at) => painter.text(at.x, at.y, '#'.repeat(props.level.get())),
+    },
+    { height: 1, width: 10 }
+  );
+}
+```
+
+A hook is a prop too. `onKey`, `onMouse`, `onPaste`, `onFocusChange`, `onScroll`,
+`onResize` and `onLayout` can be given to `box()`, `text()` and `raw()` as well as
+assigned afterwards -- `box({ onKey: (event) => ... })` -- and a template writes
+them the same way. `HANDLER_PROPS` is the list, `isHandlerProp(name)` asks it,
+`HandlerProp` is the name of one, `HandlerProps` is the object of them typed by
+the fields they set, and `HandlerValue` is what any one may be (a function, or
+`undefined` to clear it). `isReservedProp(name)` asks whether a name is one an
+element takes that is not a style property: `class`, `href`, `id`, `key`, the focus
+props and the hooks. `ElementPropsWithout<'onKey'>` is `ElementProps` with
+some hooks pinned to `undefined`, which is the type of a built-in component's
+`props` where the component sets that hook itself: a component refuses a handler
+for a hook it owns, at run time as well as in the type, rather than replace it
+without a word. `TextField` owns `onKey`, `onPaste`, `onFocusChange` and
+`onResize`; `TextArea` `onKey`, `onMouse`, `onPaste` and `onFocusChange`; `ScrollBox` `onKey` and `onMouse`; `createPager` `onKey`;
+`tabRowView` `onKey`, `onFocusChange` and `onResize`; `openModal` `onPaste`;
+`showToast` `onMouse`; `attachTooltip` `onLayout`; `LineChart` with a `crosshair` `onKey`; `Dropdown` `onKey`, `onMouse`
+and `onFocusChange`. Put a handler for those on an
+element around the component -- except `onFocusChange`, which is told only to
+the element whose own focus changed, so one around the component never hears
+it; style on `:focus-within` there instead. A wrapper that forwards `props` types them as
+`ElementPropsWithout<...>` with the same hooks: a value typed plain `ElementProps`
+no longer fits, because it may carry a handler the component would replace.
+`refuseOwnedHooks(who, props, hooks)` from
+`@ttylabs/sigil/components/owned-hooks` is the check they share, for an ejected or a
+hand-written component that spreads `props` into its host and sets a hook there.
+
+`holdsControl(value)`, `controlFault(what, value)` and `refuseControl(what, value)`
+from `@ttylabs/sigil/components/control-character` are the check every configured glyph shares: a
+spinner frame, a progress bar's `filled` and `empty`, a page indicator's dots, an
+outline marker, a toggle's state names and a text area's `gutter`. A control
+character is `\p{Cc}`, and a glyph that holds one is refused where it is configured
+rather than drawn one column short. Call it from a component of your own that
+takes a glyph.
+
+## The tree, and the passes that draw it
+
+This is the layer above [`sigil/style`](https://sigil.ttylabs.dev/docs/modules/style.md) and [`sigil/layout`](https://sigil.ttylabs.dev/docs/modules/layout.md) and
+below the frame loop: see [The layers](https://github.com/ttylabs/sigil/blob/main/packages/sigil/README.md#the-layers-under-the-renderer). An element is the one object each of them
+reads, and four functions are the whole of putting a tree on a canvas by hand.
+
+`createTree(root, onMark?)` wraps a root so that mutations are recorded, and returns a `Tree`:
+its `root`, the `marks` of what has changed, and `take()`, which drains them. A frame does that
+before it settles, so that a mutation made _while_ it is settling lands in the next set. The
+marks are sets of elements -- `children`, `classes`, `layout`, `paint`, `props`, `removed`,
+`scrolled` and `within` -- and `onMark` is called whenever one is added to, which is how a
+frame loop learns it has work. An element that is not in a tree records nothing, so a subtree
+built up before it is attached costs nothing, and the first frame is handed one root rather than
+a mark for every `append()`.
+
+`resolveStyles(root, restyler?)` runs the cascade over the tree and writes each element's
+resolved style onto it, in document order, since a child inherits from its parent's _resolved_
+style. It returns the `Restyler` so a caller can keep it for the next frame (see
+[Restyling a tree](https://github.com/ttylabs/sigil/blob/main/packages/sigil/README.md#restyling-a-tree-restyler)); with none given it builds one over no
+stylesheets, which is props and inheritance and nothing matched, and is why
+`box({ padding: '1' })` lays out padded with nobody having written a sheet.
+`arrange(root, { width, height? })` runs the layout engine and writes each box back onto its
+element, and `paint(root, painter)` walks the result in paint order (`z-index`, then document
+order) and draws it through a canvas's `Painter`. `cellStyle(style)` is the one step between: the
+cell style a resolved style paints with.
+
+```js
+import { createCanvas } from '@ttylabs/sigil/canvas';
+import { arrange, box, createTree, paint, resolveStyles, text } from '@ttylabs/sigil/element';
+
+const root = box({ border: 'round', padding: '0 1' }, text('hello'));
+const tree = createTree(root);
+resolveStyles(root);
+arrange(root, { width: 11 });
+
+const canvas = createCanvas({ width: 11, height: 3 });
+canvas.paint((painter) => paint(root, painter));
+canvas.toString(); // the box, drawn
+
+root.children[0].setText('goodbye');
+tree.take().layout.size; // 1: the text is marked, and taking the marks empties them
+```
+
+`arrange()` also takes two collectors a frame loop passes -- the elements to tell they were
+resized, and the viewports that moved. A caller drawing once leaves them out.
+
+## The types
+
+Each shape above is exported as a type.
+
+- `ElementType` is the three host types an element is made as: `'box'`, `'text'` and `'raw'`.
+  Everything else a template names, a component included, resolves to one of them.
+- `PropValue` is what a style prop or an attribute may be set to: a `boolean`, a `number`, a
+  `string` or `undefined`. `setProp()` takes one, and `element.props` holds them.
+- `TextRun` is `{ text, class? }`, one run of a `paragraph()`: the words, and the class they wear.
+  A bare string in `runs` is a run with no class.
+- `WrappedText` is what `element.wrapped(width)` returns: the `lines` a text wraps to at that
+  width, each line's display `widths`, and the `measurement` they add up to.
+- `RawOptions` is what `raw()` takes before its props: `measure(availableWidth)` to say how big
+  it is, `paint(painter, box, element)` to draw into the cells the layout gave it, and
+  `drawsText`, which says whether those cells are text and so may be selected.
+- The hooks an element carries are one function each, and each has a type. `ScrollHandler` is
+  `onScroll`, `(viewport) => void`; `FocusChangeHandler` is `onFocusChange`,
+  `(element, focused) => void`; `ResizeHandler` is `onResize` and `LayoutHandler` is `onLayout`,
+  both `(element) => boolean`, where the boolean is whether the handler changed the tree -- `false`
+  is what keeps a frame at one layout.
+- `Marks` is what a `Tree` records between frames: eight sets of elements, by the question each
+  one answers -- `classes`, `within`, `children`, `layout`, `paint`, `props`, `scrolled` and
+  `removed`. `tree.marks` reads them and `tree.take()` returns them and empties them, as above. A `setText()` that every width a layout
+  asked about measures the same is marked `paint` and not `layout`, and what `take()` returns for
+  a tree nothing was marked on is one shared empty answer whose sets refuse `add()`: read it, do
+  not write to it.
+- `Placed` is `{ box, clip }`, where a viewport was before a layout moved it: the type of the
+  `shifted` map that `arrange()` fills in.
+- `RenderStringOptions` is what `renderToString()` and `renderToLines()` take: `width`, which is
+  required, and the optional `height`, `cascade`, `colorLevel` and `colorScheme`.
+- `ScrollIntoViewOptions` is `{ margin? }`, how many cells `scrollIntoView()` keeps visible past
+  the element on every side.
+
+## Exports
+
+44 exports from `@ttylabs/sigil/element`, types included.
+
+| Export | What it is |
+| --- | --- |
+| `Element` | One node of the element tree: its type, props and children, the style the cascade resolved for it, and the text it measures and draws. |
+| `ElementProps` | What an element is built with: style props, plus the reserved names. |
+| `ElementPropsWithout` | Element props without some of the hooks, for a component that owns them. |
+| `ElementType` | The host types. |
+| `FocusChangeHandler` | What an element does when it gains or loses the focus. |
+| `HANDLER_PROPS` | The seven hooks an element carries, which are props as well as properties. |
+| `HandlerProp` | The name of one of the seven hooks. |
+| `HandlerProps` | The hooks as an element is built with them, each typed by the field it sets. |
+| `HandlerValue` | What any one of the seven may be set to: a function, or nothing to clear it. |
+| `LayoutHandler` | What an element does after a layout that reached it. |
+| `Marks` | Everything an element records for the layers above, in one place so that a frame can drain it and know what to do. |
+| `Placed` | Where a viewport was before a layout moved it. |
+| `PropValue` | What a style prop or an attribute on an element may be set to. |
+| `RawOptions` | What `raw()` takes besides its props: how it measures and how it paints, and whether the cells it paints are text, which decides if they can be selected. |
+| `RawPaint` | What a `raw` element does with the cells it was given. |
+| `RawPainter` | What a `raw` element is handed to paint with. |
+| `RenderStringOptions` | What `renderToString()` takes: the width to lay out in, the stylesheets, the colour depth, and the colour scheme. |
+| `ResizeHandler` | What an element does when the layout gave it a size it had not been told about. |
+| `ScrollHandler` | What an element does when its scroll offset moved. |
+| `ScrollIntoViewOptions` | What `scrollIntoView()` takes: how many cells to keep visible past the element on every side. |
+| `TextRun` | A run of text inside a paragraph, and the class its words carry. |
+| `Tree` | An element tree: its root, and the marks of what has changed since a frame last drained them. |
+| `WrappedText` | A text wrapped at one width: the lines, each line's display width, and the measurement they add up to. |
+| `arrange` | Lays a tree out and writes every box back onto the element it belongs to. |
+| `box` | Builds a box, which lays its children out. |
+| `cellStyle` | The cell style a resolved style paints with. |
+| `createTree` | Puts a tree around a root, so that mutations are recorded. |
+| `finiteSize` | A size option that is a number of cells, or `undefined` for one that is not finite, so that the component's own default answers for it (SIG-1479). |
+| `isHandlerProp` | Whether a prop name is one of the seven hooks. |
+| `isReservedProp` | Whether a prop name is one of the ones that are not style properties. |
+| `noSize` | A `raw` element's measure, for one that takes no room of its own. |
+| `paint` | Walks a laid-out tree and draws it. |
+| `paragraph` | A paragraph: styled runs that wrap as one block of prose. |
+| `printable` | Text with every control character, and a set of invisible format characters, drawn as `�` (U+FFFD), one for one. |
+| `raw` | Builds a `raw` element, which paints its own cells. |
+| `renderToLines` | Lays a tree out and reads it back as styled lines. |
+| `renderToString` | Lays a tree out and reads it back as one string. |
+| `resolveStyles` | Resolves a tree's styles and writes each one onto the element it belongs to. |
+| `scrollBy` | Scrolls a clipping box by a relative amount, clamped to what it has. |
+| `scrollIntoView` | Scrolls every clipping ancestor until an element is on screen, and asks the next layout to check it. |
+| `scrollRange` | How far a clipping box can be scrolled on each axis. |
+| `text` | Builds a text, which measures a string. |
+| `toDisplayLine` | What a `text` element will draw for a string, on one line. |
+| `toDisplayText` | What a `text` element will draw for a string. |

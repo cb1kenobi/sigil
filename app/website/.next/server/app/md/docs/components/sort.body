@@ -1,0 +1,106 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/sort -->
+
+# sort()
+
+A sort prompt: pick a row up and move it to put a list in order.
+
+- Family: Prompts
+- Exports: `sort`, from `@ttylabs/sigil/components/sort`
+- Accessible: asks on plain lines a screen reader reads, with `SIGIL_ACCESSIBLE=1`
+- Takes an `AbortSignal`
+- Copy it into your app with `sigil add sort`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/sort.ts
+
+## Example
+
+```js title="sort.mjs"
+import { sort } from '@ttylabs/sigil/components/sort';
+
+const order = await sort({
+  message: 'Release order',
+  choices: ['parser', 'renderer', 'prompts', 'toolchain'],
+});
+
+console.log(order.join(' -> '));
+```
+
+### Rendered
+
+The prompt as it draws in a terminal 80 columns wide.
+
+```console
+? Release order
+❯ 1. renderer
+  2. parser
+  3. prompts
+  4. toolchain
+  ↑/↓ move · space drop · enter confirm
+```
+
+### Accessible
+
+With accessible mode on (SIGIL_ACCESSIBLE=1), the same prompt asks on plain lines that a screen reader reads in order, and nothing on them is redrawn.
+
+```console
+Release order
+  1. parser
+  2. renderer
+  3. prompts
+  4. toolchain
+Type the numbers in the order you want them (default: 1 2 3 4)
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+? Release order
+❯ 1. renderer
+  2. parser
+  3. prompts
+  4. toolchain
+  ↑/↓ move · space drop · enter confirm
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function sort<T = string>(opts: SortOptions<T>): Promise<T[]>
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `choices` | `readonly (Choice<T> \| string)[]` | required | What to put in order, in the order it starts in. A choice marked `disabled` is pinned: it keeps its place in the list, cannot be picked up, and the rows around it move past it. |
+| `message` | `string` | required | What is being asked. |
+| `accessible` | `boolean` | none | Asks with plain lines in and lines out rather than a region that redraws, for a screen reader: the question is written once, what is typed is echoed where it is typed, and nothing already written is ever moved or erased. |
+| `back` | `boolean` | `false` | Whether Escape leaves the prompt to go back a step. Defaults to `false`, where Escape does nothing, as it always has. |
+| `initial` | `number` | 0 | Which row starts highlighted, by index into `choices`. Defaults to 0. A disabled choice is passed over for the next one that can be moved. |
+| `loop` | `boolean` | `true` | Whether the highlight wraps from one end of the list to the other. Defaults to `true`. A row being carried never wraps, whatever this says. |
+| `router` | `InputRouter` | none | The input router to read keys through. One is built if not given. |
+| `rows` | `number` | what the terminal has left under the question | How many rows the list may take. Defaults to what the terminal has left under the question. |
+| `signal` | `AbortSignal` | none | Gives the prompt up when this aborts, the way Ctrl-C does. |
+| `stdin` | `InputStream` | the terminal's input | Where keys come from. Defaults to the terminal's input. |
+| `value` | `readonly T[]` | none | An answer to start from: the order the list opens in. The rows it names come first, in its order, and the rest after them in theirs; a pinned row keeps its place either way, and a value no movable row holds is dropped. |
+
+It also takes the options every mounted component does: `ansi`, `backend`, `colorLevel`, `colorScheme`, `frameMs`, `onError`, `quiet`, `reducedMotion`, `sheets`, `terminal`, `theme`.
+
+## Keys
+
+| Keys | What they do |
+| --- | --- |
+| ↑, ↓ | Move |
+| Space | Drop |
+| Enter | Confirm |
+| End, PgDn | Move the cursor |
+| Ctrl C, Ctrl D | Cancel. The prompt rejects with a `PromptError`. |
+
+The hint line under the prompt is generated from these bindings, so it always lists what they do; the words above are its own. The rest were found by pressing each key on the running example.
+
+## Related
+
+- [list()](https://sigil.ttylabs.dev/docs/components/list.md): A list prompt: one line split on a separator and returned as an array.
+- [selectTree()](https://sigil.ttylabs.dev/docs/components/select-tree.md): One item from a nested list whose branches open and close.
+- [directoryTree()](https://sigil.ttylabs.dev/docs/components/directory-tree.md): A file or a folder, from a tree of the file system read as it opens.

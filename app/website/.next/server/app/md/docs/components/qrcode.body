@@ -1,0 +1,90 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/qrcode -->
+
+# qrcode()
+
+A QR code, encoded here and drawn in half blocks or in full cells.
+
+- Family: Output
+- Exports: `qrcode`, `qrcodeView`, from `@ttylabs/sigil/components/qrcode`
+- Copy it into your app with `sigil add qrcode`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/qrcode.ts
+
+## Example
+
+```js title="qrcode.mjs"
+import { qrcode } from '@ttylabs/sigil/components/qrcode';
+
+console.log(qrcode('https://github.com/ttylabs/sigil'));
+```
+
+### Rendered
+
+The example as it draws in a terminal 80 columns wide.
+
+```console
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+█ ▄▄▄▄▄ ███▀▄▄   ▀▄▄▄ █ ▄▄▄▄▄ █
+█ █   █ █ █ ▀█▄▀ █▀▄▀▀█ █   █ █
+█ █▄▄▄█ █  █▄▀██▄▄█ ▄▄█ █▄▄▄█ █
+█▄▄▄▄▄▄▄█ █ █▄█ █ █▄█ █▄▄▄▄▄▄▄█
+█ ▀ ▄  ▄█▀▄▄█▄▀▀▀▄▄▀▀ █   ▄▄█▀█
+█ █ █ █▄█ ▄█ █ ▄ ▄▄ █▀███▄▀█▀██
+█ █ █ █▄█▄ ████▄ ▀▄█▀ ▀▀▀▀▄▄█▀█
+█▄▄ ▄▀▄▄▄ ██ ▀█▀█▀▄▄▀  ▀▀ ▄▄▀██
+█  ▀▄▄ ▄▄▄█▄▀▄▀▀▀█   █ ▀ ▀▄ █▀█
+█ █▀▄▀▄▄█▄██▄  ▄ ▀▄██ ▀ ▄▄█▄▀██
+█▄█▄▄▄█▄▄ ▄▄▀▀█▄█▀▄█▄ ▄▄▄ ▀   █
+█ ▄▄▄▄▄ █▀ █▀██▀ ▄▄▄  █▄█ ▄▄▀██
+█ █   █ █ ▀▄▄ █▀█▀ ▀▀ ▄▄▄▄▀  ▀█
+█ █▄▄▄█ █▄▀ ██▄▀▄ █▄▄  ▄ ▄ ▄ ██
+█▄▄▄▄▄▄▄█▄██▄▄▄█▄█▄█▄██▄▄▄█▄███
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+█ ▄▄▄▄▄ ███▀▄▄   ▀▄▄▄ █ ▄▄▄▄▄ █
+█ █   █ █ █ ▀█▄▀ █▀▄▀▀█ █   █ █
+█ █▄▄▄█ █  █▄▀██▄▄█ ▄▄█ █▄▄▄█ █
+█▄▄▄▄▄▄▄█ █ █▄█ █ █▄█ █▄▄▄▄▄▄▄█
+█ ▀ ▄  ▄█▀▄▄█▄▀▀▀▄▄▀▀ █   ▄▄█▀█
+█ █ █ █▄█ ▄█ █ ▄ ▄▄ █▀███▄▀█▀██
+█ █ █ █▄█▄ ████▄ ▀▄█▀ ▀▀▀▀▄▄█▀█
+█▄▄ ▄▀▄▄▄ ██ ▀█▀█▀▄▄▀  ▀▀ ▄▄▀██
+█  ▀▄▄ ▄▄▄█▄▀▄▀▀▀█   █ ▀ ▀▄ █▀█
+█ █▀▄▀▄▄█▄██▄  ▄ ▀▄██ ▀ ▄▄█▄▀██
+█▄█▄▄▄█▄▄ ▄▄▀▀█▄█▀▄█▄ ▄▄▄ ▀   █
+█ ▄▄▄▄▄ █▀ █▀██▀ ▄▄▄  █▄█ ▄▄▀██
+█ █   █ █ ▀▄▄ █▀█▀ ▀▀ ▄▄▄▄▀  ▀█
+█ █▄▄▄█ █▄▀ ██▄▀▄ █▄▄  ▄ ▄ ▄ ██
+█▄▄▄▄▄▄▄█▄██▄▄▄█▄█▄█▄██▄▄▄█▄███
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function qrcode(value: string, opts?: QrcodeOptions): string
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `ecc` | `QrEcc` | `M` | How much error correction, L through H. Defaults to `M`. |
+| `form` | `QrForm` | `compact` | How many cells a module gets. Defaults to `compact`. |
+| `invert` | `boolean` | false | Whether the light modules are the drawn ones rather than the dark. |
+| `mask` | `number` | the lowest-penalty one | Which of the eight data masks to use. Defaults to the lowest-penalty one. |
+| `paint` | `boolean` | false | Whether to paint the code's own two colours rather than borrow the terminal's. Defaults to false. |
+| `quietZone` | `number` | one | How many light modules on every side. Defaults to one. |
+| `version` | `number` | 1 | The smallest version to use, 1 to 40. Defaults to 1. |
+
+It also takes the options every mounted component does: `ansi`, `colorLevel`, `colorScheme`, `reducedMotion`, `sheets`, `theme`.
+
+## Related
+
+- [image()](https://sigil.ttylabs.dev/docs/components/image.md): An image: a picture resampled to the box layout gave it and drawn in half blocks, alpha mixed over what is under it.
+- [log](https://sigil.ttylabs.dev/docs/components/log.md): Leveled status lines: info, success, warn, error and step, above any live region.
+- [createSpinner()](https://sigil.ttylabs.dev/docs/components/spinner.md): An animated spinner that settles into a success or failure line.

@@ -1,0 +1,186 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/modules/theme -->
+
+# @ttylabs/sigil/theme
+
+The framework stylesheet, what a theme is, and the themes sigil ships.
+
+The framework's own stylesheet, and the cascade an app's built-ins are drawn with.
+
+```js
+import { Cascade, parseStylesheet } from '@ttylabs/sigil/style';
+import { FRAMEWORK_CSS, frameworkSheet, themedCascade } from '@ttylabs/sigil/theme';
+
+const mine = parseStylesheet('.sigil-spinner-frame { color: magenta }');
+
+new Cascade([frameworkSheet(), mine]); // the built-ins' defaults, then an app's own sheet
+FRAMEWORK_CSS.includes('.sigil-accent'); // true: the CSS those defaults are written in
+```
+
+`FRAMEWORK_CSS` is that sheet as text, which reads as the list of class names a theme
+may restyle. It sets colors and attributes and never a layout property a component did
+not ask for. `frameworkSheet()` is the same text parsed once, at origin `framework`: the
+origin of a browser's user-agent sheet, below every sheet the app writes, which is why a
+plain rule in an app's own sheet beats a default with no `!important`. Reach for
+`frameworkSheet()` to build a `Cascade` of your own under the defaults, and for
+`themedCascade({ theme })` when what you want is the defaults with a theme between them
+and the app; `FRAMEWORK_CSS` is for showing or checking the defaults.
+
+`themedCascade()` takes `StyledOptions`, which is `ThemeOptions` plus how the output is read:
+`colorScheme` (`light` or `dark`, defaulting to `SIGIL_COLOR_SCHEME`, then `COLORFGBG`, then
+dark), `colorLevel` (defaulting to the level of `ansi`, or of the styler passed as `ansi`) and
+`reducedMotion` (defaulting to `SIGIL_REDUCED_MOTION`). `parseTheme(css)` reads a theme's source
+into a `Stylesheet` at origin `theme`, which is what `theme: string` does for you.
+`TOKEN_ROLE` is the `ReadonlyMap` from a syntax token name to the role it draws in, which is how
+a theme colours highlighted code without the highlighter knowing a colour: a component puts
+`sigil-token-<token>` on the cells and, for the tokens in the map, the role beside it, so
+`keyword` is `sigil-accent`, `comment` is `sigil-muted` and `string` is `sigil-success`. Recolor the
+role to move every token that wears it, or write a rule on `.sigil-token-keyword` for that token
+alone.
+
+```js
+import { themedCascade, TOKEN_ROLE } from '@ttylabs/sigil/theme';
+
+TOKEN_ROLE.get('keyword'); // 'sigil-accent'
+themedCascade({ colorLevel: 1, colorScheme: 'light' }); // the defaults, resolved for a light 16-colour terminal
+```
+
+## `sigil/theme/presets`
+
+Themes sigil ships, as the CSS an app hands to `themedCascade({ theme })`.
+
+```js
+import { themedCascade } from '@ttylabs/sigil/theme';
+import { VIOLET } from '@ttylabs/sigil/theme/presets';
+
+const cascade = themedCascade({ theme: VIOLET });
+```
+
+| Theme      | What it is                                                 |
+| ---------- | ---------------------------------------------------------- |
+| `MONO`     | No colour at all — the seven roles told apart by attribute |
+| `VIOLET`   | Magenta where the defaults are cyan                        |
+| `PHOSPHOR` | Green on black, the way a monochrome monitor did it        |
+| `AMBER`    | Yellow and red, for a surface that reads warm              |
+| `NEON`     | Magenta and cyan, for a build log that reads at a glance   |
+
+Each is a value for every one of the seven roles — `.sigil-accent`,
+`.sigil-muted`, `.sigil-heading`, `.sigil-success`, `.sigil-error`, `.sigil-warn`,
+`.sigil-info` — which is the whole of what the role layer is for: seven
+declarations restyle a surface wearing a dozen component classes.
+
+**`.sigil-focus` is the eighth role, and no shipped theme restates it.** It is on
+the part of a control that shows its focus — a collapsible's title, the active
+tab of a focused row, a focused text field's caret, a button's, a checkbox's or a
+switch's label, a radio set's highlighted option — and it is `inverse`, the
+terminal's own two colours swapped, which is the same under any palette. A theme
+or an app restyles every control's focus with one rule:
+
+```css
+.sigil-focus {
+  inverse: false;
+  text-decoration: underline;
+}
+```
+
+A component sets it from the element's `onFocusChange`, which is called whenever
+the `focus` state flips, so a control knows its own focus without being handed
+the router. A move through the router is committed whole -- both ends and
+`input.focus.current` -- before either handler runs, so a handler may move the
+focus again with `input.focus.focus()`, to trap it or pass it on, and once the
+handlers settle the last call each element gets is the state it ends in. A
+`setState('focus')` from a
+handler, or from anything else while the focus is moving, throws: the router is
+the one writer of the focus. A handler that throws does not stop the others
+being told, and the error is rethrown from the outermost focus change once they
+all have been -- the handlers run in one queue per process, so a `focus()` on a
+second router made from inside a handler returns before that router's handlers
+run, and what they throw comes out of the outer call.
+
+**Each colour theme carries two palettes.** The basic sixteen first, then a richer
+set inside `@media (min-color-level: 2)`, written per scheme. So a 16-colour
+terminal gets the user's own palette, a 256-colour one gets the shade the theme
+actually wanted, and a light background gets a value picked for white — with no
+`if` anywhere in your app, because the cascade already answers all three questions.
+
+`MONO` is the one without a second palette, and that is what it is: it names no
+colour at all, so there is no shade for a richer terminal to improve on. Its own
+`@media (prefers-color-scheme: light)` half is about `dim` rather than about a
+palette, for the reason the framework sheet's is.
+
+That is why there is no `VIOLET_256` beside `VIOLET`. A pair of exports makes the
+app choose, which means reading `ansi.level` and the scheme at startup and getting
+it wrong on a terminal it did not anticipate; one theme carrying both cannot be
+chosen wrongly, and the two halves are one string so it costs nothing extra to
+ship.
+
+**Import them by name.** They are separate exports of their own subpath so that a
+bundler drops the ones you did not take, which is measured rather than hoped for:
+an app importing `VIOLET` alone bundles `VIOLET` and shakes the rest out.
+The subpath is separate from `sigil/theme` for the other half of the same reason —
+`theme` is on the path of every app that draws a built-in, and these are not.
+
+There is deliberately **no map of them**, because an enumeration references every
+theme and so nothing is unreachable: with one, the same app bundled every one. An
+app offering a `--theme` option writes its own map of the themes it chose to
+offer, which is the honest version anyway.
+
+**Every colour in the base half is a palette index rather than a hex value**, and
+that is what makes a shipped theme safe on a background it cannot see. The tension is
+arithmetic: a colour bright enough to read on black is usually too light to read
+on white, and measured with WCAG contrast against both `#000` and `#fff`, every
+truecolor palette anybody reaches for has entries below 3:1 on one side. An index
+delegates the choice to the only actor that knows the background — the user's own
+terminal theme. The richer half may name a value precisely _because_ it is written
+per scheme — it knows which background it is for.
+
+Your own theme may use truecolor freely, since it knows its audience. What it owes
+in exchange is a `@media (prefers-color-scheme: light)` half, because a hex value
+picked against one background is a bet on that background. `dim` is the same
+question: SGR 2 blends the foreground _towards_ the background, so it is grey on
+black one way and grey on white the other. `MONO` is the only theme here that uses
+it, and it carries that half.
+
+Switching at runtime **replaces** the theme sheet rather than adding another over
+it, so a property the new theme does not mention is back to the framework's
+default and nothing has to be restated. In `runApp()` that is `app.setTheme(AMBER)`,
+and `app.setTheme(undefined)` is the framework's own colours. Anywhere else a
+`Cascade` takes the same three moves — `add(sheet)`, `remove(sheet)` and
+`replace(old, next)`, which puts `next` in `old`'s turn in source order — and a
+renderer mounted on it restyles on its own: it subscribes with
+`cascade.onChange()`, so nobody reaches into `view.restyler`. A theme is its own
+origin, which is what sits it between the framework's sheet and the app's wherever
+it was added; `parseTheme()` is what makes one. `demos/style/04-theme-switcher.js`
+is both: a theme switcher whose whole switch is one `replace()`.
+
+`ThemeOptions` is `{ theme?, sheets? }` from `@ttylabs/sigil/theme`: the two ways to restyle a
+built-in, which the options of `themedCascade()` extend. `theme` is a `Stylesheet` or its source
+text, whose rules sit at origin `theme`, over the framework's defaults and under the app's own;
+`sheets` are extra ones, read at origin `app`, which beat both.
+
+## Exports
+
+### `@ttylabs/sigil/theme`
+
+7 exports from `@ttylabs/sigil/theme`, types included.
+
+| Export | What it is |
+| --- | --- |
+| `FRAMEWORK_CSS` | The classes every built-in is drawn with, and nothing else. |
+| `StyledOptions` | What everything that draws a built-in accepts, for restyling it and for saying how much colour the destination can render. |
+| `TOKEN_ROLE` | The role a syntax token draws in, which is how a theme colours code without a highlighter knowing a single colour. |
+| `ThemeOptions` | What everything that draws a built-in accepts, for restyling it. |
+| `frameworkSheet` | The stylesheet every built-in is drawn with. |
+| `parseTheme` | A theme, from its source. |
+| `themedCascade` | The cascade a built-in draws itself through. |
+
+### `@ttylabs/sigil/theme/presets`
+
+5 exports from `@ttylabs/sigil/theme/presets`, types included.
+
+| Export | What it is |
+| --- | --- |
+| `MONO` | No colour at all: the seven roles told apart by attribute. |
+| `PHOSPHOR` | Green on black, the way a monochrome monitor did it. |
+| `VIOLET` | Magenta where the defaults are cyan. |
+| `AMBER` | Amber on black, the other colour a monochrome monitor came in -- with the rest of the roles warmed to match. |
+| `NEON` | Magenta and cyan, which is what a build log looks like when it is having fun. |

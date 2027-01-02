@@ -1,0 +1,118 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/select-tree -->
+
+# selectTree()
+
+One item from a nested list whose branches open and close.
+
+- Family: Prompts
+- Exports: `selectTree`, from `@ttylabs/sigil/components/tree`
+- Accessible: asks on plain lines a screen reader reads, with `SIGIL_ACCESSIBLE=1`
+- Takes an `AbortSignal`
+- Copy it into your app with `sigil add tree`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/tree.ts
+
+## Example
+
+```js title="select-tree.mjs"
+import { selectTree } from '@ttylabs/sigil/components/tree';
+
+const region = await selectTree({
+  message: 'Region',
+  items: [
+    { text: 'Americas', items: ['us-east', 'us-west', 'sa-east'] },
+    { text: 'Europe', items: ['eu-west', 'eu-central'] },
+    { text: 'Asia Pacific', items: ['ap-south', 'ap-northeast'] },
+  ],
+});
+
+console.log(`Deploying to ${region}`);
+```
+
+### Rendered
+
+The prompt as it draws in a terminal 80 columns wide.
+
+```console
+? Region
+  ├── ▸ Americas
+  ├── ▾ Europe
+❯ │   ├──   eu-west
+  │   └──   eu-central
+  └── ▸ Asia Pacific
+  enter pick
+```
+
+### Accessible
+
+With accessible mode on (SIGIL_ACCESSIBLE=1), the same prompt asks on plain lines that a screen reader reads in order, and nothing on them is redrawn.
+
+```console
+Region
+  1. Americas (go in)
+  2. Europe (go in)
+  3. Asia Pacific (go in)
+Choose a number from 1 to 3 (default: 1)
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+? Region
+  ├── ▸ Americas
+  ├── ▾ Europe
+❯ │   ├──   eu-west
+  │   └──   eu-central
+  └── ▸ Asia Pacific
+  enter pick
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function selectTree<T = string>(opts: SelectTreeOptions<T>): Promise<T>
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `items` | `readonly TreeChoiceItem<T>[] \| TreeChoice<T>` | required | What to pick from: a list, drawn from the left margin, or one root node whose children hang from it -- as `tree()` reads them. |
+| `message` | `string` | required | What is being asked. |
+| `accessible` | `boolean` | none | Asks with plain lines in and lines out rather than a region that redraws, for a screen reader: the question is written once, what is typed is echoed where it is typed, and nothing already written is ever moved or erased. |
+| `ascii` | `boolean` | what `unicodeSupported()` says | Draw with ASCII only. Defaults to what `unicodeSupported()` says. |
+| `back` | `boolean` | `false` | Whether Escape leaves the prompt to go back a step. Defaults to `false`, where Escape does nothing, as it always has. |
+| `enumerator` | `OutlineEnumerator \| readonly OutlineEnumerator[]` | `'none'` | As `tree()`'s: a marker after the guide. Defaults to `'none'`. |
+| `env` | `Record<string, string \| undefined>` | `process.env` | The environment to read the terminal from. Defaults to `process.env`. |
+| `guide` | `TreeGuide` | `plain` | The lines between nodes. Defaults to `plain`. |
+| `leaves` | `boolean` | `false` | Only a leaf can be the answer, and Enter on a branch opens or closes it. Defaults to `false`, where Enter answers with whatever is highlighted. |
+| `loop` | `boolean` | `true` | Whether the highlight wraps from one end to the other. Defaults to `true`. |
+| `platform` | `string` | `process.platform` | The platform to detect for. Defaults to `process.platform`. |
+| `router` | `InputRouter` | none | The input router to read keys through. One is built if not given. |
+| `rows` | `number` | what the terminal has left | How many rows the tree may take. Defaults to what the terminal has left. |
+| `short` | `(value: T) => string` | the node's text | What is shown once answered. Defaults to the node's text. |
+| `signal` | `AbortSignal` | none | Gives the prompt up when this aborts, the way Ctrl-C does. |
+| `start` | `number` | 1 | The number a counting enumerator starts from. Defaults to 1. |
+| `stdin` | `InputStream` | the terminal's input | Where keys come from. Defaults to the terminal's input. |
+| `validate` | `(value: T) => string \| undefined \| false \| Promise<string \| undefined \| false>` | none | Checks the answer. Return a string to reject it with that message, or anything falsy to accept. |
+| `value` | `T` | none | An answer to start from: the node holding it starts highlighted, with every branch above it opened. Compared the way a `Map` compares keys. |
+
+It also takes the options every mounted component does: `ansi`, `backend`, `colorLevel`, `colorScheme`, `frameMs`, `onError`, `quiet`, `reducedMotion`, `sheets`, `terminal`, `theme`.
+
+## Keys
+
+| Keys | What they do |
+| --- | --- |
+| Enter | Pick |
+| ↑, ↓, ←, →, Home, End, PgUp, PgDn | Move the cursor |
+| Space | Change the answer |
+| Ctrl C, Ctrl D | Cancel. The prompt rejects with a `PromptError`. |
+
+The hint line under the prompt is generated from these bindings, so it always lists what they do; the words above are its own. The rest were found by pressing each key on the running example.
+
+## Related
+
+- [directoryTree()](https://sigil.ttylabs.dev/docs/components/directory-tree.md): A file or a folder, from a tree of the file system read as it opens.
+- [commandPalette()](https://sigil.ttylabs.dev/docs/components/command-palette.md): A command palette generated from the command registry, answering with an argv.
+- [editor()](https://sigil.ttylabs.dev/docs/components/editor.md): An editor prompt: write the answer in $VISUAL or $EDITOR, from a temporary file removed on every exit.

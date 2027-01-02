@@ -1,0 +1,66 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/rule -->
+
+# rule()
+
+A horizontal divider across the terminal, with an optional label set into it.
+
+- Family: Output
+- Exports: `rule`, `ruleView`, from `@ttylabs/sigil/components/rule`
+- Copy it into your app with `sigil add rule`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/rule.ts
+
+## Example
+
+```js title="rule.mjs"
+import { rule } from '@ttylabs/sigil/components/rule';
+
+console.log('Unit tests passed');
+console.log(rule({ label: 'Integration' }));
+console.log('Starting the browser');
+```
+
+### Rendered
+
+The example as it draws in a terminal 80 columns wide.
+
+```console
+Unit tests passed
+───────────────────────────────── Integration ──────────────────────────────────
+Starting the browser
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+Unit tests passed
+───────────── Integration ──────────────
+Starting the browser
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function rule(opts?: RuleOptions): string
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `align` | `RuleAlign` | `center` | Where the label sits. Defaults to `center`. |
+| `env` | `Record<string, string \| undefined>` | `process.env` | The environment to read the terminal from. Defaults to `process.env`. |
+| `label` | `string` | none | Words set into the line. Left out where there is no room for them. |
+| `line` | `RuleLine` | `single` | The character the line is drawn with. Defaults to `single`, or `ascii` where `unicodeSupported()` says the terminal cannot be trusted with box drawing. |
+| `platform` | `string` | `process.platform` | The platform to detect for. Defaults to `process.platform`. |
+| `role` | `RuleRole` | `muted` | Which role colours the line. Defaults to `muted`, because a divider is there to separate things and not to be read. |
+| `width` | `number` | `terminalWidth()` | How many columns the rule spans. Defaults to `terminalWidth()`. |
+
+It also takes the options every mounted component does: `ansi`, `colorLevel`, `colorScheme`, `reducedMotion`, `sheets`, `theme`.
+
+## Related
+
+- [markdown()](https://sigil.ttylabs.dev/docs/components/markdown.md): Markdown drawn as styled text: headings, emphasis, code, lists, quotes, tables and OSC 8 links, wrapped to the terminal.
+- [diff()](https://sigil.ttylabs.dev/docs/components/diff.md): A diff view: unified or side by side, over two texts or a unified patch, with the edited words set apart.
+- [outline()](https://sigil.ttylabs.dev/docs/components/outline.md): Bulleted, numbered and nested lists, with a function for an enumerator and a hanging indent.

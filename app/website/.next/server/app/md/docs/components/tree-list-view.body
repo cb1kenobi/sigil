@@ -1,0 +1,112 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/tree-list-view -->
+
+# TreeListView
+
+A tree list view: a focusable tree that opens and closes, selects by value, and reads children lazily.
+
+- Family: Full-screen
+- Exports: `TreeListView`, `describeTreeListView`, `treeListControl`, from `@ttylabs/sigil/components/tree-list-view`
+- Copy it into your app with `sigil add tree-list-view`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/tree-list-view.ts
+
+## Example
+
+```js title="tree-list-view.mjs"
+import { runApp } from '@ttylabs/sigil/app';
+import { TreeListView } from '@ttylabs/sigil/components/tree-list-view';
+
+const app = runApp(() =>
+  TreeListView({
+    items: {
+      text: 'my-app/',
+      expanded: true,
+      items: [
+        {
+          text: 'src/',
+          items: ['index.ts', { text: 'commands/', items: ['build.ts', 'deploy.ts'] }],
+        },
+        { text: 'test/', items: ['build.test.ts'] },
+        'package.json',
+        'README.md',
+      ],
+    },
+  })
+);
+
+process.exitCode = await app.exited;
+```
+
+### Rendered
+
+The example as it draws in a terminal 80 columns wide.
+
+```console
+  ▾ my-app/                                                                    █
+  ├── ▾ src/                                                                   █
+  │   ├──   index.ts                                                           █
+❯ │   └── ▾ commands/                                                          █
+  │       ├──   build.ts                                                       █
+  │       └──   deploy.ts                                                      █
+  ├── ▸ test/                                                                  █
+  ├──   package.json                                                           █
+  └──   README.md                                                              █
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+  ▾ my-app/                            █
+  ├── ▾ src/                           █
+  │   ├──   index.ts                   █
+❯ │   └── ▾ commands/                  █
+  │       ├──   build.ts               █
+  │       └──   deploy.ts              █
+  ├── ▸ test/                          █
+  ├──   package.json                   █
+  └──   README.md                      █
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function TreeListView<T = string>(props: TreeListViewProps<T>): Element
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `items` | `TreeListItems<T> \| { get(): TreeListItems<T>; }` | required | The tree: a list, drawn from the left margin, or one root node whose children hang from it -- as `selectTree()` reads them. A `State` or a `Computed` of either is followed, as is any object with a `get()`. That `get()` is read inside a `Computed`, so it may not write a signal while it is read -- a source that marks itself loading on its first read does it before, or from an effect -- and is read again when a signal it read changes, not on every key. |
+| `ascii` | `boolean` | what `unicodeSupported()` says | Draw with ASCII only. Defaults to what `unicodeSupported()` says. |
+| `current` | `Written<T> \| State<T \| undefined>` | none | The current node, as its value, or the state that holds it -- the shape `ListView`'s `current` has, a `Computed` refused. Left out, the cursor starts on the first row. |
+| `disabled` | `(node: TreeChoice<T>) => boolean` | none | Whether a node is disabled: drawn muted, passed over by the cursor, not activated and never ticked. A disabled branch's twisty still opens and closes it, because disabled says the node cannot be picked, not that what is under it cannot be seen. |
+| `empty` | `string \| (() => Element)` | `ListView`'s "Nothing to show" | What to show when there are no nodes. Defaults to `ListView`'s "Nothing to show". |
+| `expanded` | `Iterable<T> \| State<ReadonlySet<T>>` | none | The open branches, as a set of values, or the state that holds them. |
+| `find` | `boolean` | none | Type-to-find over the nodes' text, as `ListView`'s. Off by default. |
+| `guide` | `TreeGuide` | `plain` | The lines between nodes, `plain` or `rounded`. Defaults to `plain`. |
+| `multiple` | `boolean` | `false` | Whether more than one node can be ticked, as `ListView`'s. Defaults to `false`. |
+| `onActivate` | `(value: T, node: TreeChoice<T>) => void` | none | Called with the current node's value and the node on Enter or a double-click. |
+| `props` | `ElementPropsWithout<"onFocusChange" \| "onKey">` | none | The host box's own props: a height, a border, a class. |
+| `row` | `(node: TreeChoice<T>, info: TreeRowInfo) => Element \| string` | none | Draws a node's text: an element, or a string drawn as one line. The guide and the twisty are drawn in front of it either way. Called when the row comes into view and again when the node, its depth, or whether it is open changes. |
+| `scrollbar` | `boolean` | `true` | Whether to draw a scrollbar. Defaults to `true`. |
+| `selected` | `Iterable<T> \| State<ReadonlySet<T>>` | none | The ticked nodes, for a `multiple` tree, as `ListView`'s `selected`. |
+| `tail` | `boolean \| State<boolean>` | none | Follow the last row as rows are added, as `tail -f` does: `ListView`'s `tail`, passed to the list the tree is drawn in. The last row is the last one shown, which is the deepest last child of the last open branch -- never a loading or an error line, which the cursor is never on. |
+| `updateRow` | `(node: TreeChoice<T>, info: TreeRowInfo, content: Element) => boolean` | none | Brings a row that is on screen up to date when its node was **replaced** by another with the same value -- a tree read again, as a live one is, hands over a new object for every node. Handed the new node, what `row` is handed for it and the element the row drew in its text's place (the text node, for a string `row`), it rewrites that element and returns whether it did. `true` keeps the row, its guide and its twisty, and builds nothing; `false` builds the row again, which is what a tree with no `updateRow` does for every replaced node. |
+| `vim` | `boolean` | none | `ListView`'s `j`/`k`/`g`/`G`, and `h` and `l` for Left and Right. Off by default. |
+
+## Keys
+
+| Keys | What they do |
+| --- | --- |
+| ↑, ↓, ←, →, Home, End, PgUp, PgDn | Move, or scroll |
+| Tab, Shift Tab, Space | Move the focus, or act on what has it |
+| Ctrl C | Quit the app |
+
+TreeListView draws no hint line, so these were found by pressing each key on the running example and seeing what it did.
+
+## Related
+
+- [ListView](https://sigil.ttylabs.dev/docs/components/list-view.md): A list view: a focusable, virtualized list of rows with a current row and single or multiple selection by key.
+- [tree()](https://sigil.ttylabs.dev/docs/components/tree.md): Nested data printed with ├── and └── guides, the way `tree` prints a folder.

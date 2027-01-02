@@ -1,0 +1,1 @@
+import{a as e}from"./escape-controls-08377acf.mjs";import{basename as t}from"node:path";function n(e){let n=process.argv[1]?t(process.argv[1]):void 0;return e??n??`cli`}function r(t){let n=t.trim();if(!n)return`missing`;if(e(n)!==n)return`unsafe`;if(/\s/u.test(n))return`whitespace`}export{r as n,n as t};

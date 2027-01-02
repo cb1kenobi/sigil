@@ -1,0 +1,314 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/modules/i18n -->
+
+# @ttylabs/sigil/i18n
+
+Translation: the __ tag, plurals, the locale chain and catalogs, with the English as the key.
+
+```js
+import { __, __n, setLocale, locale } from '@ttylabs/sigil/i18n';
+
+__`Unknown option "${name}"`;
+__n(n, '{0} file', '{0} files');
+await setLocale('de');
+locale(); // 'de', or undefined for English
+```
+
+See [Translating](#translating). Also `loadCatalog()`, `resolveLocale()`,
+`normalizeLocale()`, `localeChain()`, `templateKey()` and `loadMountedCatalog()`.
+
+The locale rules `main()` follows are functions of their own. `normalizeLocale(raw)`
+turns an environment value or a tag into a BCP 47 tag (`de_DE.UTF-8` is `de-DE`) and
+answers `undefined` for English, which is `C`, `POSIX` and nothing. `resolveLocale(env,
+explicit?, fallback?)` reads the order in [Which locale](#which-locale) from the `env` it is
+given and returns that tag. `localeChain(tag)` is the tags to try for a canonical one,
+most specific first (`de-DE` is `['de-DE', 'de']`). `loadCatalog(locales, env?, explicit?,
+fallback?)` resolves the locale and loads its catalog once, which `main()` does ahead of
+`parse()`; `setLocale()` is the later change. `templateKey(cooked, raw)` is the key a
+`__` template makes from its literal parts, the same rule `sigil check` reads an app's keys
+with.
+
+**The types.** A `Catalog` is flat and keyed by the English sentence: `Record<string, string |
+PluralForms>`, with `{0}` and `{1}` where the values go. A `PluralForms` has one string for each
+`PluralCategory` the locale uses -- `'zero' | 'one' | 'two' | 'few' | 'many' | 'other'` -- and
+`other`, the one every locale has, is the one that is required. A `LocaleLoader` is the function
+that fetches one catalog when something asks for it, `() => import('./de.json', { with: { type:
+'json' } })`, and `Locales` is the map of those that an app declares as `Schema.locales`, by tag.
+`confirmKeys(pair, { fallback })` answers with `ConfirmKeys`, `{ hint, yes, no }`: the hint a
+yes-or-no prompt draws and every key it accepts, both halves of one answer so that a translated
+hint cannot come apart from the keys. `loadMountedCatalog(context, locales)` takes the
+`MountContext` a host hands the module of an extension it mounts, `{ copy, locale? }`, which
+is plain data because it is what crosses between two copies of this module.
+
+```ts
+import type { Catalog, Locales } from '@ttylabs/sigil/i18n';
+
+const de: Catalog = { 'Unknown option "{0}"': 'Unbekannte Option "{0}"' };
+const locales: Locales = { de: async () => de };
+```
+
+## Translating
+
+The English sentence is the key. There is nothing to invent and nothing to look
+up:
+
+```js
+import { __, __n } from '@ttylabs/sigil/i18n';
+
+throw new Error(__`Unknown option "${name}"`); // key: Unknown option "{0}"
+__n(files.length, '{0} file changed', '{0} files changed'); // key: {0} file changed
+```
+
+A catalog is a flat JSON object keyed by those sentences, with `{0}`, `{1}` where
+the values go. The slots are numbered rather than named because `${v}` hands the
+tag the value and not the name — and numbered slots still **reorder**, which is
+the whole reason interpolation beats concatenation:
+
+```json
+{
+  "Unknown option \"{0}\"": "Unbekannte Option \"{0}\"",
+  "Invalid value \"{0}\" for {1}": "Für {1} ist \"{0}\" ungültig",
+  "{0} file changed": { "one": "{0} Datei geändert", "other": "{0} Dateien geändert" }
+}
+```
+
+A plural entry is an object of CLDR categories, selected with
+`Intl.PluralRules` — so Polish's four and Arabic's six work without a grammar
+written for them. A plain string is taken too, for a language with one form for
+every count.
+
+A literal `{0}` in a string with values beside it is escaped `{{0}}`. With no
+values it needs no escape.
+
+### Declaring a locale
+
+A locale is a loader on the schema, the shape `Command.load` already is:
+
+```js
+export default {
+  name: 'mycli',
+  locales: {
+    de: () => import('./locales/de.json', { with: { type: 'json' } }),
+    ja: () => import('./locales/ja.json', { with: { type: 'json' } }),
+  },
+};
+```
+
+A literal specifier inside a dynamic import is the one shape a bundler can see,
+follow and split on, so `sigil build` gives each locale a chunk of its own: an
+app shipping twelve ships twelve and loads one. A loader is a function and may
+do anything, but this is the body to write — it costs about 0.1 ms, where
+`node:fs` plus a read and a parse costs about 1.25 ms.
+
+Leave `locales` out and nothing is loaded and no locale is resolved. **English
+is not a catalog**: it is the literal already at the call site, so an app with no
+translations reads nothing, calls nothing and constructs no `Intl`.
+
+### Which locale
+
+`AppOptions.locale`, then `SIGIL_LOCALE`, then `LC_ALL`, then `LC_MESSAGES`,
+then `LANG`, then `Schema.defaultLocale`, then English. `C`, `POSIX` and absent
+all mean English and read no catalog.
+
+`defaultLocale` is the **bottom** of that chain, which is what makes it a
+default rather than a second `AppOptions.locale`: it says what the app ships in,
+and every environment variable still beats it. `sigil build` writes it from
+`"locale"` in `sigil.json`, so an app configures it once:
+
+```json
+{ "locale": "de" }
+```
+
+The runtime cannot read that file — reading one at startup is what `locales`
+being a map rather than a directory convention exists to avoid — so the build is
+what carries it across, beside the version and the baked tree. An app that wants
+its **unbundled** runs to match writes `defaultLocale` in its schema as well,
+which is the same asymmetry `version` already has -- and a value the schema
+states wins over `sigil.json`'s, built or not.
+
+POSIX spellings are taken everywhere a tag is: `de_DE.UTF-8`, `pt_BR` and
+`de_DE@euro` all resolve, which `Intl` itself refuses for all three. The
+modifiers `@latin` and `@cyrillic` name a script and are read as one, so
+`sr_RS@latin` is `sr-Latn-RS`; every other modifier is dropped. The fallback
+chain truncates at `-`, so `de-DE` is served by a `de` catalog and `zh-Hans-CN`
+by `zh-Hans` or `zh`.
+
+A POSIX locale never spells a script, so before the bare language is tried the
+tag's likely script is: `zh_TW.UTF-8` is served by a `zh-TW` catalog if there is
+one, then by `zh-Hant`, and only then by `zh` — never by `zh-Hans`. What was
+asked for always wins when it is registered, so `LANG=zh` with `zh` and
+`zh-Hans` registered is served by `zh`. The likely form never changes the
+language or swaps one region for another, so `pt-BR` with `pt` and `pt-PT`
+registered is served by `pt`.
+
+| Asked for     | Registered           | Served by |
+| ------------- | -------------------- | --------- |
+| `zh`          | `zh`, `zh-Hans`      | `zh`      |
+| `zh-TW`       | `zh-Hant`, `zh`      | `zh-Hant` |
+| `zh-TW`       | `zh-TW`, `zh-Hant`   | `zh-TW`   |
+| `zh-TW`       | `zh`                 | `zh`      |
+| `zh-CN`       | `zh-Hans`, `zh-Hant` | `zh-Hans` |
+| `pt-BR`       | `pt`, `pt-PT`        | `pt`      |
+| `sr_RS@latin` | `sr-Latn`, `sr`      | `sr-Latn` |
+| `sr_RS`       | `sr-Latn`, `sr`      | `sr`      |
+
+There is no `--locale` flag, and that is a refusal rather than an omission: a
+parse can fail _before_ an option is read, so `mycli --porx --locale=de` throws
+about `--porx` while argv is still being walked — and that message is exactly the
+one that needed the locale. An app that wants a flag declares it and passes what
+it read as `AppOptions.locale`.
+
+### Changing it later
+
+```js
+import { setLocale } from '@ttylabs/sigil/i18n';
+
+await setLocale(config.language); // after the app has read its config
+```
+
+Two calls that overlap end with the **later** one in effect, however long each
+catalog takes to load; the earlier one resolves without changing anything, and
+the locale in effect stays so until the later one's catalog arrives.
+
+A string is translated **where it is built**, so a locale set here does not
+reach one already rendered. In practice that means a parse error and `--help`
+are always in the environment's locale, because both happen before a command
+runs — which is the right answer rather than a gap: an app whose parse failed
+never got to read its config.
+
+### A description is a thunk
+
+A `__` in the **schema's own object literal** is evaluated when that module is
+imported, which is before `main()` is called at all — so a `desc` written as a
+value there is always English, however well the app is translated. A `desc` may
+be a **function** for exactly this, and it is resolved while the declaration is
+initialized, which happens during the parse:
+
+```js
+import { __ } from '@ttylabs/sigil/i18n';
+
+export default {
+  name: 'mycli',
+  desc: () => __`a tool for testing`,
+  options: {
+    '--where [w]': { desc: () => __`where to put it` },
+  },
+  args: [{ name: '<entry>', desc: () => __`the entry file` }],
+};
+```
+
+The same shape `Schema.version` already takes, and for the same reason. It is
+resolved **once**, not through a getter, so one declaration has one description
+however many times help asks — a lazy one would answer differently after a
+`setLocale()`.
+
+An option's shorthand takes one too, since a string there _is_ a `desc`:
+
+```js
+options: { '--where [w]': () => __`where to put it` },
+```
+
+A **command module** may write either form: its own module is imported during
+the parse, so a value there is translated too. The thunk is what lets `sigil
+build` do both at once — it reads the key out of a `` desc: __`Build the app` ``
+and emits `` () => __`Build the app` `` into the tree it bakes, so the command is
+listed in root help **and** described in the user's language. Written as a value
+it is still translated at run time, and `sigil build` reports it as computed and
+lists the command by name alone.
+
+### The prompts, and what a translated `confirm` accepts
+
+The affordances translate like everything else — the key footer's descriptions
+(`select`, `all`, `invert`, `confirm`, `submit`, `grab`, `drop`, `move`, `pick`,
+`sort`) and its key names, the settled answers, `Choose at least one`, and the command
+palette's own `Run a command`, `No commands match` and `(skip)` — and `confirm`
+is the one with a twist, because its hint names the keys it reads. Translating the
+hint on its own would give a prompt that displays `(J/n)` and ignores `j`.
+
+So there is **one** catalog entry, `y/n`, and it is both:
+
+```json
+{ "y/n": "j/n" }
+```
+
+That draws `(J/n)` — the parens and the capital are the framework's, and the
+capital follows `default` — and it accepts `j` for yes. A half may be a whole
+word: `"ja/nein"` draws `(Ja/nein)` and the key is still `j`, because the key is
+the half's first character.
+
+Two rules worth knowing:
+
+- **`y` and `n` keep working**, on top of whatever the entry named. A hint that
+  names a subset is not a lie — `bool` accepts six spellings of true and no hint
+  names them — and what gets refused is a hint naming something that does not
+  work.
+- **The entry wins where the two collide.** A romanized `"n/a"` makes `n` mean
+  _yes_, as the reader was told, so English `n` is refused rather than giving one
+  keypress both answers.
+
+An entry that is not two halves naming two distinct keys is refused outright:
+English stands, and `DEBUG=sigil:i18n` says so.
+
+What does **not** move is `argv`. `--force=y` and `type: 'yesno'` accept
+`y`/`yes`/`n`/`no` in every locale, because a value in a shell script must not
+mean something different under another `LANG`. A keystroke at an interactive
+prompt is the other case, which is why only the prompt's keys gain anything.
+
+A footer's modifiers are keys, `ctrl-{0}`, `alt-{0}` and `shift-{0}`, and they
+nest, so a German catalog writes `Strg+{0}` and `Alt+{0}` once each and the
+multiline footer reads `Strg+d absenden` -- or `Strg+Alt+s absenden` for a
+Ctrl-Alt submit key. The separator is the catalog's too. A letter on a key cap is
+printed as it is, while the names that are words -- `enter`, `space`, `tab`,
+`esc` -- are keys, because a footer prints them beside translated words.
+
+### A missing translation
+
+It renders the English sentence it was keyed on, silently. That is deliberate: a
+partial catalog is the normal state of a translation, and a German build with
+seven English messages in it is better than an English one — where printing
+`[missing: …]` would replace a working message with a broken one, on the error
+path, where the user is already being told something went wrong.
+
+What is loud is the **build**. `sigil check` compares every declared key against
+every catalog, both ways, so a key that falls back _forever_ is reported — and a
+reworded English sentence shows up as one missing key and one orphan, which is
+exactly the "this string changed" signal. `DEBUG=sigil:i18n` logs every miss at
+run time.
+
+`sigil check` says how many of sigil's own messages each catalog covers.
+
+### What is not here
+
+Number, date, currency and list formatting, and locale-aware sorting. Each
+`Intl` constructor that needs ICU costs 4–7 ms in a cold process — a quarter of
+a whole `--version` run — and the framework has no number to format: every
+number in its own messages is a value the user typed, which has to be echoed
+verbatim. `Invalid integer: 9007199254740993` must say that integer and not
+`9.007.199.254.740.993`. An app that wants one constructs its own, lazily, and
+pays the cost where it can see it.
+
+Also not here: ICU MessageFormat or any mini-syntax, and right-to-left layout.
+
+## Exports
+
+18 exports from `@ttylabs/sigil/i18n`, types included.
+
+| Export | What it is |
+| --- | --- |
+| `Catalog` | A catalog is flat and keyed by the English sentence, with `{0}`, `{1}` where the values go. |
+| `ConfirmKeys` | The keys a yes-or-no prompt accepts, and the hint they are drawn as. |
+| `LocaleLoader` | A locale's catalog, fetched when something asks for it. |
+| `Locales` | The loader map an app declares as `Schema.locales`. |
+| `MountContext` | What a host hands the module of an extension it mounts, so that the extension's own copy of the runtime can pick its own catalog by the host's locale. |
+| `PluralCategory` | The plural categories CLDR defines. |
+| `PluralForms` | A plural entry: one string per category the target locale uses. |
+| `__` | Translates a sentence, keyed on its English. |
+| `__n` | Translates a sentence that has a plural, keyed on its singular English. |
+| `confirmKeys` | The accepted keys and the hint for a yes-or-no prompt, read out of a pair. |
+| `loadCatalog` | Resolves the locale and loads its catalog, once, before anything is printed. |
+| `loadMountedCatalog` | Puts the catalog of a mounted extension into effect, in the extension's own copy of the runtime, by the locale its host asked for (SIG-1009). |
+| `locale` | The locale that was resolved, or nothing where English was asked for. |
+| `localeChain` | The tags to try, most specific first. |
+| `normalizeLocale` | Turns whatever is in the environment into a BCP 47 tag, or nothing. |
+| `resolveLocale` | Resolves the locale from an app's own answer and the environment. |
+| `setLocale` | Changes the locale after the app has started, which is what a config file is for. |
+| `templateKey` | Builds the catalog key from a template's literal parts. |

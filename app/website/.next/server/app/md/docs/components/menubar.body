@@ -1,0 +1,99 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/menubar -->
+
+# Menubar
+
+A menubar: titles across the top that open menus, from F10, an Alt-letter or the pointer.
+
+- Family: Full-screen
+- Exports: `Menubar`, `menubarControl`, from `@ttylabs/sigil/components/menubar`
+- Copy it into your app with `sigil add menubar`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/menubar.ts
+
+## Example
+
+```js title="menubar.mjs"
+import { runApp, useApp } from '@ttylabs/sigil/app';
+import { Menubar } from '@ttylabs/sigil/components/menubar';
+import { box, text } from '@ttylabs/sigil/element';
+
+const app = runApp(() => {
+  const { input } = useApp();
+  return box(
+    { 'flex-direction': 'column', height: 10 },
+    Menubar({
+      input,
+      menus: [
+        {
+          label: '&File',
+          items: [
+            { label: '&New', hint: 'ctrl+n', value: 'new' },
+            { label: '&Open...', hint: 'ctrl+o', value: 'open' },
+            { label: 'Open &Recent', items: [{ label: 'notes.md', value: 'notes' }] },
+            { separator: '' },
+            { label: '&Quit', value: 'quit' },
+          ],
+        },
+        { label: '&Edit', items: [{ label: '&Undo', disabled: 'Nothing to undo', value: 'undo' }] },
+        { label: '&Help', items: [{ label: '&About', value: 'about' }] },
+      ],
+      onSelect: () => app.exit(0),
+    }),
+    text('F10 or Alt-F opens the menus')
+  );
+});
+
+process.exitCode = await app.exited;
+```
+
+### Rendered
+
+The example as it draws in a terminal 80 columns wide.
+
+```console
+[File] Edit  Help
+╭──────────────────╮he menus
+│  New      ctrl+n │
+│❯ Open...  ctrl+o │
+│  Open Recent   ▸ │
+│──────────────────│
+│  Quit            │
+╰──────────────────╯
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+[File] Edit  Help
+╭──────────────────╮he menus
+│  New      ctrl+n │
+│❯ Open...  ctrl+o │
+│  Open Recent   ▸ │
+│──────────────────│
+│  Quit            │
+╰──────────────────╯
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function Menubar<T = unknown>(props: MenubarProps<T>): Element
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `input` | `InputRouter` | required | The router the keys come from. |
+| `menus` | `readonly MenubarMenu<T>[]` | required | The titles, in order. |
+| `ascii` | `boolean` | what `unicodeSupported()` says | Draw the menus with ASCII only. Defaults to what `unicodeSupported()` says. |
+| `keys` | `boolean` | `true` | Whether F10 and the Alt-letters open the menus. Defaults to `true`. |
+| `menuClass` | `string` | none | Classes put on every menu its titles open, submenus included -- the bar's own class is `props.class`. A menu is drawn on the root rather than inside the bar, so `.mybar .sigil-menu` cannot reach it and this is how to style the two together. Space-separated for several. |
+| `onSelect` | `(item: MenuItem<T>) => void` | none | Called with the item chosen, after the menu has closed. |
+| `props` | `ElementProps` | none | The bar's own props: a class, a margin. Geometry only, never a colour. |
+
+## Related
+
+- [openMenu()](https://sigil.ttylabs.dev/docs/components/menu.md): A menu anchored to an element or to the pointer, with submenus, disabled items and separators, and a context menu on right click or Shift-F10.
+- [Dropdown](https://sigil.ttylabs.dev/docs/components/dropdown.md): A dropdown select: a field showing one choice that opens a list of the others.

@@ -1,0 +1,213 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/modules/app -->
+
+# @ttylabs/sigil/app
+
+runApp(): from a component to a running full-screen program, put back on the way out.
+
+One call from a component to a running full-screen program: the terminal check,
+the router, the framework sheet, the alternate screen, a quit key, and all of it
+put back on the way out. It resolves an **exit code**.
+
+```js
+import { runApp, useApp } from '@ttylabs/sigil/app';
+import { box, text } from '@ttylabs/sigil/element';
+
+function App() {
+  const app = useApp(); // read in the body; `app.input` is already the router
+  app.input.bind((event) => {
+    if (event.key.name === 'enter') {
+      event.stop();
+      app.exit(); // 0
+    }
+  });
+  return box({ 'flex-grow': 1 }, text('Enter saves, Ctrl-C quits'));
+}
+
+process.exitCode = await runApp(App, { sheets: ['.title { font-weight: bold }'] }).exited;
+```
+
+| Option                         | Default       | What it does                                                                                                                                         |
+| ------------------------------ | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `fullscreen`                   | `true`        | The alternate screen; `false` draws inline and leaves the last frame in the log                                                                      |
+| `sheets`                       | none          | App stylesheets, over `theme`, over the framework's own sheet                                                                                        |
+| `theme`                        | none          | A theme: source text, or a sheet from `parseTheme()` (any other origin throws)                                                                       |
+| `cascade`                      | themed        | The whole cascade, in place of the themed one; `app.setTheme()` throws with it                                                                       |
+| `quit`                         | Ctrl-C        | Which key ends the app, with 130; checked before anything else sees the key. `false` binds nothing                                                   |
+| `quitKey`                      | `'q'`         | The key that ends it with 0, as a `fallback()`: a focused field that takes `q` keeps it. `false` binds nothing                                       |
+| `console`                      | `true`        | Captures `console.*` while it runs, into `app.logs`; `false` leaves the console alone                                                                |
+| `mouse`                        | off           | `true`, or `{ motion: true }` for `:hover`                                                                                                           |
+| `keyboard`                     | off           | Asks for keys the legacy encoding cannot tell apart, Shift-Enter above all, if the terminal says it can send them                                    |
+| `paste`                        | on            | Whether a paste arrives whole, rather than as the keys it is made of                                                                                 |
+| `detect`                       | `true`        | Asks the terminal for its colour depth once the app is up (`{ background: true }` adds the background); a `colorLevel` the app named is never raised |
+| `onError`                      | one line      | Where a failure goes; by default one line on stderr, after the screen is back                                                                        |
+| `terminal`, `stdin`, `backend` | the process's | Injected for a test or an unusual destination                                                                                                        |
+
+The table is `AppOptions`, the second argument of `runApp()`, and it is the type to reach
+for in a function that builds options for one -- a shell that runs a different app per
+command, or a test helper that adds a `backend` -- as `const opts: AppOptions = { sheets }`.
+It also takes the `Renderer`'s own `colorLevel`, `colorScheme`, `effects`, `frameMs`,
+`gatherStats`, `now` and `reducedMotion`, under the names `render()` gives them.
+
+`runApp()` returns an `App`: `exit(code = 0)` (an integer, or it throws), `exited`, `ready()`,
+`whenReady`, `input`, `view` (the `Renderer`), `cascade`, `setTheme()`, `logs`, `terminal`,
+`interactive` and `running`.
+
+**`app.ready()` says the app has finished loading, and `whenReady` is what something
+else waits on.** An app that draws a first frame and reads a command tree, a config
+or a directory behind it knows when that is over and nothing outside it does. A
+component calls `useApp().ready()` when it has, and a caller that needs to know --
+a test, or a recorder that must not take its first slice of time before the answer has
+landed -- awaits `app.whenReady` in place of a timer:
+
+```js
+const app = runApp(Shell);
+if (await app.whenReady) {
+  // the tree has loaded
+}
+```
+
+It is opt-in, and nothing in the framework waits on it. An app that never calls
+`ready()` leaves `whenReady` pending for as long as it runs, so a caller that waits on
+an app that is not going to say should race it with its own deadline. A second call
+does nothing. `whenReady` resolves `true` for the call, and `false` for an app that
+went without making it -- `exit()`, a failure, a throw from the body, a refusal to
+start -- so that nothing waits for ever on an app that is not coming. It never
+rejects, as `exited` never does; how the app ended is `exited`'s to say.
+
+**`app.setTheme(theme)` swaps the theme under the running app.** It takes source
+text, a `Stylesheet` made by `parseTheme()`, or `undefined` for the framework's
+defaults, and the screen follows on its own: the theme sheet the runner holds is
+replaced in place, so what the old theme set and the new one does not is gone —
+there is nothing to reset and no defaults to restate. A `Stylesheet` at any origin
+but `theme` throws, here and for the `theme` option: the origin is what places a
+sheet, and `parseStylesheet(css)` makes an app one. Source that does not parse
+throws before anything moves, leaving the old theme on screen. `setTheme()` owns
+the one sheet it set: if the app took it out of `app.cascade` itself, the next call
+adds a new one and leaves yours alone. An app given its own `cascade` gets a
+`setTheme()` that throws, because the runner cannot know which of those sheets is
+the theme; swap it there with `app.cascade.replace(old, next)`.
+
+```js
+import { runApp, useApp } from '@ttylabs/sigil/app';
+import { AMBER, VIOLET } from '@ttylabs/sigil/theme/presets';
+
+const app = runApp(App, { theme: VIOLET });
+app.setTheme(AMBER); // the next frame is amber
+app.setTheme(undefined); // and back to the framework's own colours
+```
+
+**`exited` is the exit code, and setting the process's is yours.**
+
+| How the app ended                              | `exited`                                       |
+| ---------------------------------------------- | ---------------------------------------------- |
+| `exit(code)`, or `exit()`                      | `code`, or `0`                                 |
+| The quit key (Ctrl-C)                          | `130`, what a shell reports for Ctrl-C         |
+| `quitKey` (`q`)                                | `0`, the app choosing to go                    |
+| A failed frame, after `onError` has written it | `1`                                            |
+| A throw from the component's body              | `1`, and the throw propagates from `runApp()`  |
+| No terminal on both ends -- a refusal          | `1`                                            |
+| stdin ended under it, or ended in an error     | `129`, a terminal hanging up; `1` for an error |
+| `view.dispose()` from the app's own code       | `0`                                            |
+
+Of two intentional codes the first wins, and a failure beats both: an `exit(0)`
+followed by a frame that throws, or by stdin failing, settles `1`. A cleanup that
+throws while the app is ending by `exit()` or `view.dispose()` is written and does
+not change the code.
+
+`runApp()` touches neither `process.exitCode` nor `process.exit()`, and does not
+hand a value back up through the layers that called it: the exit code is global
+state, and setting it is one line in the app rather than a side effect of a
+library call. **The cost is that an author who ignores the code exits `0`** --
+including after Ctrl-C or a failure. An app that wants a stateful object with an
+`exitCode` property builds one on top. Inside a command, set it and return
+nothing, so the code is not mistaken for the command's result -- which `main()`
+hands back, and serializes when `--format` was asked for:
+
+```js
+command({
+  run: async () => {
+    process.exitCode = await runApp(Dashboard).exited;
+  },
+});
+```
+
+- **The router exists while the component is being built.** The component goes
+  inside a host box the router was built over, so `useApp().input` is there in
+  the body. `useApp()` throws outside an app, and for an app handed to `AppContext` with no `input`; a component that works with or
+  without one reads `useContext(AppContext)` instead. `view` is the one thing that
+  is not there yet, because the body is how the renderer gets its tree -- read it
+  in `onMount()`. The host is a column the size of the screen, so give your root
+  `flex-grow: 1` to fill it.
+- **Every way out puts the terminal back.** `exit()`, the quit key, stdin ending,
+  `view.dispose()` and a frame that throws all end the app the same way; a throw
+  from the component's body propagates from `runApp()` with the terminal already
+  restored, as it does from `render()`. A signal is the terminal's own business,
+  as it always was.
+- **The console is captured while the app runs.** A `console.log()` from your code
+  or a library it calls would write into the alternate screen, where the next frame
+  does not know those cells changed and the line stays as garbage until something
+  repaints over it. So `runApp()` patches `console.debug`, `error`, `info`, `log`
+  and `warn` into a ring of the last 1,000 lines, `app.logs` (also on `useApp()`),
+  along with `dir` and `dirxml`, and nothing reaches the screen. `trace`, `table`,
+  `group`, `time`, `count` and `assert` are captured through those, so a trace
+  arrives as `error` lines, one per stack frame:
+
+  - **Full screen** writes nothing while the app runs. **When the app fails** -- a
+    throw from the component's body, a failed frame, the process ending under the
+    app (an uncaught throw, an unhandled rejection, `process.exit(n)`), or an exit
+    code other than `0` and `130` -- the ring is written to the main screen once it
+    is back, in order, _before_ the error report: `log`, `info` and `debug` to
+    stdout, `warn` and `error` to stderr, as `console` would have printed them, with
+    no prefix. If the ring dropped lines, a note on stderr says how many first.
+    **A clean exit (`0`) discards the ring, and so does `130`:** Ctrl-C is the
+    habitual way out of a healthy app, and an app that hangs never reaches its quit
+    binding. `129` (the terminal hung up) replays. A **signal** (`SIGTERM`,
+    `SIGHUP`) ends the process without an `exit` event, so it loses the ring.
+  - **What a custom `onError` logs through `console`** is never discarded and never
+    drawn into the screen: it is written to the main screen after the replay, on
+    any exit code.
+  - **Inline** (`fullscreen: false`) writes each line above the live region as it
+    arrives, to the same two streams, and holds nothing.
+  - `console: false` leaves the console alone. So does a `captureConsole()` you
+    installed before `runApp()`: the patch is global and only one can be live, so
+    the runner does not take yours over and `app.logs` is `undefined`. The same goes
+    for a second app that starts while the first holds the capture: its `logs` is
+    `undefined`, and once the first exits its lines reach its screen.
+  - Not the console, and still written straight to the screen: a bare
+    `process.stdout.write()`, and a child process's stderr.
+
+  To watch the lines live, hand the overlay the same ring:
+  `enableDebugOverlay(app.view, { input: app.input, log: app.logs })`. The overlay
+  never installs a capture of its own.
+
+- **No terminal means a refusal.** Where stdin or the output is not a terminal,
+  inline or full screen, `runApp()` builds and draws nothing, writes one line to
+  stderr and settles `exited` with `1`. A frame of a full-screen app in a pipe is
+  not useful output; a refusal a script can detect is. `myapp | cat` exits `1`.
+- **Testing** is the same call over `createTestTerminal()`, whose streams claim to
+  be a terminal:
+
+  ```js
+  const term = createTestTerminal({ columns: 40, rows: 10 });
+  const app = runApp(App, { detect: false, terminal: term.terminal });
+  app.view.frame();
+  expect(term.viewport[0]).toContain('Enter saves');
+  await term.press(KEYS.enter);
+  expect(await app.exited).toBe(0);
+  ```
+
+The debug overlay is one line on top, rather than an option, so that an app that
+never opens it does not load it:
+`enableDebugOverlay(app.view, { input: app.input, log: app.logs })`.
+
+## Exports
+
+5 exports from `@ttylabs/sigil/app`, types included.
+
+| Export | What it is |
+| --- | --- |
+| `App` | A running app, and the way to end it. |
+| `AppContext` | The app everything inside `runApp()` is built under, or `undefined` outside one. |
+| `AppOptions` | How to run one. |
+| `runApp` | Mounts a component as an app, and runs it until it is told to stop. |
+| `useApp` | The app this component is being built under. |

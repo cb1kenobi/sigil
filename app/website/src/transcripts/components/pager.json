@@ -1,0 +1,142 @@
+{
+  "api": {
+    "interface": "PageOptions",
+    "options": [
+      {
+        "description": "A line that may be shown: `false` hides it, wherever the `&` filter would have kept it. Asked once for every line, when it arrives and again whenever `pager.accept()` changes the test, so it is a function of the line and not of anything that moves.",
+        "name": "accept",
+        "optional": true,
+        "type": "(line: string, index: number) => boolean"
+      },
+      {
+        "description": "A cursor: one line the reader has chosen, drawn reversed, which the arrows and `j` and `k` move and the app can read -- for an app that opens, copies or inspects the line under it. Off by default, and a pager without one is the pager it always was.",
+        "name": "cursor",
+        "optional": true,
+        "type": "boolean | State<number | undefined>"
+      },
+      {
+        "description": "Milliseconds between frames. Defaults to the renderer's thirty a second.",
+        "default": "the renderer's thirty a second",
+        "name": "frameMs",
+        "optional": true,
+        "type": "number"
+      },
+      {
+        "description": "A class for a whole line, which is how a line is drawn in a colour: a role such as `sigil-error`, so a theme recolours it, rather than the colour the input carried -- that is what `PagerOptions.content` says is stripped.",
+        "name": "lineClass",
+        "optional": true,
+        "type": "(line: string, index: number) => string | undefined"
+      },
+      {
+        "description": "Number each line in a gutter on the left. Defaults to `false`.",
+        "default": "`false`",
+        "name": "lineNumbers",
+        "optional": true,
+        "type": "boolean"
+      },
+      {
+        "description": "The most lines held. Past it the **oldest** go, as `append()` adds, which is what a log that runs for a week needs and what makes it a window over the newest rather than a leak.",
+        "name": "maxLines",
+        "optional": true,
+        "type": "number"
+      },
+      {
+        "description": "Track the mouse, so the wheel scrolls and the thumb drags. Defaults to `false`.",
+        "default": "`false`",
+        "name": "mouse",
+        "optional": true,
+        "type": "boolean"
+      },
+      {
+        "description": "The host's own props: the height it is given, a border, a class.",
+        "name": "props",
+        "optional": true,
+        "type": "ElementPropsWithout<\"onKey\">"
+      },
+      {
+        "description": "Whether to draw a scrollbar. Defaults to `true`.",
+        "default": "`true`",
+        "name": "scrollbar",
+        "optional": true,
+        "type": "boolean"
+      },
+      {
+        "description": "How a query is read, by `/` and by `&`. Defaults to `'literal'`.",
+        "default": "`'literal'`",
+        "name": "search",
+        "optional": true,
+        "type": "PagerSearchMode"
+      },
+      {
+        "description": "Where keys come from. Defaults to the terminal's input.",
+        "default": "the terminal's input",
+        "name": "stdin",
+        "optional": true,
+        "type": "InputStream"
+      },
+      {
+        "description": "Stay on the newest line, the way `tail -f` does: `true` follows from the start, and a `State` is whether the pager is following now.",
+        "name": "tail",
+        "optional": true,
+        "type": "boolean | State<boolean>"
+      },
+      {
+        "description": "The terminal to take over. Defaults to the process's.",
+        "default": "the process's",
+        "name": "terminal",
+        "optional": true,
+        "type": "Terminal"
+      },
+      {
+        "description": "Fold a line wider than the window onto the rows below it. Defaults to `true`.",
+        "default": "`true`",
+        "name": "wrap",
+        "optional": true,
+        "type": "boolean"
+      }
+    ],
+    "shared": [
+      "ansi",
+      "colorLevel",
+      "colorScheme",
+      "reducedMotion",
+      "sheets",
+      "theme"
+    ],
+    "signature": "function page(content: string | readonly string[], opts?: PageOptions): Promise<void>"
+  },
+  "keys": [
+    {
+      "effect": "change",
+      "keys": [
+        "up",
+        "down",
+        "home",
+        "end",
+        "pageUp",
+        "pageDown",
+        "space",
+        "enter"
+      ]
+    },
+    {
+      "effect": "answer",
+      "keys": [
+        "ctrlC",
+        "ctrlD"
+      ]
+    }
+  ],
+  "registryDescription": "A pager over a scroll box: less keys, line numbers, and / search with highlighted matches",
+  "source": "packages/sigil/src/components/pager.ts",
+  "views": {
+    "narrow": {
+      "columns": 40,
+      "output": "\u001b[2m 23 \u001b[0m- Changed entry 100                \u001b[90m│\u001b[0m\n\u001b[2m 24 \u001b[0m- Fixed entry 99                   \u001b[90m│\u001b[0m\n\u001b[2m 25 \u001b[0m- Added entry 98                   \u001b[90m│\u001b[0m\n\u001b[2m 26 \u001b[0m- Changed entry 97                 \u001b[90m│\u001b[0m\n\u001b[2m 27 \u001b[0m- Fixed entry 96                   \u001b[90m│\u001b[0m\n\u001b[2m 28 \u001b[0m- Added entry 95                   \u001b[36m█\u001b[0m\n\u001b[2m 29 \u001b[0m- Changed entry 94                 \u001b[36m█\u001b[0m\n\u001b[2m 30 \u001b[0m- Fixed entry 93                   \u001b[36m█\u001b[0m\n\u001b[2m 31 \u001b[0m- Added entry 92                   \u001b[36m█\u001b[0m\n\u001b[2m 32 \u001b[0m- Changed entry 91                 \u001b[90m│\u001b[0m\n\u001b[2m 33 \u001b[0m- Fixed entry 90                   \u001b[90m│\u001b[0m\n\u001b[2m 34 \u001b[0m- Added entry 89                   \u001b[90m│\u001b[0m\n\u001b[2m 35 \u001b[0m- Changed entry 88                 \u001b[90m│\u001b[0m\n\u001b[2m 36 \u001b[0m- Fixed entry 87                   \u001b[90m│\u001b[0m\n\u001b[2m 37 \u001b[0m- Added entry 86                   \u001b[90m│\u001b[0m\n\u001b[2m 38 \u001b[0m- Changed entry 85                 \u001b[90m│\u001b[0m\n\u001b[2m 39 \u001b[0m- Fixed entry 84                   \u001b[90m│\u001b[0m\n\u001b[2m 40 \u001b[0m- Added entry 83                   \u001b[90m│\u001b[0m\n\u001b[2m 41 \u001b[0m- Changed entry 82                 \u001b[90m│\u001b[0m\n\u001b[2m 42 \u001b[0m- Fixed entry 81                   \u001b[90m│\u001b[0m\n\u001b[2m 43 \u001b[0m- Added entry 80                   \u001b[90m│\u001b[0m\n\u001b[2m 44 \u001b[0m- Changed entry 79                 \u001b[90m│\u001b[0m\n\u001b[2m 45 \u001b[0m- Fixed entry 78                   \u001b[90m│\u001b[0m\n                                     \u001b[2m37%\u001b[0m"
+    },
+    "rendered": {
+      "columns": 80,
+      "output": "\u001b[2m 23 \u001b[0m- Changed entry 100                                                        \u001b[90m│\u001b[0m\n\u001b[2m 24 \u001b[0m- Fixed entry 99                                                           \u001b[90m│\u001b[0m\n\u001b[2m 25 \u001b[0m- Added entry 98                                                           \u001b[90m│\u001b[0m\n\u001b[2m 26 \u001b[0m- Changed entry 97                                                         \u001b[90m│\u001b[0m\n\u001b[2m 27 \u001b[0m- Fixed entry 96                                                           \u001b[90m│\u001b[0m\n\u001b[2m 28 \u001b[0m- Added entry 95                                                           \u001b[36m█\u001b[0m\n\u001b[2m 29 \u001b[0m- Changed entry 94                                                         \u001b[36m█\u001b[0m\n\u001b[2m 30 \u001b[0m- Fixed entry 93                                                           \u001b[36m█\u001b[0m\n\u001b[2m 31 \u001b[0m- Added entry 92                                                           \u001b[36m█\u001b[0m\n\u001b[2m 32 \u001b[0m- Changed entry 91                                                         \u001b[90m│\u001b[0m\n\u001b[2m 33 \u001b[0m- Fixed entry 90                                                           \u001b[90m│\u001b[0m\n\u001b[2m 34 \u001b[0m- Added entry 89                                                           \u001b[90m│\u001b[0m\n\u001b[2m 35 \u001b[0m- Changed entry 88                                                         \u001b[90m│\u001b[0m\n\u001b[2m 36 \u001b[0m- Fixed entry 87                                                           \u001b[90m│\u001b[0m\n\u001b[2m 37 \u001b[0m- Added entry 86                                                           \u001b[90m│\u001b[0m\n\u001b[2m 38 \u001b[0m- Changed entry 85                                                         \u001b[90m│\u001b[0m\n\u001b[2m 39 \u001b[0m- Fixed entry 84                                                           \u001b[90m│\u001b[0m\n\u001b[2m 40 \u001b[0m- Added entry 83                                                           \u001b[90m│\u001b[0m\n\u001b[2m 41 \u001b[0m- Changed entry 82                                                         \u001b[90m│\u001b[0m\n\u001b[2m 42 \u001b[0m- Fixed entry 81                                                           \u001b[90m│\u001b[0m\n\u001b[2m 43 \u001b[0m- Added entry 80                                                           \u001b[90m│\u001b[0m\n\u001b[2m 44 \u001b[0m- Changed entry 79                                                         \u001b[90m│\u001b[0m\n\u001b[2m 45 \u001b[0m- Fixed entry 78                                                           \u001b[90m│\u001b[0m\n                                                                             \u001b[2m37%\u001b[0m"
+    }
+  }
+}

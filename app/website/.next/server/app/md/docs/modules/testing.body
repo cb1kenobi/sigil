@@ -1,0 +1,64 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/modules/testing -->
+
+# @ttylabs/sigil/testing
+
+Run a command or a full-screen app in a test: a faked terminal, keys and screen assertions.
+
+## Testing
+
+`@ttylabs/sigil/testing` is how to test an app built with sigil, and the
+**[Testing guide](https://sigil.ttylabs.dev/docs/testing.md)** is where it is documented: what each helper
+is for, the problem it solves, and recipes for a command's output and exit
+code, an error, a prompt, and a full-screen app. Every example in it is run by
+the repository's own suite.
+
+- `runCommand()` runs a schema through the real `main()` and hands back the exit
+  code, stdout, stderr, the parsed values and the error. Its `importModule`
+  option, `(url) => import(url)`, lets vitest load a command that imports JSX.
+- `runOnTerminal()` runs a program in a child process whose streams claim to be
+  a terminal, because a test runner's streams are pipes. With `stdin: true` it
+  types into the child and waits for what it draws.
+- `createTestTerminal()`, with `KEYS`, `ctrl()`, `alt()` and `tick()`, is a
+  terminal and a keyboard in-process, for driving a prompt or a full-screen app,
+  and `frame()` paints an app's next frame now instead of waiting for it.
+  `pressEscape()` presses a lone Escape and waits for the router to have decided
+  it is one, and `settleKeys()` is that wait on its own.
+- `resetEffects()` stops every effect the default scope still holds and returns how
+  many it stopped, for an `afterEach()`: an effect a component or a helper made
+  outlives its test and reports into the next. `0` means the test left nothing
+  running. It is on the testing entry only.
+- `Screen` and `screenStream()` replay what was written into a model of the
+  screen, because a frame is a diff and its bytes do not say what is showing.
+  `screen.mouse` is which mouse reporting modes the program has on
+  (`{ buttons, motion, sgr }`), and all `false` once it has handed them back.
+
+## Exports
+
+24 exports from `@ttylabs/sigil/testing`, types included.
+
+| Export | What it is |
+| --- | --- |
+| `FakeableStream` | Which of the child's output streams a run can fake. |
+| `Framed` | Something that has a frame loop to paint: the app `runApp()` returns, or the renderer `render()` does. |
+| `RanCommand` | What a run came to. |
+| `RanOnTerminal` | What a run came to. |
+| `ScreenStream` | A TTY write stream over a `Screen`, with a way to resize it from a test. |
+| `TerminalRun` | A run in progress: the promise of what it came to, and a way to type into it. |
+| `TerminalRunOptions` | What to run, and what the child should believe about its streams. |
+| `TestInput` | A `data` listener's stream, as a real `PassThrough` rather than something shaped like one. |
+| `TestKeyName` | The keys `KEYS` names, as a union so that a misspelling is a type error. |
+| `TestTerminal` | A terminal, a screen, and the keyboard. |
+| `TestTerminalOptions` | How to build one. |
+| `runCommand` | Runs `main()` and reports what a user would have seen. |
+| `resetEffects` | Stops every effect the default scope still holds, and says how many it stopped. |
+| `frame` | Lets what was sent land, and paints the frame it asked for. |
+| `Screen` | A terminal screen to replay output against, with scrollback, a viewport and a cursor, so a test asserts what a user would see. |
+| `screenStream` | A terminal-shaped object over a `Screen`, for `createTerminal({ stdout })`. |
+| `runOnTerminal` | Runs a module in a child whose streams claim to be a terminal. |
+| `KEYS` | The keys a terminal sends, by name. |
+| `ctrl` | A letter held with Ctrl, as a terminal sends it. |
+| `alt` | A key held with Alt, which a terminal sends as `ESC` and then the key. |
+| `tick` | Lets pending work settle, so what was sent has been acted on. |
+| `settleKeys` | Waits until no router reading this terminal holds a key it is still waiting on. |
+| `pressEscape` | Presses a lone Escape and waits for the router to decide it is one. |
+| `createTestTerminal` | Builds a terminal over a screen model, with a keyboard. |

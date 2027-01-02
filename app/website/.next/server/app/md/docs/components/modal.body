@@ -1,0 +1,100 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/modal -->
+
+# openModal()
+
+A modal: a dialog over the screen with a focus trap, Escape to dismiss, and a yes-or-no helper.
+
+- Family: Full-screen
+- Exports: `openModal`, `confirmModal`, from `@ttylabs/sigil/components/modal`
+- Copy it into your app with `sigil add modal`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/modal.ts
+
+## Example
+
+```js title="modal.mjs"
+import { runApp } from '@ttylabs/sigil/app';
+import { confirmModal } from '@ttylabs/sigil/components/modal';
+import { box, text } from '@ttylabs/sigil/element';
+
+const root = box(
+  { 'flex-direction': 'column', height: 8 },
+  text('parser.ts'),
+  text('canvas.ts'),
+  text('layout.ts')
+);
+// inline, under the prompt, so the app is as tall as its list
+const app = runApp(() => root, { fullscreen: false });
+
+const sure = await confirmModal(root, {
+  input: app.input,
+  title: 'Delete it?',
+  message: 'parser.ts will be gone for good.',
+  width: 36,
+});
+app.exit(sure ? 0 : 1);
+```
+
+### Rendered
+
+The example as it draws in a terminal 80 columns wide.
+
+```console
+parser.ts
+canvas.ts             ╭──────────────────────────────────╮
+layout.ts             │ Delete it?                       │
+                      │ parser.ts will be gone for good. │
+                      │                                  │
+                      │                     Yes   [ No ] │
+                      ╰──────────────────────────────────╯
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+parser.ts
+ca╭──────────────────────────────────╮
+la│ Delete it?                       │
+  │ parser.ts will be gone for good. │
+  │                                  │
+  │                     Yes   [ No ] │
+  ╰──────────────────────────────────╯
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function openModal<T = undefined>(host: ModalHost, opts: ModalOptions<T>): ModalHandle<T>
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `input` | `InputRouter` | required | The router the keys come from, which is also where the focus lives. |
+| `actions` | `readonly ModalAction<T>[]` | one that says OK | The buttons. Defaults to one that says OK. |
+| `ascii` | `boolean` | what `unicodeSupported()` says | Draw the border with ASCII only. Defaults to what `unicodeSupported()` says, which is the rule `note()` and the collapsible keep. |
+| `body` | `Element \| string \| (() => Element)` | none | What is said: a string, which wraps, an element for anything else, or a function that builds one. |
+| `closeOnClickOutside` | `boolean` | `false`: a click that lands on nothing is more often a slip than a request | Whether a click on the screen outside the panel dismisses it. Defaults to `false`: a click that lands on nothing is more often a slip than a request. |
+| `dismissible` | `boolean` | `true` | Whether Escape dismisses it. Defaults to `true`. |
+| `initial` | `number \| "body" \| Element` | the first button | What holds the focus when it opens. Defaults to the first button. |
+| `maxHeight` | `ModalSize` | none | A cap on the panel's height, in rows, for a body that can shrink to it. Nothing by default: the panel is as tall as what is in it, which the screen then holds. |
+| `props` | `ElementPropsWithout<"onPaste">` | none | The panel's own props: a margin, a class. Geometry only, never a colour. |
+| `title` | `string` | none | The heading. |
+| `width` | `ModalSize` | 50 | How wide the panel is, in cells. It never exceeds the screen. Defaults to 50. |
+
+## Keys
+
+| Keys | What they do |
+| --- | --- |
+| Tab, Shift Tab | Move the focus, or act on what has it |
+| Space, Enter, Esc | Quit the app |
+
+openModal() draws no hint line, so these were found by pressing each key on the running example and seeing what it did.
+
+## Related
+
+- [showToast()](https://sigil.ttylabs.dev/docs/components/toast.md): A toast: a timed message in a corner of the screen that stacks, never takes the focus, and stays out of --quiet.
+- [attachTooltip()](https://sigil.ttylabs.dev/docs/components/tooltip.md): A tooltip: text anchored to an element, shown on hover or focus, flipped to stay on screen.
+- [openMenu()](https://sigil.ttylabs.dev/docs/components/menu.md): A menu anchored to an element or to the pointer, with submenus, disabled items and separators, and a context menu on right click or Shift-F10.

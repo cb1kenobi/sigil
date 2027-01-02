@@ -1,0 +1,4 @@
+{
+  "code": 0,
+  "screen": "DOTS, every 80ms\n✔ DOTS\nLINE, every 130ms\n✔ LINE\nARC, every 100ms\n✔ ARC\nCIRCLE, every 120ms\n✔ CIRCLE\nGROW, every 120ms\n✔ GROW\nARROW, every 100ms\n✔ ARROW\nBOUNCING_BAR, every 80ms\n✔ BOUNCING_BAR\nascii: true\n✔ ascii: true, and this terminal can draw braille"
+}

@@ -1,0 +1,1 @@
+function e(e){return e.defaultChild||e.runnable}function t(e){return e.own||!e.passthrough&&(e.inherited||e.contributed)}export{t as n,e as t};

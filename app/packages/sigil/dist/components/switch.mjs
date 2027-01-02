@@ -1,0 +1,1 @@
+export{t as Switch,n as describeSwitch}from"../switch-bb79ac94.mjs";

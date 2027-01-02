@@ -1,0 +1,103 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/components/select-key -->
+
+# selectKey()
+
+A select-by-key prompt: press a choice's key, number the choices, or expand a compact line.
+
+- Family: Prompts
+- Exports: `selectKey`, from `@ttylabs/sigil/components/select-key`
+- Accessible: asks on plain lines a screen reader reads, with `SIGIL_ACCESSIBLE=1`
+- Takes an `AbortSignal`
+- Copy it into your app with `sigil add select-key`
+- Source: https://github.com/ttylabs/sigil/blob/main/packages/sigil/src/components/select-key.ts
+
+## Example
+
+```js title="select-key.mjs"
+import { selectKey } from '@ttylabs/sigil/components/select-key';
+
+const action = await selectKey({
+  message: 'src/index.ts exists',
+  choices: [
+    { key: 'o', label: 'Overwrite', value: 'overwrite' },
+    { key: 's', label: 'Skip', value: 'skip' },
+    { key: 'd', label: 'Show the diff', value: 'diff' },
+  ],
+});
+
+console.log(action);
+```
+
+### Rendered
+
+The prompt as it draws in a terminal 80 columns wide.
+
+```console
+? src/index.ts exists
+  o) Overwrite
+  s) Skip
+  d) Show the diff
+```
+
+### Accessible
+
+With accessible mode on (SIGIL_ACCESSIBLE=1), the same prompt asks on plain lines that a screen reader reads in order, and nothing on them is redrawn.
+
+```console
+src/index.ts exists
+  o) Overwrite
+  s) Skip
+  d) Show the diff
+Choose a key s
+Chosen: Skip
+skip
+```
+
+### 40 columns
+
+The same steps on a terminal 40 columns wide: what is drawn is laid out again for the width, not cut off.
+
+```console
+? src/index.ts exists
+  o) Overwrite
+  s) Skip
+  d) Show the diff
+```
+
+## Options
+
+Read from the declaration an editor completes:
+
+```ts
+function selectKey<T = string>(opts: SelectKeyOptions<T>): Promise<T>
+```
+
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `choices` | `readonly KeyChoiceEntry<T>[]` | required | What to offer. A string is a choice with that label, which has no key and so needs `numbered`. A heading is drawn when the list is, and is not in the `expand` line. |
+| `message` | `string` | required | What is being asked. |
+| `accessible` | `boolean` | none | Asks with plain lines in and lines out rather than a region that redraws, for a screen reader: the question is written once, what is typed is echoed where it is typed, and nothing already written is ever moved or erased. |
+| `back` | `boolean` | `false` | Whether Escape leaves the prompt to go back a step. Defaults to `false`, where Escape does nothing, as it always has. |
+| `expand` | `boolean` | none | Show `(y/n/a/d/h)` instead of the list, and the list only once `h` or `?` is pressed. Both are kept for that, so a choice may not use either. |
+| `initial` | `string` | none | The key Enter answers with, which is marked in the list and capitalised in the `expand` line. Without one Enter does nothing, as there is nothing highlighted for it to take. |
+| `numbered` | `boolean` | none | Give each choice that has no `key` its place in the list as one, from `1`. A choice past the ninth has no single digit to be and needs a key of its own. |
+| `router` | `InputRouter` | none | The input router to read keys through. One is built if not given. |
+| `signal` | `AbortSignal` | none | Gives the prompt up when this aborts, the way Ctrl-C does. |
+| `stdin` | `InputStream` | the terminal's input | Where keys come from. Defaults to the terminal's input. |
+| `value` | `T` | none | An answer to start from: the choice whose `value` this is becomes the one Enter answers with, and beats `initial`. Compared the way a `Map` compares keys, and dropped -- leaving `initial` to decide -- when no choice on offer holds it. |
+
+It also takes the options every mounted component does: `ansi`, `backend`, `colorLevel`, `colorScheme`, `frameMs`, `onError`, `quiet`, `reducedMotion`, `sheets`, `terminal`, `theme`.
+
+## Keys
+
+| Keys | What they do |
+| --- | --- |
+| Ctrl C, Ctrl D | Cancel. The prompt rejects with a `PromptError`. |
+
+selectKey() draws no hint line, so these were found by pressing each key on the running example and seeing what it did.
+
+## Related
+
+- [selectRow()](https://sigil.ttylabs.dev/docs/components/select-row.md): A table prompt: a cursor over rows, a sticky heading, and a sort by column.
+- [sort()](https://sigil.ttylabs.dev/docs/components/sort.md): A sort prompt: pick a row up and move it to put a list in order.
+- [list()](https://sigil.ttylabs.dev/docs/components/list.md): A list prompt: one line split on a separator and returned as an array.

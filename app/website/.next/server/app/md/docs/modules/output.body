@@ -1,0 +1,92 @@
+<!-- sigil v0.0.3 · https://sigil.ttylabs.dev/docs/modules/output -->
+
+# @ttylabs/sigil/output
+
+Write to standard output without being killed by the reader leaving, and know that it landed.
+
+Writing to standard output without being killed by the reader leaving, and
+knowing that all of it landed. `main()` does both for you; this is for a program
+that writes to `process.stdout` without it.
+
+```js
+import { guardOutput, isStreamGone, writeOut, writeTo } from '@ttylabs/sigil/output';
+
+guardOutput(); // `mycli list | head -1` is a command that finished, not a stack trace
+
+writeOut(JSON.stringify(data)); // throws if a file took only part of it
+writeTo(process.stderr, 'a diagnostic\n'); // the same, for the process's own stderr
+```
+
+**`guardOutput()`** puts one listener on `process.stdout` and on `process.stderr`,
+once, however many times it is called, however many copies of the runtime call it
+and however many `main()`s nest. The listener returns when `isStreamGone()` says
+the reader went away -- `EPIPE`, `EOF`, which is what Windows calls it, and `EIO` on a
+terminal that hung up (on a file it is the disk failing, and is thrown) -- and
+**throws everything else**, so a full disk (`ENOSPC`) is still a failure. After the
+reader leaves, later writes land nowhere and the exit code is whatever the
+command's own result was; it is not `141`, and it is not a stack trace. Pass
+streams to guard others. It is never taken off, because the `EPIPE` for the last
+write arrives after the program has finished. A stream to guard is a `GuardableStream`,
+which is only what a guard asks of one -- `isTTY`, `listeners('error')` and
+`on('error', listener)` -- so a test can hand it a fake.
+
+**`isStreamGone()`** is the question `guardOutput()` and the terminal's own listener
+both ask, and is what to ask in a listener of your own.
+
+```js
+import { isStreamGone } from '@ttylabs/sigil/output';
+
+isStreamGone(err); // `EPIPE`, `EOF`, `ERR_STREAM_DESTROYED` or `ERR_STREAM_WRITE_AFTER_END`
+isStreamGone(err, process.stdout); // ...and `EIO`, when the stream is a TTY that hung up
+```
+
+A program with output that must not be cut short silently rethrows what
+`isStreamGone()` does not call the reader leaving, which is what `guardOutput()` does.
+
+**`writeOut()`** and **`writeTo()`** are for output somebody will read as data.
+When the stream is the process's own `process.stdout` or `process.stderr` and is
+a regular file -- `mycli --json > out.json` -- Node writes it
+with one `fs.writeSync()` and throws the byte count away, so a kernel that takes
+only part of it (a full disk, or `ulimit -f`) raises no error and the program
+exits 0 over a cut-off file. These loop on the count instead, and what is left
+fails with `The output was cut off: 1024 of 2276 bytes were written (EFBIG).` Every
+other stream is written through `stream.write()` as before: a pipe, a terminal,
+a stream with no file descriptor, a stream whose `write` was replaced (which is a
+capture, and is left to the capture) and **a stream you opened yourself**. An
+`fs.WriteStream` has a queue and a position of its own, and writing to its
+descriptor would put the text ahead of what it still holds and, for one opened
+with `start`, at the wrong offset -- so a short write there is the stream's to
+report, as its `error` event. `writeFully(text, write)` is the loop on its own,
+over any sink that says how many bytes it took, which is a `WriteBytes`:
+`(bytes, offset) => number`, the shape of `fs.writeSync()`.
+
+`main()` writes `--help`, `--version` and a command's serialized output through
+`writeOut()`; a command that prints its own document is the one to change.
+
+`observeProgress(observer)` hears every progress report in the process until the
+function it returns is called. A progress bar reports `{ progress, total,
+message }` on every change, and a spinner `{ progress, message }` with a count of
+its updates as the progress. A report is not output, so a quiet run still makes
+one, and an observer that throws is skipped without failing the work. It is what
+[`@ttylabs/mcp`](https://github.com/ttylabs/sigil/tree/main/packages/mcp) forwards to a client as MCP progress; `reportProgress()`
+is the other half, for work of your own. A report is a `ProgressUpdate`,
+`{ progress, total?, message? }`, and what hears one is a `ProgressObserver`,
+`(update) => void`.
+
+## Exports
+
+11 exports from `@ttylabs/sigil/output`, types included.
+
+| Export | What it is |
+| --- | --- |
+| `isStreamGone` | Whether an error from writing to a stream is the reader having gone away. |
+| `GuardableStream` | Only what a guard asks of a stream. |
+| `guardOutput` | Lets a reader that has gone away end a program's output quietly. |
+| `WriteBytes` | Writes some bytes from an offset, and says how many were taken. |
+| `writeFully` | Writes every byte, or throws. |
+| `writeTo` | Writes to a stream, and throws if the stream is the process's own output, is a file, and not all of it landed. |
+| `writeOut` | Writes to stdout, and throws if all of it did not land. |
+| `ProgressUpdate` | What a piece of long-running work says about itself (SIG-722). |
+| `ProgressObserver` | A reader of ProgressUpdates. |
+| `observeProgress` | Hears every progress report in this process until the returned function is called. |
+| `reportProgress` | Tells every observer about a piece of work's progress. |
