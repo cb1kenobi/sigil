@@ -388,14 +388,12 @@ describe.skipIf(!bash)('in bash', { timeout: BASH_BOUND }, () => {
     }
     answered = ran.attempts.at(-1)!.ms;
     const out = ran.stdout;
-    return (
-      out
-        .split(`${MARK}\n`)
-        .slice(0, cases.length)
-        // the last piece of a split is what follows the final newline, and an empty candidate
-        // is a line of its own: a placeholder that kept files away must not read as nothing
-        .map((piece) => piece.split('\n').slice(0, -1))
-    );
+    return out
+      .split(`${MARK}\n`)
+      .slice(0, cases.length)
+      // the last piece of a split is what follows the final newline, and an empty candidate
+      // is a line of its own: a placeholder that kept files away must not read as nothing
+      .map((piece) => piece.split('\n').slice(0, -1));
   }
 
   it('should offer what the app says at a sourced argument, quoted to be typed', () => {

@@ -1833,16 +1833,14 @@ export function inlinedPackages(
     }
   }
 
-  return (
-    [...bytes]
-      .map(([name, size]): InlinedPackage => {
-        const externalOn = declared.get(name);
-        return externalOn ? { bytes: size, externalOn, name } : { bytes: size, name };
-      })
-      // the tie-break is by code unit rather than by `localeCompare`, which
-      // reads the process locale: one bundle reports in one order everywhere
-      .sort((one, other) => other.bytes - one.bytes || byCodeUnit(one.name, other.name))
-  );
+  return [...bytes]
+    .map(([name, size]): InlinedPackage => {
+      const externalOn = declared.get(name);
+      return externalOn ? { bytes: size, externalOn, name } : { bytes: size, name };
+    })
+    // the tie-break is by code unit rather than by `localeCompare`, which
+    // reads the process locale: one bundle reports in one order everywhere
+    .sort((one, other) => other.bytes - one.bytes || byCodeUnit(one.name, other.name));
 }
 
 /**

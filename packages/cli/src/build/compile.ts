@@ -1289,15 +1289,13 @@ function locate(name: string, why: string): string {
 
 /** Whatever a failed spawn said, indented, with the empty stream left out. */
 export function said(run: { readonly stderr?: string; readonly stdout?: string }): string {
-  return (
-    [run.stderr, run.stdout]
-      .filter((stream): stream is string => Boolean(stream?.trim()))
-      .join('\n')
-      .split('\n')
-      // a spawned program's own words, which a terminal would act on
-      .map((line) => `  ${escapeControls(line.replace(/\r$/, ''))}`)
-      .join('\n')
-  );
+  return [run.stderr, run.stdout]
+    .filter((stream): stream is string => Boolean(stream?.trim()))
+    .join('\n')
+    .split('\n')
+    // a spawned program's own words, which a terminal would act on
+    .map((line) => `  ${escapeControls(line.replace(/\r$/, ''))}`)
+    .join('\n');
 }
 
 /**
